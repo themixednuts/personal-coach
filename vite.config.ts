@@ -39,11 +39,6 @@ export default defineConfig({
 						}
 					]
 				}
-			},
-			{
-				// The one boundary that binds SvelteKit's `event.fetch` into CoachApi's HttpClient.
-				files: ['src/lib/server/effect/sveltekit.ts'],
-				rules: { 'no-restricted-globals': 'off', 'no-restricted-properties': 'off' }
 			}
 		]
 	},

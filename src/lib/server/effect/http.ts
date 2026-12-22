@@ -1,8 +1,8 @@
 /**
  * `CoachApi`: every `/v1/*` call goes through here (tech design §4.2).
  *
- * - Built on effect's `HttpClient`; the boundary binds it to SvelteKit's `event.fetch` and the
- *   request's abort signal (interrupting the fiber aborts the fetch).
+ * - Built on effect's `HttpClient`; the boundary runs it with the request's abort signal
+ *   (interrupting the fiber aborts the fetch).
  * - Sends `Accept: application/json`, `X-Request-Id` and, when configured, the internal token.
  * - Retries only safe calls (GET/HEAD, or a write whose body carries a `requestId`) on network
  *   errors and 502/503/504, with jittered exponential backoff; never 4xx. One hard timeout
@@ -98,6 +98,10 @@ function errorBody(raw: string) {
 	return { message: raw };
 }
 
+/** coach-server words its own 401 for a device. Here it means the web app's token is wrong. */
+const refusedWebApp =
+	"The coach server doesn't recognise this web app. Set the same COACH_INTERNAL_TOKEN for both, then restart both.";
+
 function toError(method: Method, path: string, status: number, raw: string): CoachError {
 	const body = errorBody(raw);
 	const message = text(body.message) ?? text(raw) ?? `The coach service answered ${status}.`;
@@ -123,7 +127,14 @@ function toError(method: Method, path: string, status: number, raw: string): Coa
 			details: body
 		});
 	}
-	return new CoachHttpError({ method, path, status, code: text(body.code), message });
+	const code = text(body.code);
+	return new CoachHttpError({
+		method,
+		path,
+		status,
+		code,
+		message: status === 401 && code === 'unauthorized' ? refusedWebApp : message
+	});
 }
 
 export const make = Effect.gen(function* () {

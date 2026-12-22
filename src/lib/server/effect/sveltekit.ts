@@ -1,8 +1,9 @@
 /**
  * The SvelteKit boundary (tech design §4.2). Load functions, form actions and endpoints build
  * an Effect program and run it here, at the outermost edge:
- * - the program gets a request-scoped `CoachApi` bound to `event.fetch` and the request's abort
- *   signal;
+ * - the program gets a `CoachApi` on the plain `fetch` and the request's abort signal. Not
+ *   `event.fetch`: that adds the page's `Origin` and cookies, and coach-server takes an `Origin`
+ *   to mean a browser is calling and refuses it when no internal token is set;
  * - typed failures become SvelteKit outcomes here, outside `Effect.gen`, so `error()`,
  *   `redirect()` and `fail()` are never caught as defects inside a program.
  */
@@ -21,10 +22,10 @@ import { layerFromConfig } from './config.js';
 import { isNotFound, isUnavailable, type CoachError } from './errors.js';
 import { CoachApi, layer as coachApiLayer } from './http.js';
 
-type Event = Pick<RequestEvent, 'fetch' | 'request'>;
+type Event = Pick<RequestEvent, 'request'>;
 
-/** A request-scoped `CoachApi`: SvelteKit's `fetch`, this deployment's config. */
-export function coachLayer(event: Pick<RequestEvent, 'fetch'>) {
+/** `CoachApi` with this deployment's config. */
+export function coachLayer() {
 	const env: Record<string, string> = { COACH_API_URL };
 	if (COACH_INTERNAL_TOKEN) env.COACH_INTERNAL_TOKEN = COACH_INTERNAL_TOKEN;
 	// A bad COACH_API_URL is a deployment defect, not a request failure.
@@ -32,14 +33,11 @@ export function coachLayer(event: Pick<RequestEvent, 'fetch'>) {
 		Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(env))),
 		Layer.orDie
 	);
-	const http = FetchHttpClient.layer.pipe(
-		Layer.provide(Layer.succeed(FetchHttpClient.Fetch, event.fetch))
-	);
-	return coachApiLayer.pipe(Layer.provide(Layer.merge(config, http)));
+	return coachApiLayer.pipe(Layer.provide(Layer.merge(config, FetchHttpClient.layer)));
 }
 
 const run = <A, E>(event: Event, program: Effect.Effect<A, E, CoachApi>) =>
-	Effect.runPromiseExit(program.pipe(Effect.provide(coachLayer(event))), {
+	Effect.runPromiseExit(program.pipe(Effect.provide(coachLayer())), {
 		signal: event.request.signal
 	});
 
