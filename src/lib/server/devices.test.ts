@@ -4,7 +4,13 @@ import { Effect } from 'effect';
 import { actionNames } from '#lib/actions/catalog.js';
 import { codeState, lastUsed, timeLeft, type Device, type DeviceList } from '#lib/devices.js';
 import { globalToolNames } from '#lib/webmcp/use.svelte.js';
-import { cancelPairingCode, createPairingCode, readDevices, removeDevice } from './devices.js';
+import {
+	cancelPairingCode,
+	createPairingCode,
+	createShortcutsKey,
+	readDevices,
+	removeDevice
+} from './devices.js';
 import { fakeCoachApi, json } from './effect/testing.js';
 
 const phone: Device = {
@@ -73,6 +79,18 @@ describe('calls to /v1/devices', () => {
 		})
 	);
 
+	it.effect('creates a Shortcuts key once, and never reports it', () =>
+		Effect.gen(function* () {
+			const down = fakeCoachApi(() => json({ message: 'down' }, 503));
+			yield* Effect.flip(Effect.provide(createShortcutsKey, down.layer));
+			assert.strictEqual(down.seen.length, 1);
+			assert.strictEqual(new URL(down.seen[0].url).pathname, '/v1/devices/shortcuts');
+			const odd = fakeCoachApi(() => json({ token: { text: 'SECRET' } }, 201));
+			const error = yield* Effect.flip(Effect.provide(createShortcutsKey, odd.layer));
+			assert.notInclude(JSON.stringify(error) + String(error), 'SECRET');
+		})
+	);
+
 	it.effect('removes and cancels; a device already gone counts as removed', () =>
 		Effect.gen(function* () {
 			const api = fakeCoachApi((seen) =>
@@ -102,6 +120,15 @@ describe('what became of a code', () => {
 			kind: 'paired',
 			device: phone
 		}));
+	it('a Shortcuts key created meanwhile did not use it', () =>
+		assert.strictEqual(
+			codeState(
+				expiresAt,
+				list({ devices: [{ ...phone, platform: 'shortcuts' }], pairing: open }),
+				at('10:05:00')
+			).kind,
+			'open'
+		));
 	it('a device paired with an earlier code is not this one', () =>
 		assert.strictEqual(
 			codeState(

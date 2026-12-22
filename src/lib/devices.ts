@@ -2,7 +2,7 @@
  * Settings > Devices, the parts both sides share: names for the platforms, when a device was
  * paired and last used, and what became of a pairing code. No secret passes through here.
  */
-export const platforms = ['iphone', 'watch', 'windows'] as const;
+export const platforms = ['iphone', 'watch', 'windows', 'shortcuts'] as const;
 export type Platform = (typeof platforms)[number];
 
 export type Device = {
@@ -24,7 +24,8 @@ export type DeviceList = {
 export const platformLabel: Record<Platform, string> = {
 	iphone: 'iPhone',
 	watch: 'Apple Watch',
-	windows: 'Windows PC'
+	windows: 'Windows PC',
+	shortcuts: 'Can only add Apple Health data'
 };
 
 /** coach-server's limits: a code lasts 10 minutes, and five wrong tries lock it. */
@@ -55,6 +56,8 @@ export function codeState(
 	const expires = Date.parse(expiresAt);
 	const created = expires - codeLifetimeMs;
 	const device = list.devices.findLast((d) => {
+		// A Shortcuts key is created here, not paired with a code.
+		if (d.platform === 'shortcuts') return false;
 		const paired = Date.parse(d.pairedAt);
 		return paired >= created && paired <= expires;
 	});
@@ -74,7 +77,7 @@ export function timeLeft(expiresAt: string, now: number) {
 
 const dateFormat = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' });
 export const pairedOn = (device: Device) =>
-	`Paired ${dateFormat.format(new Date(device.pairedAt))}`;
+	`${device.platform === 'shortcuts' ? 'Created' : 'Paired'} ${dateFormat.format(new Date(device.pairedAt))}`;
 
 /** "Last used 5 min ago", a date after a week, or plainly that it hasn't been used. */
 export function lastUsed(device: Device, now: number) {
