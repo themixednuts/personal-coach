@@ -1,0 +1,37 @@
+# XcodeGen turns this into CoachProbe.xcodeproj on the build machine.
+name: CoachProbe
+options:
+  minimumXcodeGenVersion: 2.49.1
+  deploymentTarget:
+    iOS: '26.0'
+targets:
+  CoachProbe:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - Generated/Sources
+    dependencies:
+      - framework: Generated/ProbeCore.xcframework
+        embed: false # a static library, linked into the app
+      - sdk: HealthKit.framework
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: Coach Probe
+        UILaunchScreen: {}
+        NSHealthShareUsageDescription: Reads your latest step count to prove that Health access works.
+        NSLocalNetworkUsageDescription: Connects to the server address you type in.
+        # Test app only: lets it reach a server on your own network without HTTPS.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: personal.coach.probe
+        SWIFT_VERSION: '5.0'
+        TARGETED_DEVICE_FAMILY: '1'
+schemes:
+  CoachProbe:
+    build:
+      targets:
+        CoachProbe: all

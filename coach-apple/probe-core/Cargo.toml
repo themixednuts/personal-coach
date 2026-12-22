@@ -1,0 +1,30 @@
+# Its own workspace, so the test app adds nothing to the root manifest or lockfile.
+[workspace]
+
+[package]
+name = "probe-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "probe_core"
+# staticlib links into the app; cdylib is what the bindings are generated from.
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen-swift"
+path = "src/bin/uniffi-bindgen-swift.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+coach-core = { path = "../../crates/coach-core" }
+uniffi = "=0.33.0"
+
+[profile.release]
+strip = "debuginfo"

@@ -1,0 +1,65 @@
+diff --git a/isideload/src/dev/app_ids.rs b/isideload/src/dev/app_ids.rs
+index 37203a1..14381b3 100644
+--- a/isideload/src/dev/app_ids.rs
++++ b/isideload/src/dev/app_ids.rs
+@@ -241,4 +241,30 @@ impl AppId {
+ 
+         Ok(())
+     }
++
++    /// Turns on HealthKit for the app ID, so the profile Apple issues allows it.
++    pub async fn ensure_healthkit_feature(
++        &mut self,
++        dev_session: &mut DeveloperSession,
++        team: &DeveloperTeam,
++    ) -> Result<(), Report> {
++        let enabled = self
++            .features
++            .get("HK421J6T7P")
++            .and_then(|value| value.as_boolean())
++            .unwrap_or(false);
++
++        if !enabled {
++            let body = plist!(dict {
++                "HK421J6T7P": true,
++            });
++            self.features = dev_session
++                .update_app_id(team, self, body, None)
++                .await
++                .context("Failed to enable HealthKit for the app ID")?
++                .features;
++        }
++
++        Ok(())
++    }
+ }
+diff --git a/isideload/src/sideload/sideloader.rs b/isideload/src/sideload/sideloader.rs
+index 88f2ce6..67df189 100644
+--- a/isideload/src/sideload/sideloader.rs
++++ b/isideload/src/sideload/sideloader.rs
+@@ -147,11 +147,25 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
+             .ensure_app_group(&team, &main_app_name, &group_identifier, None)
+             .await?;
+ 
++        // An app that reads or writes Health data has to say why in its Info.plist.
++        let uses_healthkit = [
++            "NSHealthShareUsageDescription",
++            "NSHealthUpdateUsageDescription",
++        ]
++        .iter()
++        .any(|key| app.bundle.app_info.contains_key(key));
++
+         for app_id in app_ids.iter_mut() {
+             app_id
+                 .ensure_group_feature(&mut self.dev_session, &team)
+                 .await?;
+ 
++            if uses_healthkit && app_id.identifier == main_app_id_str {
++                app_id
++                    .ensure_healthkit_feature(&mut self.dev_session, &team)
++                    .await?;
++            }
++
+             self.dev_session
+                 .assign_app_group(&team, &app_group, app_id, None)
+                 .await?;
