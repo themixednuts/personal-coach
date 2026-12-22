@@ -2,10 +2,16 @@ import adapter from '@sveltejs/adapter-node';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vite-plus';
+import { configDefaults } from 'vite-plus/test/config';
+
+// Other checkouts of this repository live here; they check themselves.
+const worktrees = ['.claude/worktrees/**', '.opencode/worktrees/**'];
 
 export default defineConfig({
 	plugins: [sveltekit({ adapter: adapter(), preprocess: vitePreprocess() })],
+	test: { exclude: [...configDefaults.exclude, ...worktrees] },
 	lint: {
+		ignorePatterns: worktrees,
 		overrides: [
 			{
 				// E-4: server code reaches coach-server only through `CoachApi` (Effect HttpClient:
@@ -45,6 +51,6 @@ export default defineConfig({
 		useTabs: true,
 		singleQuote: true,
 		trailingComma: 'none',
-		ignorePatterns: ['crates/**', 'drizzle/**', 'contracts/**']
+		ignorePatterns: [...worktrees, 'crates/**', 'coach-apple/**', 'contracts/**']
 	}
 });

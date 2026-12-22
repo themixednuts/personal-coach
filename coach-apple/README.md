@@ -74,5 +74,3 @@ Sign the same IPA with the same account, and it replaces the installed app.
   `cargo test` in that folder.
 - `scripts/build-rust.sh` builds it for iPhone and writes the Swift bindings to `Generated/`.
 - `project.yml` is the XcodeGen project. `.github/workflows/apple-probe.yml` builds everything.
-- If `probe-core/Cargo.lock` is ever lost, copy the root `Cargo.lock` over it. A fresh one can't be
-  made, because `serde 1.0.229`, which `coach-core` pins, was withdrawn from crates.io.

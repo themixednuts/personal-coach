@@ -1,0 +1,51 @@
+# Personal Coach
+
+A self-hosted coach for one person: today's schedule, training, food, money and career in one place, with the data on your own machine.
+
+**Status: early and unreleased.** The database format still changes without migrations, and there are no releases yet. The Money area hasn't been used with a real budget, so don't connect one.
+
+## What's here
+
+| Path                  | What it is                                                                                              |
+| --------------------- | ------------------------------------------------------------------------------------------------------- |
+| `crates/coach-core`   | Domain rules in plain Rust: training plans, nutrition, recipes, schedule and the shared list of actions |
+| `crates/coach-server` | The API: axum, drizzle-rs and SQLite                                                                    |
+| `crates/coach-client` | Offline copy, outbox and sync for the apps                                                              |
+| `src`                 | The web app: SvelteKit and Effect                                                                       |
+| `coach-apple`         | A small test app for building and signing on an iPhone without a Mac                                    |
+
+Numbers are measured, entered or calculated from a named source. When something isn't known, the app says so instead of guessing.
+
+## Run it locally
+
+You need the Rust version in `rust-toolchain.toml` and [Vite+](https://viteplus.dev) (`vp`), which also manages Node.js and the package manager.
+
+```sh
+vp install
+cargo run -p coach-server
+```
+
+In a second terminal:
+
+```sh
+vp dev
+```
+
+The API listens on `127.0.0.1:4330` and keeps its data in `.coach-data/`. Set options as environment variables; `.env.example` lists them.
+
+**Don't expose the API directly to a network.** Set the same long, random `COACH_INTERNAL_TOKEN` for the API and the web app before putting either behind a proxy.
+
+## Check your changes
+
+```sh
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+vp run check
+vp test
+```
+
+## Licence
+
+[AGPL-3.0-or-later](LICENSE).
+
+Bundled third-party material keeps its own terms, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): exercise data from [free-exercise-db](https://github.com/yuhonas/free-exercise-db) (Unlicense), and exercise clips that are CC0 or MIT, credited in `crates/coach-server/catalog/exercise-clips.json`. Recipes and food data from other sources are downloaded when you turn them on and aren't part of this repository.
