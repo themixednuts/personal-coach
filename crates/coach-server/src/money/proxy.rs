@@ -180,12 +180,19 @@ pub struct Cached {
     pub fetched_at: String,
 }
 
-/// Short-lived, in memory only, never written anywhere. Every write, refresh request and
-/// disconnect clears it.
+/// Short-lived, in memory only, never written anywhere. Every attempted write, refresh request
+/// and disconnect clears it.
 pub struct Cache {
     plan_ttl: Duration,
     other_ttl: Duration,
-    entries: Mutex<HashMap<String, Cached>>,
+    entries: Mutex<Entries>,
+}
+
+#[derive(Default)]
+struct Entries {
+    /// Counts the clears, so an answer asked for before one is not kept after it.
+    generation: u64,
+    by_key: HashMap<String, Cached>,
 }
 
 impl Cache {
@@ -193,7 +200,7 @@ impl Cache {
         Self {
             plan_ttl,
             other_ttl,
-            entries: Mutex::new(HashMap::new()),
+            entries: Mutex::default(),
         }
     }
 
@@ -214,24 +221,35 @@ impl Cache {
         if plan { self.plan_ttl } else { self.other_ttl }
     }
 
-    fn entries(&self) -> std::sync::MutexGuard<'_, HashMap<String, Cached>> {
+    fn entries(&self) -> std::sync::MutexGuard<'_, Entries> {
         self.entries.lock().unwrap_or_else(|p| p.into_inner())
     }
 
     pub fn get(&self, key: &str) -> Option<Cached> {
-        self.entries().get(key).cloned()
+        self.entries().by_key.get(key).cloned()
+    }
+
+    /// Read before asking ynab-rs, and handed back to `put` with its answer.
+    pub fn generation(&self) -> u64 {
+        self.entries().generation
     }
 
     pub fn is_fresh(&self, key: &str, entry: &Cached) -> bool {
         entry.fetched.elapsed() < self.ttl(key)
     }
 
-    pub fn put(&self, key: String, entry: Cached) {
-        self.entries().insert(key, entry);
+    /// Keeps an answer, unless the cache was cleared since `generation`.
+    pub fn put(&self, key: String, entry: Cached, generation: u64) {
+        let mut entries = self.entries();
+        if entries.generation == generation {
+            entries.by_key.insert(key, entry);
+        }
     }
 
     pub fn clear(&self) {
-        self.entries().clear();
+        let mut entries = self.entries();
+        entries.generation += 1;
+        entries.by_key.clear();
     }
 }
 

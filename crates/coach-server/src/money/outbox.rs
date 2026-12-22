@@ -186,7 +186,12 @@ async fn drain_now(money: &Money, live_key: Option<&str>) -> Result<(), StorageE
         let method = Method::parse(&row.method).unwrap_or(Method::Post);
         let rel = format!("budgets/{}/{}", encode(&budget), row.path);
         let body = Some(row.body.clone()).filter(|body| !body.is_null());
-        let sent = money.send(method, &rel, headers, body).await;
+        let sent = match money.live().await {
+            Ok(live) => money.send(&live, method, &rel, headers, body).await,
+            Err(fail) => Err(fail),
+        };
+        // Applied, refused or unanswered, the budget may have changed.
+        money.0.cache.clear();
         let reply = match sent {
             Ok(reply) => reply,
             Err(Fail::Down(down)) => return update(money, row.seq, waits(down)).await,
@@ -196,8 +201,6 @@ async fn drain_now(money: &Money, live_key: Option<&str>) -> Result<(), StorageE
         if let Some(down) = Down::from_reply(&reply).filter(Down::is_temporary) {
             return update(money, row.seq, waits(down)).await;
         }
-        // Applied or refused, the budget may have changed.
-        money.0.cache.clear();
         let done = UpdateBudgetOutbox::default()
             .with_attempts(row.attempts + 1)
             .with_last_attempt_at(set_nullable(Some(now())))
@@ -320,9 +323,11 @@ async fn read(
     if method == Method::Post {
         // The auto-assign preview reads with a body; it is never cached or queued.
         let body = json_body(body)?;
+        let live = money.live().await?;
         let budget = money.budget_id().await?;
         let reply = money
             .send(
+                &live,
                 Method::Post,
                 &format!("budgets/{}/{path}", encode(&budget)),
                 vec![],
