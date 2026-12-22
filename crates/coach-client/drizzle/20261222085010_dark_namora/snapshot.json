@@ -1,0 +1,330 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "id": "41c212ac-5951-4da1-add3-48352932870d",
+  "prevIds": [
+    "00000000-0000-0000-0000-000000000000"
+  ],
+  "ddl": [
+    {
+      "entityType": "tables",
+      "name": "mirror_record",
+      "withoutRowid": true
+    },
+    {
+      "entityType": "columns",
+      "table": "mirror_record",
+      "name": "entity_type",
+      "type": "TEXT",
+      "notNull": true,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "checks",
+      "table": "mirror_record",
+      "name": "mirror_record_entity_type_check",
+      "value": "length(entity_type) BETWEEN 1 AND 64"
+    },
+    {
+      "entityType": "columns",
+      "table": "mirror_record",
+      "name": "entity_id",
+      "type": "TEXT",
+      "notNull": true,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "checks",
+      "table": "mirror_record",
+      "name": "mirror_record_entity_id_check",
+      "value": "length(entity_id) BETWEEN 1 AND 200"
+    },
+    {
+      "entityType": "columns",
+      "table": "mirror_record",
+      "name": "payload",
+      "type": "TEXT",
+      "notNull": true,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "checks",
+      "table": "mirror_record",
+      "name": "mirror_record_payload_check",
+      "value": "json_valid(payload)"
+    },
+    {
+      "entityType": "columns",
+      "table": "mirror_record",
+      "name": "changed_at",
+      "type": "TEXT",
+      "notNull": true,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "columns",
+      "table": "mirror_record",
+      "name": "generation",
+      "type": "INTEGER",
+      "notNull": true,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "pks",
+      "table": "mirror_record",
+      "name": "mirror_record_pk",
+      "columns": [
+        "entity_type",
+        "entity_id"
+      ],
+      "nameExplicit": false
+    },
+    {
+      "entityType": "tables",
+      "name": "pending_mutation"
+    },
+    {
+      "entityType": "columns",
+      "table": "pending_mutation",
+      "name": "seq",
+      "type": "INTEGER",
+      "notNull": true,
+      "autoincrement": true,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "columns",
+      "table": "pending_mutation",
+      "name": "request_id",
+      "type": "TEXT",
+      "notNull": true,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "uniques",
+      "table": "pending_mutation",
+      "name": "pending_mutation_request_id_unique",
+      "columns": [
+        "request_id"
+      ],
+      "nameExplicit": false
+    },
+    {
+      "entityType": "checks",
+      "table": "pending_mutation",
+      "name": "pending_mutation_request_id_check",
+      "value": "length(request_id) BETWEEN 8 AND 64"
+    },
+    {
+      "entityType": "columns",
+      "table": "pending_mutation",
+      "name": "method",
+      "type": "TEXT",
+      "notNull": true,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "checks",
+      "table": "pending_mutation",
+      "name": "pending_mutation_method_check",
+      "value": "method IN ('POST', 'PUT', 'PATCH', 'DELETE')"
+    },
+    {
+      "entityType": "columns",
+      "table": "pending_mutation",
+      "name": "path",
+      "type": "TEXT",
+      "notNull": true,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "checks",
+      "table": "pending_mutation",
+      "name": "pending_mutation_path_check",
+      "value": "length(path) BETWEEN 4 AND 600"
+    },
+    {
+      "entityType": "columns",
+      "table": "pending_mutation",
+      "name": "body",
+      "type": "TEXT",
+      "notNull": true,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "checks",
+      "table": "pending_mutation",
+      "name": "pending_mutation_body_check",
+      "value": "json_valid(body)"
+    },
+    {
+      "entityType": "columns",
+      "table": "pending_mutation",
+      "name": "base_version",
+      "type": "INTEGER",
+      "notNull": false,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "columns",
+      "table": "pending_mutation",
+      "name": "state",
+      "type": "TEXT",
+      "notNull": true,
+      "autoincrement": null,
+      "default": "'queued'",
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "checks",
+      "table": "pending_mutation",
+      "name": "pending_mutation_state_check",
+      "value": "state IN ('queued', 'sent', 'conflict', 'rejected')"
+    },
+    {
+      "entityType": "columns",
+      "table": "pending_mutation",
+      "name": "attempts",
+      "type": "INTEGER",
+      "notNull": true,
+      "autoincrement": null,
+      "default": "0",
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "checks",
+      "table": "pending_mutation",
+      "name": "pending_mutation_attempts_check",
+      "value": "attempts >= 0"
+    },
+    {
+      "entityType": "columns",
+      "table": "pending_mutation",
+      "name": "message",
+      "type": "TEXT",
+      "notNull": false,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "columns",
+      "table": "pending_mutation",
+      "name": "created_at",
+      "type": "TEXT",
+      "notNull": true,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "pks",
+      "table": "pending_mutation",
+      "name": "pending_mutation_pk",
+      "columns": [
+        "seq"
+      ],
+      "nameExplicit": false
+    },
+    {
+      "entityType": "tables",
+      "name": "sync_state"
+    },
+    {
+      "entityType": "columns",
+      "table": "sync_state",
+      "name": "id",
+      "type": "INTEGER",
+      "notNull": true,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "columns",
+      "table": "sync_state",
+      "name": "since",
+      "type": "TEXT",
+      "notNull": false,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "columns",
+      "table": "sync_state",
+      "name": "generation",
+      "type": "INTEGER",
+      "notNull": true,
+      "autoincrement": null,
+      "default": "0",
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "columns",
+      "table": "sync_state",
+      "name": "synced_at",
+      "type": "TEXT",
+      "notNull": false,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "pks",
+      "table": "sync_state",
+      "name": "sync_state_pk",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false
+    },
+    {
+      "entityType": "checks",
+      "table": "sync_state",
+      "name": "sync_state_singleton",
+      "value": "id = 1"
+    }
+  ],
+  "renames": []
+}
