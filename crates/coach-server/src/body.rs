@@ -14,12 +14,14 @@ use axum::{
 use coach_core::body::{
     WeightSample, WeightTrend, compute_trend, parse_weight_kg, parse_weight_lb, tenths_to_lb,
 };
+use coach_core::health_import::WeightReading;
 use coach_core::sync::EntityType;
 use drizzle::core::expr::{eq, is_null};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::foods::{clean_text, valid_request_id};
+use crate::health::Imported;
 use crate::storage::{
     CoachDb, DbResult, InsertBodyWeight, Schema, SelectBodyWeight, StorageError, Tx,
     UpdateBodyWeight, now, nullable, set_nullable, time_text, vanished,
@@ -378,6 +380,56 @@ async fn add(State(db): State<CoachDb>, Json(input): Json<NewWeight>) -> Result<
         Saved::Existing(entry) => (StatusCode::OK, no_store(), Json(entry)).into_response(),
         Saved::Conflict(msg) => (StatusCode::CONFLICT, msg).into_response(),
     })
+}
+
+// ---- Apple Health ----
+
+/// Stores one reading from Apple Health. Shortcuts gives samples no identifier, so the moment
+/// is what makes it the same weigh-in: another value for it is a correction, and one the owner
+/// removed stays removed.
+pub(crate) fn import(tx: &Tx<'_>, s: Schema, reading: WeightReading) -> DbResult<Imported> {
+    let weights = s.body_weight;
+    let measured_at = time_text(reading.measured_at);
+    let external_id = format!("appleHealth:weight:{measured_at}");
+    let existing: Option<SelectBodyWeight> = tx
+        .select(())
+        .from(weights)
+        .r#where(eq(weights.external_id, &external_id))
+        .get()?;
+    let (id, outcome) = match existing {
+        Some(row) if row.deleted_at.is_some() => return Ok(Imported::KeptRemoved),
+        Some(row) if row.weight_tenths_lb == reading.weight_tenths_lb => {
+            return Ok(Imported::AlreadyThere);
+        }
+        Some(row) => {
+            tx.update(weights)
+                .set(
+                    UpdateBodyWeight::default()
+                        .with_weight_tenths_lb(reading.weight_tenths_lb)
+                        .with_updated_at(now())
+                        .with_version(row.version + 1),
+                )
+                .r#where(eq(weights.id, &row.id))
+                .execute()?;
+            (row.id, Imported::Updated)
+        }
+        None => {
+            let id = uuid::Uuid::new_v4().to_string();
+            tx.insert(weights)
+                .values([InsertBodyWeight::new(
+                    &id,
+                    reading.weight_tenths_lb,
+                    measured_at,
+                    WeightSource::AppleHealth.as_str(),
+                )
+                .with_external_id(nullable(Some(external_id)))
+                .with_device_name(nullable(reading.source))])
+                .execute()?;
+            (id, Imported::Added)
+        }
+    };
+    touch(tx, s, EntityType::BodyWeight, &id)?;
+    Ok(outcome)
 }
 
 // ---- Remove & Restore ----

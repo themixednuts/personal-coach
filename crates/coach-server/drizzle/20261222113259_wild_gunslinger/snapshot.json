@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "ead73e31-06f6-42c3-aea0-f53a41e00a47",
+  "id": "b4434097-3ef0-49c8-b82d-a688a067ba49",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -5845,6 +5845,294 @@
     },
     {
       "entityType": "tables",
+      "name": "health_workout"
+    },
+    {
+      "entityType": "columns",
+      "table": "health_workout",
+      "name": "id",
+      "type": "TEXT",
+      "notNull": true,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "checks",
+      "table": "health_workout",
+      "name": "health_workout_id_check",
+      "value": "length(id) BETWEEN 1 AND 64"
+    },
+    {
+      "entityType": "columns",
+      "table": "health_workout",
+      "name": "external_id",
+      "type": "TEXT",
+      "notNull": true,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "uniques",
+      "table": "health_workout",
+      "name": "health_workout_external_id_unique",
+      "columns": [
+        "external_id"
+      ],
+      "nameExplicit": false
+    },
+    {
+      "entityType": "checks",
+      "table": "health_workout",
+      "name": "health_workout_external_id_check",
+      "value": "length(external_id) BETWEEN 1 AND 100"
+    },
+    {
+      "entityType": "columns",
+      "table": "health_workout",
+      "name": "activity",
+      "type": "TEXT",
+      "notNull": true,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "checks",
+      "table": "health_workout",
+      "name": "health_workout_activity_check",
+      "value": "length(activity) BETWEEN 1 AND 80"
+    },
+    {
+      "entityType": "columns",
+      "table": "health_workout",
+      "name": "started_at",
+      "type": "TEXT",
+      "notNull": true,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "columns",
+      "table": "health_workout",
+      "name": "ended_at",
+      "type": "TEXT",
+      "notNull": true,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "columns",
+      "table": "health_workout",
+      "name": "active_kcal",
+      "type": "INTEGER",
+      "notNull": false,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "checks",
+      "table": "health_workout",
+      "name": "health_workout_active_kcal_check",
+      "value": "active_kcal > 0"
+    },
+    {
+      "entityType": "columns",
+      "table": "health_workout",
+      "name": "avg_bpm",
+      "type": "INTEGER",
+      "notNull": false,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "checks",
+      "table": "health_workout",
+      "name": "health_workout_avg_bpm_check",
+      "value": "avg_bpm > 0"
+    },
+    {
+      "entityType": "columns",
+      "table": "health_workout",
+      "name": "distance_m",
+      "type": "INTEGER",
+      "notNull": false,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "checks",
+      "table": "health_workout",
+      "name": "health_workout_distance_m_check",
+      "value": "distance_m > 0"
+    },
+    {
+      "entityType": "columns",
+      "table": "health_workout",
+      "name": "source_name",
+      "type": "TEXT",
+      "notNull": false,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "checks",
+      "table": "health_workout",
+      "name": "health_workout_source_name_check",
+      "value": "length(source_name) BETWEEN 1 AND 120"
+    },
+    {
+      "entityType": "columns",
+      "table": "health_workout",
+      "name": "created_at",
+      "type": "TEXT",
+      "notNull": true,
+      "autoincrement": null,
+      "default": "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "columns",
+      "table": "health_workout",
+      "name": "updated_at",
+      "type": "TEXT",
+      "notNull": true,
+      "autoincrement": null,
+      "default": "(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "columns",
+      "table": "health_workout",
+      "name": "deleted_at",
+      "type": "TEXT",
+      "notNull": false,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "pks",
+      "table": "health_workout",
+      "name": "health_workout_pk",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false
+    },
+    {
+      "entityType": "checks",
+      "table": "health_workout",
+      "name": "health_workout_span",
+      "value": "ended_at > started_at"
+    },
+    {
+      "entityType": "tables",
+      "name": "health_receipt",
+      "withoutRowid": true
+    },
+    {
+      "entityType": "columns",
+      "table": "health_receipt",
+      "name": "kind",
+      "type": "TEXT",
+      "notNull": true,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "checks",
+      "table": "health_receipt",
+      "name": "health_receipt_kind_check",
+      "value": "kind IN ('weight', 'workout')"
+    },
+    {
+      "entityType": "columns",
+      "table": "health_receipt",
+      "name": "received_at",
+      "type": "TEXT",
+      "notNull": true,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "columns",
+      "table": "health_receipt",
+      "name": "sender",
+      "type": "TEXT",
+      "notNull": false,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "columns",
+      "table": "health_receipt",
+      "name": "answer",
+      "type": "TEXT",
+      "notNull": true,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "columns",
+      "table": "health_receipt",
+      "name": "problem",
+      "type": "TEXT",
+      "notNull": false,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "columns",
+      "table": "health_receipt",
+      "name": "problem_at",
+      "type": "TEXT",
+      "notNull": false,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "pks",
+      "table": "health_receipt",
+      "name": "health_receipt_pk",
+      "columns": [
+        "kind"
+      ],
+      "nameExplicit": false
+    },
+    {
+      "entityType": "tables",
       "name": "schedule_block_done",
       "withoutRowid": true
     },
@@ -6131,7 +6419,7 @@
       "entityType": "checks",
       "table": "device_token",
       "name": "device_token_platform_check",
-      "value": "platform IN ('iphone', 'watch', 'windows')"
+      "value": "platform IN ('iphone', 'watch', 'windows', 'shortcuts')"
     },
     {
       "entityType": "columns",
@@ -6863,6 +7151,23 @@
         },
         {
           "value": "measured_at",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "origin": "manual"
+    },
+    {
+      "entityType": "indexes",
+      "table": "health_workout",
+      "name": "health_workout_started",
+      "columns": [
+        {
+          "value": "deleted_at",
+          "isExpression": false
+        },
+        {
+          "value": "started_at",
           "isExpression": false
         }
       ],

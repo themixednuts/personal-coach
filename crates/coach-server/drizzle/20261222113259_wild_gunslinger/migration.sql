@@ -657,6 +657,39 @@ CREATE TABLE `health_device_status` (
 	CONSTRAINT `health_device_status_version_check` CHECK(version >= 1)
 );
 --> statement-breakpoint
+CREATE TABLE `health_workout` (
+	`id` TEXT PRIMARY KEY NOT NULL,
+	`external_id` TEXT NOT NULL UNIQUE,
+	`activity` TEXT NOT NULL,
+	`started_at` TEXT NOT NULL,
+	`ended_at` TEXT NOT NULL,
+	`active_kcal` INTEGER,
+	`avg_bpm` INTEGER,
+	`distance_m` INTEGER,
+	`source_name` TEXT,
+	`created_at` TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) NOT NULL,
+	`updated_at` TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) NOT NULL,
+	`deleted_at` TEXT,
+	CONSTRAINT `health_workout_id_check` CHECK(length(id) BETWEEN 1 AND 64),
+	CONSTRAINT `health_workout_external_id_check` CHECK(length(external_id) BETWEEN 1 AND 100),
+	CONSTRAINT `health_workout_activity_check` CHECK(length(activity) BETWEEN 1 AND 80),
+	CONSTRAINT `health_workout_active_kcal_check` CHECK(active_kcal > 0),
+	CONSTRAINT `health_workout_avg_bpm_check` CHECK(avg_bpm > 0),
+	CONSTRAINT `health_workout_distance_m_check` CHECK(distance_m > 0),
+	CONSTRAINT `health_workout_source_name_check` CHECK(length(source_name) BETWEEN 1 AND 120),
+	CONSTRAINT `health_workout_span` CHECK(ended_at > started_at)
+);
+--> statement-breakpoint
+CREATE TABLE `health_receipt` (
+	`kind` TEXT PRIMARY KEY NOT NULL,
+	`received_at` TEXT NOT NULL,
+	`sender` TEXT,
+	`answer` TEXT NOT NULL,
+	`problem` TEXT,
+	`problem_at` TEXT,
+	CONSTRAINT `health_receipt_kind_check` CHECK(kind IN ('weight', 'workout'))
+) WITHOUT ROWID;
+--> statement-breakpoint
 CREATE TABLE `schedule_block_done` (
 	`block_id` TEXT PRIMARY KEY NOT NULL,
 	`done_at` TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) NOT NULL,
@@ -695,7 +728,7 @@ CREATE TABLE `device_token` (
 	`last_used_at` TEXT,
 	CONSTRAINT `device_token_id_check` CHECK(length(id) BETWEEN 1 AND 64),
 	CONSTRAINT `device_token_name_check` CHECK(length(name) BETWEEN 1 AND 80),
-	CONSTRAINT `device_token_platform_check` CHECK(platform IN ('iphone', 'watch', 'windows')),
+	CONSTRAINT `device_token_platform_check` CHECK(platform IN ('iphone', 'watch', 'windows', 'shortcuts')),
 	CONSTRAINT `device_token_token_hash_check` CHECK(length(token_hash) = 64)
 );
 --> statement-breakpoint
@@ -784,6 +817,8 @@ CREATE UNIQUE INDEX `library_sync_item_url` ON `library_sync_item`(`source_id`, 
 CREATE INDEX `library_sync_item_cursor` ON `library_sync_item`(`source_id`, `status`, `seq`);
 --> statement-breakpoint
 CREATE INDEX `body_weight_measured` ON `body_weight`(`deleted_at`, `measured_at`);
+--> statement-breakpoint
+CREATE INDEX `health_workout_started` ON `health_workout`(`deleted_at`, `started_at`);
 --> statement-breakpoint
 CREATE UNIQUE INDEX `sync_change_entity` ON `sync_change`(`entity_type`, `entity_id`);
 --> statement-breakpoint

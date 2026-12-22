@@ -1,6 +1,8 @@
-//! Apple Health link state and permission preferences under `/v1/health`.
+//! Apple Health under `/v1/health`: what the iPhone's Shortcuts app sends (`import`), the
+//! workouts among it (`workouts`), and the iPhone app's link state and permission preferences
+//! (`/status`).
 //!
-//! Tracks whether an owner's iPhone has linked Apple Health plus per-category read, write,
+//! `/status` tracks whether an owner's iPhone has linked Apple Health plus per-category read, write,
 //! and read-only clinical health records preferences (`recordsPrefs`). Never invents a
 //! connected state on a fresh database.
 
@@ -25,13 +27,20 @@ use crate::storage::{
 };
 use crate::sync::touch;
 
+mod import;
+mod workouts;
+
+pub(crate) use import::Imported;
+
 const DEFAULT_DEVICE_ID: &str = "primary";
 const DEFAULT_DEVICE_NAME: &str = "Apple Health";
 
 pub fn routes(db: CoachDb) -> Router {
     Router::new()
         .route("/status", get(read_status).put(save_status))
-        .with_state(db)
+        .with_state(db.clone())
+        .merge(import::routes(db.clone()))
+        .nest("/workouts", workouts::routes(db))
 }
 
 fn no_store() -> HeaderMap {

@@ -9,8 +9,9 @@
 //!   (`tailscale serve` keeps the tailnet name in `Host` and adds `X-Forwarded-*`) and not sent
 //!   by a browser, where any open page can post to a loopback address.
 //!
-//! Devices reach the whole personal API. Pairing codes and the device list are the owner's
-//! (`owner_only`). `POST /v1/devices/pair` is the one route that needs no credential: the
+//! Devices reach the whole personal API, except that a Shortcuts token reaches only
+//! `SHORTCUTS_ROUTES`: it adds Apple Health data and can't read any. Pairing codes and the
+//! device list are the owner's (`owner_only`). `POST /v1/devices/pair` is the one route that needs no credential: the
 //! pairing code is the credential.
 
 use axum::{
@@ -20,7 +21,7 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use coach_core::devices::UNAUTHORIZED;
+use coach_core::devices::{Platform, UNAUTHORIZED};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -28,6 +29,14 @@ use crate::{devices, storage::CoachDb};
 
 pub const INTERNAL_TOKEN_HEADER: &str = "x-coach-internal-token";
 pub const PAIR_PATH: &str = "/v1/devices/pair";
+pub const HEALTH_IMPORT_PATH: &str = "/v1/health/import";
+
+/// Everything a Shortcuts token may call. A route that isn't here is refused, whatever it is.
+const SHORTCUTS_ROUTES: [(Method, &str); 3] = [
+    (Method::POST, HEALTH_IMPORT_PATH),
+    (Method::GET, HEALTH_IMPORT_PATH),
+    (Method::GET, "/v1/devices/self"),
+];
 
 /// Set by whatever passed the request on, so it didn't come straight from this machine.
 const PROXY_HEADERS: [&str; 6] = [
@@ -48,6 +57,8 @@ pub enum Caller {
     Owner,
     /// The device's id.
     Device(String),
+    /// The id of a Shortcuts token.
+    Shortcuts(String),
 }
 
 #[derive(Clone)]
@@ -125,8 +136,28 @@ fn refused(status: StatusCode, code: &str, message: &str) -> Response {
     response
 }
 
-fn unauthorized() -> Response {
-    let mut response = refused(
+/// The answer to a caller that isn't let in. On the import path it is plain text, because a
+/// shortcut shows an answer as it is.
+fn turned_away(path: &str, status: StatusCode, code: &str, message: &str) -> Response {
+    if path != HEALTH_IMPORT_PATH {
+        return refused(status, code, message);
+    }
+    let words = if status == StatusCode::UNAUTHORIZED {
+        "Personal Coach doesn't know this key. Create a new one in Settings > Devices and paste it into the shortcut."
+    } else {
+        message
+    };
+    let mut response = (status, words.to_owned()).into_response();
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    response
+}
+
+fn unauthorized(path: &str) -> Response {
+    let mut response = turned_away(
+        path,
         StatusCode::UNAUTHORIZED,
         UNAUTHORIZED,
         "Pair this device in Settings > Devices.",
@@ -148,15 +179,30 @@ pub async fn authenticate(
         return next.run(request).await;
     }
     let caller = if request.headers().contains_key(header::AUTHORIZATION) {
+        let path = request.uri().path();
         let Some(token) = bearer(request.headers()) else {
-            return unauthorized();
+            return unauthorized(path);
         };
         match devices::authenticate(&access.db, token).await {
-            Ok(Some(device_id)) => Caller::Device(device_id),
-            Ok(None) => return unauthorized(),
+            Ok(Some((id, Platform::Shortcuts))) => {
+                if !SHORTCUTS_ROUTES
+                    .iter()
+                    .any(|(method, route)| request.method() == method && path == *route)
+                {
+                    return refused(
+                        StatusCode::FORBIDDEN,
+                        "healthOnly",
+                        "This key can only add Apple Health data.",
+                    );
+                }
+                Caller::Shortcuts(id)
+            }
+            Ok(Some((id, _))) => Caller::Device(id),
+            Ok(None) => return unauthorized(path),
             Err(_) => {
                 eprintln!("Device sign-in unavailable: the database didn't answer.");
-                return refused(
+                return turned_away(
+                    path,
                     StatusCode::SERVICE_UNAVAILABLE,
                     "unavailable",
                     "Couldn't check this device. Try again.",
@@ -166,7 +212,7 @@ pub async fn authenticate(
     } else if access.is_owner(request.headers()) {
         Caller::Owner
     } else {
-        return unauthorized();
+        return unauthorized(request.uri().path());
     };
     request.extensions_mut().insert(caller);
     next.run(request).await
