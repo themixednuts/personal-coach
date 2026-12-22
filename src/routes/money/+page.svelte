@@ -121,7 +121,7 @@
 
 {#snippet problem(name: string)}
 	{#if failedForm === name && failure}
-		<p class="error" role="alert">{failure}{#if reasonNote(reason)} {reasonNote(reason)}{/if}</p>
+		<p class="error" role="alert">{failure}{reasonNote(reason) ? ` ${reasonNote(reason)}` : ''}</p>
 	{/if}
 {/snippet}
 
