@@ -1,0 +1,524 @@
+//! Upgrades of a real old database: `tests/fixtures/databases/<migration>.sqlite3` was filled
+//! by the server of that time, through its own endpoints, with invented rows in every table.
+//!
+//! Once a migration has run on an owner's database, add a database made by that version here
+//! too, instead of changing an earlier one.
+
+use std::{
+    collections::BTreeMap,
+    process::{Command, Stdio},
+    time::Instant,
+};
+
+use drizzle::migrations::{
+    DiffOptions, Schema as _, Snapshot, diff_with, generate::Plan, parser::SchemaParser,
+};
+use rusqlite::types::ValueRef;
+
+use super::*;
+use crate::storage::{CoachDb, migrations};
+
+const OLD: &str = "20261222154516_real_warhawk";
+const CHILD: &str = "COACH_UPGRADE_TEST_DATABASE";
+
+struct Place(PathBuf);
+
+impl Place {
+    fn new(name: &str) -> Self {
+        let folder =
+            std::env::temp_dir().join(format!("coach-upgrade-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        Self(folder)
+    }
+
+    /// With the old database in it.
+    fn old(name: &str) -> Self {
+        let place = Self::new(name);
+        fs::copy(old_database(), place.database()).unwrap();
+        place
+    }
+
+    fn database(&self) -> PathBuf {
+        self.0.join("coach.sqlite3")
+    }
+
+    fn copy(&self, migration: &str) -> PathBuf {
+        self.0.join(format!("coach.before-{migration}.sqlite3"))
+    }
+
+    fn files(&self) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(&self.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            // SQLite may leave an emptied journal until the next write.
+            .filter(|name| !name.ends_with("-journal"))
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn old_database() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/databases")
+        .join(format!("{OLD}.sqlite3"))
+}
+
+/// Every table's rows, each a value by column name.
+type Rows = BTreeMap<String, Vec<BTreeMap<String, String>>>;
+
+fn rows(path: &Path) -> Rows {
+    let conn = Connection::open(path).unwrap();
+    let tables: Vec<String> = conn
+        .prepare("SELECT name FROM sqlite_schema WHERE type = 'table'")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let read = |table: &String| {
+        let mut statement = conn.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
+        let columns: Vec<String> = statement
+            .column_names()
+            .into_iter()
+            .map(Into::into)
+            .collect();
+        let mut rows: Vec<BTreeMap<String, String>> = statement
+            .query_map([], |row| {
+                columns
+                    .iter()
+                    .enumerate()
+                    .map(|(at, name)| {
+                        let value = match row.get_ref(at)? {
+                            ValueRef::Text(text) => format!("{:?}", str::from_utf8(text).unwrap()),
+                            other => format!("{other:?}"),
+                        };
+                        Ok((name.clone(), value))
+                    })
+                    .collect()
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        rows.sort();
+        (table.clone(), rows)
+    };
+    tables.iter().map(read).collect()
+}
+
+/// Fails unless every row of `old` is in `new` with the same values. `new` may have tables and
+/// columns of its own, and its list of migrations grows.
+fn assert_kept(old: &Rows, new: &Rows) {
+    for (table, before) in old {
+        let after = new
+            .get(table)
+            .unwrap_or_else(|| panic!("the table {table} is gone"));
+        let columns: Vec<&String> = before.iter().flat_map(|row| row.keys()).collect();
+        let mut after: Vec<BTreeMap<String, String>> = after
+            .iter()
+            .map(|row| {
+                let mut row = row.clone();
+                row.retain(|column, _| columns.contains(&column));
+                row
+            })
+            .collect();
+        after.sort();
+        if table == Tracking::SQLITE.table.as_ref() {
+            after.retain(|row| before.contains(row));
+        }
+        assert_eq!(before, &after, "{table} changed");
+    }
+}
+
+fn text(result: Result<Drizzle<Schema>, StorageError>) -> String {
+    match result {
+        Ok(_) => panic!("the database opened"),
+        Err(error) => error.to_string(),
+    }
+}
+
+fn snapshot(schema: &str) -> Snapshot {
+    let parsed = SchemaParser::parse(schema);
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    Snapshot::from_parse_result(&parsed, Dialect::SQLite, None)
+}
+
+/// What drizzle-rs generates for a schema change.
+fn plan(from: &str, to: &str) -> Plan {
+    diff_with(&snapshot(from), &snapshot(to), &DiffOptions::new()).unwrap()
+}
+
+/// Adds a column to every table that SQLite can only add by rebuilding the table.
+fn rebuild_every_table() -> Migration {
+    let schema = include_str!("../schema.rs");
+    let mut changed = String::new();
+    let mut table = false;
+    let mut tables = 0;
+    for line in schema.lines() {
+        changed.push_str(line);
+        changed.push('\n');
+        table |= line.starts_with("#[SQLiteTable");
+        if table && line.starts_with("pub struct") {
+            changed
+                .push_str("#[column(default = strftime(\"%Y\", \"now\"))]\npub probe: String,\n");
+            table = false;
+            tables += 1;
+        }
+    }
+    let plan = plan(schema, &changed);
+    let rebuilt = |sql: &&String| sql.contains("RENAME TO");
+    assert_eq!(plan.statements.iter().filter(rebuilt).count(), tables);
+    Migration::new("20310101000000_rebuild", &plan.to_sql())
+}
+
+/// This version's migrations and later ones.
+fn with(added: impl IntoIterator<Item = Migration>) -> Vec<Migration> {
+    let mut all = migrations();
+    all.extend(added);
+    all
+}
+
+/// What the version that made the old database had.
+fn baseline() -> Vec<Migration> {
+    let first = migrations().remove(0);
+    assert_eq!(first.tag(), OLD);
+    vec![first]
+}
+
+// ---- What a version ships ----
+
+#[test]
+fn a_new_database_gets_the_declared_schema_and_no_copy() {
+    let place = Place::new("new");
+    let migrations = migrations();
+    for _ in 0..2 {
+        let db = Upgrade::new(&migrations).open(&place.database()).unwrap();
+        assert_declared(&db);
+        drop(db);
+        assert_eq!(place.files(), ["coach.sqlite3"]);
+    }
+}
+
+#[test]
+fn the_old_database_keeps_every_row() {
+    let old = rows(&old_database());
+    for (table, rows) in &old {
+        assert!(!rows.is_empty(), "{table} has no data to lose");
+    }
+    let place = Place::old("real");
+    let migrations = migrations();
+    let db = Upgrade::new(&migrations).open(&place.database()).unwrap();
+    assert_declared(&db);
+    // The migration it ran is the one this version has.
+    let hash: String = db
+        .conn()
+        .query_row(
+            &format!(
+                "SELECT hash FROM {} WHERE name = ?1",
+                Tracking::SQLITE.table
+            ),
+            [OLD],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(hash, migrations[0].hash());
+    drop(db);
+    assert_kept(&old, &rows(&place.database()));
+    if migrations.len() > 1 {
+        assert_eq!(
+            rows(&place.copy(migrations.last().unwrap().tag())),
+            old,
+            "the copy is the old database"
+        );
+    }
+    // The server can work with it.
+    CoachDb::open(&place.database()).unwrap();
+}
+
+/// The database is exactly what `schema.rs` declares.
+fn assert_declared(db: &Drizzle<Schema>) {
+    let live = db.introspect().unwrap();
+    let diff = diff_with(&live, &Schema::new().to_snapshot(), &DiffOptions::new()).unwrap();
+    assert!(diff.statements.is_empty(), "{:#?}", diff.statements);
+}
+
+// ---- Updates that work ----
+
+#[test]
+fn rebuilding_every_table_keeps_every_row() {
+    let place = Place::old("rebuild");
+    let all = with([rebuild_every_table()]);
+    let old = rows(&old_database());
+    drop(Upgrade::new(&all).open(&place.database()).unwrap());
+    let new = rows(&place.database());
+    assert_kept(&old, &new);
+    assert!(new["recipe"].iter().all(|row| row.contains_key("probe")));
+
+    let copy = place.copy("20310101000000_rebuild");
+    assert_eq!(rows(&copy), old);
+    assert_eq!(
+        place.files(),
+        [
+            "coach.before-20310101000000_rebuild.sqlite3",
+            "coach.sqlite3"
+        ]
+    );
+    // Other programs can use it again, and opening it once more does nothing.
+    let db = Upgrade::new(&all).open(&place.database()).unwrap();
+    assert_eq!(rows(&place.database()), new);
+    drop(db);
+    assert_eq!(place.files().len(), 2);
+}
+
+#[test]
+fn the_last_copies_are_kept() {
+    let place = Place::old("keep");
+    let mut all = migrations();
+    fs::write(place.0.join("coach.before-x.sqlite3.partial"), "half").unwrap();
+    fs::write(place.0.join("notes.sqlite3"), "not a copy").unwrap();
+    for number in 1..=5 {
+        all.push(Migration::new(
+            &format!("2031010{number}000000_step"),
+            &format!("CREATE TABLE step_{number} (id INTEGER PRIMARY KEY);"),
+        ));
+        drop(Upgrade::new(&all).open(&place.database()).unwrap());
+        // Copies are kept by age, and some disks count that in hundredths of a second.
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert_eq!(
+        place.files(),
+        [
+            "coach.before-20310103000000_step.sqlite3",
+            "coach.before-20310104000000_step.sqlite3",
+            "coach.before-20310105000000_step.sqlite3",
+            "coach.sqlite3",
+            "notes.sqlite3",
+        ]
+    );
+}
+
+// ---- Updates that don't ----
+
+/// The database still holds what it did, for the version that made it, and says so.
+fn assert_undone(place: &Place, error: &str, migration: &str) {
+    let copy = place.copy(migration);
+    assert!(
+        error.starts_with("The database update didn't work, so it was undone."),
+        "{error}"
+    );
+    assert!(error.contains(&copy.display().to_string()), "{error}");
+    assert_eq!(error.lines().count(), 4, "{error}");
+    let old = rows(&old_database());
+    assert_eq!(rows(&copy), old);
+    drop(
+        Upgrade::new(&baseline())
+            .open(&place.database())
+            .expect("the old version still opens it"),
+    );
+    assert_eq!(rows(&place.database()), old);
+}
+
+#[test]
+fn a_failure_partway_leaves_the_database_as_it_was() {
+    let place = Place::old("partway");
+    let bad = Migration::new(
+        "20310102000000_bad",
+        "DELETE FROM training_plan;\n--> statement-breakpoint\nINSERT INTO nowhere VALUES (1);",
+    );
+    let all = with([rebuild_every_table(), bad]);
+    // Trying again at the next start doesn't add copies.
+    for _ in 0..2 {
+        let error = text(Upgrade::new(&all).open(&place.database()));
+        assert!(error.contains("nowhere"), "{error}");
+        assert_undone(&place, &error, "20310102000000_bad");
+        assert_eq!(place.files().len(), 2);
+    }
+    // A version with the migration put right updates it.
+    let fixed = with([rebuild_every_table()]);
+    drop(Upgrade::new(&fixed).open(&place.database()).unwrap());
+    assert_kept(&rows(&old_database()), &rows(&place.database()));
+}
+
+#[test]
+fn a_disk_that_fills_up_partway_leaves_the_database_as_it_was() {
+    let place = Place::old("full");
+    let pages = fs::metadata(place.database()).unwrap().len() / 4096;
+    let all = with([rebuild_every_table()]);
+    let upgrade = Upgrade {
+        max_pages: Some(u32::try_from(pages).unwrap() + 4),
+        ..Upgrade::new(&all)
+    };
+    let error = text(upgrade.open(&place.database()));
+    assert!(error.contains("full"), "{error}");
+    assert_undone(&place, &error, "20310101000000_rebuild");
+}
+
+#[test]
+fn a_disk_without_room_is_refused_before_anything_is_written() {
+    let place = Place::old("room");
+    let all = with([rebuild_every_table()]);
+    let upgrade = Upgrade {
+        free_space: |_| Ok(17_000_000),
+        ..Upgrade::new(&all)
+    };
+    let error = text(upgrade.open(&place.database()));
+    assert!(
+        error.contains("needs 19 MB free and there is 17 MB. Nothing was changed."),
+        "{error}"
+    );
+    assert_untouched(&place);
+}
+
+#[test]
+fn without_a_copy_there_is_no_update() {
+    let place = Place::old("no-copy");
+    let all = with([rebuild_every_table()]);
+    // A folder where the copy should go.
+    let copy = place.copy("20310101000000_rebuild");
+    fs::create_dir(&copy).unwrap();
+    let error = text(Upgrade::new(&all).open(&place.database()));
+    assert!(
+        error.contains("it didn't start. Nothing was changed."),
+        "{error}"
+    );
+    fs::remove_dir(&copy).unwrap();
+    assert_untouched(&place);
+}
+
+#[test]
+fn a_database_from_a_newer_version_is_refused_and_not_changed() {
+    let place = Place::old("newer");
+    let newer = with([rebuild_every_table()]);
+    drop(Upgrade::new(&newer).open(&place.database()).unwrap());
+    fs::remove_file(place.copy("20310101000000_rebuild")).unwrap();
+    let before = fs::read(place.database()).unwrap();
+    // Also when this version has a migration of its own to run.
+    let other = Migration::new("20301231000000_other", "CREATE TABLE other (id INTEGER);");
+    for older in [baseline(), with([other])] {
+        let error = text(Upgrade::new(&older).open(&place.database()));
+        assert!(error.contains("most likely a newer one"), "{error}");
+        assert!(error.contains("20310101000000_rebuild"), "{error}");
+        assert!(fs::read(place.database()).unwrap() == before);
+        assert_eq!(place.files(), ["coach.sqlite3"]);
+    }
+}
+
+#[test]
+fn a_database_another_program_is_using_is_not_updated() {
+    let place = Place::old("in-use");
+    let all = with([rebuild_every_table()]);
+    let upgrade = Upgrade {
+        wait: Duration::from_millis(50),
+        ..Upgrade::new(&all)
+    };
+    let other = Connection::open(place.database()).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let error = text(upgrade.open(&place.database()));
+    assert!(error.starts_with("Another program is using"), "{error}");
+    drop(other);
+    assert_untouched(&place);
+}
+
+#[test]
+fn an_unsound_result_is_replaced_with_the_copy() {
+    let place = Place::old("unsound");
+    // Declares a column with missing values NOT NULL behind SQLite's back.
+    let all = with([Migration::new(
+        "20310101000000_unsound",
+        "CREATE TABLE hidden (id INTEGER PRIMARY KEY, value TEXT);\n--> statement-breakpoint\n\
+         INSERT INTO hidden VALUES (1, NULL);\n--> statement-breakpoint\n\
+         PRAGMA writable_schema=ON;\n--> statement-breakpoint\n\
+         UPDATE sqlite_schema SET sql = 'CREATE TABLE hidden (id INTEGER PRIMARY KEY, value TEXT NOT NULL)' WHERE name = 'hidden';\n--> statement-breakpoint\n\
+         PRAGMA writable_schema=RESET;",
+    )]);
+    let error = text(Upgrade::new(&all).open(&place.database()));
+    assert!(error.contains("the database isn't sound"), "{error}");
+    assert_undone(&place, &error, "20310101000000_unsound");
+}
+
+fn assert_untouched(place: &Place) {
+    assert!(fs::read(place.database()).unwrap() == fs::read(old_database()).unwrap());
+    assert_eq!(place.files(), ["coach.sqlite3"]);
+}
+
+// ---- A kill during the update ----
+
+/// Rebuilds every table, writes enough that SQLite has to change the database file before the
+/// update is done, and never finishes.
+fn endless() -> Vec<Migration> {
+    let numbers = "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n";
+    let endless = format!(
+        "CREATE TABLE filler (value BLOB);\n--> statement-breakpoint\n\
+         INSERT INTO filler {numbers} WHERE x < 12) SELECT randomblob(1000000) FROM n;\n\
+         --> statement-breakpoint\n\
+         INSERT INTO filler {numbers}) SELECT count(*) FROM n;"
+    );
+    with([
+        rebuild_every_table(),
+        Migration::new("20310102000000_endless", &endless),
+    ])
+}
+
+#[test]
+#[ignore = "a_kill_partway_leaves_the_database_as_it_was runs this as the server to kill"]
+fn update_until_killed() {
+    let path = std::env::var_os(CHILD).expect("started by the other test");
+    let _ = Upgrade::new(&endless()).open(Path::new(&path));
+    panic!("the endless update ended");
+}
+
+#[test]
+fn a_kill_partway_leaves_the_database_as_it_was() {
+    let place = Place::old("kill");
+    let before = fs::metadata(place.database()).unwrap().len();
+    let mut server = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "upgrade::tests::update_until_killed",
+        ])
+        .env(CHILD, place.database())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    loop {
+        let size = fs::metadata(place.database()).unwrap().len();
+        if size > before + 4_000_000 {
+            break;
+        }
+        let ended = server.try_wait().unwrap();
+        if ended.is_some() || started.elapsed() > Duration::from_secs(120) {
+            let _ = server.kill();
+            panic!("the update never got as far as the file: {size} bytes, {ended:?}");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    server.kill().unwrap();
+    server.wait().unwrap();
+
+    // The file is half updated. SQLite puts it right from its journal when it's next opened,
+    // by the old version or by a new one.
+    let journal = place.0.join("coach.sqlite3-journal");
+    assert!(fs::metadata(&journal).unwrap().len() > 0);
+    let old = rows(&old_database());
+    let elsewhere = Place::new("kill-new");
+    fs::copy(place.database(), elsewhere.database()).unwrap();
+    fs::copy(&journal, elsewhere.0.join("coach.sqlite3-journal")).unwrap();
+
+    drop(Upgrade::new(&baseline()).open(&place.database()).unwrap());
+    assert_eq!(rows(&place.database()), old);
+    assert_eq!(rows(&place.copy("20310102000000_endless")), old);
+
+    let all = with([rebuild_every_table()]);
+    drop(Upgrade::new(&all).open(&elsewhere.database()).unwrap());
+    assert_kept(&old, &rows(&elsewhere.database()));
+}

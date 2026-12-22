@@ -1,5 +1,5 @@
-//! The SQLite database: one connection behind a mutex, migrated at open from the migrations
-//! `build.rs` generates from `schema.rs`. Modules run their queries with `read` (a deferred
+//! The SQLite database: one connection behind a mutex, brought up to date at open (`upgrade`)
+//! with the migrations `build.rs` generates from `schema.rs`. Modules run their queries with `read` (a deferred
 //! transaction) or `write` (an immediate one), using the typed query builder.
 
 use std::{error::Error, fs, path::Path, sync::Arc, time::Duration};
@@ -14,18 +14,18 @@ use drizzle::{
         types::DataType,
     },
     error::DrizzleError,
-    migrations::{Migration, Tracking},
+    migrations::Migration,
     sqlite::{
         TransactionConfig,
-        pragma::Pragma,
         prelude::{SQLiteInsertValue, SQLiteUpdateValue, SQLiteValue},
         rusqlite::{Drizzle, Transaction},
     },
 };
+#[cfg(test)]
 use rusqlite::Connection;
 use tokio::{sync::Mutex, task::spawn_blocking};
 
-use crate::sync::touch;
+use crate::{sync::touch, upgrade::Upgrade};
 
 pub use crate::schema::*;
 
@@ -89,9 +89,7 @@ impl CoachDb {
         {
             fs::create_dir_all(parent)?;
         }
-        let (mut db, _) = Drizzle::<Schema>::new(Connection::open(path)?);
-        db.execute(Pragma::foreign_keys(true))?;
-        db.migrate(&migrations(), Tracking::SQLITE)?;
+        let mut db = Upgrade::new(&migrations()).open(path)?;
         db.conn().busy_timeout(Duration::from_secs(2))?;
         #[cfg(test)]
         crate::clock::held::answer_sqlite(db.conn())?;
@@ -326,36 +324,7 @@ mod feed_check {
 
 #[cfg(test)]
 mod tests {
-    use drizzle::migrations::MigrateOutcome;
-
     use super::*;
-
-    #[test]
-    fn a_fresh_database_migrates_from_the_embedded_baseline_and_again_is_a_no_op() {
-        let migrations = migrations();
-        assert_eq!(migrations.len(), 1, "one baseline migration");
-        let (db, _) = Drizzle::<Schema>::new(Connection::open_in_memory().unwrap());
-
-        match db.migrate(&migrations, Tracking::SQLITE).unwrap() {
-            MigrateOutcome::Applied { tags } => assert_eq!(tags, [migrations[0].tag()]),
-            MigrateOutcome::UpToDate => panic!("a fresh database has nothing applied"),
-        }
-        assert!(matches!(
-            db.migrate(&migrations, Tracking::SQLITE).unwrap(),
-            MigrateOutcome::UpToDate
-        ));
-
-        // The migrated database is exactly what `schema.rs` declares.
-        let live = db.introspect().unwrap();
-        let declared = drizzle::migrations::Schema::to_snapshot(&Schema::new());
-        let diff = drizzle::migrations::diff_with(
-            &live,
-            &declared,
-            &drizzle::migrations::DiffOptions::new(),
-        )
-        .unwrap();
-        assert!(diff.statements.is_empty(), "{:#?}", diff.statements);
-    }
 
     #[tokio::test]
     async fn goals_save_once_per_version_and_a_retry_succeeds() {

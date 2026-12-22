@@ -6,6 +6,8 @@ target-*/
 .coach-data/
 *.sqlite3
 *.sqlite3-*
+# Databases made by earlier versions, with invented data, to test upgrading from.
+!/crates/coach-server/tests/fixtures/databases/*.sqlite3
 *.db
 /media/
 *.p8

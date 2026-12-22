@@ -2,7 +2,7 @@
 
 A self-hosted coach for one person: today's schedule, training, food, money and career in one place, with the data on your own machine.
 
-**Status: early and unreleased.** The database format still changes without migrations, and there are no releases yet. The Money area hasn't been used with a real budget, so don't connect one.
+**Status: early and unreleased.** There are no releases yet. A new version updates your database and keeps your data. The Money area hasn't been used with a real budget, so don't connect one.
 
 ## What's here
 
@@ -45,6 +45,27 @@ tailscale serve --bg --set-path=/v1/health/import http://127.0.0.1:4330/v1/healt
 ```
 
 The first line is wherever your web app listens. **Settings › Apple Health** has the steps for the iPhone.
+
+## Updating
+
+A new version updates the database the first time it starts. Before that, it copies the database beside
+the original, as `coach.before-<update>.sqlite3`, and checks the copy. The last three copies are kept.
+
+If an update fails, it is undone: the message says so and where the copy is, and the version you used
+before still works. An older version won't open a database that a newer one has updated.
+
+To go back to an older version, stop the server and replace the database with the copy from before the
+update. Anything you entered since then isn't in it.
+
+## Change the database
+
+Edit `crates/coach-server/src/schema.rs` and build. The build writes a new migration to
+`crates/coach-server/drizzle/`; commit it together with `migrations.lock`. Earlier migrations never change,
+and the build fails if one was edited or removed. When a table or column could have been renamed, the build
+asks for a hint in `build.rs`.
+
+`cargo test` updates a database made by an earlier version, with rows in every table, and fails if any of them
+is lost or changed.
 
 ## Check your changes
 

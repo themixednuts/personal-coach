@@ -32,6 +32,7 @@ mod schedule;
 mod schema;
 mod storage;
 mod sync;
+mod upgrade;
 mod voice;
 
 pub type StartError = Box<dyn Error + Send + Sync>;
