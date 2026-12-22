@@ -364,7 +364,7 @@ mod tests {
         // Save initial link state with read/write/records preferences.
         let payload = json!({
             "deviceId": "iphone-16-pro",
-            "deviceName": "Jon's iPhone",
+            "deviceName": "Test iPhone",
             "linked": true,
             "readPrefs": { "weight": true, "workouts": true, "heartRate": true, "activeEnergy": true },
             "writePrefs": { "weight": true, "workouts": true, "food": true },
@@ -382,7 +382,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(saved["deviceId"], "iphone-16-pro");
-        assert_eq!(saved["deviceName"], "Jon's iPhone");
+        assert_eq!(saved["deviceName"], "Test iPhone");
         assert_eq!(saved["linked"], true);
         assert_eq!(saved["version"], 1);
         assert_eq!(saved["recordsPrefs"]["allergies"], true);

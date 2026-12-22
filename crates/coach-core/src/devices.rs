@@ -63,7 +63,7 @@ impl fmt::Debug for PairingCode {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PairRequest {
     pub code: String,
-    /// What Settings shows for the device ("Jo's iPhone").
+    /// What Settings shows for the device ("My iPhone").
     pub name: String,
     pub platform: Platform,
 }
