@@ -159,6 +159,7 @@
 				<div class="line">
 					{@render categorySelect(`line${i}Category`, line ? valueOf(line.categoryKind, line.categoryId) : '', false)}
 					<input class="pc-num" name={`line${i}Amount`} inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label={`Line ${i + 1} amount`} value={line ? amountInput(Math.abs(line.amountMilliunits)) : ''} />
+					<input class="line-memo" name={`line${i}Memo`} maxlength="500" placeholder="Memo" autocomplete="off" aria-label={`Line ${i + 1} memo`} value={line?.memo ?? ''} />
 				</div>
 			{/each}
 		</fieldset>
@@ -256,14 +257,17 @@
 
 	<Sheet id="tx-sheet" title={editing ? editing.payee || 'Transaction' : 'Transaction'} bind:open={() => sheet === 'edit', (v) => (sheet = v ? 'edit' : null)} initiallyOpen={!!editing && (!!data.txId || !!failedForm?.startsWith('edit:'))}>
 		{#if editing}
-			{#if editing.clearedStatus === 'reconciled'}
+			{#if editing.clearedStatus === 'reconciled' || editing.transferPeerClearedStatus === 'reconciled'}
 				<p class="pc-callout">Reconciled transactions are locked.</p>
-			{:else if editing.transferId}
+			{:else if editing.transferId && editing.transferPeerClearedStatus}
+				{@const [from, to] = editing.amountMilliunits < 0 ? [editing.clearedStatus, editing.transferPeerClearedStatus] : [editing.transferPeerClearedStatus, editing.clearedStatus]}
 				<form class="sheet-form" method="POST" action="?/editTransfer" use:enhance={write()}>
 					<input type="hidden" name="requestId" value={data.requestIds.transfer} />
 					<input type="hidden" name="id" value={editing.id} />
 					<input type="hidden" name="transferId" value={editing.transferId} />
 					<input type="hidden" name="revision" value={editing.revision} />
+					<input type="hidden" name="fromCleared" value={from} />
+					<input type="hidden" name="toCleared" value={to} />
 					<p class="pc-body">{where(editing)}</p>
 					<label class="pc-field">
 						<span>Amount</span>
@@ -285,8 +289,8 @@
 						<button class="pc-btn pc-btn--accent" disabled={saving}>Remove both sides</button>
 					</form>
 				</details>
-			{:else if editing.splitLines.some((l) => l.categoryKind === 'transfer')}
-				<p class="pc-callout">This split includes a transfer; edit it in your budget.</p>
+			{:else if editing.transferId || editing.splitLines.some((l) => l.categoryKind === 'transfer')}
+				<p class="pc-callout">This includes a transfer; edit it in your budget.</p>
 			{:else}
 				<form class="sheet-form tx-form" method="POST" action="?/edit" use:enhance={write()}>
 					<input type="hidden" name="requestId" value={data.requestIds.edit} />
@@ -416,6 +420,9 @@
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) 7rem;
 		gap: var(--space-2);
+	}
+	.line-memo {
+		grid-column: 1 / -1;
 	}
 	.line select,
 	.line input {

@@ -55,7 +55,7 @@ export const load: PageServerLoad = async (event) => {
 type Line = {
 	categoryKind: 'category' | 'ready-to-assign';
 	categoryId?: string;
-	memo?: string;
+	memo: string;
 	amountMilliunits: number;
 };
 
@@ -78,8 +78,8 @@ function splitLines(data: FormData, sign: number): Line[] | string {
 		const kind = target(where);
 		if (amount === null || amount === 0) return `Split line ${i + 1}: enter an amount.`;
 		if (!kind) return `Split line ${i + 1}: choose a category.`;
-		const memo = field(data, `line${i}Memo`).slice(0, 200);
-		lines.push({ ...kind, ...(memo ? { memo } : {}), amountMilliunits: sign * Math.abs(amount) });
+		const memo = field(data, `line${i}Memo`).slice(0, 500);
+		lines.push({ ...kind, memo, amountMilliunits: sign * Math.abs(amount) });
 	}
 	if (lines.length < 2) return 'A split needs at least two lines.';
 	return lines;
@@ -185,7 +185,10 @@ export const actions: Actions = {
 		);
 	},
 
-	/** A transfer's date, amount and memo (both legs), against the transfer's revision. */
+	/**
+	 * A transfer's date, amount and memo (both legs), against the transfer's revision. ynab-rs
+	 * replaces all of it, so both sides' cleared status goes back as it was.
+	 */
 	editTransfer: async (event) => {
 		const data = await event.request.formData();
 		const transferId = field(data, 'transferId');
@@ -196,13 +199,17 @@ export const actions: Actions = {
 		if (!transferId) return invalid(form, 'Reload and try again.');
 		if (!amount) return invalid(form, 'Enter an amount like 100.00.');
 		if (!isDay(date)) return invalid(form, 'Choose a date.');
+		const fromClearedStatus = field(data, 'fromCleared');
+		const toClearedStatus = field(data, 'toCleared');
+		if (![fromClearedStatus, toClearedStatus].every((s) => s === 'cleared' || s === 'uncleared'))
+			return invalid(form, 'Reload and try again.');
 		return writeForm(
 			event,
 			form,
 			budgetWrite('PATCH', `transfers/${segment(transferId)}`, {
 				requestId: keyOf(data),
 				revision: revisionOf(data),
-				body: { date, amountMilliunits: amount, ...(memo ? { memo } : {}) }
+				body: { date, amountMilliunits: amount, memo, fromClearedStatus, toClearedStatus }
 			}),
 			{ done: 'Transfer saved.', back: `/money/account/${segment(event.params.id)}` }
 		);

@@ -3,7 +3,7 @@ import { runLoad } from '#lib/server/effect/sveltekit.js';
 import { segment } from '#lib/server/effect/http.js';
 import { budgetRead, budgetWrite } from '#lib/server/money/api.js';
 import { accountKinds, Accounts, MonthPlan, Transactions } from '#lib/server/money/contracts.js';
-import { field, invalid, isDay, keyOf, writeForm } from '#lib/server/money/forms.js';
+import { field, invalid, isDay, keyOf, revisionOf, writeForm } from '#lib/server/money/forms.js';
 import { requestIds, withBudget } from '#lib/server/money/view.js';
 import { toMilliunits } from '#lib/money.js';
 import type { Actions, PageServerLoad } from './$types.js';
@@ -71,6 +71,7 @@ export const actions: Actions = {
 			'account',
 			budgetWrite('POST', 'accounts', {
 				requestId: keyOf(data),
+				revision: revisionOf(data),
 				body: { name, kind, openingBalanceMilliunits: opening, openingBalanceDate: date }
 			}),
 			{ done: 'Account added.', back: '/money/accounts' }

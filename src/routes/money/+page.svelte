@@ -444,7 +444,7 @@
 
 	<Sheet id="add-category" title="Add category" bind:open={() => sheet === 'category', (v) => (sheet = v ? 'category' : null)} initiallyOpen={failedForm === 'category' || failedForm === 'group'}>
 		<form class="sheet-form" method="POST" action="?/addCategory" use:enhance={write()}>
-			<input type="hidden" name="requestId" value={data.requestIds.category} />
+			{@render hidden(plan.month, data.requestIds.category, revision)}
 			<label class="pc-field">
 				<span>Name</span>
 				<input name="name" required maxlength="80" placeholder="Groceries" autocomplete="off" />
@@ -459,7 +459,7 @@
 			<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>Add category</button>
 		</form>
 		<form class="sheet-form group-form" method="POST" action="?/addGroup" use:enhance={write()}>
-			<input type="hidden" name="requestId" value={data.requestIds.group} />
+			{@render hidden(plan.month, data.requestIds.group, revision)}
 			<label class="pc-field">
 				<span>New group</span>
 				<input name="name" required maxlength="80" placeholder="Everyday" autocomplete="off" />

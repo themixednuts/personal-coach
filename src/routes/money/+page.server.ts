@@ -251,7 +251,11 @@ export const actions: Actions = {
 		return writeForm(
 			event,
 			'category',
-			budgetWrite('POST', 'categories', { requestId: keyOf(data), body: { groupId, name } }),
+			budgetWrite('POST', 'categories', {
+				requestId: keyOf(data),
+				revision: revisionOf(data),
+				body: { groupId, name }
+			}),
 			{ done: 'Category added.', back: '/money' }
 		);
 	},
@@ -263,7 +267,11 @@ export const actions: Actions = {
 		return writeForm(
 			event,
 			'group',
-			budgetWrite('POST', 'category-groups', { requestId: keyOf(data), body: { name } }),
+			budgetWrite('POST', 'category-groups', {
+				requestId: keyOf(data),
+				revision: revisionOf(data),
+				body: { name }
+			}),
 			{ done: 'Group added.', back: '/money' }
 		);
 	},

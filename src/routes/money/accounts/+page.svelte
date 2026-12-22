@@ -133,6 +133,7 @@
 	<Sheet id="add-account" title="Add account" bind:open={sheet} initiallyOpen={!!failure}>
 		<form class="sheet-form" method="POST" action="?/addAccount" use:enhance={write}>
 			<input type="hidden" name="requestId" value={data.requestIds.account} />
+			{#if view.revision !== null}<input type="hidden" name="revision" value={view.revision} />{/if}
 			<label class="pc-field">
 				<span>Name</span>
 				<input name="name" required maxlength="80" placeholder="Checking" autocomplete="off" />
