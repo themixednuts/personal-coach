@@ -5,7 +5,7 @@
   },
   "response": {
     "status": 200,
-    "revision": null,
+    "revision": "12",
     "retryAfterPresent": false,
     "body": {
       "manageUrl": "https://budget.example.test/connections",

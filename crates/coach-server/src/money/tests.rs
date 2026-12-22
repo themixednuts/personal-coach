@@ -1,3 +1,5 @@
+mod outages;
+
 use std::{path::PathBuf, time::Duration};
 
 use axum::{
@@ -148,6 +150,20 @@ impl World {
             Some(json!({"accountId": "checking", "date": "2026-12-10", "payee": payee, "categoryKind": "category", "categoryId": "api-groceries", "amountMilliunits": -12340})),
         )
         .await
+    }
+
+    /// The access token now needs a refresh before the next call.
+    async fn expire_soon(&self) {
+        self.db
+            .write(|tx, s| {
+                tx.update(s.budget_connection)
+                    .set(UpdateBudgetConnection::default().with_access_expires_at(now()))
+                    .r#where(eq(s.budget_connection.id, 1))
+                    .execute()?;
+                Ok(())
+            })
+            .await
+            .unwrap();
     }
 
     async fn outbox(&self) -> Vec<SelectBudgetOutbox> {
@@ -446,7 +462,23 @@ fn writes_wait_while_unreachable_and_replay_in_order_exactly_once() {
 async fn writes_wait_while_unreachable_and_replay_in_order_exactly_once_body() {
     let world = World::connected("money-replay", Duration::from_secs(30)).await;
     world.fake.set_down(true);
-    let (status, first) = world.add_transaction("queued-0001", "Corner Market").await;
+    // The assignment goes first: it is checked against the revision it was prepared with, and
+    // anything sent before it would change that.
+    let assign = json!({"categoryId": "api-groceries", "assignedMilliunits": 300_000, "previousAssignedMilliunits": 250_000});
+    let headers = [
+        ("idempotency-key", "queued-0001"),
+        ("if-match", "\"rev-7\""),
+    ];
+    let (status, _) = world
+        .call(
+            "POST",
+            "months/2026-12/assignments",
+            &headers,
+            Some(assign.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let (status, first) = world.add_transaction("queued-0002", "Corner Market").await;
     assert_eq!(
         (
             status,
@@ -461,20 +493,6 @@ async fn writes_wait_while_unreachable_and_replay_in_order_exactly_once_body() {
             &json!("addTransaction")
         )
     );
-    let assign = json!({"categoryId": "api-groceries", "assignedMilliunits": 300_000, "previousAssignedMilliunits": 250_000});
-    let headers = [
-        ("idempotency-key", "queued-0002"),
-        ("if-match", "\"rev-7\""),
-    ];
-    let (status, _) = world
-        .call(
-            "POST",
-            "months/2026-12/assignments",
-            &headers,
-            Some(assign.clone()),
-        )
-        .await;
-    assert_eq!(status, StatusCode::ACCEPTED);
     let listed = world.listed().await;
     assert_eq!(
         listed["counts"],
@@ -487,7 +505,7 @@ async fn writes_wait_while_unreachable_and_replay_in_order_exactly_once_body() {
             .iter()
             .map(|i| i["operation"].clone())
             .collect::<Vec<_>>(),
-        [json!("addTransaction"), json!("assignMoney")]
+        [json!("assignMoney"), json!("addTransaction")]
     );
     assert!(world.fake.state().applied.is_empty());
 
@@ -506,15 +524,15 @@ async fn writes_wait_while_unreachable_and_replay_in_order_exactly_once_body() {
         [
             (
                 "POST".to_owned(),
-                format!("budgets/{BUDGET}/transactions"),
+                format!("budgets/{BUDGET}/months/2026-12/assignments"),
                 "queued-0001".to_owned(),
-                None
+                Some("\"rev-7\"".to_owned())
             ),
             (
                 "POST".to_owned(),
-                format!("budgets/{BUDGET}/months/2026-12/assignments"),
+                format!("budgets/{BUDGET}/transactions"),
                 "queued-0002".to_owned(),
-                Some("\"rev-7\"".to_owned())
+                None
             ),
         ]
     );
@@ -530,7 +548,7 @@ async fn writes_wait_while_unreachable_and_replay_in_order_exactly_once_body() {
         (StatusCode::OK, &json!("applied"), &json!("api-groceries"))
     );
     assert_eq!(world.api_writes(), writes);
-    let (status, body) = world.add_transaction("queued-0001", "Someone Else").await;
+    let (status, body) = world.add_transaction("queued-0002", "Someone Else").await;
     assert_eq!(
         (status, &body["code"]),
         (StatusCode::CONFLICT, &json!("idempotencyKeyReused"))
@@ -718,11 +736,7 @@ async fn tokens_refresh_once_rotate_and_a_revoked_grant_asks_to_reconnect_body()
 
     // The next refresh uses the rotated token, and an access token near its end refreshes
     // before any call.
-    world
-        .money
-        .update_connection(UpdateBudgetConnection::default().with_access_expires_at(now()))
-        .await
-        .unwrap();
+    world.expire_soon().await;
     assert_eq!(
         world.get("months/current?refresh=1").await.0,
         StatusCode::OK

@@ -153,17 +153,10 @@ pub fn write_operation(method: Method, path: &str) -> Option<&'static str> {
         .map(|(_, _, op)| *op)
 }
 
-/// Writes that change existing budget state carry the revision they were prepared against
-/// (`If-Match`). Only creating a record needs none.
+/// Every write carries the revision it was prepared against (`If-Match`), except a new
+/// transaction or transfer: neither can overwrite anything.
 pub fn needs_revision(operation: &str) -> bool {
-    !matches!(
-        operation,
-        "createAccount"
-            | "createCategoryGroup"
-            | "createCategory"
-            | "addTransaction"
-            | "addTransfer"
-    )
+    !matches!(operation, "addTransaction" | "addTransfer")
 }
 
 /// Why a write path was refused, for a clearer 422 than "unknown".
