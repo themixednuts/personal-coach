@@ -121,20 +121,20 @@ fn a_bank_sync_anywhere_in_the_chain_ends_it() {
 }
 
 async fn a_bank_sync_anywhere_in_the_chain_ends_it_body() {
-    let synced = "bank sync";
+    type Case = (&'static [&'static str], [(&'static str, &'static str); 3]);
     // Before the first change: the transaction still lands, on top of a sync nobody has seen, so
     // its receipt is no proof.
-    let cases: [(&[&'static str], [(&str, &str); 3]); 3] = [
+    let cases: [Case; 3] = [
         (
-            &[synced],
+            &["bank sync"],
             [("applied", ""), ("review", "rev-7"), ("review", "rev-7")],
         ),
         (
-            &["ok", synced],
+            &["ok", "bank sync"],
             [("applied", ""), ("review", "rev-8"), ("review", "rev-7")],
         ),
         (
-            &["ok", "ok", synced],
+            &["ok", "ok", "bank sync"],
             [("applied", ""), ("applied", "rev-8"), ("review", "rev-9")],
         ),
     ];
