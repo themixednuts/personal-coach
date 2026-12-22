@@ -207,10 +207,18 @@ pub struct BudgetOutbox {
     /// The ynab-rs user it was last sent as: the same key from someone else is a new request.
     #[column(check = "length(user_id) BETWEEN 1 AND 200")]
     pub user_id: Option<String>,
+    /// The revision it was prepared against.
     pub if_match: Option<String>,
+    /// The revision it was last sent with: a later one when only our own earlier changes came
+    /// between. Kept before each send, so a resend is the same request.
+    pub sent_if_match: Option<String>,
     /// The JSON body, or `null` when the write has none.
     #[column(json)]
     pub body: serde_json::Value,
+    /// The body it was last sent with, when it isn't `body`: the Assigned figure before it, moved
+    /// on by our own earlier changes.
+    #[column(json)]
+    pub sent_body: Option<serde_json::Value>,
     #[column(check = "state IN ('needsDetails', 'waiting', 'applied', 'review', 'rejected')")]
     pub state: String,
     /// A cash expense, completed here: if ynab-rs refuses it, it needs its details again.
@@ -231,6 +239,10 @@ pub struct BudgetOutbox {
     pub problem: Option<serde_json::Value>,
     #[column(json)]
     pub receipt: Option<serde_json::Value>,
+    /// The budget revision it committed (`X-Budget-Revision`). An edited record's own revision is
+    /// in `receipt`.
+    #[column(check = "budget_revision > 0")]
+    pub budget_revision: Option<i64>,
     #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
     pub created_at: String,
     pub applied_at: Option<String>,

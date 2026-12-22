@@ -164,15 +164,76 @@ pub struct FakeState {
     issued: usize,
     pub revision: i64,
     /// The revision each changed record was left at, by kind and id.
-    records: HashMap<String, i64>,
-    /// Answers for the next writes, in order: `409 <reason>`, `403`, `404`, `422`.
+    pub records: HashMap<String, i64>,
+    /// What each category has assigned, by month and category.
+    pub assigned: HashMap<(String, String), i64>,
+    /// What happens to the next new writes, in order: refused (`409 <reason>`, `403`, `404`,
+    /// `422`), turned away (`503`), never applied nor answered (`dropped`), applied but never
+    /// answered (`lost`), handled after a bank sync landed (`bank sync`), or `ok`.
     pub next_write: VecDeque<&'static str>,
-    receipts: HashMap<(String, String), (String, u16, Value)>,
+    /// By user and key: the request, and the answer with the revision it committed.
+    receipts: HashMap<(String, String), (String, u16, Value, i64)>,
+    /// Every write received, applied or not: (Idempotency-Key, If-Match, body).
+    pub writes: Vec<(String, Option<String>, Value)>,
     /// Writes applied, in order: (method, path, Idempotency-Key, If-Match).
     pub applied: Vec<(String, String, String, Option<String>)>,
     /// Every API request: (method, path and query, If-None-Match).
     pub requests: Vec<(String, String, Option<String>)>,
     pub authorization_headers: Vec<String>,
+}
+
+impl FakeState {
+    /// A bank sync commits a budget revision of its own.
+    pub fn bank_sync(&mut self) {
+        self.revision += 1;
+    }
+
+    /// Moves the Assigned figures as ynab-rs does, and says so in the receipt: an assigned
+    /// figure is applied as the change from the one before it.
+    fn plan(&mut self, rest: &str, sent: &Value, receipt: &mut Value) {
+        let Some((month, change)) = rest
+            .strip_prefix("months/")
+            .and_then(|rest| rest.split_once('/'))
+        else {
+            return;
+        };
+        let before = sent["previousAssignedMilliunits"].as_i64().unwrap_or(0);
+        let mut assign = |category: &Value, by: i64| {
+            let category = category.as_str()?.to_owned();
+            let figure = self.assigned.entry((month.to_owned(), category));
+            let figure = figure.or_insert(before);
+            *figure += by;
+            Some(*figure)
+        };
+        let amount = sent["amountMilliunits"].as_i64();
+        receipt["month"] = json!(month);
+        match change {
+            "assignments" => {
+                let figure = |key: &str| sent[key].as_i64().unwrap_or(0);
+                let by = amount.unwrap_or_else(|| {
+                    figure("assignedMilliunits") - figure("previousAssignedMilliunits")
+                });
+                receipt["categoryId"] = sent["categoryId"].clone();
+                receipt["amountMilliunits"] = json!(by);
+                receipt["categoryAssignedMilliunits"] = json!(assign(&sent["categoryId"], by));
+            }
+            "moves" => {
+                let by = amount.unwrap_or(0);
+                let (from, to) = (&sent["fromCategoryId"], &sent["toCategoryId"]);
+                receipt["fromCategoryId"] = from.clone();
+                receipt["toCategoryId"] = to.clone();
+                receipt["amountMilliunits"] = json!(by);
+                receipt["fromCategoryAssignedMilliunits"] = json!(assign(from, -by));
+                receipt["toCategoryAssignedMilliunits"] = json!(assign(to, by));
+            }
+            // Auto-assign: $25 to groceries.
+            _ => {
+                let groceries = json!("api-groceries");
+                assign(&groceries, 25_000);
+                receipt["moves"] = json!([{"categoryId": groceries, "amountMilliunits": 25_000}]);
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -473,7 +534,7 @@ async fn api(
 }
 
 /// An answer that breaks off before its body: the change is in, and nobody hears about it.
-fn lost() -> Response {
+fn unanswered() -> Response {
     let broken = futures_util::stream::once(async {
         Err::<Bytes, _>(std::io::Error::other("the connection broke"))
     });
@@ -659,15 +720,33 @@ fn answer(
             None,
         );
     }
+    state
+        .writes
+        .push((key.clone(), header("if-match"), sent.clone()));
     let key = (user, key);
     let request = format!("{method} {path} {}", String::from_utf8_lossy(body));
-    if let Some((earlier, status, body)) = state.receipts.get(&key).cloned() {
+    if let Some((earlier, status, body, committed)) = state.receipts.get(&key).cloned() {
         return if earlier == request {
-            api_reply(status, body, Some(revision))
+            // The revision it committed, whatever has happened since.
+            api_reply(status, body, Some(committed))
         } else {
             api_reply(409, conflict("idempotency_key_reused"), None)
         };
     }
+    let mut next = state.next_write.pop_front();
+    if next == Some("503") {
+        let (status, body) = response("error-maintenance");
+        return api_reply(status, body, None);
+    }
+    if next == Some("bank sync") {
+        state.bank_sync();
+    }
+    if next == Some("dropped") {
+        return unanswered();
+    }
+    let lost = next == Some("lost");
+    next = next.filter(|next| !matches!(*next, "ok" | "lost" | "bank sync"));
+    let revision = state.revision;
     let record = rest.split('/').take(2).collect::<Vec<_>>().join("/");
     let current = match checked(method, rest) {
         Checked::Nothing => None,
@@ -675,12 +754,17 @@ fn answer(
         Checked::Record => Some(*state.records.get(&record).unwrap_or(&RECORD_REVISION)),
     };
     let stale = current.is_some() && prepared != Some(current);
-    let (status, body) = match state.next_write.pop_front() {
+    let (status, body) = match next {
         Some("403") => response("error-insufficient-scope"),
         Some("404") => response("error-not-found"),
         Some("422") => response("error-validation"),
         Some(reason) => (409, conflict(reason.trim_start_matches("409 "))),
         None if stale => (409, conflict("revision_changed")),
+        None if sent["assignedMilliunits"] != Value::Null
+            && sent["assignedMilliunits"] == sent["previousAssignedMilliunits"] =>
+        {
+            response("error-validation")
+        }
         None => {
             state.revision += 1;
             state.records.insert(record, state.revision);
@@ -699,10 +783,21 @@ fn answer(
             };
             let (status, mut body) = response(name);
             body["revision"] = json!(state.revision);
+            match checked(method, rest) {
+                Checked::Record if rest.starts_with("scheduled-transactions/") => {
+                    body["previousScheduleRevision"] = json!(current);
+                }
+                // The record's own revision, not the budget's.
+                Checked::Record => body["previousRevision"] = json!(current),
+                Checked::Budget | Checked::Nothing => state.plan(rest, &sent, &mut body),
+            }
             // Only applied changes are remembered: a refused key may be sent again, corrected.
-            state.receipts.insert(key, (request, status, body.clone()));
-            if std::mem::take(&mut state.lose_answer) {
-                return lost();
+            let committed = state.revision;
+            state
+                .receipts
+                .insert(key, (request, status, body.clone(), committed));
+            if lost || std::mem::take(&mut state.lose_answer) {
+                return unanswered();
             }
             (status, body)
         }

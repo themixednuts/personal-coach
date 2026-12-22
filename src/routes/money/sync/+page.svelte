@@ -9,7 +9,7 @@
 	import { enhance } from '$app/forms';
 	import { RefreshCw } from '@lucide/svelte';
 	import { cashText } from '#lib/cash.js';
-	import { dayLabel, gateTitle, operationLabel, reasonText } from '#lib/money/labels.js';
+	import { dayLabel, followedText, gateTitle, operationLabel, reasonText } from '#lib/money/labels.js';
 	import { submitChange } from '#lib/money/submit.js';
 	import { money } from '#lib/money.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
@@ -181,6 +181,7 @@
 						<span class="pc-row__meta">{day(item)} · {item.outcomeUnknown ? 'sent, but never confirmed' : 'your budget refused it'}</span>
 						{#if item.reason && reasonText[item.reason]}<span class="reason">{reasonText[item.reason]}</span>{/if}
 						{#if problemOf(item) && !(item.reason && reasonText[item.reason] && problemOf(item)?.startsWith(reasonText[item.reason].slice(0, -1)))}<span class="reason quiet">{problemOf(item)}</span>{/if}
+						{#if followedText(item)}<span class="pc-row__meta">{followedText(item)}</span>{/if}
 						<span class="pc-row__meta">{item.outcomeUnknown
 								? "It may already be saved, and won't be sent again. Check your budget before you discard it or make the change again."
 								: "It won't be sent again. Discard it, and make the change again if you still want it."}</span>

@@ -1,3 +1,4 @@
+mod chain;
 mod outages;
 
 use std::{path::PathBuf, time::Duration};
