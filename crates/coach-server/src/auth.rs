@@ -5,8 +5,9 @@
 //!   is only ever a device: a bad token is refused even when other credentials are present.
 //! - **the owner**: the web app's server, on this machine. With `COACH_INTERNAL_TOKEN` set it
 //!   proves itself with `X-Coach-Internal-Token`. Without it, only a direct loopback request
-//!   counts: one addressed to this machine by a loopback name and not passed on by a proxy
-//!   (`tailscale serve` keeps the tailnet name in `Host` and adds `X-Forwarded-*`).
+//!   counts: one addressed to this machine by a loopback name, not passed on by a proxy
+//!   (`tailscale serve` keeps the tailnet name in `Host` and adds `X-Forwarded-*`) and not sent
+//!   by a browser, where any open page can post to a loopback address.
 //!
 //! Devices reach the whole personal API. Pairing codes and the device list are the owner's
 //! (`owner_only`). `POST /v1/devices/pair` is the one route that needs no credential: the
@@ -37,6 +38,10 @@ const PROXY_HEADERS: [&str; 6] = [
     "x-real-ip",
     "tailscale-user-login",
 ];
+
+/// Browsers add at least one of these to every request a page makes, and pages can't remove
+/// them. The web app's server sends neither.
+const BROWSER_HEADERS: [&str; 2] = ["origin", "sec-fetch-site"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Caller {
@@ -101,6 +106,7 @@ fn is_direct_loopback(headers: &HeaderMap) -> bool {
     (name == "127.0.0.1" || name == "::1" || name.eq_ignore_ascii_case("localhost"))
         && !PROXY_HEADERS
             .iter()
+            .chain(&BROWSER_HEADERS)
             .any(|header| headers.contains_key(*header))
 }
 
@@ -214,10 +220,10 @@ mod tests {
             ("host", "localhost"),
             ("host", "coach.tail1234.ts.net"),
         ])));
-        for proxy in PROXY_HEADERS {
+        for header in PROXY_HEADERS.into_iter().chain(BROWSER_HEADERS) {
             assert!(
-                !is_direct_loopback(&headers(&[("host", "127.0.0.1"), (proxy, "x")])),
-                "{proxy}"
+                !is_direct_loopback(&headers(&[("host", "127.0.0.1"), (header, "x")])),
+                "{header}"
             );
         }
     }

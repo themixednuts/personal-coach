@@ -90,9 +90,7 @@ impl World {
 
     async fn pair(&self, code: &str, name: &str) -> (u16, Value) {
         let body = json!({ "code": code, "name": name, "platform": "iphone" });
-        let (status, body, _) = self
-            .send("POST", "/v1/devices/pair", &[], Some(body))
-            .await;
+        let (status, body, _) = self.send("POST", "/v1/devices/pair", &[], Some(body)).await;
         (status, body)
     }
 
@@ -105,7 +103,6 @@ impl World {
         )
     }
 }
-
 
 /// A code that isn't `code`.
 fn wrong(code: &str) -> String {
@@ -243,8 +240,9 @@ async fn expired_replaced_and_cancelled_codes_are_refused() {
         .write(|tx, s| {
             tx.update(s.pairing_code)
                 .set(
-                    UpdatePairingCode::default()
-                        .with_expires_at(time_text(Timestamp::now() - SignedDuration::from_secs(1))),
+                    UpdatePairingCode::default().with_expires_at(time_text(
+                        Timestamp::now() - SignedDuration::from_secs(1),
+                    )),
                 )
                 .r#where(eq(s.pairing_code.id, 1))
                 .execute()
@@ -311,6 +309,9 @@ async fn without_the_shared_secret_only_this_machine_gets_in_and_pairing_is_off(
         vec![("host", "coach.tail1234.ts.net")],
         vec![local[0], ("x-forwarded-for", "100.64.0.9")],
         vec![local[0], ("tailscale-user-login", "someone")],
+        // A page in a browser on this machine.
+        vec![local[0], ("origin", "https://evil.example")],
+        vec![local[0], ("sec-fetch-site", "cross-site")],
     ] {
         assert_eq!(world.send("GET", "/v1/goals", &remote, None).await.0, 401);
     }
@@ -334,10 +335,16 @@ async fn bad_pairing_bodies_are_not_quoted_back() {
         json!({ "code": code, "name": "PRIVATE".repeat(20), "platform": "iphone" }),
         json!({ "code": code }),
     ] {
-        let (status, answer, _) = world.send("POST", "/v1/devices/pair", &[], Some(body)).await;
+        let (status, answer, _) = world
+            .send("POST", "/v1/devices/pair", &[], Some(body))
+            .await;
         assert_eq!(status, 422);
         let answer = answer.to_string();
         assert!(!answer.contains("PRIVATE") && !answer.contains(&code));
     }
-    assert_eq!(world.pair(&code, "Phone").await.0, 201, "the code is unspent");
+    assert_eq!(
+        world.pair(&code, "Phone").await.0,
+        201,
+        "the code is unspent"
+    );
 }
