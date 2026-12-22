@@ -4,8 +4,9 @@
 //! Every write through `/v1/money/budget/*` is kept with its `Idempotency-Key` and `If-Match`,
 //! then sent in order. While ynab-rs can't be reached (or is in maintenance, or the connection
 //! needs reconnecting), the write waits: it is shown as "Waiting to sync", is never part of any
-//! balance (balances come from ynab-rs only), and is replayed later with the same key and
-//! revision, never a fresher one. A replay that ynab-rs refuses (409 and its `details.reason`,
+//! balance (balances come from ynab-rs only), and is replayed later with the same key. It is
+//! sent with the revision it was prepared against, or a later one when our own earlier changes
+//! are all that came between (`chain`). A replay that ynab-rs refuses (409 and its `details.reason`,
 //! 403, 422…) moves to the owner's review list; it is never dropped or forced. A refusal
 //! while the owner is submitting goes straight back to the form instead.
 //!
@@ -29,14 +30,14 @@ use axum::{
 };
 use drizzle::core::{
     NonEmpty, asc,
-    expr::{and, eq, is_null},
+    expr::{and, eq, gt, is_null, lt, ne, or},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::{
-    Down, Fail, Money,
+    Down, Fail, Money, chain,
     client::{Method, Reply, encode},
     invalid, proxy, reply,
 };
@@ -79,6 +80,8 @@ pub(super) fn view(row: &SelectBudgetOutbox) -> Value {
         "path": row.path,
         "body": row.body,
         "ifMatch": row.if_match,
+        "sentIfMatch": row.sent_if_match,
+        "sentBody": row.sent_body,
         "attempts": row.attempts,
         "lastAttemptAt": row.last_attempt_at,
         "lastError": row.last_error,
@@ -197,6 +200,46 @@ pub(super) async fn counts(money: &Money) -> Result<Value, StorageError> {
     }))
 }
 
+/// The revision and body to send a write with. One that may already have been sent goes again
+/// exactly as it was.
+async fn request(
+    money: &Money,
+    row: &SelectBudgetOutbox,
+    budget: &str,
+    user: &str,
+) -> Result<(Option<String>, Option<Value>), StorageError> {
+    if row.outcome_unknown {
+        let if_match = row.sent_if_match.clone().or(row.if_match.clone());
+        return Ok((if_match, row.sent_body.clone()));
+    }
+    let as_prepared = (row.if_match.clone(), None);
+    let Some(prepared) = row.if_match.as_deref().and_then(chain::revision_of) else {
+        return Ok(as_prepared);
+    };
+    let seq = row.seq;
+    let earlier: Vec<SelectBudgetOutbox> = money
+        .db()
+        .read(move |tx, s| {
+            let outbox = s.budget_outbox;
+            tx.select(())
+                .from(outbox)
+                .r#where(and(
+                    lt(outbox.seq, seq),
+                    or(
+                        ne(outbox.state, "applied"),
+                        gt(outbox.budget_revision, prepared),
+                    ),
+                ))
+                .order_by(asc(outbox.seq))
+                .all()
+        })
+        .await?;
+    Ok(match chain::repoint(row, &earlier, budget, user) {
+        Some(moved) => (Some(moved.if_match), moved.body),
+        None => as_prepared,
+    })
+}
+
 /// Sends waiting writes oldest first until one has to wait. A write ynab-rs refuses goes back to
 /// the form that is still waiting for it (`rejected`), else onto the review list.
 pub(super) async fn drain(money: &Money) -> Result<(), StorageError> {
@@ -257,21 +300,25 @@ async fn drain_now(money: &Money) -> Result<(), StorageError> {
             update(money, row.seq, review).await?;
             continue;
         }
+        let (if_match, changed) = request(money, &row, &budget, &user).await?;
         let sending = UpdateBudgetOutbox::default()
             .with_budget_id(set_nullable(Some(budget.clone())))
             .with_user_id(set_nullable(Some(user)))
+            .with_sent_if_match(set_nullable(if_match.clone()))
+            .with_sent_body(set_nullable(changed.clone()))
             .with_outcome_unknown(true);
         if !update_while(money, row.seq, "waiting", sending).await? {
             // Discarded just now.
             continue;
         }
         let mut headers = vec![("idempotency-key", row.idempotency_key.clone())];
-        if let Some(revision) = &row.if_match {
-            headers.push(("if-match", revision.clone()));
+        if let Some(revision) = if_match {
+            headers.push(("if-match", revision));
         }
         let method = Method::parse(&row.method).unwrap_or(Method::Post);
         let rel = format!("budgets/{}/{}", encode(&budget), row.path);
-        let body = Some(row.body.clone()).filter(|body| !body.is_null());
+        let body = changed.unwrap_or_else(|| row.body.clone());
+        let body = Some(body).filter(|body| !body.is_null());
         let sent = money.send(&live, method, &rel, headers, body).await;
         // Applied, refused or unanswered, the budget may have changed.
         money.0.cache.clear();
@@ -315,6 +362,7 @@ async fn settle(
             .with_state("applied")
             .with_problem(set_nullable(None::<Value>))
             .with_receipt(set_nullable(Some(reply.body.clone())))
+            .with_budget_revision(set_nullable(reply.revision))
             .with_applied_at(set_nullable(Some(now())));
         return update(money, row.seq, applied).await;
     }

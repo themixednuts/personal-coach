@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "ead73e31-06f6-42c3-aea0-f53a41e00a47",
+  "id": "195cead2-e7d2-4819-a382-df209d4a965d",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -1046,9 +1046,31 @@
     {
       "entityType": "columns",
       "table": "budget_outbox",
+      "name": "sent_if_match",
+      "type": "TEXT",
+      "notNull": false,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "columns",
+      "table": "budget_outbox",
       "name": "body",
       "type": "TEXT",
       "notNull": true,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "columns",
+      "table": "budget_outbox",
+      "name": "sent_body",
+      "type": "TEXT",
+      "notNull": false,
       "autoincrement": null,
       "default": null,
       "generated": null,
@@ -1158,6 +1180,23 @@
       "default": null,
       "generated": null,
       "collate": null
+    },
+    {
+      "entityType": "columns",
+      "table": "budget_outbox",
+      "name": "budget_revision",
+      "type": "INTEGER",
+      "notNull": false,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "checks",
+      "table": "budget_outbox",
+      "name": "budget_outbox_budget_revision_check",
+      "value": "budget_revision > 0"
     },
     {
       "entityType": "columns",

@@ -92,7 +92,9 @@ export const OutboxItem = Schema.Struct({
 	method: Schema.String,
 	path: Schema.String,
 	body: Schema.Unknown,
+	/** The revision it was prepared against, and the one it was last sent with. */
 	ifMatch: Schema.optionalKey(text),
+	sentIfMatch: Schema.optionalKey(text),
 	attempts: Schema.Number,
 	lastAttemptAt: text,
 	lastError: text,

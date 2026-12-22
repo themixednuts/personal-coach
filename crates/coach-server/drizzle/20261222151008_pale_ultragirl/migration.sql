@@ -110,7 +110,9 @@ CREATE TABLE `budget_outbox` (
 	`budget_id` TEXT,
 	`user_id` TEXT,
 	`if_match` TEXT,
+	`sent_if_match` TEXT,
 	`body` TEXT NOT NULL,
+	`sent_body` TEXT,
 	`state` TEXT NOT NULL,
 	`cash` INTEGER DEFAULT 0 NOT NULL,
 	`outcome_unknown` INTEGER DEFAULT 0 NOT NULL,
@@ -120,6 +122,7 @@ CREATE TABLE `budget_outbox` (
 	`status_code` INTEGER,
 	`problem` TEXT,
 	`receipt` TEXT,
+	`budget_revision` INTEGER,
 	`created_at` TEXT DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) NOT NULL,
 	`applied_at` TEXT,
 	`deleted_at` TEXT,
@@ -129,7 +132,8 @@ CREATE TABLE `budget_outbox` (
 	CONSTRAINT `budget_outbox_path_check` CHECK(length(path) BETWEEN 1 AND 600),
 	CONSTRAINT `budget_outbox_budget_id_check` CHECK(length(budget_id) BETWEEN 1 AND 200),
 	CONSTRAINT `budget_outbox_user_id_check` CHECK(length(user_id) BETWEEN 1 AND 200),
-	CONSTRAINT `budget_outbox_state_check` CHECK(state IN ('needsDetails', 'waiting', 'applied', 'review', 'rejected'))
+	CONSTRAINT `budget_outbox_state_check` CHECK(state IN ('needsDetails', 'waiting', 'applied', 'review', 'rejected')),
+	CONSTRAINT `budget_outbox_budget_revision_check` CHECK(budget_revision > 0)
 );
 --> statement-breakpoint
 CREATE TABLE `grocery_skip` (

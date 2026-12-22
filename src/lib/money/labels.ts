@@ -34,8 +34,8 @@ export const operationText: Record<string, string> = {
 	addScheduledTransaction: 'Add bill',
 	editScheduledTransaction: 'Edit bill',
 	endScheduledTransaction: 'End bill',
-	skipScheduledTransaction: 'Skip bill',
-	materializeScheduledTransaction: 'Enter bill',
+	skipScheduledOccurrence: 'Skip bill',
+	enterScheduledOccurrence: 'Enter bill',
 	mergePayees: 'Merge payees',
 	renamePayee: 'Rename payee',
 	setPayeeAutoCategorize: 'Payee auto-category',
@@ -49,6 +49,17 @@ export const operationText: Record<string, string> = {
 export const operationLabel = (operation: string) =>
 	operationText[operation] ??
 	operation.replace(/([A-Z])/g, ' $1').replace(/^./, (c) => c.toUpperCase());
+
+const revision = (tag: string | null | undefined) => tag?.match(/^"rev-(\d+)/)?.[1];
+
+/** A change sent with a later revision than it was prepared against: only ever its owner's own. */
+export const followedText = (item: { ifMatch?: string | null; sentIfMatch?: string | null }) => {
+	const prepared = revision(item.ifMatch);
+	const sent = revision(item.sentIfMatch);
+	return prepared && sent && prepared !== sent
+		? `Your own earlier changes went in first (version ${prepared} to ${sent}), then it was sent.`
+		: null;
+};
 
 /** A change was sent and no answer came back. */
 export const maySaved =
