@@ -5,7 +5,7 @@ import { requestIdOf } from '#lib/server/effect/form.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
 import { budgetRead, moneyStatus, readOutbox, syncOutbox } from '#lib/server/money/api.js';
 import { Accounts, MonthPlan } from '#lib/server/money/contracts.js';
-import { failed, field } from '#lib/server/money/forms.js';
+import { failed, failureOf, field } from '#lib/server/money/forms.js';
 import { gateOf, summaryOf } from '#lib/server/money/view.js';
 import type { Actions, PageServerLoad } from './$types.js';
 
@@ -94,7 +94,7 @@ export const actions: Actions = {
 		const where = field(form, 'category');
 		const name = `item:${id}`;
 		const accountId = field(form, 'accountId');
-		const payee = field(form, 'payee').slice(0, 120);
+		const payee = field(form, 'payee').slice(0, 100);
 		if (!accountId) return fail(422, { form: name, message: 'Choose an account.' });
 		if (!payee) return fail(422, { form: name, message: 'Enter a payee.' });
 		if (where !== 'rta' && !where.startsWith('category:'))
@@ -114,7 +114,7 @@ export const actions: Actions = {
 				ok: true as const,
 				message: String(r.message ?? 'Sent.')
 			})),
-			{ redirectTo: () => back, failure: (problem) => ({ form: name, message: problem.message }) }
+			{ redirectTo: () => back, failure: (problem) => failureOf(name, form, problem) }
 		);
 	},
 

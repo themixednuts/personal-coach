@@ -1,3 +1,5 @@
+mod outages;
+
 use std::{path::PathBuf, time::Duration};
 
 use axum::{
@@ -45,6 +47,10 @@ struct World {
 
 impl World {
     async fn new(name: &str, ttl: Duration) -> Self {
+        Self::answering(name, ttl, Duration::from_secs(4)).await
+    }
+
+    async fn answering(name: &str, ttl: Duration, answer_within: Duration) -> Self {
         let (db, db_path) = temp_db(name);
         let fake = Fake::start().await;
         let key_dir = std::env::temp_dir().join(format!("coach-money-{}", uuid::Uuid::new_v4()));
@@ -56,6 +62,7 @@ impl World {
                 plan_ttl: ttl,
                 other_ttl: ttl,
                 replay_every: Duration::from_secs(3600),
+                answer_within,
             },
         );
         Self {
@@ -68,7 +75,11 @@ impl World {
     }
 
     async fn connected(name: &str, ttl: Duration) -> Self {
-        let world = Self::new(name, ttl).await;
+        Self::new(name, ttl).await.connected_now().await
+    }
+
+    async fn connected_now(self) -> Self {
+        let world = self;
         let (status, body) = world.connect().await;
         assert_eq!(
             (status, &body["status"]),
@@ -148,6 +159,29 @@ impl World {
             Some(json!({"accountId": "checking", "date": "2026-12-10", "payee": payee, "categoryKind": "category", "categoryId": "api-groceries", "amountMilliunits": -12340})),
         )
         .await
+    }
+
+    /// The access token now needs a refresh before the next call.
+    async fn expire_soon(&self) {
+        self.db
+            .write(|tx, s| {
+                tx.update(s.budget_connection)
+                    .set(UpdateBudgetConnection::default().with_access_expires_at(now()))
+                    .r#where(eq(s.budget_connection.id, 1))
+                    .execute()?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn prices(&self) -> usize {
+        let rows: Vec<SelectPriceObservation> = self
+            .db
+            .read(|tx, s| tx.select(()).from(s.price_observation).all())
+            .await
+            .unwrap();
+        rows.len()
     }
 
     async fn outbox(&self) -> Vec<SelectBudgetOutbox> {
@@ -446,7 +480,23 @@ fn writes_wait_while_unreachable_and_replay_in_order_exactly_once() {
 async fn writes_wait_while_unreachable_and_replay_in_order_exactly_once_body() {
     let world = World::connected("money-replay", Duration::from_secs(30)).await;
     world.fake.set_down(true);
-    let (status, first) = world.add_transaction("queued-0001", "Corner Market").await;
+    // The assignment goes first: it is checked against the revision it was prepared with, and
+    // anything sent before it would change that.
+    let assign = json!({"categoryId": "api-groceries", "assignedMilliunits": 300_000, "previousAssignedMilliunits": 250_000});
+    let headers = [
+        ("idempotency-key", "queued-0001"),
+        ("if-match", "\"rev-7\""),
+    ];
+    let (status, _) = world
+        .call(
+            "POST",
+            "months/2026-12/assignments",
+            &headers,
+            Some(assign.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let (status, first) = world.add_transaction("queued-0002", "Corner Market").await;
     assert_eq!(
         (
             status,
@@ -461,24 +511,10 @@ async fn writes_wait_while_unreachable_and_replay_in_order_exactly_once_body() {
             &json!("addTransaction")
         )
     );
-    let assign = json!({"categoryId": "api-groceries", "assignedMilliunits": 300_000, "previousAssignedMilliunits": 250_000});
-    let headers = [
-        ("idempotency-key", "queued-0002"),
-        ("if-match", "\"rev-7\""),
-    ];
-    let (status, _) = world
-        .call(
-            "POST",
-            "months/2026-12/assignments",
-            &headers,
-            Some(assign.clone()),
-        )
-        .await;
-    assert_eq!(status, StatusCode::ACCEPTED);
     let listed = world.listed().await;
     assert_eq!(
         listed["counts"],
-        json!({"needsDetails": 0, "waiting": 2, "review": 0})
+        json!({"needsDetails": 0, "waiting": 2, "review": 0, "outcomeUnknown": 1})
     );
     assert_eq!(
         listed["items"]
@@ -487,13 +523,13 @@ async fn writes_wait_while_unreachable_and_replay_in_order_exactly_once_body() {
             .iter()
             .map(|i| i["operation"].clone())
             .collect::<Vec<_>>(),
-        [json!("addTransaction"), json!("assignMoney")]
+        [json!("assignMoney"), json!("addTransaction")]
     );
     assert!(world.fake.state().applied.is_empty());
 
     // Back: replayed in order, with the key and revision they were prepared with.
     world.fake.set_down(false);
-    outbox::drain(&world.money, None).await.unwrap();
+    outbox::drain(&world.money).await.unwrap();
     let applied: Vec<_> = world
         .fake
         .state()
@@ -506,15 +542,15 @@ async fn writes_wait_while_unreachable_and_replay_in_order_exactly_once_body() {
         [
             (
                 "POST".to_owned(),
-                format!("budgets/{BUDGET}/transactions"),
+                format!("budgets/{BUDGET}/months/2026-12/assignments"),
                 "queued-0001".to_owned(),
-                None
+                Some("\"rev-7\"".to_owned())
             ),
             (
                 "POST".to_owned(),
-                format!("budgets/{BUDGET}/months/2026-12/assignments"),
+                format!("budgets/{BUDGET}/transactions"),
                 "queued-0002".to_owned(),
-                Some("\"rev-7\"".to_owned())
+                None
             ),
         ]
     );
@@ -530,7 +566,7 @@ async fn writes_wait_while_unreachable_and_replay_in_order_exactly_once_body() {
         (StatusCode::OK, &json!("applied"), &json!("api-groceries"))
     );
     assert_eq!(world.api_writes(), writes);
-    let (status, body) = world.add_transaction("queued-0001", "Someone Else").await;
+    let (status, body) = world.add_transaction("queued-0002", "Someone Else").await;
     assert_eq!(
         (status, &body["code"]),
         (StatusCode::CONFLICT, &json!("idempotencyKeyReused"))
@@ -549,7 +585,7 @@ async fn writes_wait_while_unreachable_and_replay_in_order_exactly_once_body() {
         })
         .await
         .unwrap();
-    outbox::drain(&world.money, None).await.unwrap();
+    outbox::drain(&world.money).await.unwrap();
     assert_eq!(world.api_writes(), writes + 1, "sent again");
     assert_eq!(world.fake.state().applied.len(), 2, "applied once");
     assert_eq!(outbox::applied(&world.money).await.len(), 2);
@@ -571,7 +607,7 @@ async fn writes_wait_while_unreachable_and_replay_in_order_exactly_once_body() {
     // Reconnecting sends them, in order.
     world.fake.state().revoked = false;
     assert_eq!(world.connect().await.1["status"], "connected");
-    outbox::drain(&world.money, None).await.unwrap();
+    outbox::drain(&world.money).await.unwrap();
     let keys: Vec<String> = world
         .fake
         .state()
@@ -604,12 +640,12 @@ async fn a_refused_replay_goes_to_review_with_its_reason_and_is_never_resent_bod
     }
     world.fake.set_down(false);
     world.fake.state().next_write = outcomes.iter().copied().collect();
-    outbox::drain(&world.money, None).await.unwrap();
+    outbox::drain(&world.money).await.unwrap();
     assert!(world.fake.state().applied.is_empty(), "nothing forced");
     let listed = world.listed().await;
     assert_eq!(
         listed["counts"],
-        json!({"needsDetails": 0, "waiting": 0, "review": 10})
+        json!({"needsDetails": 0, "waiting": 0, "review": 10, "outcomeUnknown": 0})
     );
     let items = listed["items"].as_array().unwrap();
     for (item, reason) in items.iter().zip(REASONS) {
@@ -624,7 +660,7 @@ async fn a_refused_replay_goes_to_review_with_its_reason_and_is_never_resent_bod
 
     // Never re-sent by itself.
     let writes = world.api_writes();
-    outbox::drain(&world.money, None).await.unwrap();
+    outbox::drain(&world.money).await.unwrap();
     assert_eq!(world.api_writes(), writes);
 
     // The owner dismisses one (and can bring it back); applied ones can't be dismissed.
@@ -718,11 +754,7 @@ async fn tokens_refresh_once_rotate_and_a_revoked_grant_asks_to_reconnect_body()
 
     // The next refresh uses the rotated token, and an access token near its end refreshes
     // before any call.
-    world
-        .money
-        .update_connection(UpdateBudgetConnection::default().with_access_expires_at(now()))
-        .await
-        .unwrap();
+    world.expire_soon().await;
     assert_eq!(
         world.get("months/current?refresh=1").await.0,
         StatusCode::OK
@@ -793,7 +825,7 @@ async fn cash_expenses_wait_for_details_then_sync_body() {
 
     world.connect().await;
     // Connecting doesn't send it: the owner hasn't chosen where it goes.
-    outbox::drain(&world.money, None).await.unwrap();
+    outbox::drain(&world.money).await.unwrap();
     assert!(world.fake.state().applied.is_empty());
     let id = created["change"]["id"].as_str().unwrap().to_owned();
     let details = |body: Value| {

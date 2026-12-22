@@ -222,6 +222,7 @@ const change = {
 	id: 'c1',
 	operation: 'addTransaction',
 	state: 'needsDetails',
+	outcomeUnknown: false,
 	method: 'POST',
 	path: 'transactions',
 	body: { date: '2026-12-09', amountMilliunits: -6400, memo: 'coffee' },

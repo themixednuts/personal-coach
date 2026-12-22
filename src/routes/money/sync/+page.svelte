@@ -2,16 +2,17 @@
 	/**
 	 * Waiting to sync: changes kept by your coach server, not (yet) in the budget or any balance.
 	 * Cash entries wait for their details; waiting changes send themselves in order once the budget
-	 * answers; refused ones stay on the review list with the budget's reason until discarded.
+	 * answers; refused ones stay on the review list with the budget's reason until discarded. One
+	 * that was sent without an answer may already be saved: it says so, and can't be discarded
+	 * until the budget settles it.
 	 */
-	import { enhance, type SubmitFunction } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
+	import { enhance } from '$app/forms';
 	import { RefreshCw } from '@lucide/svelte';
 	import { cashText } from '#lib/cash.js';
 	import { dayLabel, gateTitle, operationLabel, reasonText } from '#lib/money/labels.js';
+	import { submitChange } from '#lib/money/submit.js';
 	import { money } from '#lib/money.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
-	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
 
 	let { data, form }: PageProps = $props();
@@ -23,22 +24,11 @@
 	const discarded = $derived(data.outbox.items.filter((i) => i.discardedAt && !i.appliedAt));
 	const failedForm = $derived(form && 'form' in form && 'message' in form && !('ok' in form) ? String(form.form) : null);
 	const failure = $derived(form && 'message' in form ? String(form.message) : null);
+	const unknown = $derived(live.some((i) => i.outcomeUnknown));
 	const canSend = $derived(data.summary.connected && data.summary.canWrite && !!data.accounts);
 
 	let saving = $state(false);
-	const write: SubmitFunction = () => {
-		saving = true;
-		return async ({ result, update }) => {
-			try {
-				if (result.type === 'success' && result.data && 'ok' in result.data) {
-					await invalidateAll();
-					showToast(String(result.data.message));
-				} else await update({ reset: false });
-			} finally {
-				saving = false;
-			}
-		};
-	};
+	const write = submitChange((sending) => (saving = sending));
 
 	const body = (item: Item) => (item.body && typeof item.body === 'object' ? (item.body as Record<string, unknown>) : {});
 	/** What the change is, from its own body: an amount, a payee or memo, a date. */
@@ -51,6 +41,17 @@
 		if (typeof b.amountMilliunits === 'number') parts.push(money(b.amountMilliunits, { signed: b.amountMilliunits > 0 }));
 		else if (typeof b.assignedMilliunits === 'number') parts.push(`Assigned ${money(b.assignedMilliunits)}`);
 		return parts.join(' · ');
+	}
+	/** What was entered before, when the budget refused it. */
+	function entered(item: Item) {
+		const b = body(item);
+		const text = (value: unknown) => (typeof value === 'string' ? value : '');
+		const category = text(b.categoryId);
+		return {
+			accountId: text(b.accountId),
+			payee: text(b.payee),
+			category: b.categoryKind === 'ready-to-assign' ? 'rta' : category ? `category:${category}` : ''
+		};
 	}
 	const day = (item: Item) => {
 		const b = body(item);
@@ -70,7 +71,7 @@
 <svelte:head><title>Waiting to sync · Money</title></svelte:head>
 
 {#snippet discard(item: Item, label = 'Discard')}
-	<form method="POST" action="?/discard" use:enhance={write}>
+	<form method="POST" action="?/discard" data-form={`item:${item.id}`} use:enhance={write}>
 		<input type="hidden" name="id" value={item.id} />
 		<button class="pc-btn pc-btn--sm" disabled={saving} aria-label={`${label} ${describe(item)}`}>{label}</button>
 	</form>
@@ -82,7 +83,10 @@
 
 <div class="page sync">
 	<PageHeader title="Waiting to sync" back={{ href: '/money', label: 'Money' }} />
-	<p class="pc-row__meta intro">Kept on your coach server. None of this is in your budget or any balance until it syncs.</p>
+	<p class="pc-row__meta intro">
+		{#if unknown}Kept on your coach server until your budget confirms it. A change that may already be saved was sent, but no answer came back: don't enter it again.
+		{:else}Kept on your coach server. None of this is in your budget or any balance until it syncs.{/if}
+	</p>
 
 	{#if data.gate}
 		<p class="pc-callout" role="status"><strong>{gateTitle[!data.gate.configured && data.gate.status === 'notConnected' ? 'notConfigured' : data.gate.status]}.</strong> {data.gate.message}</p>
@@ -92,33 +96,35 @@
 		<div class="pc-sh"><h2 class="pc-sh__title" id="details-h">Cash entries</h2><span class="pc-sh__meta">{details.length}</span></div>
 		<ul class="pc-card is-flush pc-list">
 			{#each details as item (item.id)}
+				{@const before = entered(item)}
 				<li class="pc-row entry">
 					<span class="pc-row__body">
 						<span class="pc-row__title">{describe(item)}</span>
 						<span class="pc-row__meta">Spent {day(item)} · needs account, payee and category</span>
+						{#if problemOf(item)}<span class="reason">Your budget refused it: {problemOf(item)}</span>{/if}
 					</span>
 					{#if canSend}
 						<details class="complete" open={failedForm === `item:${item.id}`}>
 							<summary class="pc-btn pc-btn--sm pc-btn--primary">Add details</summary>
-							<form class="fields" method="POST" action="?/complete" use:enhance={write}>
+							<form class="fields" method="POST" action="?/complete" data-form={`item:${item.id}`} use:enhance={write}>
 								<input type="hidden" name="id" value={item.id} />
 								<input type="hidden" name="requestId" value={data.requestIds[item.id]} />
 								<label class="pc-field">
 									<span>Account</span>
 									<select name="accountId" required>
-										{#each data.accounts ?? [] as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
+										{#each data.accounts ?? [] as a (a.id)}<option value={a.id} selected={a.id === before.accountId}>{a.name}</option>{/each}
 									</select>
 								</label>
 								<label class="pc-field">
 									<span>Payee</span>
-									<input name="payee" required maxlength="120" autocomplete="off" placeholder="Where it was spent" />
+									<input name="payee" required maxlength="100" autocomplete="off" placeholder="Where it was spent" value={before.payee} />
 								</label>
 								<label class="pc-field">
 									<span>Category</span>
 									<select name="category" required>
-										<option value="" disabled selected>Choose…</option>
-										<option value="rta">Ready to assign</option>
-										{#each data.groups ?? [] as g (g.name)}<optgroup label={g.name}>{#each g.categories as c (c.id)}<option value={`category:${c.id}`}>{c.name}</option>{/each}</optgroup>{/each}
+										<option value="" disabled selected={!before.category}>Choose…</option>
+										<option value="rta" selected={before.category === 'rta'}>Ready to assign</option>
+										{#each data.groups ?? [] as g (g.name)}<optgroup label={g.name}>{#each g.categories as c (c.id)}<option value={`category:${c.id}`} selected={before.category === `category:${c.id}`}>{c.name}</option>{/each}</optgroup>{/each}
 									</select>
 								</label>
 								<button class="pc-btn pc-btn--primary" disabled={saving}>Send to budget</button>
@@ -147,8 +153,9 @@
 					<span class="pc-row__body">
 						<span class="pc-row__title">{describe(item)}</span>
 						<span class="pc-row__meta">{day(item)}{item.lastError ? ` · ${lastError[item.lastError] ?? item.lastError}` : ''}{item.attempts ? ` · tried ${item.attempts}×` : ''}</span>
+						{#if item.outcomeUnknown}<span class="reason">It was sent without an answer, so it may already be saved. You can discard it once your budget answers.</span>{/if}
 					</span>
-					{@render discard(item)}
+					{#if !item.outcomeUnknown}{@render discard(item)}{/if}
 					{@render problem(item)}
 				</li>
 			{:else}
@@ -156,7 +163,7 @@
 			{/each}
 		</ul>
 		{#if waiting.length}
-			<form class="retry" method="POST" action="?/retry" use:enhance={write}>
+			<form class="retry" method="POST" action="?/retry" data-form="retry" use:enhance={write}>
 				<button class="pc-btn" disabled={saving}><RefreshCw size={16} aria-hidden="true" />Retry now</button>
 				<span class="pc-row__meta">They also retry on their own every 30 seconds, in order.</span>
 			</form>
@@ -171,10 +178,12 @@
 				<li class="pc-row entry" data-review>
 					<span class="pc-row__body">
 						<span class="pc-row__title">{describe(item)}</span>
-						<span class="pc-row__meta">{day(item)} · your budget refused it</span>
+						<span class="pc-row__meta">{day(item)} · {item.outcomeUnknown ? 'sent, but never confirmed' : 'your budget refused it'}</span>
 						{#if item.reason && reasonText[item.reason]}<span class="reason">{reasonText[item.reason]}</span>{/if}
 						{#if problemOf(item) && !(item.reason && reasonText[item.reason] && problemOf(item)?.startsWith(reasonText[item.reason].slice(0, -1)))}<span class="reason quiet">{problemOf(item)}</span>{/if}
-						<span class="pc-row__meta">It won't be sent again. Discard it, and make the change again if you still want it.</span>
+						<span class="pc-row__meta">{item.outcomeUnknown
+								? "It may already be saved, and won't be sent again. Check your budget before you discard it or make the change again."
+								: "It won't be sent again. Discard it, and make the change again if you still want it."}</span>
 					</span>
 					{@render discard(item)}
 					{@render problem(item)}
@@ -192,7 +201,7 @@
 				{#each discarded as item (item.id)}
 					<li class="pc-row entry">
 						<span class="pc-row__body"><span class="pc-row__title">{describe(item)}</span><span class="pc-row__meta">{day(item)} · discarded</span></span>
-						<form method="POST" action="?/restore" use:enhance={write}>
+						<form method="POST" action="?/restore" data-form={`item:${item.id}`} use:enhance={write}>
 							<input type="hidden" name="id" value={item.id} />
 							<button class="pc-btn pc-btn--sm" disabled={saving} aria-label={`Restore ${describe(item)}`}>Restore</button>
 						</form>

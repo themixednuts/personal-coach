@@ -59,7 +59,7 @@ export const actions: Actions = {
 				revision: revisionOf(data),
 				body: { occurrenceDate: day }
 			}),
-			{ done: 'Entered.', back: '/money/bills' }
+			{ data, done: 'Entered.', back: '/money/bills' }
 		);
 	},
 
@@ -76,7 +76,7 @@ export const actions: Actions = {
 				revision: revisionOf(data),
 				body: { occurrenceDate: day }
 			}),
-			{ done: 'Skipped.', back: '/money/bills' }
+			{ data, done: 'Skipped.', back: '/money/bills' }
 		);
 	},
 
@@ -91,7 +91,7 @@ export const actions: Actions = {
 				requestId: keyOf(data),
 				revision: revisionOf(data)
 			}),
-			{ done: 'Bill ended.', back: '/money/bills' }
+			{ data, done: 'Bill ended.', back: '/money/bills' }
 		);
 	},
 
@@ -136,7 +136,7 @@ export const actions: Actions = {
 					...(frequency === 'once' ? {} : { interval })
 				}
 			}),
-			{ done: 'Bill added.', back: '/money/bills' }
+			{ data, done: 'Bill added.', back: '/money/bills' }
 		);
 	}
 };

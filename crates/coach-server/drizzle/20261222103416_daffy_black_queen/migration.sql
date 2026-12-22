@@ -66,6 +66,7 @@ CREATE TABLE `budget_connection` (
 	`token_generation` INTEGER DEFAULT 0 NOT NULL,
 	`reauth_required` INTEGER DEFAULT 0 NOT NULL,
 	`budget_id` TEXT,
+	`user_id` TEXT,
 	`grocery_category_ids` TEXT NOT NULL,
 	`connected_at` TEXT NOT NULL,
 	`updated_at` TEXT NOT NULL,
@@ -73,6 +74,7 @@ CREATE TABLE `budget_connection` (
 	CONSTRAINT `budget_connection_token_endpoint_check` CHECK(length(token_endpoint) BETWEEN 8 AND 400),
 	CONSTRAINT `budget_connection_client_id_check` CHECK(length(client_id) BETWEEN 1 AND 200),
 	CONSTRAINT `budget_connection_budget_id_check` CHECK(length(budget_id) BETWEEN 1 AND 200),
+	CONSTRAINT `budget_connection_user_id_check` CHECK(length(user_id) BETWEEN 1 AND 200),
 	CONSTRAINT `budget_connection_grocery_category_ids_check` CHECK(json_valid(grocery_category_ids)),
 	CONSTRAINT `budget_connection_singleton` CHECK(id = 1)
 );
@@ -106,9 +108,12 @@ CREATE TABLE `budget_outbox` (
 	`method` TEXT NOT NULL,
 	`path` TEXT NOT NULL,
 	`budget_id` TEXT,
+	`user_id` TEXT,
 	`if_match` TEXT,
 	`body` TEXT NOT NULL,
 	`state` TEXT NOT NULL,
+	`cash` INTEGER DEFAULT 0 NOT NULL,
+	`outcome_unknown` INTEGER DEFAULT 0 NOT NULL,
 	`attempts` INTEGER DEFAULT 0 NOT NULL,
 	`last_attempt_at` TEXT,
 	`last_error` TEXT,
@@ -123,6 +128,7 @@ CREATE TABLE `budget_outbox` (
 	CONSTRAINT `budget_outbox_method_check` CHECK(method IN ('POST', 'PUT', 'PATCH', 'DELETE')),
 	CONSTRAINT `budget_outbox_path_check` CHECK(length(path) BETWEEN 1 AND 600),
 	CONSTRAINT `budget_outbox_budget_id_check` CHECK(length(budget_id) BETWEEN 1 AND 200),
+	CONSTRAINT `budget_outbox_user_id_check` CHECK(length(user_id) BETWEEN 1 AND 200),
 	CONSTRAINT `budget_outbox_state_check` CHECK(state IN ('needsDetails', 'waiting', 'applied', 'review', 'rejected'))
 );
 --> statement-breakpoint

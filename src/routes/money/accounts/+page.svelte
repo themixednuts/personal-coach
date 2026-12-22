@@ -4,16 +4,15 @@
 	 * them), approvals waiting, and each bank feed's health. Net worth is the sum the budget
 	 * reports per account, never a guess. Closed accounts fold away.
 	 */
-	import { enhance, type SubmitFunction } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
+	import { enhance } from '$app/forms';
 	import { ChevronRight, CreditCard, Landmark, LineChart, Plus } from '@lucide/svelte';
 	import MoneyGate from '#lib/money/MoneyGate.svelte';
 	import SyncStrip from '#lib/money/SyncStrip.svelte';
 	import { accountKindText, ago, dayLabel } from '#lib/money/labels.js';
+	import { keyFor, submitChange } from '#lib/money/submit.js';
 	import { money as format } from '#lib/money.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
-	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
 
 	let { data, form }: PageProps = $props();
@@ -30,20 +29,10 @@
 
 	let sheet = $state(false);
 	let saving = $state(false);
-	const write: SubmitFunction = () => {
-		saving = true;
-		return async ({ result, update }) => {
-			try {
-				if (result.type === 'success' && result.data && 'ok' in result.data) {
-					sheet = false;
-					await invalidateAll();
-					showToast(String(result.data.message));
-				} else await update({ reset: false });
-			} finally {
-				saving = false;
-			}
-		};
-	};
+	const write = submitChange(
+		(sending) => (saving = sending),
+		() => (sheet = false)
+	);
 	const feedText = (feed: NonNullable<(typeof all)[number]['bankFeed']>) =>
 		feed.lifecycle === 'active'
 			? `Bank feed · ${feed.lastSuccessfulAtMillis ? `synced ${ago(new Date(feed.lastSuccessfulAtMillis).toISOString())}` : 'not synced yet'}`
@@ -131,8 +120,9 @@
 
 {#if view.data && view.summary.canWrite}
 	<Sheet id="add-account" title="Add account" bind:open={sheet} initiallyOpen={!!failure}>
-		<form class="sheet-form" method="POST" action="?/addAccount" use:enhance={write}>
-			<input type="hidden" name="requestId" value={data.requestIds.account} />
+		<form class="sheet-form" method="POST" action="?/addAccount" data-form="account" use:enhance={write}>
+			<input type="hidden" name="requestId" value={keyFor(form, 'account', data.requestIds.account)} />
+			{#if view.revision !== null}<input type="hidden" name="revision" value={view.revision} />{/if}
 			<label class="pc-field">
 				<span>Name</span>
 				<input name="name" required maxlength="80" placeholder="Checking" autocomplete="off" />

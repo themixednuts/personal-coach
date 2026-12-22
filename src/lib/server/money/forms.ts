@@ -5,6 +5,8 @@
  * - waitingToSync → done, saying it waits and isn't in any balance;
  * - rejected / review / refused → the form stays with ynab-rs's own message (`fail`), and the
  *   page reloads with a fresh revision and requestId;
+ * - no answer → it may already be saved: the form keeps its requestId, so sending it again
+ *   can't save it twice;
  * - not connected (any state) → the state's message, never a figure.
  */
 import {
@@ -17,11 +19,19 @@ import {
 import { Effect } from 'effect';
 import type { CoachError } from '../effect/errors.js';
 import type { CoachApi } from '../effect/http.js';
-import { runAction } from '../effect/sveltekit.js';
+import { runAction, type ActionProblem } from '../effect/sveltekit.js';
+import { maySaved } from '#lib/money/labels.js';
 import { toMilliunits } from '#lib/money.js';
 import type { WriteResult } from './api.js';
 
-export type FormFailure = { form: string; message: string; reason?: string | null };
+export type FormFailure = {
+	form: string;
+	message: string;
+	reason?: string | null;
+	/** No answer came: the change may already be saved, and `requestId` must be sent again. */
+	uncertain?: true;
+	requestId?: string;
+};
 export type FormDone = { form: string; ok: true; message: string; waiting: boolean };
 
 const enhanced = (request: Request) => request.headers.has('x-sveltekit-action');
@@ -43,16 +53,21 @@ const statusOf = (result: WriteResult) =>
 			? result.httpStatus
 			: 409;
 
+/** A call to coach-server that failed: turned down, or never answered. */
+export const failureOf = (form: string, data: FormData, problem: ActionProblem): FormFailure =>
+	problem.status < 500
+		? { form, message: problem.message }
+		: { form, message: maySaved, uncertain: true, requestId: field(data, 'requestId') };
+
 /** Runs one write and turns its outcome into the page's answer. */
 export async function writeForm(
 	event: Pick<RequestEvent, 'fetch' | 'request'>,
 	form: string,
 	program: Effect.Effect<WriteResult, CoachError, CoachApi>,
-	options: { done: string; back: string }
+	options: { data: FormData; done: string; back: string }
 ) {
 	const result = await runAction(event, program, {
-		failure: (problem): FormFailure => ({ form, message: problem.message }),
-		unavailable: "Couldn't reach your coach server. Try again."
+		failure: (problem) => failureOf(form, options.data, problem)
 	});
 	if (failed(result)) return result;
 	if (
@@ -61,7 +76,8 @@ export async function writeForm(
 		result.kind === 'needsDetails'
 	) {
 		const waiting = result.kind !== 'applied';
-		if (!enhanced(event.request)) redirect(303, options.back);
+		// Without JavaScript nothing says it is waiting, so go to where it is listed.
+		if (!enhanced(event.request)) redirect(303, waiting ? '/money/sync' : options.back);
 		return {
 			form,
 			ok: true as const,
@@ -69,9 +85,12 @@ export async function writeForm(
 			message: result.kind === 'waitingToSync' ? result.message : options.done
 		} satisfies FormDone;
 	}
+	const unsettled = 'change' in result && result.change?.outcomeUnknown;
 	return fail(statusOf(result), {
 		form,
-		message: result.message,
+		message: unsettled
+			? ` An earlier try got no answer, so it may already be saved: check your budget.`
+			: result.message,
 		reason: 'reason' in result ? result.reason : null
 	} satisfies FormFailure);
 }

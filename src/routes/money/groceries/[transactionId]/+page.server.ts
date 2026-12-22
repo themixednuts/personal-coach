@@ -6,7 +6,7 @@ import {
 	skipGrocery,
 	type PriceLine
 } from '#lib/server/money/api.js';
-import { failed, field, isDay } from '#lib/server/money/forms.js';
+import { failed, failureOf, field, isDay } from '#lib/server/money/forms.js';
 import { toMilliunits } from '#lib/money.js';
 import type { Actions, PageServerLoad } from './$types.js';
 
@@ -58,7 +58,7 @@ export const actions: Actions = {
 			event,
 			logGroceryPrices(event.params.transactionId, { requestId, date, items: lines }),
 			{
-				failure: (problem) => ({ drafts, message: problem.message })
+				failure: (problem) => ({ drafts, message: failureOf('save', form, problem).message })
 			}
 		);
 		if (failed(saved)) return saved;

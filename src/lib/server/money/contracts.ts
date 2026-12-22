@@ -56,7 +56,9 @@ export type Budget = typeof Budget.Type;
 const OutboxCounts = Schema.Struct({
 	needsDetails: Schema.Number,
 	waiting: Schema.Number,
-	review: Schema.Number
+	review: Schema.Number,
+	/** Sent, with no answer to say whether they were saved. */
+	outcomeUnknown: Schema.Number
 });
 export type OutboxCounts = typeof OutboxCounts.Type;
 
@@ -85,6 +87,8 @@ export const OutboxItem = Schema.Struct({
 	id: Schema.String,
 	operation: Schema.String,
 	state: Schema.String,
+	/** It was sent and no answer settled it, so it may already be in the budget. */
+	outcomeUnknown: Schema.Boolean,
 	method: Schema.String,
 	path: Schema.String,
 	body: Schema.Unknown,

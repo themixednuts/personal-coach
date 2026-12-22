@@ -41,7 +41,7 @@ export const actions: Actions = {
 				revision: revisionOf(data),
 				body: { transactionId }
 			}),
-			{ done: 'Matched.', back: '/money/bank' }
+			{ data, done: 'Matched.', back: '/money/bank' }
 		);
 	},
 
@@ -57,7 +57,7 @@ export const actions: Actions = {
 				requestId: keyOf(data),
 				revision: revisionOf(data)
 			}),
-			{ done: 'Unmatched.', back: '/money/bank' }
+			{ data, done: 'Unmatched.', back: '/money/bank' }
 		);
 	}
 };

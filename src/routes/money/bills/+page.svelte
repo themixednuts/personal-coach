@@ -4,15 +4,14 @@
 	 * from the budget's scheduled transactions. Entering one makes it a real transaction; skipping
 	 * moves to the next occurrence.
 	 */
-	import { enhance, type SubmitFunction } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
+	import { enhance } from '$app/forms';
 	import { Plus, Repeat } from '@lucide/svelte';
 	import MoneyGate from '#lib/money/MoneyGate.svelte';
 	import SyncStrip from '#lib/money/SyncStrip.svelte';
 	import { ago, dayLabel, frequencyText } from '#lib/money/labels.js';
+	import { keyFor, submitChange } from '#lib/money/submit.js';
 	import { money as format } from '#lib/money.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
-	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
 
 	let { data, form }: PageProps = $props();
@@ -33,22 +32,9 @@
 
 	let sheet = $state(false);
 	let saving = $state(false);
-	const write =
-		(close = true): SubmitFunction =>
-		() => {
-			saving = true;
-			return async ({ result, update }) => {
-				try {
-					if (result.type === 'success' && result.data && 'ok' in result.data) {
-						if (close) sheet = false;
-						await invalidateAll();
-						showToast(String(result.data.message));
-					} else await update({ reset: false });
-				} finally {
-					saving = false;
-				}
-			};
-		};
+	const busy = (sending: boolean) => (saving = sending);
+	const write = submitChange(busy, () => (sheet = false));
+	const change = submitChange(busy);
 	const units: Record<string, string> = { daily: 'days', weekly: 'weeks', monthly: 'months', yearly: 'years' };
 	const every = (b: (typeof bills)[number]) =>
 		b.interval && b.interval > 1 && units[b.frequency] ? `Every ${b.interval} ${units[b.frequency]}` : (frequencyText[b.frequency] ?? b.frequency);
@@ -70,15 +56,15 @@
 		<span class="pc-row__trail pc-num amt">{money(bill.amountMilliunits)}</span>
 		{#if canWrite && day}
 			<div class="pc-actions acts">
-				<form method="POST" action="?/enter" use:enhance={write(false)}>
-					<input type="hidden" name="requestId" value={data.requestIds.enter} />
+				<form method="POST" action="?/enter" data-form={`bill:${bill.id}`} use:enhance={change}>
+					<input type="hidden" name="requestId" value={keyFor(form, `bill:${bill.id}`, data.requestIds.enter)} />
 					<input type="hidden" name="id" value={bill.id} />
 					<input type="hidden" name="revision" value={bill.revision} />
 					<input type="hidden" name="occurrenceDate" value={day} />
 					<button class="pc-btn pc-btn--sm" disabled={saving}>Enter now</button>
 				</form>
-				<form method="POST" action="?/skip" use:enhance={write(false)}>
-					<input type="hidden" name="requestId" value={data.requestIds.skip} />
+				<form method="POST" action="?/skip" data-form={`bill:${bill.id}`} use:enhance={change}>
+					<input type="hidden" name="requestId" value={keyFor(form, `bill:${bill.id}`, data.requestIds.skip)} />
 					<input type="hidden" name="id" value={bill.id} />
 					<input type="hidden" name="revision" value={bill.revision} />
 					<input type="hidden" name="occurrenceDate" value={day} />
@@ -86,8 +72,8 @@
 				</form>
 				<details>
 					<summary class="pc-btn pc-btn--sm pc-btn--plain">End…</summary>
-					<form method="POST" action="?/end" use:enhance={write(false)}>
-						<input type="hidden" name="requestId" value={data.requestIds.end} />
+					<form method="POST" action="?/end" data-form={`bill:${bill.id}`} use:enhance={change}>
+						<input type="hidden" name="requestId" value={keyFor(form, `bill:${bill.id}`, data.requestIds.end)} />
 						<input type="hidden" name="id" value={bill.id} />
 						<input type="hidden" name="revision" value={bill.revision} />
 						<button class="pc-btn pc-btn--sm pc-btn--accent" disabled={saving}>End this bill</button>
@@ -132,8 +118,8 @@
 
 {#if view.data && canWrite}
 	<Sheet id="add-bill" title="Add bill" bind:open={sheet} initiallyOpen={failedForm === 'add'}>
-		<form class="sheet-form" method="POST" action="?/add" use:enhance={write()}>
-			<input type="hidden" name="requestId" value={data.requestIds.add} />
+		<form class="sheet-form" method="POST" action="?/add" data-form="add" use:enhance={write}>
+			<input type="hidden" name="requestId" value={keyFor(form, 'add', data.requestIds.add)} />
 			{#if view.revision !== null}<input type="hidden" name="revision" value={view.revision} />{/if}
 			<label class="pc-field"><span>Payee</span><input name="payee" required maxlength="100" placeholder="Landlord" autocomplete="off" /></label>
 			<div class="pc-seg wide" role="radiogroup" aria-label="Direction">

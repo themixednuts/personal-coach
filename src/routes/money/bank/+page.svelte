@@ -4,13 +4,12 @@
 	 * wants reviewed. Matching uses the budget's own candidates; approving happens in the account's
 	 * register. Bank connections are managed in the budget itself.
 	 */
-	import { enhance, type SubmitFunction } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
+	import { enhance } from '$app/forms';
 	import { Building2, ExternalLink } from '@lucide/svelte';
 	import MoneyGate from '#lib/money/MoneyGate.svelte';
 	import { ago, dayLabel } from '#lib/money/labels.js';
+	import { keyFor, submitChange } from '#lib/money/submit.js';
 	import { money as format } from '#lib/money.js';
-	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
 
 	let { data, form }: PageProps = $props();
@@ -30,19 +29,7 @@
 	const safeUrl = (url: string | null) => (url && /^https?:\/\//.test(url) ? url : null);
 
 	let saving = $state(false);
-	const write: SubmitFunction = () => {
-		saving = true;
-		return async ({ result, update }) => {
-			try {
-				if (result.type === 'success' && result.data && 'ok' in result.data) {
-					await invalidateAll();
-					showToast(String(result.data.message));
-				} else await update({ reset: false });
-			} finally {
-				saving = false;
-			}
-		};
-	};
+	const write = submitChange((sending) => (saving = sending));
 	const feedState = (f: (typeof feeds)[number]) =>
 		f.attention.unlinked
 			? 'Unlinked: relink it in your budget'
@@ -100,8 +87,8 @@
 						{#if canWrite}
 							<div class="acts">
 								{#if item.transactionId}
-									<form method="POST" action="?/unmatch" use:enhance={write}>
-										<input type="hidden" name="requestId" value={data.requestIds.unmatch} />
+									<form method="POST" action="?/unmatch" data-form={`item:${item.itemId}`} use:enhance={write}>
+										<input type="hidden" name="requestId" value={keyFor(form, `item:${item.itemId}`, data.requestIds.unmatch)} />
 										<input type="hidden" name="itemId" value={item.itemId} />
 										{#if view.revision !== null}<input type="hidden" name="revision" value={view.revision} />{/if}
 										<button class="pc-btn pc-btn--sm" disabled={saving}>Unmatch</button>
@@ -112,8 +99,8 @@
 								{:else if item.matchCandidates.length}
 									<p class="pc-row__meta">Match with:</p>
 									{#each item.matchCandidates as c (c.transactionId)}
-										<form method="POST" action="?/match" use:enhance={write}>
-											<input type="hidden" name="requestId" value={data.requestIds.match} />
+										<form method="POST" action="?/match" data-form={`item:${item.itemId}`} use:enhance={write}>
+											<input type="hidden" name="requestId" value={keyFor(form, `item:${item.itemId}`, data.requestIds.match)} />
 											<input type="hidden" name="itemId" value={item.itemId} />
 											<input type="hidden" name="transactionId" value={c.transactionId} />
 											{#if view.revision !== null}<input type="hidden" name="revision" value={view.revision} />{/if}

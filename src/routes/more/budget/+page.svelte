@@ -104,7 +104,7 @@
 
 	{#if waiting}
 		<p class="pc-row__meta outbox">
-			{waiting} {waiting === 1 ? 'change is' : 'changes are'} kept here, not in your budget. <a href="/money/sync">Waiting to sync</a>
+			{waiting} {waiting === 1 ? 'change is' : 'changes are'} kept here{status.outbox.outcomeUnknown ? ' until your budget confirms them; some may already be saved' : ', not in your budget'}. <a href="/money/sync">Waiting to sync</a>
 		</p>
 	{/if}
 
