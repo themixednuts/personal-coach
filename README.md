@@ -35,6 +35,17 @@ The API listens on `127.0.0.1:4330` and keeps its data in `.coach-data/`. Set op
 
 **Don't expose the API directly to a network.** Set the same long, random `COACH_INTERNAL_TOKEN` for the API and the web app before putting either behind a proxy.
 
+### Apple Health from an iPhone
+
+The iPhone's Shortcuts app can send weight and workouts to one API path, `/v1/health/import`, with a key that can only add that data. With [Tailscale](https://tailscale.com), serve that path beside the web app and nothing else of the API:
+
+```sh
+tailscale serve --bg http://127.0.0.1:4320
+tailscale serve --bg --set-path=/v1/health/import http://127.0.0.1:4330/v1/health/import
+```
+
+The first line is wherever your web app listens. **Settings › Apple Health** has the steps for the iPhone.
+
 ## Check your changes
 
 ```sh

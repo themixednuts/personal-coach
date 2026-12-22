@@ -9,6 +9,7 @@ import { Effect, Schema } from 'effect';
 import { HealthStatus, Weights } from './body.js';
 import { CareerSummary, Lead } from './career.js';
 import { BarcodeLookup, Diary, Goal, Pantry, Preferences } from './food.js';
+import { HealthReceived, HealthWorkouts } from './health.js';
 import { MediaList } from './media.js';
 import { CookRecipe, Dishes, RecipeDetail, SuggestPage } from './recipes.js';
 import { Agenda, Week } from './today.js';
@@ -36,6 +37,8 @@ const contracts: Record<string, Schema.Codec<unknown, unknown>> = {
 	'goals.json': Goal,
 	'body-weight.json': Weights,
 	'health-status.json': HealthStatus,
+	'health-received.json': HealthReceived,
+	'health-workouts.json': HealthWorkouts,
 	'recipes-suggest.json': SuggestPage,
 	'recipes-dishes.json': Dishes,
 	'recipe.json': RecipeDetail,
