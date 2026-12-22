@@ -1745,6 +1745,10 @@ textarea.pc-input {
 	text-align: center;
 	font-variant-numeric: tabular-nums;
 }
+/* `justify-items: center` shrinks an input's placeholder to its text, at the left edge. */
+input.pc-cell {
+	justify-items: normal;
+}
 input.pc-cell::placeholder {
 	color: var(--ink-3);
 	font-weight: 600;

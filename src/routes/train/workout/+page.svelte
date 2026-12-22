@@ -881,7 +881,7 @@
 		padding: var(--space-3);
 	}
 	.pc-settable {
-		grid-template-columns: 28px minmax(44px, 1fr) minmax(44px, 68px) repeat(2, minmax(40px, 52px)) 28px;
+		grid-template-columns: 28px minmax(44px, 1fr) minmax(44px, 58px) repeat(2, minmax(40px, 46px)) 28px;
 		row-gap: var(--space-2);
 	}
 	.row {
