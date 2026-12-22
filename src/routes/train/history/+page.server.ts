@@ -1,22 +1,31 @@
-import { Effect } from 'effect';
+import { Effect, Schema } from 'effect';
 import { whenAvailable } from '#lib/server/effect/errors.js';
-import { runLoad } from '#lib/server/effect/sveltekit.js';
+import { decodeRequest } from '#lib/server/effect/form.js';
+import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
+import {
+	readHealthWorkouts,
+	removeHealthWorkout,
+	restoreHealthWorkout
+} from '#lib/server/health.js';
 import { activeSession, daySummary } from '#lib/server/plan.js';
-import type { PageServerLoad } from './$types.js';
+import type { Actions, PageServerLoad } from './$types.js';
 
 const days = 14;
 const isoDay = (d: Date) => new Intl.DateTimeFormat('sv-SE').format(d);
 
 /**
  * Train · History: finished workouts over the last two weeks, one `/v1/fitness/summary` read per
- * day. TODO(server): a session list endpoint would replace the per-day reads.
+ * day, and the workouts Apple Health measured. TODO(server): a session list endpoint would
+ * replace the per-day reads.
  */
 export const load: PageServerLoad = async (event) => {
+	event.depends('coach:history');
 	const now = new Date();
+	const first = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days + 1);
 	const dates = Array.from({ length: days }, (_, i) =>
 		isoDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i))
 	);
-	const [summaries, active] = await runLoad(
+	const [summaries, active, health] = await runLoad(
 		event,
 		Effect.all(
 			[
@@ -24,7 +33,8 @@ export const load: PageServerLoad = async (event) => {
 					dates.map((date) => whenAvailable(daySummary(date))),
 					{ concurrency: 'unbounded' }
 				),
-				whenAvailable(activeSession)
+				whenAvailable(activeSession),
+				whenAvailable(readHealthWorkouts(first, new Date(now.getTime() + 60_000)))
 			],
 			{ concurrency: 'unbounded' }
 		)
@@ -34,6 +44,9 @@ export const load: PageServerLoad = async (event) => {
 		active: active ? { id: active.id, title: active.workout.title } : null,
 		// Days whose read failed stay unknown rather than looking like rest days.
 		missing: summaries.filter((s) => !s).length,
+		/** Null when they didn't load. */
+		health:
+			health?.map((workout) => ({ ...workout, date: isoDay(new Date(workout.endedAt)) })) ?? null,
 		history: dates.map((date, i) => ({
 			date,
 			known: !!summaries[i],
@@ -41,4 +54,37 @@ export const load: PageServerLoad = async (event) => {
 			sessions: summaries[i]?.finishedSessions ?? []
 		}))
 	};
+};
+
+const IdForm = Schema.Struct({ id: Schema.NonEmptyString });
+
+export const actions: Actions = {
+	/** Takes an Apple Health workout out of Train. Apple Health keeps its own copy. */
+	removeHealth: (event) =>
+		runAction(
+			event,
+			Effect.gen(function* () {
+				const { id } = yield* decodeRequest(IdForm)(event.request);
+				yield* removeHealthWorkout(id);
+				return { removed: id };
+			}),
+			{
+				redirectTo: () => '/train/history',
+				failure: () => ({ message: "Couldn't remove the workout. Try again." })
+			}
+		),
+
+	restoreHealth: (event) =>
+		runAction(
+			event,
+			Effect.gen(function* () {
+				const { id } = yield* decodeRequest(IdForm)(event.request);
+				yield* restoreHealthWorkout(id);
+				return { restored: id };
+			}),
+			{
+				redirectTo: () => '/train/history',
+				failure: () => ({ message: "Couldn't bring the workout back. Try again." })
+			}
+		)
 };

@@ -1,21 +1,65 @@
 <script lang="ts">
-	import { ChevronRight, History } from '@lucide/svelte';
+	import { enhance, type SubmitFunction } from '$app/forms';
+	import { invalidate } from '$app/navigation';
+	import { ChevronRight, History, X } from '@lucide/svelte';
+	import { besideSessions, measures, type HealthWorkout } from '#lib/health.js';
+	import { postAction } from '#lib/ui/action.js';
+	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
 
-	/** Train · History (derived from StDone and the v2 lists): finished workouts, newest first. */
-	let { data }: PageProps = $props();
+	/**
+	 * Train · History (derived from StDone and the v2 lists): finished workouts, newest first. What
+	 * Apple Health measured during a session shows under it and isn't counted again; the rest are
+	 * workouts of their own.
+	 */
+	let { data, form }: PageProps = $props();
 
 	const dayName = (iso: string) =>
 		new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date(`${iso}T12:00`));
 	const time = (iso: string) => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
 	const sessions = $derived(data.history.flatMap((d) => d.sessions.map((s) => ({ ...s, date: d.date }))));
-	const trainedDays = $derived(data.history.filter((d) => d.sessions.length).length);
+	const beside = $derived(besideSessions(data.health ?? [], sessions));
+	type Alone = HealthWorkout & { date: string };
+	const list = $derived(
+		[
+			...sessions.map((s) => ({ kind: 'session' as const, at: s.finishedAt, id: s.id, session: s })),
+			...(beside.alone as Alone[]).map((w) => ({ kind: 'health' as const, at: w.endedAt, id: w.id, workout: w }))
+		].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+	);
+	const days = $derived(new Set([...sessions.map((s) => s.date), ...(beside.alone as Alone[]).map((w) => w.date)]));
+	const trainedDays = $derived(days.size);
 	const totalSets = $derived(sessions.reduce((n, s) => n + s.sets, 0));
 	// Oldest first for the strip, so it reads left to right.
 	const strip = $derived([...data.history].reverse());
+
+	const remove =
+		(workout: HealthWorkout): SubmitFunction =>
+		() =>
+		async ({ result, update }) => {
+			await update();
+			if (result.type !== 'success') return showToast("Couldn't remove the workout.");
+			showToast(`Removed ${workout.activity}.`, {
+				label: 'Undo',
+				run: async () => {
+					await postAction('?/restoreHealth', { id: workout.id });
+					await invalidate('coach:history');
+				}
+			});
+		};
 </script>
 
 <svelte:head><title>History · Train</title></svelte:head>
+
+{#snippet removeButton(workout: HealthWorkout)}
+	<form method="POST" action="?/removeHealth" use:enhance={remove(workout)}>
+		<input type="hidden" name="id" value={workout.id} />
+		<button class="pc-iconbtn remove" aria-label="Remove {workout.activity} from Apple Health, {time(workout.startedAt)}"><X size={16} aria-hidden="true" /></button>
+	</form>
+{/snippet}
+
+{#snippet source(workout: HealthWorkout)}
+	Measured by Apple Health{workout.sourceName ? ` · ${workout.sourceName}` : ''}
+{/snippet}
 
 <div class="page history">
 	{#if data.active}
@@ -31,28 +75,43 @@
 	<section class="pc-card" aria-labelledby="span-h">
 		<h2 class="pc-caption" id="span-h">Last {data.days} days</h2>
 		<dl class="pc-triad">
-			<div><dt class="pc-stat__label">Workouts</dt><dd class="pc-stat__value">{sessions.length}</dd></div>
+			<div><dt class="pc-stat__label">Workouts</dt><dd class="pc-stat__value">{list.length}</dd></div>
 			<div><dt class="pc-stat__label">Sets</dt><dd class="pc-stat__value">{totalSets}</dd></div>
 			<div><dt class="pc-stat__label">Days trained</dt><dd class="pc-stat__value">{trainedDays}</dd></div>
 		</dl>
 		<ol class="strip" aria-label="Days trained, oldest first">
 			{#each strip as d (d.date)}
-				<li class:is-on={d.sessions.length > 0} class:is-unknown={!d.known} title={dayName(d.date)}>
-					<span class="pc-sr">{dayName(d.date)}: {!d.known ? 'unknown' : d.sessions.length ? 'trained' : 'rest'}</span>
+				<li class:is-on={days.has(d.date)} class:is-unknown={!d.known && !days.has(d.date)} title={dayName(d.date)}>
+					<span class="pc-sr">{dayName(d.date)}: {days.has(d.date) ? 'trained' : d.known ? 'rest' : 'unknown'}</span>
 				</li>
 			{/each}
 		</ol>
 		{#if data.missing}<p class="pc-section-note">{data.missing} {data.missing === 1 ? "day didn't" : "days didn't"} load, so these counts may be low.</p>{/if}
+		{#if !data.health}<p class="pc-section-note">Workouts from Apple Health didn't load, so these counts may be low.</p>{/if}
+		{#if form && 'message' in form}<p class="error" role="alert">{form.message}</p>{/if}
 	</section>
 
 	<section aria-labelledby="done-h">
 		<div class="pc-sh">
 			<h2 class="pc-sh__title" id="done-h">Finished workouts</h2>
-			<span class="pc-sh__meta">{sessions.length}</span>
+			<span class="pc-sh__meta">{list.length}</span>
 		</div>
-		{#if sessions.length}
+		{#if list.length}
 			<ul class="pc-card is-flush pc-list">
-				{#each sessions as s (s.id)}
+				{#each list as item (item.id)}
+					{#if item.kind === 'health'}
+						{@const w = item.workout}
+						<li class="pc-row">
+							<span class="pc-row__body">
+								<span class="pc-row__title">{w.activity}</span>
+								<span class="pc-row__sub">{dayName(w.date)} · <span class="pc-num">{time(w.startedAt)}–{time(w.endedAt)}</span></span>
+								<span class="pc-row__sub pc-num">{measures(w)}</span>
+								<span class="pc-row__meta">{@render source(w)}</span>
+							</span>
+							{@render removeButton(w)}
+						</li>
+					{:else}
+					{@const s = item.session}
 					<li>
 						<a class="pc-row" href="/train/workout?session={s.id}">
 							<span class="pc-row__body">
@@ -62,7 +121,17 @@
 							<span class="pc-row__trail pc-num">{s.sets} {s.sets === 1 ? 'set' : 'sets'}</span>
 							<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
 						</a>
+						{#each beside.withSession.get(s.id) ?? [] as w (w.id)}
+							<div class="measured">
+								<div>
+									<p class="pc-row__sub pc-num">{w.activity} · {measures(w)}</p>
+									<p class="pc-row__meta">{@render source(w)}</p>
+								</div>
+								{@render removeButton(w)}
+							</div>
+						{/each}
 					</li>
+					{/if}
 				{/each}
 			</ul>
 		{:else}
@@ -82,6 +151,29 @@
 	}
 	.live .pc-dot {
 		margin-left: var(--space-1);
+	}
+	.measured {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		margin: 0 var(--space-4) var(--space-3);
+		padding: var(--space-2) 0 var(--space-2) var(--space-3);
+		border-left: 3px solid var(--hairline);
+	}
+	.measured > div {
+		flex: 1;
+		min-width: 0;
+	}
+	.remove {
+		width: 36px;
+		height: 36px;
+		color: var(--ink-3);
+	}
+	.error {
+		margin-top: var(--space-2);
+		color: var(--danger);
+		font-size: 13px;
+		font-weight: 600;
 	}
 	.pc-triad {
 		margin: var(--space-2) calc(var(--space-2) * -1) 0;
