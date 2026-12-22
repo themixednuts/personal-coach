@@ -9,6 +9,8 @@ const worktrees = ['.claude/worktrees/**', '.opencode/worktrees/**'];
 
 export default defineConfig({
 	plugins: [sveltekit({ adapter: adapter(), preprocess: vitePreprocess() })],
+	// Builds and other checkouts change constantly, and none of it is part of this app.
+	server: { watch: { ignored: ['**/target/**', '**/.coach-data/**', '**/.*/worktrees/**'] } },
 	test: { exclude: [...configDefaults.exclude, ...worktrees] },
 	lint: {
 		ignorePatterns: worktrees,
