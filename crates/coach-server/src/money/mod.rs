@@ -25,6 +25,7 @@ mod fake;
 mod tests;
 
 use std::{
+    collections::HashMap,
     path::Path,
     sync::Arc,
     time::{Duration, Instant},
@@ -39,7 +40,7 @@ use axum::{
 };
 use drizzle::core::{
     NonEmpty,
-    expr::{eq, lt},
+    expr::{and, eq, lt},
 };
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
@@ -50,7 +51,7 @@ use crate::storage::{
     SelectBudgetAuthRequest, SelectBudgetConnection, SelectBudgetOauthClient, StorageError,
     UpdateBudgetConnection, now, nullable, set_nullable, time_text,
 };
-use client::{Body, Http, Method, Reply, clean_base_url, encode, valid_redirect_uri};
+use client::{Body, Http, Method, NoReply, Reply, clean_base_url, encode, valid_redirect_uri};
 use oauth::OauthError;
 use proxy::{Cache, Cached};
 pub(crate) use vault::random_token;
@@ -67,6 +68,9 @@ pub struct Config {
     pub plan_ttl: Duration,
     pub other_ttl: Duration,
     pub replay_every: Duration,
+    /// How long a request waits for ynab-rs before it answers with what is known. Shorter than
+    /// the web's own limit, so the owner always gets that answer. Sending carries on.
+    pub answer_within: Duration,
 }
 
 impl Config {
@@ -79,6 +83,7 @@ impl Config {
             plan_ttl: Duration::from_secs(30),
             other_ttl: Duration::from_secs(15),
             replay_every: Duration::from_secs(30),
+            answer_within: Duration::from_secs(4),
         }
     }
 }
@@ -95,6 +100,9 @@ struct Inner {
     refresh: tokio::sync::Mutex<()>,
     /// Serializes sending the outbox, so writes reach ynab-rs in order.
     outbox: tokio::sync::Mutex<()>,
+    /// The writes (by Idempotency-Key) whose forms are still waiting to hear, and how many. A
+    /// refusal is settled under this lock, so it always reaches the form or the review list.
+    forms: tokio::sync::Mutex<HashMap<String, usize>>,
 }
 
 // ---- States ----
@@ -108,7 +116,19 @@ pub enum Down {
     /// ynab-rs's 403 error.
     ScopeInsufficient(Value),
     Maintenance(Option<u64>),
+    /// The request never got to ynab-rs.
     Unreachable,
+    /// The request may have got to ynab-rs, but no usable answer came back.
+    NoAnswer,
+}
+
+impl From<NoReply> for Down {
+    fn from(reason: NoReply) -> Self {
+        match reason {
+            NoReply::NotSent => Self::Unreachable,
+            NoReply::NoAnswer => Self::NoAnswer,
+        }
+    }
 }
 
 const RECONNECT: &str = "Your budget connection expired. Reconnect in Settings › Budget.";
@@ -121,7 +141,7 @@ impl Down {
             Self::ReauthRequired(_) => "reauthRequired",
             Self::ScopeInsufficient(_) => "scopeInsufficient",
             Self::Maintenance(_) => "maintenance",
-            Self::Unreachable => "unreachable",
+            Self::Unreachable | Self::NoAnswer => "unreachable",
         }
     }
 
@@ -130,7 +150,9 @@ impl Down {
             Self::NotConnected(_) | Self::BudgetNotChosen => StatusCode::CONFLICT,
             Self::ReauthRequired(_) => StatusCode::UNAUTHORIZED,
             Self::ScopeInsufficient(_) => StatusCode::FORBIDDEN,
-            Self::Maintenance(_) | Self::Unreachable => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Maintenance(_) | Self::Unreachable | Self::NoAnswer => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
         }
     }
 
@@ -145,7 +167,7 @@ impl Down {
                 )
                 .to_owned(),
             Self::Maintenance(_) => "Your budget is updating. Try again shortly.".into(),
-            Self::Unreachable => "Can't reach your budget right now.".into(),
+            Self::Unreachable | Self::NoAnswer => "Can't reach your budget right now.".into(),
         }
     }
 
@@ -167,7 +189,8 @@ impl Down {
             503 if reply.error_code() == "maintenance" => {
                 Some(Self::Maintenance(reply.retry_after))
             }
-            500..=599 => Some(Self::Unreachable),
+            // It failed on the way, perhaps after the change was made.
+            500..=599 => Some(Self::NoAnswer),
             403 => Some(Self::ScopeInsufficient(reply.error())),
             _ => None,
         }
@@ -262,6 +285,23 @@ struct Live {
     vault: Vault,
 }
 
+/// One connection's tokens at one moment. Reconnecting starts another connection, so work begun
+/// on the old one can tell, and never touches the new one's tokens.
+#[derive(Clone)]
+struct Grant {
+    connected_at: String,
+    generation: i64,
+}
+
+impl Live {
+    fn grant(&self) -> Grant {
+        Grant {
+            connected_at: self.conn.connected_at.clone(),
+            generation: self.conn.token_generation,
+        }
+    }
+}
+
 fn expires_at(expires_in: i64) -> String {
     let lifetime = SignedDuration::from_secs(expires_in.clamp(1, 30 * 24 * 3600));
     time_text(
@@ -281,6 +321,7 @@ impl Money {
             cache,
             refresh: tokio::sync::Mutex::new(()),
             outbox: tokio::sync::Mutex::new(()),
+            forms: tokio::sync::Mutex::default(),
         }))
     }
 
@@ -303,6 +344,7 @@ impl Money {
                 plan_ttl: Duration::from_secs(30),
                 other_ttl: Duration::from_secs(15),
                 replay_every: Duration::from_secs(3600),
+                answer_within: Duration::from_secs(4),
             },
         )
     }
@@ -327,28 +369,54 @@ impl Money {
             .await
     }
 
+    /// Changes the connection made at `connected_at`; false when that isn't the one any more.
     async fn update_connection(
         &self,
+        connected_at: String,
         update: UpdateBudgetConnection<'static, NonEmpty>,
-    ) -> Result<(), StorageError> {
+    ) -> Result<bool, StorageError> {
         self.db()
             .write(move |tx, s| {
-                tx.update(s.budget_connection)
+                let changed = tx
+                    .update(s.budget_connection)
                     .set(update.with_updated_at(now()))
-                    .r#where(eq(s.budget_connection.id, 1))
+                    .r#where(eq(s.budget_connection.connected_at, connected_at))
                     .execute()?;
-                Ok(())
+                Ok(changed == 1)
             })
             .await
     }
 
-    async fn require_reauth(&self) -> Fail {
-        self.0.cache.clear();
-        match self
-            .update_connection(UpdateBudgetConnection::default().with_reauth_required(true))
+    /// Changes the tokens of `grant`; false when they have been replaced since.
+    async fn update_tokens(
+        &self,
+        grant: &Grant,
+        update: UpdateBudgetConnection<'static, NonEmpty>,
+    ) -> Result<bool, StorageError> {
+        let grant = grant.clone();
+        self.db()
+            .write(move |tx, s| {
+                let connection = s.budget_connection;
+                let changed = tx
+                    .update(connection)
+                    .set(update.with_updated_at(now()))
+                    .r#where(and(
+                        eq(connection.connected_at, grant.connected_at),
+                        eq(connection.token_generation, grant.generation),
+                    ))
+                    .execute()?;
+                Ok(changed == 1)
+            })
             .await
-        {
-            Ok(()) => Down::ReauthRequired(RECONNECT.into()).into(),
+    }
+
+    async fn require_reauth(&self, grant: &Grant) -> Fail {
+        self.0.cache.clear();
+        let update = UpdateBudgetConnection::default().with_reauth_required(true);
+        match self.update_tokens(grant, update).await {
+            Ok(true) => Down::ReauthRequired(RECONNECT.into()).into(),
+            // Reconnected or refreshed meanwhile: those tokens are for the next request.
+            Ok(false) => Down::Unreachable.into(),
             Err(error) => error.into(),
         }
     }
@@ -406,9 +474,32 @@ impl Money {
         }
     }
 
-    /// A current access token and the generation it belongs to.
-    async fn token(&self, live: &Live) -> Result<(String, i64), Fail> {
-        let generation = live.conn.token_generation;
+    /// Who the connection is signed in as. ynab-rs keeps Idempotency-Keys per user, so a change
+    /// is only ever resent as the user it was first sent as.
+    async fn user_id(&self, live: &Live) -> Result<String, Fail> {
+        if let Some(user) = &live.conn.user_id {
+            return Ok(user.clone());
+        }
+        let reply = self
+            .send(live, Method::Get, "budgets", vec![], None)
+            .await?;
+        if !reply.ok() {
+            return Err(Down::from_reply(&reply).map_or(Fail::Upstream(reply), Fail::Down));
+        }
+        let user = reply.body["userId"]
+            .as_str()
+            .ok_or(Down::Unreachable)?
+            .to_owned();
+        let update =
+            UpdateBudgetConnection::default().with_user_id(set_nullable(Some(user.clone())));
+        self.update_connection(live.conn.connected_at.clone(), update)
+            .await?;
+        Ok(user)
+    }
+
+    /// A current access token and the grant it belongs to.
+    async fn token(&self, live: &Live) -> Result<(String, Grant), Fail> {
+        let grant = live.grant();
         let fresh = live
             .conn
             .access_expires_at
@@ -417,36 +508,46 @@ impl Money {
             .and_then(|expires| expires.checked_sub(REFRESH_MARGIN).ok())
             .is_some_and(|refresh_at| Timestamp::now() < refresh_at);
         if !fresh {
-            return Ok((self.refresh_after(generation).await?, generation + 1));
+            return self.refresh_after(grant).await;
         }
         match live
             .vault
             .open(Purpose::AccessToken, &live.conn.access_token_sealed)
         {
-            Some(token) => Ok((token, generation)),
-            None => Err(self.require_reauth().await),
+            Some(token) => Ok((token, grant)),
+            None => Err(self.require_reauth(&grant).await),
         }
     }
 
-    /// Refreshes unless another request already did since `generation`; one at a time.
-    async fn refresh_after(&self, generation: i64) -> Result<String, Fail> {
-        Box::pin(self.refresh_now(generation)).await
+    /// Refreshes unless another request already did since `grant`; one at a time. It runs on its
+    /// own, so a caller that stops waiting can't lose the rotated token.
+    async fn refresh_after(&self, grant: Grant) -> Result<(String, Grant), Fail> {
+        let money = self.clone();
+        tokio::spawn(async move { money.refresh_now(grant).await })
+            .await
+            .unwrap_or_else(|_| Err(Down::Unreachable.into()))
     }
 
-    async fn refresh_now(&self, generation: i64) -> Result<String, Fail> {
+    async fn refresh_now(&self, grant: Grant) -> Result<(String, Grant), Fail> {
         let _one_at_a_time = self.0.refresh.lock().await;
         let live = self.live().await?;
-        if live.conn.token_generation != generation {
-            return live
+        let now_at = live.grant();
+        if now_at.connected_at != grant.connected_at {
+            // Reconnected meanwhile, perhaps as someone else: the caller starts over.
+            return Err(Down::Unreachable.into());
+        }
+        if now_at.generation != grant.generation {
+            let token = live
                 .vault
                 .open(Purpose::AccessToken, &live.conn.access_token_sealed)
-                .ok_or(Fail::Down(Down::ReauthRequired(RECONNECT.into())));
+                .ok_or(Fail::Down(Down::ReauthRequired(RECONNECT.into())))?;
+            return Ok((token, now_at));
         }
         let Some(refresh_token) = live
             .vault
             .open(Purpose::RefreshToken, &live.conn.refresh_token_sealed)
         else {
-            return Err(self.require_reauth().await);
+            return Err(self.require_reauth(&grant).await);
         };
         match oauth::refresh(
             &self.0.http,
@@ -457,50 +558,58 @@ impl Money {
         .await
         {
             Ok(tokens) => {
+                let next = Grant {
+                    generation: grant.generation + 1,
+                    ..grant.clone()
+                };
                 let update = UpdateBudgetConnection::default()
                     .with_access_token_sealed(live.vault.seal(Purpose::AccessToken, &tokens.access))
                     .with_refresh_token_sealed(
                         live.vault.seal(Purpose::RefreshToken, &tokens.refresh),
                     )
                     .with_access_expires_at(expires_at(tokens.expires_in))
-                    .with_token_generation(generation + 1);
+                    .with_token_generation(next.generation);
                 let update = if tokens.scope.is_empty() {
                     update
                 } else {
                     update.with_scope(tokens.scope)
                 };
-                self.update_connection(update).await?;
-                Ok(tokens.access)
+                if self.update_tokens(&grant, update).await? {
+                    Ok((tokens.access, next))
+                } else {
+                    Err(Down::Unreachable.into())
+                }
             }
-            Err(OauthError::Refused) => Err(self.require_reauth().await),
+            Err(OauthError::Refused) => Err(self.require_reauth(&grant).await),
             Err(OauthError::Unreachable | OauthError::NotBudget(_)) => {
                 Err(Down::Unreachable.into())
             }
         }
     }
 
-    /// Calls `/api/v1/{rel}` with the bearer token. A 401 refreshes once and retries; a second
-    /// 401 means the grant is gone. Every other status comes back as the reply.
+    /// Calls `/api/v1/{rel}` as `live`. A 401 refreshes once and retries; a second 401 means the
+    /// grant is gone. Every other status comes back as the reply.
     async fn send(
         &self,
+        live: &Live,
         method: Method,
         rel: &str,
         headers: Vec<(&'static str, String)>,
         body: Option<Value>,
     ) -> Result<Reply, Fail> {
         // Boxed: these futures are large, and handlers nest several.
-        Box::pin(self.send_now(method, rel, headers, body)).await
+        Box::pin(self.send_now(live, method, rel, headers, body)).await
     }
 
     async fn send_now(
         &self,
+        live: &Live,
         method: Method,
         rel: &str,
         headers: Vec<(&'static str, String)>,
         body: Option<Value>,
     ) -> Result<Reply, Fail> {
-        let live = self.live().await?;
-        let (token, generation) = self.token(&live).await?;
+        let (token, grant) = self.token(live).await?;
         let url = format!("{}/api/v1/{rel}", live.conn.base_url);
         let attempt = |token: String| {
             let mut headers = headers.clone();
@@ -509,30 +618,39 @@ impl Money {
                 .http
                 .send(method, url.clone(), headers, body.clone().map(Body::Json))
         };
-        let reply = attempt(token).await.map_err(|_| Down::Unreachable)?;
+        let reply = attempt(token).await.map_err(Down::from)?;
         if reply.status != 401 {
             return Ok(reply);
         }
-        let token = self.refresh_after(generation).await?;
-        let reply = attempt(token).await.map_err(|_| Down::Unreachable)?;
+        let (token, grant) = self.refresh_after(grant).await?;
+        let reply = attempt(token).await.map_err(Down::from)?;
         if reply.status == 401 {
-            return Err(self.require_reauth().await);
+            return Err(self.require_reauth(&grant).await);
         }
         Ok(reply)
     }
 
+    /// A read that gives up in time to say the budget can't be reached.
+    async fn in_time<T>(&self, read: impl Future<Output = Result<T, Fail>>) -> Result<T, Fail> {
+        tokio::time::timeout(self.0.config.answer_within, read)
+            .await
+            .unwrap_or_else(|_| Err(Down::Unreachable.into()))
+    }
+
     /// A GET through the cache. `key` names the cached entry; `rel` is below `/api/v1/`.
     async fn fetch(&self, key: String, rel: String, refresh: bool) -> Result<Fetched, Fail> {
-        Box::pin(self.fetch_now(key, rel, refresh)).await
+        self.in_time(Box::pin(self.fetch_now(key, rel, refresh)))
+            .await
     }
 
     async fn fetch_now(&self, key: String, rel: String, refresh: bool) -> Result<Fetched, Fail> {
         // Even a fresh cached answer needs a connection that still works.
-        self.live().await?;
+        let live = self.live().await?;
         let cache = &self.0.cache;
         if refresh {
             cache.clear();
         }
+        let generation = cache.generation();
         let cached = cache.get(&key);
         if let Some(entry) = cached.as_ref().filter(|entry| cache.is_fresh(&key, entry)) {
             return Ok(Fetched {
@@ -547,7 +665,7 @@ impl Money {
             .and_then(|entry| entry.etag.clone())
             .map(|etag| vec![("if-none-match", etag)])
             .unwrap_or_default();
-        let reply = self.send(Method::Get, &rel, headers, None).await?;
+        let reply = self.send(&live, Method::Get, &rel, headers, None).await?;
         let (body, revision, source) = match (reply.status, cached) {
             (304, Some(entry)) => (entry.body, reply.revision.or(entry.revision), "revalidated"),
             (200..=299, _) => (reply.body.clone(), reply.revision, "live"),
@@ -568,6 +686,7 @@ impl Money {
                 fetched: Instant::now(),
                 fetched_at: fetched_at.clone(),
             },
+            generation,
         );
         Ok(Fetched {
             body,
@@ -630,7 +749,7 @@ impl Money {
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(money.0.config.replay_every).await;
-                if let Err(error) = outbox::drain(&money, None).await {
+                if let Err(error) = outbox::drain(&money).await {
                     eprintln!("money: outbox replay storage error: {error}");
                 }
             }
@@ -937,7 +1056,7 @@ async fn callback(State(money): State<Money>, Json(input): Json<CallbackInput>) 
         Ok(()) => {
             let drain = money.clone();
             tokio::spawn(async move {
-                let _ = outbox::drain(&drain, None).await;
+                let _ = outbox::drain(&drain).await;
             });
             status(State(money), Query(RefreshQuery { refresh: None })).await
         }
@@ -1004,50 +1123,63 @@ async fn finish_connect(money: &Money, input: CallbackInput) -> Result<(), Fail>
     )
     .await
     .map_err(not_budget)?;
-    let previous = money.connection().await?;
-    let keep = previous.filter(|p| p.base_url == request.base_url);
-    let stamp = now();
-    let row = InsertBudgetConnection::new(
-        request.base_url,
-        request.token_endpoint,
-        request.client_id,
-        if tokens.scope.is_empty() {
-            request.scope
-        } else {
-            tokens.scope
-        },
-        vault.seal(Purpose::AccessToken, &tokens.access),
-        vault.seal(Purpose::RefreshToken, &tokens.refresh),
-        expires_at(tokens.expires_in),
-        keep.as_ref()
-            .map(|p| p.grocery_category_ids.clone())
-            .unwrap_or_default(),
-        stamp.clone(),
-        stamp,
-    )
-    .with_id(1i64)
-    .with_budget_id(nullable(keep.and_then(|p| p.budget_id)));
+    let connected_at = now();
+    let stamp = connected_at.clone();
+    let access = vault.seal(Purpose::AccessToken, &tokens.access);
+    let refresh = vault.seal(Purpose::RefreshToken, &tokens.refresh);
     money
         .db()
         .write(move |tx, s| {
+            let previous: Option<SelectBudgetConnection> =
+                tx.select(()).from(s.budget_connection).get()?;
+            // The choices stay when it is the same budget server.
+            let (budget_id, grocery_category_ids) = previous
+                .filter(|p| p.base_url == request.base_url)
+                .map(|p| (p.budget_id, p.grocery_category_ids))
+                .unwrap_or_default();
+            let row = InsertBudgetConnection::new(
+                request.base_url,
+                request.token_endpoint,
+                request.client_id,
+                if tokens.scope.is_empty() {
+                    request.scope
+                } else {
+                    tokens.scope
+                },
+                access,
+                refresh,
+                expires_at(tokens.expires_in),
+                grocery_category_ids,
+                stamp.clone(),
+                stamp,
+            )
+            .with_id(1i64)
+            .with_budget_id(nullable(budget_id));
             tx.delete(s.budget_connection).r#where(true).execute()?;
             tx.insert(s.budget_connection).values([row]).execute()?;
             Ok(())
         })
         .await?;
     money.0.cache.clear();
-    // With one budget, that's the one.
-    if let Ok(fetched) = money.budgets(true).await
-        && let Some([only]) = fetched.body["budgets"].as_array().map(Vec::as_slice)
-        && let Some(id) = only["budgetId"].as_str()
-        && money
-            .connection()
-            .await?
-            .is_some_and(|c| c.budget_id.is_none())
-    {
-        money
-            .update_connection(UpdateBudgetConnection::default().with_budget_id(id.to_owned()))
-            .await?;
+    if let Ok(fetched) = money.budgets(true).await {
+        let text = |value: &Value| value.as_str().map(str::to_owned);
+        if let Some(user) = text(&fetched.body["userId"]) {
+            let update = UpdateBudgetConnection::default().with_user_id(set_nullable(Some(user)));
+            money
+                .update_connection(connected_at.clone(), update)
+                .await?;
+        }
+        // With one budget, that's the one.
+        if let Some([only]) = fetched.body["budgets"].as_array().map(Vec::as_slice)
+            && let Some(id) = text(&only["budgetId"])
+            && money
+                .connection()
+                .await?
+                .is_some_and(|c| c.budget_id.is_none())
+        {
+            let update = UpdateBudgetConnection::default().with_budget_id(id);
+            money.update_connection(connected_at, update).await?;
+        }
     }
     Ok(())
 }
@@ -1075,9 +1207,16 @@ async fn save_settings(money: &Money, input: SettingsInput) -> Result<(), Fail> 
             "Send budgetId, groceryCategoryIds or both.",
         ));
     }
-    if money.connection().await?.is_none() {
-        return Err(Down::NotConnected("Connect your budget in Settings › Budget.".into()).into());
-    }
+    let not_connected = || {
+        Fail::Down(Down::NotConnected(
+            "Connect your budget in Settings › Budget.".into(),
+        ))
+    };
+    let connected_at = money
+        .connection()
+        .await?
+        .ok_or_else(not_connected)?
+        .connected_at;
     let mut update = UpdateBudgetConnection::default().with_updated_at(now());
     if let Some(budget) = input.budget_id {
         // Only a budget ynab-rs lists for this owner, checked live.
@@ -1106,7 +1245,9 @@ async fn save_settings(money: &Money, input: SettingsInput) -> Result<(), Fail> 
         }
         update = update.with_grocery_category_ids(ids);
     }
-    money.update_connection(update).await?;
+    if !money.update_connection(connected_at, update).await? {
+        return Err(not_connected());
+    }
     money.0.cache.clear();
     Ok(())
 }

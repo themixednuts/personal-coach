@@ -143,6 +143,9 @@ pub struct BudgetConnection {
     pub reauth_required: bool,
     #[column(check = "length(budget_id) BETWEEN 1 AND 200")]
     pub budget_id: Option<String>,
+    /// Who the owner signed in as, in ynab-rs. Idempotency-Keys belong to that user.
+    #[column(check = "length(user_id) BETWEEN 1 AND 200")]
+    pub user_id: Option<String>,
     /// The owner's grocery categories, for "Log grocery prices".
     #[column(json, check = "json_valid(grocery_category_ids)")]
     pub grocery_category_ids: Vec<String>,
@@ -179,10 +182,11 @@ pub struct BudgetAuthRequest {
 
 /// Budget writes, in order (owner, 21:15: queue and replay). Each keeps the `Idempotency-Key`
 /// and `If-Match` it was prepared with; a replay never refreshes them.
-/// `needsDetails`: a cash expense still missing account, payee or category (never guessed).
-/// `waiting`: not in the budget yet. `applied`: ynab-rs accepted it (`receipt`).
-/// `review`: ynab-rs refused it on replay (`problem`), for the owner. `rejected`: refused while
-/// the owner was submitting it, so the form showed the reason. Rows are only soft-deleted.
+/// `needsDetails`: a cash expense still missing account, payee or category (never guessed), or
+/// whose details ynab-rs refused (`problem`). `waiting`: not confirmed by the budget yet.
+/// `applied`: ynab-rs accepted it (`receipt`). `review`: ynab-rs refused it on replay
+/// (`problem`), for the owner. `rejected`: refused while the owner was submitting it, so the
+/// form showed the reason. Rows are only soft-deleted.
 #[SQLiteTable]
 pub struct BudgetOutbox {
     #[column(primary, autoincrement)]
@@ -200,12 +204,22 @@ pub struct BudgetOutbox {
     pub path: String,
     #[column(check = "length(budget_id) BETWEEN 1 AND 200")]
     pub budget_id: Option<String>,
+    /// The ynab-rs user it was last sent as: the same key from someone else is a new request.
+    #[column(check = "length(user_id) BETWEEN 1 AND 200")]
+    pub user_id: Option<String>,
     pub if_match: Option<String>,
     /// The JSON body, or `null` when the write has none.
     #[column(json)]
     pub body: serde_json::Value,
     #[column(check = "state IN ('needsDetails', 'waiting', 'applied', 'review', 'rejected')")]
     pub state: String,
+    /// A cash expense, completed here: if ynab-rs refuses it, it needs its details again.
+    #[column(default = false)]
+    pub cash: bool,
+    /// It was sent and no answer settled it, so it may already be in the budget. Set before
+    /// each send, and cleared once ynab-rs says.
+    #[column(default = false)]
+    pub outcome_unknown: bool,
     #[column(default = 0)]
     pub attempts: i64,
     pub last_attempt_at: Option<String>,

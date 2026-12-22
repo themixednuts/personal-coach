@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use super::client::{Body, Http, Method, Reply, Unreachable, origin};
+use super::client::{Body, Http, Method, NoReply, Reply, origin};
 
 pub const CLIENT_NAME: &str = "Personal Coach";
 
@@ -16,8 +16,8 @@ pub enum OauthError {
     Refused,
 }
 
-impl From<Unreachable> for OauthError {
-    fn from(_: Unreachable) -> Self {
+impl From<NoReply> for OauthError {
+    fn from(_: NoReply) -> Self {
         Self::Unreachable
     }
 }

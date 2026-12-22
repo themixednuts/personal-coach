@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "a19412a6-026e-4d0c-913e-66e9bf0e9533",
+  "id": "d98a537e-5415-4c07-99f6-4734dc9aa1a2",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -662,6 +662,23 @@
     {
       "entityType": "columns",
       "table": "budget_connection",
+      "name": "user_id",
+      "type": "TEXT",
+      "notNull": false,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "checks",
+      "table": "budget_connection",
+      "name": "budget_connection_user_id_check",
+      "value": "length(user_id) BETWEEN 1 AND 200"
+    },
+    {
+      "entityType": "columns",
+      "table": "budget_connection",
       "name": "grocery_category_ids",
       "type": "TEXT",
       "notNull": true,
@@ -1018,6 +1035,23 @@
     {
       "entityType": "columns",
       "table": "budget_outbox",
+      "name": "user_id",
+      "type": "TEXT",
+      "notNull": false,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "checks",
+      "table": "budget_outbox",
+      "name": "budget_outbox_user_id_check",
+      "value": "length(user_id) BETWEEN 1 AND 200"
+    },
+    {
+      "entityType": "columns",
+      "table": "budget_outbox",
       "name": "if_match",
       "type": "TEXT",
       "notNull": false,
@@ -1053,6 +1087,28 @@
       "table": "budget_outbox",
       "name": "budget_outbox_state_check",
       "value": "state IN ('needsDetails', 'waiting', 'applied', 'review', 'rejected')"
+    },
+    {
+      "entityType": "columns",
+      "table": "budget_outbox",
+      "name": "cash",
+      "type": "INTEGER",
+      "notNull": true,
+      "autoincrement": null,
+      "default": "0",
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "columns",
+      "table": "budget_outbox",
+      "name": "outcome_unknown",
+      "type": "INTEGER",
+      "notNull": true,
+      "autoincrement": null,
+      "default": "0",
+      "generated": null,
+      "collate": null
     },
     {
       "entityType": "columns",

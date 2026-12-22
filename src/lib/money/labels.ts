@@ -50,6 +50,10 @@ export const operationLabel = (operation: string) =>
 	operationText[operation] ??
 	operation.replace(/([A-Z])/g, ' $1').replace(/^./, (c) => c.toUpperCase());
 
+/** A change was sent and no answer came back. */
+export const maySaved =
+	'No answer came back, so this may already be saved. Send it again from here to find out: it is never saved twice.';
+
 /** Why nothing is shown, as a title. */
 export const gateTitle: Record<string, string> = {
 	notConfigured: "Budget isn't set up",

@@ -1,8 +1,9 @@
 //! A fake ynab-rs for the tests, answering with the golden fixtures from
-//! `ynab-rs/conformance/api-v1` (copied into `fixtures/` at ynab-rs `0af82f7`). It covers
-//! OAuth (dynamic registration, PKCE `S256`, refresh rotation where the previous refresh token
-//! stays valid until its successor is first used), ETags, Idempotency-Key replay, 409 reasons,
-//! maintenance, and being unreachable (every connection is dropped).
+//! `ynab-rs/conformance/api-v1` (copied into `fixtures/`). It covers OAuth (dynamic
+//! registration, PKCE `S256`, refresh rotation where the previous refresh token stays valid
+//! until its successor is first used), the cross-site form rule, ETags, `If-Match`, field
+//! limits, Idempotency-Key replay (per user), 409 reasons, maintenance, slow and lost answers,
+//! and being unreachable (every connection is dropped).
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -10,6 +11,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 use axum::{
@@ -27,6 +29,8 @@ use tokio::net::{TcpListener, TcpStream};
 use super::vault::pkce_challenge;
 
 pub const BUDGET: &str = "household-budget";
+/// The revision of a transaction, transfer or schedule nothing has changed yet.
+const RECORD_REVISION: i64 = 7;
 
 pub fn fixture(name: &str) -> Value {
     let text = match name {
@@ -141,16 +145,29 @@ pub struct FakeState {
     pub revoked: bool,
     pub refresh_calls: usize,
     pub registrations: usize,
+    /// Who signs in on the consent page. Idempotency-Keys belong to this user.
+    pub user: String,
+    /// How long the next API request, or token request, takes to answer.
+    pub api_delay: Option<Duration>,
+    pub token_delay: Option<Duration>,
+    /// The next write is applied, but its answer never arrives.
+    pub lose_answer: bool,
+    /// Every request is refused with `403`, before its key is looked at.
+    pub access_refused: bool,
     codes: HashMap<String, (String, String, String, String)>,
-    access: HashMap<String, bool>,
-    /// The refresh tokens that work now: the last one used and its successor.
-    refresh_valid: Vec<String>,
+    /// Each access token: whether it works, and whose it is.
+    access: HashMap<String, (bool, String)>,
+    /// The refresh tokens that work now, with their grant and user: each grant's last one used
+    /// and its successor.
+    refresh_valid: Vec<(String, usize, String)>,
     pub refresh_seen: Vec<String>,
     issued: usize,
     pub revision: i64,
-    /// Answers for the next writes, in order: `409 <reason>`, `403`, `422`.
+    /// The revision each changed record was left at, by kind and id.
+    records: HashMap<String, i64>,
+    /// Answers for the next writes, in order: `409 <reason>`, `403`, `404`, `422`.
     pub next_write: VecDeque<&'static str>,
-    receipts: HashMap<String, (String, u16, Value)>,
+    receipts: HashMap<(String, String), (String, u16, Value)>,
     /// Writes applied, in order: (method, path, Idempotency-Key, If-Match).
     pub applied: Vec<(String, String, String, Option<String>)>,
     /// Every API request: (method, path and query, If-None-Match).
@@ -198,6 +215,7 @@ impl Fake {
         let state = Arc::new(Mutex::new(FakeState {
             base: base.clone(),
             revision: 7,
+            user: "owner-user".into(),
             ..FakeState::default()
         }));
         let down = Arc::new(AtomicBool::new(false));
@@ -213,6 +231,10 @@ impl Fake {
             .route("/oauth/register", post(register))
             .route("/oauth/token", post(token))
             .route("/api/v1/{*rest}", any(api))
+            .layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                cross_site,
+            ))
             .layer(axum::middleware::map_response(
                 |mut response: Response| async move {
                     // No pooled connections: "down" must reach every request.
@@ -270,9 +292,15 @@ impl Fake {
         (code, params["state"].clone())
     }
 
+    /// Whose access token an `Authorization` header carried.
+    pub fn user_of(&self, authorization: &str) -> String {
+        let token = authorization.strip_prefix("Bearer ").unwrap();
+        self.state().access[token].1.clone()
+    }
+
     /// Every access token stops working (as after an hour).
     pub fn expire_access_tokens(&self) {
-        for valid in self.state().access.values_mut() {
+        for (valid, _) in self.state().access.values_mut() {
             *valid = false;
         }
     }
@@ -352,12 +380,12 @@ fn invalid_grant() -> Response {
         .into_response()
 }
 
-fn issue(state: &mut FakeState, scope: &str) -> Response {
+fn issue(state: &mut FakeState, scope: &str, grant: usize, user: String) -> Response {
     state.issued += 1;
     let access = format!("access-{}", state.issued);
     let refresh = format!("refresh-{}", state.issued);
-    state.access.insert(access.clone(), true);
-    state.refresh_valid.push(refresh.clone());
+    state.access.insert(access.clone(), (true, user.clone()));
+    state.refresh_valid.push((refresh.clone(), grant, user));
     Json(json!({
         "token_type": "Bearer",
         "access_token": access,
@@ -369,6 +397,10 @@ fn issue(state: &mut FakeState, scope: &str) -> Response {
 }
 
 async fn token(State(state): Shared, Form(form): Form<TokenForm>) -> Response {
+    let delay = state.lock().unwrap().token_delay.take();
+    if let Some(delay) = delay {
+        tokio::time::sleep(delay).await;
+    }
     let mut state = state.lock().unwrap();
     match form.grant_type.as_str() {
         "authorization_code" => {
@@ -384,18 +416,25 @@ async fn token(State(state): Shared, Form(form): Form<TokenForm>) -> Response {
             {
                 return invalid_grant();
             }
-            issue(&mut state, &scope)
+            let (grant, user) = (state.issued, state.user.clone());
+            issue(&mut state, &scope, grant, user)
         }
         "refresh_token" => {
             state.refresh_calls += 1;
             let used = form.refresh_token.unwrap_or_default();
             state.refresh_seen.push(used.clone());
-            if state.revoked || !state.refresh_valid.contains(&used) {
+            let found = state
+                .refresh_valid
+                .iter()
+                .find(|(token, _, _)| *token == used);
+            let Some((_, grant, user)) = found.filter(|_| !state.revoked).cloned() else {
                 return invalid_grant();
-            }
+            };
             // Using a token retires the one before it; it and its successor stay valid.
-            state.refresh_valid = vec![used];
-            issue(&mut state, "budget:read budget:write")
+            state
+                .refresh_valid
+                .retain(|(token, of, _)| *of != grant || *token == used);
+            issue(&mut state, "budget:read budget:write", grant, user)
         }
         _ => invalid_grant(),
     }
@@ -425,7 +464,109 @@ async fn api(
     Query(_query): Query<HashMap<String, String>>,
     body: Bytes,
 ) -> Response {
-    let mut state = state.lock().unwrap();
+    let delay = state.lock().unwrap().api_delay.take();
+    let answer = answer(&mut state.lock().unwrap(), &method, &uri, &headers, &body);
+    if let Some(delay) = delay {
+        tokio::time::sleep(delay).await;
+    }
+    answer
+}
+
+/// An answer that breaks off before its body: the change is in, and nobody hears about it.
+fn lost() -> Response {
+    let broken = futures_util::stream::once(async {
+        Err::<Bytes, _>(std::io::Error::other("the connection broke"))
+    });
+    Response::new(axum::body::Body::from_stream(broken))
+}
+
+/// ynab-rs's cross-site form rule (`src/lib/server/http/cross-site.ts`).
+async fn cross_site(
+    State(state): Shared,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let text = |headers: &HeaderMap, name: &str| {
+        let value = headers.get(name).and_then(|v| v.to_str().ok());
+        value.unwrap_or("").to_owned()
+    };
+    let media = text(request.headers(), "content-type");
+    let media = media.split(';').next().unwrap_or("").trim().to_lowercase();
+    let form = [
+        "",
+        "application/x-www-form-urlencoded",
+        "multipart/form-data",
+        "text/plain",
+    ]
+    .contains(&media.as_str());
+    let path = request.uri().path().to_owned();
+    let sessionless = matches!(path.as_str(), "/oauth/token" | "/oauth/register" | "/mcp")
+        || path.starts_with("/api/v1/");
+    let ours = text(request.headers(), "origin") == state.lock().unwrap().base;
+    if request.method() != Method::GET && form && !ours && !sessionless {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    next.run(request).await
+}
+
+/// Which revision a write's `If-Match` is checked against.
+#[derive(PartialEq)]
+enum Checked {
+    /// Only a new transaction or transfer: it can't overwrite anything.
+    Nothing,
+    Budget,
+    /// The transaction, transfer or schedule it changes.
+    Record,
+}
+
+fn checked(method: &Method, rest: &str) -> Checked {
+    let one_record = ["transactions/", "transfers/", "scheduled-transactions/"]
+        .iter()
+        .any(|kind| rest.starts_with(kind));
+    match rest {
+        "transactions" | "transfers" if method == Method::POST => Checked::Nothing,
+        _ if one_record => Checked::Record,
+        _ => Checked::Budget,
+    }
+}
+
+/// `"rev-<n>"`, with anything after a dot (a read's own tag) ignored.
+fn revision_of(tag: &str) -> Option<i64> {
+    let tag = tag.strip_prefix("W/").unwrap_or(tag);
+    let tag = tag.strip_prefix("\"rev-")?.strip_suffix('"')?;
+    tag.split('.').next()?.parse().ok().filter(|n| *n > 0)
+}
+
+/// ynab-rs's field limits, and the fields a `PATCH` must not leave out.
+fn valid(method: &Method, rest: &str, body: &Value) -> bool {
+    let within = |key: &str, max: usize| match body.get(key) {
+        None | Some(Value::Null) => true,
+        Some(value) => value
+            .as_str()
+            .is_some_and(|text| text.chars().count() <= max),
+    };
+    let present = |keys: &[&str]| keys.iter().all(|key| body.get(*key).is_some());
+    let filled = |key: &str| body[key].as_str().is_some_and(|text| !text.is_empty());
+    let kept = match rest.split('/').collect::<Vec<_>>()[..] {
+        ["transactions", _] => present(&["date", "payee", "memo", "clearedStatus"]),
+        ["transfers", _] => present(&["date", "memo", "fromClearedStatus", "toClearedStatus"]),
+        ["scheduled-transactions", _] => present(&["memo", "clearedStatus", "interval"]),
+        _ => true,
+    };
+    within("payee", 100)
+        && within("memo", 500)
+        && within("name", 80)
+        && (rest != "transactions" || (filled("accountId") && filled("payee")))
+        && (method != Method::PATCH || kept)
+}
+
+fn answer(
+    state: &mut FakeState,
+    method: &Method,
+    uri: &Uri,
+    headers: &HeaderMap,
+    body: &Bytes,
+) -> Response {
     let path = uri.path().trim_start_matches("/api/v1/").to_owned();
     let path_and_query = uri
         .path_and_query()
@@ -445,10 +586,10 @@ async fn api(
     let auth = header("authorization").unwrap_or_default();
     state.authorization_headers.push(auth.clone());
     let token = auth.strip_prefix("Bearer ").unwrap_or("");
-    if state.access.get(token) != Some(&true) {
+    let Some((true, user)) = state.access.get(token).cloned() else {
         let (status, body) = response("error-unauthenticated");
         return api_reply(status, body, None);
-    }
+    };
     if state.maintenance {
         let (status, body) = response("error-maintenance");
         let mut response = api_reply(status, body, None);
@@ -456,6 +597,10 @@ async fn api(
             .headers_mut()
             .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
         return response;
+    }
+    if state.access_refused {
+        let (status, body) = response("error-insufficient-scope");
+        return api_reply(status, body, None);
     }
     let revision = state.revision;
     let scoped = path.strip_prefix(&format!("budgets/{BUDGET}/"));
@@ -485,7 +630,10 @@ async fn api(
             }
             return api_reply(status, body, Some(revision));
         }
-        let (status, body) = response(name);
+        let (status, mut body) = response(name);
+        if name == "budgets" {
+            body["userId"] = json!(user);
+        }
         return api_reply(status, body, None);
     }
     // Writes.
@@ -493,7 +641,26 @@ async fn api(
         let (status, body) = response("error-idempotency-key-required");
         return api_reply(status, body, None);
     };
-    let request = format!("{method} {path} {}", String::from_utf8_lossy(&body));
+    let rest = scoped.unwrap_or("");
+    let sent: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    if !valid(method, rest, &sent) {
+        let (status, body) = response("error-validation");
+        return api_reply(status, body, None);
+    }
+    let prepared = header("if-match").map(|tag| revision_of(&tag));
+    if prepared == Some(None) {
+        let (status, body) = response("error-validation");
+        return api_reply(status, body, None);
+    }
+    if prepared.is_none() && checked(method, rest) != Checked::Nothing {
+        return api_reply(
+            428,
+            json!({"error": {"code": "revision_required", "message": "Send If-Match.", "retryable": false}}),
+            None,
+        );
+    }
+    let key = (user, key);
+    let request = format!("{method} {path} {}", String::from_utf8_lossy(body));
     if let Some((earlier, status, body)) = state.receipts.get(&key).cloned() {
         return if earlier == request {
             api_reply(status, body, Some(revision))
@@ -501,19 +668,29 @@ async fn api(
             api_reply(409, conflict("idempotency_key_reused"), None)
         };
     }
+    let record = rest.split('/').take(2).collect::<Vec<_>>().join("/");
+    let current = match checked(method, rest) {
+        Checked::Nothing => None,
+        Checked::Budget => Some(revision),
+        Checked::Record => Some(*state.records.get(&record).unwrap_or(&RECORD_REVISION)),
+    };
+    let stale = current.is_some() && prepared != Some(current);
     let (status, body) = match state.next_write.pop_front() {
         Some("403") => response("error-insufficient-scope"),
+        Some("404") => response("error-not-found"),
         Some("422") => response("error-validation"),
         Some(reason) => (409, conflict(reason.trim_start_matches("409 "))),
+        None if stale => (409, conflict("revision_changed")),
         None => {
             state.revision += 1;
+            state.records.insert(record, state.revision);
             state.applied.push((
                 method.to_string(),
                 path.clone(),
-                key.clone(),
+                key.1.clone(),
                 header("if-match"),
             ));
-            let name = match scoped.unwrap_or("") {
+            let name = match rest {
                 "transactions" => "transaction-created",
                 "transfers" => "transfer-created",
                 rest if rest.ends_with("/assignments") => "assignment",
@@ -522,11 +699,14 @@ async fn api(
             };
             let (status, mut body) = response(name);
             body["revision"] = json!(state.revision);
+            // Only applied changes are remembered: a refused key may be sent again, corrected.
+            state.receipts.insert(key, (request, status, body.clone()));
+            if std::mem::take(&mut state.lose_answer) {
+                return lost();
+            }
             (status, body)
         }
     };
-    // Only outcomes are remembered under the key: a refusal stays refused on replay.
-    state.receipts.insert(key, (request, status, body.clone()));
     let revision = state.revision;
     api_reply(status, body, Some(revision))
 }

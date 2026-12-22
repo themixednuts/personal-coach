@@ -79,13 +79,14 @@ const status = {
 	canWrite: true,
 	groceryCategoryIds: [],
 	connectedAt: '2026-12-10T10:00:00Z',
-	outbox: { needsDetails: 0, waiting: 0, review: 0 }
+	outbox: { needsDetails: 0, waiting: 0, review: 0, outcomeUnknown: 0 }
 };
 
 const change = {
 	id: 'w1',
 	operation: 'assignMoney',
 	state: 'waiting',
+	outcomeUnknown: false,
 	method: 'POST',
 	path: 'months/2026-12/assignments',
 	body: {},
