@@ -1,0 +1,90 @@
+{
+  "blocks": [
+    {
+      "action": {
+        "href": "/career?lead=moss",
+        "label": "Open Moss & Co"
+      },
+      "area": "career",
+      "done": false,
+      "id": "career:moss",
+      "kind": "block",
+      "minutes": null,
+      "reason": "Robotics integration trainee · Sourced",
+      "sample": true,
+      "source": "career",
+      "start": "All day",
+      "state": "due",
+      "title": "Moss & Co: Check travel requirements and ask what simulation tools the team uses"
+    },
+    {
+      "action": {
+        "href": "/fitness",
+        "label": "Open today's workout"
+      },
+      "area": "fitness",
+      "done": true,
+      "id": "fitness:2031-03-12:workout",
+      "kind": "block",
+      "minutes": null,
+      "reason": "Finished · 2 sets",
+      "sample": false,
+      "source": "fitness",
+      "start": "All day",
+      "state": "due",
+      "title": "Workout · Example Gym · 45 min"
+    },
+    {
+      "action": null,
+      "area": "nutrition",
+      "done": false,
+      "id": "nutrition-preview:2031-03-12:lunch",
+      "kind": "block",
+      "minutes": 30,
+      "reason": "2 items logged",
+      "sample": true,
+      "source": "nutrition-preview",
+      "start": "12:30",
+      "state": "now",
+      "title": "Lunch: leftover lentil bowl"
+    },
+    {
+      "action": {
+        "href": "/#dinner",
+        "label": "Decide dinner so prep starts by 18:45"
+      },
+      "area": "cooking",
+      "done": false,
+      "id": "cooking-preview:2031-03-12:dinner",
+      "kind": "block",
+      "minutes": 45,
+      "reason": "3 items in pantry",
+      "sample": true,
+      "source": "cooking-preview",
+      "start": "19:00",
+      "state": "later",
+      "title": "Dinner"
+    },
+    {
+      "action": null,
+      "area": "finance",
+      "done": true,
+      "id": "finance-preview:2031-03-12:groceries",
+      "kind": "block",
+      "minutes": 10,
+      "reason": null,
+      "sample": true,
+      "source": "finance-preview",
+      "start": "21:30",
+      "state": "later",
+      "title": "Grocery spend check-in"
+    }
+  ],
+  "clock": "12:40",
+  "failedSources": [],
+  "greeting": "Good afternoon",
+  "hasCurrent": true,
+  "nextActionId": "cooking-preview:2031-03-12:dinner",
+  "nextActionWhen": "in 6 h 20 min",
+  "remaining": 3
+}

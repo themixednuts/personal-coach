@@ -39,7 +39,7 @@ use drizzle::core::{
     asc,
     expr::{alias, coalesce, count, count_distinct, eq, gte, is_not_null, is_null, lt},
 };
-use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
+use jiff::{SignedDuration, civil::Date, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
@@ -48,6 +48,7 @@ use super::{
     PlanState, field, iso_time, logged_sets, message, parse_body, read_plan, reply, sql_time,
     unavailable,
 };
+use crate::clock;
 use crate::storage::{
     CoachDb, DbResult, InsertWorkoutSession, Schema, SelectTrainingSet, SelectWorkoutSession, Tx,
     UpdateWorkoutSession, now, time_text, vanished,
@@ -376,7 +377,7 @@ pub(super) async fn start(State(state): State<Arc<PlanState>>, body: Bytes) -> R
         );
     };
     let request_id = body.request_id.to_string();
-    let through = Timestamp::now();
+    let through = clock::now();
     let Ok(since) = through.checked_sub(SignedDuration::from_hours(training::WINDOW_DAYS * 24))
     else {
         return message(StatusCode::INTERNAL_SERVER_ERROR, "Clock error.");
@@ -819,10 +820,10 @@ async fn day_summary(State(db): State<CoachDb>, Query(query): Query<SummaryQuery
             Ok(zone) => zone,
             Err(_) => return field("zone", "Unknown time zone."),
         },
-        None => TimeZone::system(),
+        None => clock::zone(),
     };
     let date = match query.date.as_deref() {
-        None => Timestamp::now().to_zoned_datetime(zone.clone()).date(),
+        None => clock::now().to_zoned_datetime(zone.clone()).date(),
         Some(text) => match text.parse::<Date>() {
             Ok(date) => date,
             Err(_) => return field("date", "Use a date like 2026-12-03."),

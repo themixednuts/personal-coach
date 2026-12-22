@@ -273,7 +273,7 @@ async fn add(State(db): State<CoachDb>, Json(input): Json<NewWeight>) -> Result<
         }
         (None, None) => return Err(invalid("Enter a weight.")),
     };
-    let current_ts = Timestamp::now();
+    let current_ts = crate::clock::now();
     let explicit_measured_at = match input.measured_at.as_deref().map(str::trim) {
         None | Some("") => None,
         Some(raw) => {

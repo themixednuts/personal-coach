@@ -1,11 +1,10 @@
 /**
- * Golden JSON drift gate (tech design §4.3): every fixture coach-server emits for a `/v1`
- * response must decode through this app's contract. Fixtures come from Neon's
- * `contract_fixtures.rs` in `crates/coach-server/tests/fixtures/contracts/`; until they exist
- * each case is skipped, not passed.
+ * Every answer coach-server's own tests recorded must decode here with nothing lost.
+ * `crates/coach-server/src/contract_fixtures.rs` takes the files from the real server and fails
+ * when an answer changes, so both sides check the same JSON.
  */
 import { assert, describe, it } from '@effect/vitest';
-import { Effect, Schema } from 'effect';
+import { Effect, Schema, SchemaAST } from 'effect';
 import { HealthStatus, Weights } from './body.js';
 import { CareerSummary, Lead } from './career.js';
 import { BarcodeLookup, Diary, Goal, Pantry, Preferences } from './food.js';
@@ -22,47 +21,116 @@ import {
 	Workout
 } from './train.js';
 
-const fixtures = import.meta.glob<unknown>('/crates/coach-server/tests/fixtures/contracts/*.json', {
-	eager: true,
-	import: 'default'
-});
-const fixture = (file: string) => fixtures[`/crates/coach-server/tests/fixtures/contracts/${file}`];
+const folder = '/crates/coach-server/tests/fixtures/contracts/';
+const fixtures = Object.fromEntries(
+	Object.entries(
+		import.meta.glob<unknown>('/crates/coach-server/tests/fixtures/contracts/*.json', {
+			eager: true,
+			import: 'default'
+		})
+	).map(([path, value]) => [path.slice(folder.length), value])
+);
 
-/** Fixture file (named after its route) → the contract that reads it. */
-const contracts: Record<string, Schema.Codec<unknown, unknown>> = {
-	'schedule-day.json': Agenda,
-	'schedule-week.json': Week,
-	'nutrition-diary.json': Diary,
-	'goals.json': Goal,
-	'body-weight.json': Weights,
-	'health-status.json': HealthStatus,
-	'recipes-suggest.json': SuggestPage,
-	'recipes-dishes.json': Dishes,
-	'recipe.json': RecipeDetail,
-	'cooking-recipe.json': CookRecipe,
-	'media.json': MediaList,
-	'career-summary.json': CareerSummary,
-	'career-lead.json': Lead,
-	'pantry.json': Pantry,
-	'preferences.json': Preferences,
-	'foods-barcode.json': BarcodeLookup,
-	'fitness-plan.json': Plan,
-	'fitness-today.json': Workout,
-	'fitness-exercises.json': ExercisePage,
-	'fitness-exercise.json': Exercise,
-	'fitness-sets.json': SetHistory,
-	'fitness-active-session.json': ActiveSession,
-	'fitness-summary.json': DaySummary
-};
+/** The contract that reads each endpoint, and the files recorded from it. */
+const contracts: [Schema.Codec<unknown, unknown>, ...string[]][] = [
+	[Agenda, 'schedule-day.json'],
+	[Week, 'schedule-week.json'],
+	[Diary, 'nutrition-diary.json'],
+	[Goal, 'goals.json', 'goals-unset.json'],
+	[Weights, 'body-weight.json', 'body-weight-none.json'],
+	[HealthStatus, 'health-status.json', 'health-status-unlinked.json'],
+	[SuggestPage, 'recipes-suggest.json', 'recipes-suggest-page.json'],
+	[Dishes, 'recipes-dishes.json'],
+	[RecipeDetail, 'recipe.json', 'recipe-sparse.json'],
+	[CookRecipe, 'cooking-recipe.json', 'cooking-recipe-sparse.json'],
+	[MediaList, 'media.json'],
+	[CareerSummary, 'career-summary.json'],
+	[Lead, 'career-lead.json', 'career-lead-sparse.json'],
+	[Pantry, 'pantry.json'],
+	[Preferences, 'preferences.json', 'preferences-unset.json'],
+	[BarcodeLookup, 'foods-barcode.json', 'foods-barcode-sparse.json', 'foods-barcode-unknown.json'],
+	[Plan, 'fitness-plan.json', 'fitness-plan-unset.json'],
+	[Workout, 'fitness-today.json'],
+	[ExercisePage, 'fitness-exercises.json'],
+	[Exercise, 'fitness-exercise.json'],
+	[SetHistory, 'fitness-sets.json', 'fitness-sets-hold.json'],
+	[
+		ActiveSession,
+		'fitness-active-session.json',
+		'fitness-active-session-none.json',
+		'fitness-finished-session.json'
+	],
+	[DaySummary, 'fitness-summary.json']
+];
 
-describe('contracts decode golden fixtures', () => {
-	for (const [file, contract] of Object.entries(contracts))
-		it.effect.skipIf(fixture(file) === undefined)(file, () =>
-			Effect.gen(function* () {
-				const decoded = yield* Schema.decodeUnknownEffect(contract)(fixture(file), {
-					errors: 'all'
-				});
-				assert.isDefined(decoded);
-			})
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Fails unless every value the contract reads is exactly the one the server sent. */
+function assertKept(sent: unknown, read: unknown, path: string) {
+	if (Array.isArray(read) && Array.isArray(sent)) {
+		assert.strictEqual(read.length, sent.length, `${path} length`);
+		read.forEach((value, i) => assertKept(sent[i], value, `${path}[${i}]`));
+	} else if (isRecord(read) && isRecord(sent)) {
+		for (const [key, value] of Object.entries(read)) {
+			assert.property(sent, key, `${path}.${key} wasn't sent`);
+			assertKept(sent[key], value, `${path}.${key}`);
+		}
+	} else assert.strictEqual(read, sent, path);
+}
+
+/** Notes which optional keys of a contract the server sent, and which it left out. */
+function noteOptional(ast: SchemaAST.AST, sent: unknown, path: string, seen: Map<string, boolean>) {
+	if (SchemaAST.isUnion(ast)) {
+		for (const type of ast.types) noteOptional(type, sent, path, seen);
+	} else if (SchemaAST.isArrays(ast) && Array.isArray(sent)) {
+		for (const value of sent)
+			for (const type of ast.rest) noteOptional(type, value, `${path}[]`, seen);
+	} else if (SchemaAST.isObjects(ast) && isRecord(sent)) {
+		for (const { name, type } of ast.propertySignatures) {
+			const at = `${path}.${String(name)}`;
+			const has = String(name) in sent;
+			if (SchemaAST.isOptional(type)) seen.set(at, (seen.get(at) ?? false) || has);
+			if (has) noteOptional(type, sent[String(name)], at, seen);
+		}
+	}
+}
+
+describe('contracts read what coach-server sends', () => {
+	it('covers every recorded answer', () => {
+		assert.deepStrictEqual(
+			contracts.flatMap(([, ...files]) => files).sort(),
+			Object.keys(fixtures).sort()
 		);
+	});
+
+	for (const [contract, ...files] of contracts) {
+		for (const file of files)
+			it.effect(file, () =>
+				Effect.gen(function* () {
+					const read = yield* Schema.decodeUnknownEffect(contract)(fixtures[file], {
+						errors: 'all'
+					});
+					assertKept(fixtures[file], read, file);
+				})
+			);
+
+		// An optional key the server never sends decodes quietly to nothing, so a renamed or
+		// moved field would look unknown forever.
+		it(`${files[0]}: every optional key is really sent`, () => {
+			const seen = new Map<string, boolean>();
+			for (const file of files) noteOptional(contract.ast, fixtures[file], '', seen);
+			assert.deepStrictEqual(
+				[...seen].filter(([, sent]) => !sent).map(([key]) => key),
+				[]
+			);
+		});
+	}
+
+	it.effect('the plan is read whole, so saving it drops nothing', () =>
+		Schema.decodeUnknownEffect(Plan)(fixtures['fitness-plan.json'], {
+			errors: 'all',
+			onExcessProperty: 'error'
+		})
+	);
 });

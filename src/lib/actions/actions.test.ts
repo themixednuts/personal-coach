@@ -243,7 +243,8 @@ const item = {
 	unit: 'each',
 	location: 'fridge',
 	expiresOn: null,
-	version: 1
+	version: 1,
+	price: null
 };
 
 /** Fake API answers good enough for each action to succeed. */
@@ -285,7 +286,8 @@ const answer = (seen: Seen) => {
 					cents: 129,
 					amount: 6,
 					unit: 'oz',
-					observedOn: '2026-12-10'
+					observedOn: '2026-12-10',
+					deletedAt: null
 				}
 			},
 			201

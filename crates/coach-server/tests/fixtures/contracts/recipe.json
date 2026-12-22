@@ -1,0 +1,255 @@
+{
+  "area": "Mexican",
+  "builtIn": false,
+  "category": "Main",
+  "contentFingerprint": "e2031f6debebf985d39f423b1c6ae8cf487b3537611a3443e88a79570426ec9f",
+  "cookMinutes": null,
+  "course": "main",
+  "createdAt": "2031-03-10T13:00:23.000Z",
+  "cuisine": "mexican",
+  "declaredNutrition": {
+    "basis": "page",
+    "perServing": {
+      "carbsG": null,
+      "fatG": 0.0,
+      "fiberG": null,
+      "kcal": 412.5,
+      "proteinG": 18.0,
+      "saturatedFatG": null,
+      "sodiumMg": null,
+      "sugarG": null
+    },
+    "servingSize": "1 bowl"
+  },
+  "deletedAt": null,
+  "derivedFromRecipeId": null,
+  "description": null,
+  "dishId": "00000000-0000-4000-8000-000000000001",
+  "dishName": "Example Bean Bowl",
+  "id": "00000000-0000-4000-8000-000000000002",
+  "imageSourceUrl": "https://recipes.example.com/bean-bowl.png",
+  "imageUrl": "/v1/recipes/00000000-0000-4000-8000-000000000002/image",
+  "ingredients": [
+    {
+      "item": "examplebeans",
+      "line": "2 cups examplebeans, rinsed",
+      "note": "rinsed",
+      "quantity": 2.0,
+      "quantityMax": null,
+      "unit": "cup"
+    },
+    {
+      "item": "pretendoil",
+      "line": "1 to 2 tbsp pretendoil",
+      "note": null,
+      "quantity": 1.0,
+      "quantityMax": 2.0,
+      "unit": "tbsp"
+    },
+    {
+      "item": "inventedpeppers",
+      "line": "3 inventedpeppers",
+      "note": null,
+      "quantity": 3.0,
+      "quantityMax": null,
+      "unit": null
+    },
+    {
+      "item": null,
+      "line": "salt to taste",
+      "note": null,
+      "quantity": null,
+      "quantityMax": null,
+      "unit": null
+    },
+    {
+      "item": "cilantro",
+      "line": "1/4 cup cilantro, for garnish (optional)",
+      "note": "for garnish (optional)",
+      "quantity": 0.25,
+      "quantityMax": null,
+      "unit": "cup"
+    }
+  ],
+  "mergeSuggestions": [],
+  "name": "Example Bean Bowl",
+  "nutrition": {
+    "basis": "page",
+    "computed": {
+      "atLeastPerServing": {
+        "carbsG": 18.0,
+        "fatG": 3.8,
+        "fiberG": null,
+        "kcal": 132.0,
+        "proteinG": 6.8,
+        "saturatedFatG": null,
+        "sodiumMg": null,
+        "sugarG": null
+      },
+      "atLeastWholeRecipe": {
+        "carbsG": 71.0,
+        "fatG": 15.0,
+        "fiberG": null,
+        "kcal": 527.0,
+        "proteinG": 27.0,
+        "saturatedFatG": null,
+        "sodiumMg": null,
+        "sugarG": null
+      },
+      "counted": [
+        {
+          "fdcId": 900001,
+          "food": "Examplebeans",
+          "grams": 340.0,
+          "ingredientId": "examplebean",
+          "line": "2 cups examplebeans, rinsed",
+          "position": 0,
+          "usedLower": false
+        },
+        {
+          "fdcId": 900002,
+          "food": "Pretendoil",
+          "grams": 13.5,
+          "ingredientId": "pretendoil",
+          "line": "1 to 2 tbsp pretendoil",
+          "position": 1,
+          "usedLower": true
+        }
+      ],
+      "missing": [
+        {
+          "ingredientId": "inventedpepper",
+          "line": "3 inventedpeppers",
+          "position": 2,
+          "reason": "noFdcFood"
+        },
+        {
+          "ingredientId": "cilantro",
+          "line": "1/4 cup cilantro, for garnish (optional)",
+          "position": 4,
+          "reason": "noFdcFood"
+        }
+      ],
+      "notCounted": [
+        {
+          "line": "salt to taste",
+          "position": 3,
+          "reason": "toTaste"
+        }
+      ],
+      "perServing": {
+        "carbsG": null,
+        "fatG": null,
+        "fiberG": null,
+        "kcal": null,
+        "proteinG": null,
+        "saturatedFatG": null,
+        "sodiumMg": null,
+        "sugarG": null
+      },
+      "wholeRecipe": {
+        "carbsG": null,
+        "fatG": null,
+        "fiberG": null,
+        "kcal": null,
+        "proteinG": null,
+        "saturatedFatG": null,
+        "sodiumMg": null,
+        "sugarG": null
+      }
+    },
+    "label": "From the recipe page",
+    "otherBasisNote": null,
+    "perServing": {
+      "carbsG": null,
+      "fatG": 0.0,
+      "fiberG": null,
+      "kcal": 413.0,
+      "proteinG": 18.0,
+      "saturatedFatG": null,
+      "sodiumMg": null,
+      "sugarG": null
+    },
+    "servings": 4
+  },
+  "nutritionFromPage": {
+    "perServing": {
+      "carbsG": null,
+      "fatG": 0.0,
+      "fiberG": null,
+      "kcal": 412.5,
+      "proteinG": 18.0,
+      "saturatedFatG": null,
+      "sodiumMg": null,
+      "sugarG": null
+    },
+    "servingSize": "1 bowl",
+    "source": "page"
+  },
+  "prepMinutes": null,
+  "private": true,
+  "sample": false,
+  "servingSize": "1 bowl",
+  "servings": 4,
+  "sourceName": "recipes.example.com",
+  "sourceUrl": "https://recipes.example.com/bean-bowl",
+  "sources": [
+    {
+      "canonicalUrl": "https://recipes.example.com/bean-bowl",
+      "createdAt": "2031-03-10T13:00:23.000Z",
+      "id": "00000000-0000-4000-8000-000000000003",
+      "sourceId": "import",
+      "sourceKey": "96ccb7430e6879b895e64553b82d8b1b6de8ecae3889b1587a4661476928a518",
+      "sourceName": "recipes.example.com",
+      "sourceUrl": "https://recipes.example.com/bean-bowl"
+    }
+  ],
+  "steps": [
+    {
+      "minutes": null,
+      "section": "Beans",
+      "text": "Simmer the beans for 20 minutes."
+    },
+    {
+      "minutes": null,
+      "section": "Bowl",
+      "text": "Slice the peppers and toss with the oil."
+    }
+  ],
+  "tags": [
+    "Mexican",
+    "Main"
+  ],
+  "totalMinutes": 35,
+  "updatedAt": "2031-03-10T13:00:23.000Z",
+  "variationLabel": "recipes.example.com",
+  "variations": [
+    {
+      "builtIn": false,
+      "createdAt": "2031-03-10T13:00:23.000Z",
+      "derivedFromRecipeId": null,
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "Example Bean Bowl",
+      "servings": 4,
+      "sourceCount": 1,
+      "sourceName": "recipes.example.com",
+      "totalMinutes": 35,
+      "variationLabel": "recipes.example.com"
+    },
+    {
+      "builtIn": false,
+      "createdAt": "2031-03-10T13:00:27.000Z",
+      "derivedFromRecipeId": "00000000-0000-4000-8000-000000000002",
+      "id": "00000000-0000-4000-8000-000000000004",
+      "name": "Example Bean Bowl",
+      "servings": null,
+      "sourceCount": 1,
+      "sourceName": "My variation",
+      "totalMinutes": 35,
+      "variationLabel": "Without beans"
+    }
+  ],
+  "version": 1,
+  "videoUrl": null,
+  "yieldText": "4 servings"
+}

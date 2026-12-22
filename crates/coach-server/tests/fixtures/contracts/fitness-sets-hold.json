@@ -1,0 +1,12 @@
+{
+  "exerciseId": "plank",
+  "sets": [
+    {
+      "durationSec": 40,
+      "loadLb": null,
+      "performedAt": "2031-03-12T16:50:06Z",
+      "reps": null,
+      "workoutSessionId": "00000000-0000-4000-8000-000000000001"
+    }
+  ]
+}

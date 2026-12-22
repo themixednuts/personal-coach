@@ -31,34 +31,37 @@ export const Nutrition = Schema.Struct({
 	servings: num,
 	perServing: Schema.NullOr(Nutrients),
 	otherBasisNote: text,
-	computed: Schema.NullOr(
-		Schema.Struct({
-			wholeRecipe: Nutrients,
-			perServing: Schema.NullOr(Nutrients),
-			atLeastWholeRecipe: Nutrients,
-			atLeastPerServing: Schema.NullOr(Nutrients),
-			counted: Schema.Array(
-				Schema.Struct({ position: Schema.Number, line: Schema.String, food: text, grams: num })
-			),
-			missing: Schema.Array(
-				Schema.Struct({
-					position: Schema.Number,
-					line: Schema.String,
-					ingredientId: text,
-					reason: Schema.Literals([
-						'noIngredientMatch',
-						'noFdcFood',
-						'noQuantity',
-						'unitNeedsWeight',
-						'ambiguousPortion'
-					])
-				})
-			),
-			notCounted: Schema.Array(
-				Schema.Struct({ position: Schema.Number, line: Schema.String, reason: Schema.String })
-			)
-		})
-	)
+	computed: Schema.Struct({
+		wholeRecipe: Nutrients,
+		perServing: Schema.NullOr(Nutrients),
+		atLeastWholeRecipe: Nutrients,
+		atLeastPerServing: Schema.NullOr(Nutrients),
+		counted: Schema.Array(
+			Schema.Struct({
+				position: Schema.Number,
+				line: Schema.String,
+				food: Schema.String,
+				grams: Schema.Number
+			})
+		),
+		missing: Schema.Array(
+			Schema.Struct({
+				position: Schema.Number,
+				line: Schema.String,
+				ingredientId: text,
+				reason: Schema.Literals([
+					'noIngredientMatch',
+					'noFdcFood',
+					'noQuantity',
+					'unitNeedsWeight',
+					'ambiguousPortion'
+				])
+			})
+		),
+		notCounted: Schema.Array(
+			Schema.Struct({ position: Schema.Number, line: Schema.String, reason: Schema.String })
+		)
+	})
 });
 export type Nutrition = typeof Nutrition.Type;
 
@@ -90,7 +93,7 @@ export const Suggestion = Schema.Struct({
 		haveCount: Schema.Number,
 		needCount: Schema.Number,
 		missing: Schema.Array(
-			Schema.Struct({ ...Line.fields, costCents: Schema.optional(Schema.Number) })
+			Schema.Struct({ ...Line.fields, costCents: Schema.optionalKey(Schema.Number) })
 		),
 		amountUnknown: Schema.Array(Line),
 		/** Left out of coverage: optional, garnish, the owner's staples, and unmeasured to-taste lines. */
@@ -121,7 +124,8 @@ export const Suggestion = Schema.Struct({
 /** `GET /v1/recipes/suggest`: one ranked page. */
 export const SuggestPage = Schema.Struct({
 	day: Schema.String,
-	meal: Schema.NullOr(Schema.Literals([...meals, 'any'])),
+	/** Null when any meal was asked for. */
+	meal: Schema.NullOr(Schema.Literals(meals)),
 	total: Schema.Number,
 	limit: Schema.Number,
 	offset: Schema.Number,
@@ -186,9 +190,7 @@ export const RecipeDetail = Schema.Struct({
 			perServing: Schema.Struct({ kcal: num, proteinG: num, carbsG: num, fatG: num })
 		})
 	),
-	variations: Schema.Array(
-		Schema.Struct({ ...Variation.fields, nutrition: Schema.optionalKey(Nutrition) })
-	),
+	variations: Schema.Array(Variation),
 	/** Effective nutrition (Wave 2A). */
 	nutrition: Nutrition,
 	version: Schema.Number
@@ -211,14 +213,6 @@ export const CookRecipe = Schema.Struct({
 	yieldText: text,
 	servingSize: text,
 	totalMinutes: num,
-	declaredNutrition: Schema.NullOr(
-		Schema.Struct({
-			kcal: Schema.optional(num),
-			proteinG: Schema.optional(num),
-			carbsG: Schema.optional(num),
-			fatG: Schema.optional(num)
-		})
-	),
 	nutrition: Nutrition,
 	canLogFood: Schema.Boolean,
 	ingredients: Schema.Array(

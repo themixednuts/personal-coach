@@ -1,0 +1,26 @@
+{
+  "deviceId": "primary",
+  "deviceName": "Apple Health",
+  "devices": [],
+  "lastSyncedAt": null,
+  "linked": false,
+  "readPrefs": {
+    "activeEnergy": false,
+    "heartRate": false,
+    "weight": false,
+    "workouts": false
+  },
+  "recordsPrefs": {
+    "allergies": false,
+    "conditions": false,
+    "labResults": false,
+    "medications": false
+  },
+  "updatedAt": null,
+  "version": 0,
+  "writePrefs": {
+    "food": false,
+    "weight": false,
+    "workouts": false
+  }
+}

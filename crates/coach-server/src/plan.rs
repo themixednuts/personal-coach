@@ -46,6 +46,7 @@ mod sessions;
 pub use sessions::summary_routes;
 pub(crate) use sessions::{session_missing, session_record};
 
+use crate::clock;
 use crate::storage::{
     CoachDb, DbResult, InsertTrainingPlan, InsertTrainingSet, Schema, SelectTrainingPlan,
     SelectTrainingSet, SelectWorkoutSession, StorageError, Tx, UpdateTrainingPlan, nullable,
@@ -193,7 +194,7 @@ async fn today(State(state): State<Arc<PlanState>>, Query(query): Query<TodayQue
             }
         }
     };
-    let through = Timestamp::now();
+    let through = clock::now();
     let Ok(since) = through.checked_sub(SignedDuration::from_hours(training::WINDOW_DAYS * 24))
     else {
         return message(StatusCode::INTERNAL_SERVER_ERROR, "Clock error.");
@@ -281,11 +282,11 @@ impl PlanState {
 }
 
 async fn record(State(state): State<Arc<PlanState>>, body: Bytes) -> Response {
-    let set =
-        match parse_body::<SetBody>(&body).and_then(|body| state.prepare(body, Timestamp::now())) {
-            Ok(set) => set,
-            Err(response) => return response,
-        };
+    let set = match parse_body::<SetBody>(&body).and_then(|body| state.prepare(body, clock::now()))
+    {
+        Ok(set) => set,
+        Err(response) => return response,
+    };
     let recorded = state.db.write(move |tx, s| record_set(tx, s, &set)).await;
     match recorded {
         Ok(Ok(true)) => StatusCode::NO_CONTENT.into_response(),

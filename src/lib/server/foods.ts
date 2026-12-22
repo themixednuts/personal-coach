@@ -8,9 +8,9 @@ type Product = NonNullable<(typeof BarcodeLookup.Type)['product']>;
 /** What the Log food sheet is prefilled with. Unknown values stay null, never 0. */
 export type Prefill = {
 	code: string;
-	name: string;
+	name: string | null;
 	brand: string | null;
-	portion: string;
+	portion: string | null;
 	source: 'packageLabel' | 'foodDatabase';
 	calories: number | null;
 	proteinG: number | null;
@@ -22,7 +22,7 @@ export type Prefill = {
 export type Lookup = { prefill: Prefill } | { notFound: string } | { failed: string };
 
 const servingText = (s: Product['servingSize']) =>
-	typeof s === 'string' ? s : (s?.text ?? (s?.amount && s.unit ? `${s.amount} ${s.unit}` : null));
+	s?.text ?? (s?.amount && s.unit ? `${s.amount} ${s.unit}` : null);
 
 const round = (n: number | null | undefined) => (typeof n === 'number' ? Math.round(n) : null);
 
@@ -35,7 +35,8 @@ const prefill = (code: string, product: Product): Lookup => {
 			code,
 			name: product.name,
 			brand: product.brand,
-			portion: serving && product.perServing ? serving : `100 ${product.per100Unit}`,
+			portion:
+				serving && product.perServing ? serving : product.per100Unit && `100 ${product.per100Unit}`,
 			source: product.source === 'user' ? 'packageLabel' : 'foodDatabase',
 			calories: round(per?.kcal),
 			proteinG: round(per?.proteinG),

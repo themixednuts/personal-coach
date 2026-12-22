@@ -1,0 +1,52 @@
+{
+  "deviceId": "test-iphone",
+  "deviceName": "Test iPhone",
+  "devices": [
+    {
+      "deviceId": "test-iphone",
+      "deviceName": "Test iPhone",
+      "lastSyncedAt": "2031-03-12T12:01:00.000Z",
+      "linked": true,
+      "readPrefs": {
+        "activeEnergy": false,
+        "heartRate": true,
+        "weight": true,
+        "workouts": false
+      },
+      "recordsPrefs": {
+        "allergies": true,
+        "conditions": false,
+        "labResults": false,
+        "medications": false
+      },
+      "updatedAt": "2031-03-12T16:50:19.000Z",
+      "version": 1,
+      "writePrefs": {
+        "food": true,
+        "weight": false,
+        "workouts": false
+      }
+    }
+  ],
+  "lastSyncedAt": "2031-03-12T12:01:00.000Z",
+  "linked": true,
+  "readPrefs": {
+    "activeEnergy": false,
+    "heartRate": true,
+    "weight": true,
+    "workouts": false
+  },
+  "recordsPrefs": {
+    "allergies": true,
+    "conditions": false,
+    "labResults": false,
+    "medications": false
+  },
+  "updatedAt": "2031-03-12T16:50:19.000Z",
+  "version": 1,
+  "writePrefs": {
+    "food": true,
+    "weight": false,
+    "workouts": false
+  }
+}

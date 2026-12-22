@@ -263,7 +263,7 @@
 			{#if lookupMessage}<p class="error" role="alert">{lookupMessage}</p>{/if}
 			{#if prefill}
 				<p class="pc-section-note found" role="status">
-					{prefill.brand ? `${prefill.brand} · ` : ''}{prefill.portion}
+					{[prefill.name ? null : 'No name recorded', prefill.brand, prefill.portion].filter(Boolean).join(' · ')}
 					{#if prefill.attribution}
 						·
 						{#if prefill.attribution.url}<a href={prefill.attribution.url} rel="noreferrer">{prefill.attribution.text}</a>{:else}{prefill.attribution.text}{/if}

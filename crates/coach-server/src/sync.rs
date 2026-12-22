@@ -91,7 +91,7 @@ pub fn touch(tx: &Tx<'_>, s: Schema, entity: EntityType, id: &str) -> DbResult<(
         )])
         .execute()?;
     if op == ChangeOp::Delete {
-        drop_old_deletes(tx, s, Timestamp::now())?;
+        drop_old_deletes(tx, s, crate::clock::now())?;
     }
     Ok(())
 }

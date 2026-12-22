@@ -273,7 +273,7 @@ pub(super) async fn suggest_dishes(
     State(recipes): State<Recipes>,
     Query(query): Query<SuggestQuery>,
 ) -> Result<Json<SuggestPage>, Reply> {
-    let now = jiff::ZonedDateTime::now();
+    let now = crate::clock::now().to_zoned_datetime(crate::clock::zone());
     let meal = match text(query.meal.as_ref()) {
         None => Some(Meal::at_hour(now.hour())),
         Some("any") => None,

@@ -1018,7 +1018,7 @@ struct SeedLog {
 /// On a database that has never held a lead, adds the sample leads with dates relative to
 /// `today`. Returns how many were added.
 pub async fn seed_samples(db: &CoachDb, today: Date) -> Result<usize, StorageError> {
-    let zone = jiff::tz::TimeZone::system();
+    let zone = crate::clock::zone();
     let mut leads = Vec::new();
     for lead in serde_json::from_str::<Vec<SeedLead>>(SAMPLE)? {
         let next_step = lead

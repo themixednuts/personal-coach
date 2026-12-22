@@ -1,0 +1,56 @@
+{
+  "entries": [
+    {
+      "calories": null,
+      "carbsG": null,
+      "fatG": null,
+      "name": "Something at a party",
+      "portion": "1 bowl",
+      "proteinG": null,
+      "source": "estimate"
+    },
+    {
+      "calories": 310,
+      "carbsG": 54,
+      "fatG": 6,
+      "name": "Sample porridge",
+      "portion": "1 bowl",
+      "proteinG": 0,
+      "source": "packageLabel"
+    }
+  ],
+  "nutrients": [
+    {
+      "known": 310,
+      "label": "Calories",
+      "missing": 1,
+      "remaining": null,
+      "target": 2300,
+      "unit": "kcal"
+    },
+    {
+      "known": 0,
+      "label": "Protein",
+      "missing": 1,
+      "remaining": null,
+      "target": 150,
+      "unit": "g"
+    },
+    {
+      "known": 54,
+      "label": "Carbohydrates",
+      "missing": 1,
+      "remaining": null,
+      "target": null,
+      "unit": "g"
+    },
+    {
+      "known": 6,
+      "label": "Fat",
+      "missing": 1,
+      "remaining": null,
+      "target": null,
+      "unit": "g"
+    }
+  ]
+}

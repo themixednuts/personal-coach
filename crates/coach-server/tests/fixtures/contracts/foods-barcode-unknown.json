@@ -1,0 +1,12 @@
+{
+  "cached": false,
+  "message": "No food database knows this barcode yet. Add the product yourself.",
+  "product": null,
+  "scan": {
+    "batch": null,
+    "bestBefore": null,
+    "expiresOn": null,
+    "format": "ean13",
+    "gtin": "09521234543237"
+  }
+}

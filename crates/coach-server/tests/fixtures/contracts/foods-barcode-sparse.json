@@ -1,0 +1,29 @@
+{
+  "cached": false,
+  "message": null,
+  "product": {
+    "attribution": null,
+    "brand": "Sample Foods",
+    "fetchedAt": "2031-03-10T13:00:15.000Z",
+    "gtin": "09521234543220",
+    "id": "00000000-0000-4000-8000-000000000001",
+    "license": null,
+    "licenseUrl": null,
+    "name": null,
+    "packageSize": null,
+    "per100": null,
+    "per100Unit": null,
+    "perServing": null,
+    "servingSize": null,
+    "source": "openFoodFacts",
+    "sourceId": null,
+    "sourceUrl": null
+  },
+  "scan": {
+    "batch": null,
+    "bestBefore": null,
+    "expiresOn": null,
+    "format": "ean13",
+    "gtin": "09521234543220"
+  }
+}

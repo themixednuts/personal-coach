@@ -38,11 +38,10 @@ use crate::storage::{
     set_nullable, vanished,
 };
 use crate::sync::touch;
-pub use fetch::HttpFetcher;
 use fetch::{
-    FetchError, IMAGE_MAX_BYTES, PAGE_MAX_BYTES, PageFetcher, UrlProblem, check_url, image_format,
-    join_url,
+    FetchError, IMAGE_MAX_BYTES, PAGE_MAX_BYTES, UrlProblem, check_url, image_format, join_url,
 };
+pub use fetch::{HttpFetcher, PageFetcher};
 use store::{
     DishDetail, DishSummary, IngredientDraft, ListFilter, MergeActionOutcome, MergeSuggestionView,
     RecipeDraft, RecipeRecord, StepDraft, accept_merge_suggestion, content_fingerprint,

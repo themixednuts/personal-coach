@@ -15,6 +15,7 @@ use futures_util::future::join_all;
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 
+use crate::clock;
 use crate::storage::{
     CoachDb, DbResult, InsertScheduleBlockDone, Schema, SelectScheduleBlockDone, StorageError, Tx,
     vanished,
@@ -96,7 +97,7 @@ struct AgendaQuery {
 fn zone(name: Option<String>) -> Result<TimeZone, StatusCode> {
     match name {
         Some(zone) => TimeZone::get(&zone).map_err(|_| StatusCode::BAD_REQUEST),
-        None => Ok(TimeZone::system()),
+        None => Ok(clock::zone()),
     }
 }
 
@@ -170,7 +171,7 @@ async fn agenda(
     State(sources): State<Arc<ScheduleSources>>,
     Query(query): Query<AgendaQuery>,
 ) -> Result<(HeaderMap, Json<Agenda>), StatusCode> {
-    let now = Timestamp::now();
+    let now = clock::now();
     let zone = zone(query.zone)?;
     let date = query
         .day
@@ -214,7 +215,7 @@ async fn week(
     State(sources): State<Arc<ScheduleSources>>,
     Query(query): Query<WeekQuery>,
 ) -> Result<(HeaderMap, Json<Week>), StatusCode> {
-    let now = Timestamp::now();
+    let now = clock::now();
     let zone = zone(query.zone)?;
     let today = now.to_zoned_datetime(zone.clone()).date();
     let start = match query.start {

@@ -1,14 +1,17 @@
 //! The Personal Coach API as a library: `app` builds the whole router. The `coach-server`
 //! binary serves it on loopback, and `coach-client`'s tests run it in-process.
 
-use std::{env, error::Error, path::PathBuf};
+use std::{env, error::Error, path::PathBuf, sync::Arc};
 
 use axum::{Router, middleware::from_fn_with_state};
 
 mod auth;
 mod body;
 mod career;
+mod clock;
 mod coach;
+#[cfg(test)]
+mod contract_fixtures;
 mod cooking;
 mod devices;
 mod exercises;
@@ -67,25 +70,49 @@ impl Options {
     }
 }
 
+/// Where the server's answers come from outside its own database and files.
+struct Outside<P> {
+    money: money::Money,
+    foods: Vec<Arc<dyn foods::upstream::ProductSource>>,
+    recipe_pages: P,
+}
+
 /// Opens (and migrates) the database and builds every route. Unoptimized builds need more
 /// than a 1 MiB stack here.
 pub async fn app(options: Options) -> Result<Router, StartError> {
+    let db = storage::CoachDb::open(&options.db_path)?;
+    let outside = Outside {
+        money: money::Money::from_env(db.clone(), &options.db_path),
+        foods: foods::upstream::from_env(),
+        recipe_pages: recipes::HttpFetcher::default(),
+    };
+    router(options, db, outside).await
+}
+
+async fn router(
+    options: Options,
+    db: storage::CoachDb,
+    outside: Outside<impl recipes::PageFetcher>,
+) -> Result<Router, StartError> {
     let Options {
         db_path,
         media_dir,
         internal_token,
         background,
     } = options;
+    let Outside {
+        money,
+        foods,
+        recipe_pages,
+    } = outside;
     let exercise_library = exercises::Library::load()?;
-    let plan_library: std::sync::Arc<[_]> = exercise_library.exercises().into();
+    let plan_library: Arc<[_]> = exercise_library.exercises().into();
     let coach_exercises = coach::exercise_refs(exercise_library.exercises());
-    let db = storage::CoachDb::open(&db_path)?;
     let access = auth::Access::new(db.clone(), internal_token.as_deref());
-    let money = money::Money::from_env(db.clone(), &db_path);
-    let schedule = std::sync::Arc::new(schedule::sources(db.clone(), money.clone()));
+    let schedule = Arc::new(schedule::sources(db.clone(), money.clone()));
     let parser = coach::Coach::new(db.clone(), coach_exercises, schedule.clone());
     career::seed_samples(&db, foods::today()).await?;
-    let foods = foods::Foods::new(db.clone(), foods::upstream::from_env());
+    let foods = foods::Foods::new(db.clone(), foods);
     let recipe_images = media_dir.join("recipe-images");
     let downloads = db_path.with_file_name("downloads");
     let library = library::Library::new(
@@ -97,8 +124,7 @@ pub async fn app(options: Options) -> Result<Router, StartError> {
     )?;
     // Startup setup takes the database synchronously; build every router before the
     // background library load starts using it.
-    let recipe_routes =
-        recipes::routes(db.clone(), recipe_images, recipes::HttpFetcher::default())?;
+    let recipe_routes = recipes::routes(db.clone(), recipe_images, recipe_pages)?;
     let cooking_routes = cooking::routes(db.clone());
     let media_routes = media::routes(db.clone(), media_dir.clone())?;
     if background {

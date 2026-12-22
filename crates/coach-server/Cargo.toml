@@ -35,7 +35,7 @@ uuid = { workspace = true, features = ["v4"] }
 zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
-rusqlite = { version = "=0.40.0", features = ["hooks"] }
+rusqlite = { version = "=0.40.0", features = ["functions", "hooks"] }
 tower = { version = "=0.5.3", features = ["util"] }
 
 [build-dependencies]

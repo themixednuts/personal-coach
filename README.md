@@ -44,6 +44,14 @@ vp run check
 vp test
 ```
 
+The web app's contracts are tested against answers recorded from the real server, in
+`crates/coach-server/tests/fixtures/contracts/`. `cargo test` fails when an answer changes. If you meant
+to change it, record the answers again, run `vp test`, and review the diff:
+
+```sh
+cargo test -p coach-server --locked write_contract_fixtures -- --ignored
+```
+
 ## Licence
 
 [AGPL-3.0-or-later](LICENSE).

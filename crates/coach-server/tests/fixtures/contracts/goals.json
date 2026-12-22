@@ -1,0 +1,15 @@
+{
+  "carbsG": null,
+  "goal": {
+    "calories": 2300,
+    "cuisinePreferences": [
+      "thai"
+    ],
+    "exercise": "Pretend lifting",
+    "fatG": null,
+    "heightIn": null,
+    "proteinG": 150,
+    "weightLb": 171.5
+  },
+  "version": 1
+}

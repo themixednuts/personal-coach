@@ -1,0 +1,40 @@
+{
+  "exerciseId": "barbell-squat",
+  "sets": [
+    {
+      "durationSec": null,
+      "loadLb": null,
+      "performedAt": "2031-03-12T16:50:05Z",
+      "reps": 6,
+      "workoutSessionId": "00000000-0000-4000-8000-000000000001"
+    },
+    {
+      "durationSec": null,
+      "loadLb": 95.5,
+      "performedAt": "2031-03-12T16:50:04Z",
+      "reps": 6,
+      "workoutSessionId": "00000000-0000-4000-8000-000000000001"
+    },
+    {
+      "durationSec": null,
+      "loadLb": null,
+      "performedAt": "2031-03-12T11:30:03Z",
+      "reps": 5,
+      "workoutSessionId": "00000000-0000-4000-8000-000000000002"
+    },
+    {
+      "durationSec": null,
+      "loadLb": 182.5,
+      "performedAt": "2031-03-12T11:30:02Z",
+      "reps": 5,
+      "workoutSessionId": "00000000-0000-4000-8000-000000000002"
+    },
+    {
+      "durationSec": null,
+      "loadLb": 200.0,
+      "performedAt": "2031-03-11T22:00:00Z",
+      "reps": 3,
+      "workoutSessionId": null
+    }
+  ]
+}

@@ -1,0 +1,79 @@
+{
+  "daysPerWeek": 3,
+  "defaultRestSec": null,
+  "exercisePrefs": {
+    "barbell-squat": "prefer",
+    "pushups": "exclude"
+  },
+  "experience": "intermediate",
+  "focus": null,
+  "goal": "strength",
+  "includeWarmup": true,
+  "limitations": [
+    {
+      "active": true,
+      "region": "shoulder",
+      "severity": "modify"
+    },
+    {
+      "active": true,
+      "region": "neck",
+      "severity": "avoidLoading"
+    },
+    {
+      "active": false,
+      "region": "knee",
+      "severity": "avoidLoading"
+    }
+  ],
+  "locations": [
+    {
+      "dumbbellIncrements": {
+        "maxLb": 50.0,
+        "minLb": 5.0,
+        "stepLb": 2.5
+      },
+      "equipment": [
+        "barbell",
+        "dumbbells",
+        "bench",
+        "squatRack",
+        "bodyOnly"
+      ],
+      "id": "gym",
+      "isDefault": true,
+      "name": "Example Gym"
+    },
+    {
+      "dumbbellIncrements": {
+        "weightsLb": [
+          10.0,
+          12.5,
+          20.0
+        ]
+      },
+      "equipment": [
+        "dumbbells"
+      ],
+      "id": "home",
+      "isDefault": false,
+      "name": "Pretend Home"
+    },
+    {
+      "dumbbellIncrements": null,
+      "equipment": [],
+      "id": "park",
+      "isDefault": false,
+      "name": "Made-up Park"
+    }
+  ],
+  "preferredDays": [
+    "mon",
+    "wed",
+    "fri"
+  ],
+  "sessionMinutes": 45,
+  "splitMode": "automatic",
+  "units": "lb",
+  "version": 1
+}

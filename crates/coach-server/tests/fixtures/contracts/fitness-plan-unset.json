@@ -1,0 +1,16 @@
+{
+  "daysPerWeek": null,
+  "defaultRestSec": null,
+  "exercisePrefs": {},
+  "experience": null,
+  "focus": null,
+  "goal": "general",
+  "includeWarmup": true,
+  "limitations": [],
+  "locations": [],
+  "preferredDays": [],
+  "sessionMinutes": null,
+  "splitMode": "automatic",
+  "units": "lb",
+  "version": 0
+}

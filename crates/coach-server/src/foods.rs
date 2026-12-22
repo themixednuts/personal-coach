@@ -20,7 +20,7 @@ use coach_core::{
     units::canonical_unit,
 };
 use drizzle::core::expr::{eq, gt};
-use jiff::{SignedDuration, Timestamp};
+use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
 
 use crate::storage::{
@@ -195,7 +195,7 @@ pub(crate) fn clean_text(value: &str, max: usize) -> Result<Option<String>, ()> 
 }
 
 pub(crate) fn today() -> jiff::civil::Date {
-    jiff::ZonedDateTime::now().date()
+    crate::clock::today()
 }
 
 impl From<SelectFoodProduct> for Product {
@@ -229,7 +229,7 @@ fn product_by_gtin(tx: &Tx<'_>, s: Schema, gtin: &str) -> DbResult<Option<Produc
 /// A miss recorded within the last week.
 fn fresh_miss(tx: &Tx<'_>, s: Schema, gtin: &str) -> DbResult<bool> {
     let misses = s.food_barcode_miss;
-    let since = time_text(Timestamp::now() - MISS_TTL);
+    let since = time_text(crate::clock::now() - MISS_TTL);
     let row: Option<SelectFoodBarcodeMiss> = tx
         .select(())
         .from(misses)
@@ -654,7 +654,7 @@ pub(crate) mod tests {
             .write(move |tx, s| {
                 let misses = s.food_barcode_miss;
                 let checked_at =
-                    time_text(Timestamp::now() - SignedDuration::from_hours(days * 24));
+                    time_text(crate::clock::now() - SignedDuration::from_hours(days * 24));
                 tx.update(misses)
                     .set(UpdateFoodBarcodeMiss::default().with_checked_at(checked_at))
                     .r#where(drizzle::core::expr::is_not_null(misses.gtin))
