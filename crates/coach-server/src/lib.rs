@@ -28,6 +28,7 @@ mod recipes;
 mod schedule;
 mod schema;
 mod storage;
+mod sync;
 mod voice;
 
 pub type StartError = Box<dyn Error + Send + Sync>;
@@ -76,7 +77,7 @@ pub async fn app(options: Options) -> Result<Router, StartError> {
         background,
     } = options;
     let exercise_library = exercises::Library::load()?;
-    let plan_library = exercise_library.exercises().into();
+    let plan_library: std::sync::Arc<[_]> = exercise_library.exercises().into();
     let coach_exercises = coach::exercise_refs(exercise_library.exercises());
     let db = storage::CoachDb::open(&db_path)?;
     let access = auth::Access::new(db.clone(), internal_token.as_deref());
@@ -115,7 +116,11 @@ pub async fn app(options: Options) -> Result<Router, StartError> {
                 ),
             ),
         )
-        .nest("/v1/fitness/plan", plan::routes(db.clone(), plan_library))
+        .nest(
+            "/v1/fitness/plan",
+            plan::routes(db.clone(), plan_library.clone()),
+        )
+        .nest("/v1/sync", sync::routes(db.clone(), plan_library))
         .nest("/v1/fitness/summary", plan::summary_routes(db.clone()))
         .nest("/v1/body", body::routes(db.clone()))
         .nest("/v1/health", health::routes(db.clone()))

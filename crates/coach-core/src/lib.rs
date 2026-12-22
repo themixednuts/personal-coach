@@ -20,5 +20,6 @@ pub mod recipe_identity;
 pub mod recipe_nutrition;
 pub mod schedule;
 pub mod suggest;
+pub mod sync;
 pub mod training;
 pub mod units;

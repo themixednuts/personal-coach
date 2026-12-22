@@ -807,6 +807,12 @@ pub async fn sync_themealdb(
                                 is_null(s.recipe.image_path),
                             ))
                             .execute()?;
+                        crate::sync::touch(
+                            tx,
+                            s,
+                            coach_core::sync::EntityType::Recipe,
+                            &recipe_id,
+                        )?;
                     }
                     tx.update(s.data_source)
                         .set(UpdateDataSource::default().with_done(current_done))

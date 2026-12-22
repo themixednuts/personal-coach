@@ -9,13 +9,15 @@ use axum::{
 use coach_core::schedule::{
     Agenda, AgendaBlock, ScheduleDay, ScheduleItem, ScheduleSource, project,
 };
+use coach_core::sync::EntityType;
 use drizzle::core::expr::eq;
 use futures_util::future::join_all;
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 
 use crate::storage::{
-    CoachDb, InsertScheduleBlockDone, SelectScheduleBlockDone, StorageError, vanished,
+    CoachDb, DbResult, InsertScheduleBlockDone, Schema, SelectScheduleBlockDone, StorageError, Tx,
+    vanished,
 };
 
 pub mod expected;
@@ -264,6 +266,27 @@ struct BlockDoneView {
     done_at: String,
 }
 
+impl From<SelectScheduleBlockDone> for BlockDoneView {
+    fn from(row: SelectScheduleBlockDone) -> Self {
+        Self {
+            id: row.block_id,
+            done: true,
+            done_at: row.done_at,
+        }
+    }
+}
+
+/// A check-off as the change feed sends it: the answer to `PUT /blocks/{id}/done`.
+pub(crate) fn sync_record(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<serde_json::Value>> {
+    let row: Option<SelectScheduleBlockDone> = tx
+        .select(())
+        .from(s.schedule_block_done)
+        .r#where(eq(s.schedule_block_done.block_id, id))
+        .get()?;
+    row.map(|row| Ok(serde_json::to_value(BlockDoneView::from(row))?))
+        .transpose()
+}
+
 fn done_unavailable(error: StorageError) -> (StatusCode, String) {
     eprintln!("Schedule done storage unavailable: {error}");
     (
@@ -292,10 +315,14 @@ async fn mark_done(
     let row = db
         .write(move |tx, s| {
             let table = s.schedule_block_done;
-            tx.insert(table)
+            let inserted = tx
+                .insert(table)
                 .values([InsertScheduleBlockDone::new(&block_id)])
                 .on_conflict_do_nothing()
                 .execute()?;
+            if inserted > 0 {
+                crate::sync::touch(tx, s, EntityType::ScheduleDone, &block_id)?;
+            }
             let row: Option<SelectScheduleBlockDone> = tx
                 .select(())
                 .from(table)
@@ -305,14 +332,7 @@ async fn mark_done(
         })
         .await
         .map_err(done_unavailable)?;
-    Ok((
-        no_store(),
-        Json(BlockDoneView {
-            id: row.block_id,
-            done: true,
-            done_at: row.done_at,
-        }),
-    ))
+    Ok((no_store(), Json(row.into())))
 }
 
 async fn clear_done(
@@ -333,9 +353,13 @@ async fn clear_done(
     };
     db.write(move |tx, s| {
         let table = s.schedule_block_done;
-        tx.delete(table)
+        let cleared = tx
+            .delete(table)
             .r#where(eq(table.block_id, &id))
             .execute()?;
+        if cleared > 0 {
+            crate::sync::touch(tx, s, EntityType::ScheduleDone, &id)?;
+        }
         Ok(())
     })
     .await
@@ -527,7 +551,7 @@ mod tests {
             "locations": [{ "id": "home", "name": "Home", "isDefault": true }]
         }))
         .unwrap();
-        db.write(move |tx, s| {
+        db.write_fixture(move |tx, s| {
             tx.insert(s.training_plan)
                 .values([crate::storage::InsertTrainingPlan::new(1u32, plan.plan).with_id(1)])
                 .execute()
@@ -594,7 +618,7 @@ mod tests {
             "locations": [{ "id": "home", "name": "Home", "isDefault": true }]
         }))
         .unwrap();
-        db.write(move |tx, s| {
+        db.write_fixture(move |tx, s| {
             tx.insert(s.training_plan)
                 .values([crate::storage::InsertTrainingPlan::new(1u32, plan.plan).with_id(1)])
                 .execute()?;
@@ -667,7 +691,7 @@ mod tests {
         assert_eq!(done_repeat.done_at, done_view.done_at);
 
         // Finish a workout session with 2 logged sets on `day` AND log activity for northwind on `day`.
-        db.write(move |tx, s| {
+        db.write_fixture(move |tx, s| {
             let ctx = coach_core::training::SessionContext {
                 goal: coach_core::plan::PlanGoal::Strength,
                 experience: coach_core::plan::Experience::Beginner,

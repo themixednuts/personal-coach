@@ -13,6 +13,7 @@ use coach_core::{
     },
     recipe_nutrition::NutritionView,
     suggest::match_key,
+    sync::EntityType,
     units::{Quantity, canonical_unit},
 };
 use drizzle::core::{
@@ -30,6 +31,7 @@ use crate::storage::{
     UpdateDish, UpdateDishMergeDecision, UpdateDishNameAlias, UpdateRecipe, UpdateRecipeIngredient,
     UpdateRecipeSource, now, nullable, set_nullable, vanished,
 };
+use crate::sync::touch;
 
 use super::Step;
 
@@ -566,6 +568,7 @@ pub fn restore_if_deleted(tx: &Tx<'_>, s: Schema, recipe_id: &str) -> DbResult<(
             )
             .r#where(eq(s.recipe.id, recipe_id))
             .execute()?;
+        touch(tx, s, EntityType::Recipe, recipe_id)?;
     }
     let dish: Option<SelectDish> = tx
         .select(())
@@ -971,6 +974,9 @@ fn ingest_draft_with_cache(
                 )
                 .r#where(eq(s.recipe_source.id, &src.id))
                 .execute()?;
+            // The source moved from one to the other.
+            touch(tx, s, EntityType::Recipe, &existing_recipe.id)?;
+            touch(tx, s, EntityType::Recipe, &target.id)?;
             return Ok(IngestOutcome::ExistingSource {
                 recipe_id: target.id,
             });
@@ -1041,6 +1047,7 @@ fn ingest_draft_with_cache(
                 )?;
             }
             rederive_dish_facets(tx, s, &existing_recipe.dish_id, &ts)?;
+            touch(tx, s, EntityType::Recipe, &existing_recipe.id)?;
             *grouping_cache = None;
         }
         if same_content {
@@ -1102,6 +1109,8 @@ fn ingest_draft_with_cache(
             )
             .r#where(eq(s.recipe_source.id, &src.id))
             .execute()?;
+        touch(tx, s, EntityType::Recipe, &existing_recipe.id)?;
+        touch(tx, s, EntityType::Recipe, &new_id)?;
         *grouping_cache = None;
         return Ok(IngestOutcome::Created { recipe_id: new_id });
     }
@@ -1136,6 +1145,7 @@ fn ingest_draft_with_cache(
         } else {
             false
         };
+        touch(tx, s, EntityType::Recipe, &existing.id)?;
         return Ok(IngestOutcome::MatchedContent {
             recipe_id: existing.id,
             kept_image,
@@ -1320,6 +1330,7 @@ fn ingest_draft_with_cache(
     tx.insert(s.recipe_source).values([src_row]).execute()?;
 
     write_recipe_children(tx, s, &recipe_id, &draft.ingredients, &draft.steps)?;
+    touch(tx, s, EntityType::Recipe, &recipe_id)?;
 
     for candidate in pending_merges {
         if candidate.dish_id == dish_id {
@@ -1402,6 +1413,96 @@ fn hydrate_merge_suggestions(
     Ok(out)
 }
 
+fn load_ingredients(tx: &Tx<'_>, s: Schema, recipe_id: &str) -> DbResult<Vec<Ingredient>> {
+    let rows: Vec<SelectRecipeIngredient> = tx
+        .select(())
+        .from(s.recipe_ingredient)
+        .r#where(eq(s.recipe_ingredient.recipe_id, recipe_id))
+        .order_by(asc(s.recipe_ingredient.position))
+        .all()?;
+    Ok(rows.iter().map(ingredient_from_row).collect())
+}
+
+fn load_steps(tx: &Tx<'_>, s: Schema, recipe_id: &str) -> DbResult<Vec<Step>> {
+    let rows: Vec<SelectRecipeStep> = tx
+        .select(())
+        .from(s.recipe_step)
+        .r#where(eq(s.recipe_step.recipe_id, recipe_id))
+        .order_by(asc(s.recipe_step.position))
+        .all()?;
+    Ok(rows.iter().map(step_from_row).collect())
+}
+
+/// A recipe as the change feed sends it: the fields of `GET /v1/recipes/{id}` that are its own.
+/// `variations` and `mergeSuggestions` belong to its dish, and `nutrition` changes with
+/// ingredient links and USDA loads; a device asks the server for those.
+pub fn sync_record(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<serde_json::Value>> {
+    let Some(row) = find_recipe_row(tx, s, id)? else {
+        return Ok(None);
+    };
+    let dish: SelectDish = tx
+        .select(())
+        .from(s.dish)
+        .r#where(eq(s.dish.id, &row.dish_id))
+        .get()?
+        .ok_or_else(|| vanished("the recipe's dish"))?;
+    let sources = find_recipe_sources(tx, s, id)?;
+    let primary = sources.first();
+    Ok(Some(serde_json::json!({
+        "id": row.id,
+        "dishId": row.dish_id,
+        "dishName": dish.name,
+        "variationLabel": row.label,
+        "derivedFromRecipeId": row.derived_from_recipe_id,
+        "builtIn": is_built_in_sources(&sources),
+        "name": row.name,
+        "description": row.description,
+        "sourceUrl": primary.and_then(|src| src.raw_url.as_ref().or(src.canonical_url.as_ref())),
+        "sourceName": primary.and_then(|src| src.source_name.as_ref()),
+        "imageUrl": row.image_path.as_ref().map(|_| image_url(&row.id)),
+        "imageSourceUrl": row.image_source_url,
+        "videoUrl": row.video_url,
+        "servings": row.servings_owner.or(row.servings),
+        "yieldText": row.yield_text,
+        "servingSize": row.serving_size,
+        "totalMinutes": row.total_minutes,
+        "prepMinutes": row.prep_minutes,
+        "cookMinutes": row.cook_minutes,
+        "category": row.category,
+        "course": row.course,
+        "area": row.area,
+        "cuisine": row.cuisine,
+        "tags": row.tags,
+        "ingredients": load_ingredients(tx, s, id)?,
+        "steps": load_steps(tx, s, id)?,
+        "nutritionFromPage": row.declared_nutrition.as_ref().and_then(PageNutrition::from_declared),
+        "declaredNutrition": row.declared_nutrition,
+        "contentFingerprint": row.content_fingerprint,
+        "sources": source_views(sources),
+        "private": row.private,
+        "sample": row.sample,
+        "createdAt": row.created_at,
+        "updatedAt": row.updated_at,
+        "deletedAt": row.deleted_at,
+        "version": row.version,
+    })))
+}
+
+fn source_views(sources: Vec<SelectRecipeSource>) -> Vec<RecipeSourceView> {
+    sources
+        .into_iter()
+        .map(|src| RecipeSourceView {
+            id: src.id,
+            source_id: src.source_id,
+            source_key: src.source_key,
+            canonical_url: src.canonical_url,
+            source_url: src.raw_url,
+            source_name: src.source_name,
+            created_at: src.created_at,
+        })
+        .collect()
+}
+
 pub fn hydrate_recipe(
     tx: &Tx<'_>,
     s: Schema,
@@ -1425,21 +1526,9 @@ pub fn hydrate_recipe(
         primary_source.and_then(|src| src.raw_url.clone().or_else(|| src.canonical_url.clone()));
     let source_name = primary_source.and_then(|src| src.source_name.clone());
 
-    let ing_rows: Vec<SelectRecipeIngredient> = tx
-        .select(())
-        .from(s.recipe_ingredient)
-        .r#where(eq(s.recipe_ingredient.recipe_id, &row.id))
-        .order_by(asc(s.recipe_ingredient.position))
-        .all()?;
-    let ingredients: Vec<Ingredient> = ing_rows.iter().map(ingredient_from_row).collect();
+    let ingredients = load_ingredients(tx, s, &row.id)?;
 
-    let step_rows: Vec<SelectRecipeStep> = tx
-        .select(())
-        .from(s.recipe_step)
-        .r#where(eq(s.recipe_step.recipe_id, &row.id))
-        .order_by(asc(s.recipe_step.position))
-        .all()?;
-    let steps: Vec<Step> = step_rows.iter().map(step_from_row).collect();
+    let steps = load_steps(tx, s, &row.id)?;
 
     // Sibling variations under the same dish.
     let sibling_rows: Vec<SelectRecipe> = tx
@@ -1487,18 +1576,6 @@ pub fn hydrate_recipe(
         .as_ref()
         .and_then(PageNutrition::from_declared);
     let (_, nutrition) = super::nutrition::for_recipe(tx, s, &row)?;
-    let source_views: Vec<RecipeSourceView> = sources
-        .into_iter()
-        .map(|src| RecipeSourceView {
-            id: src.id,
-            source_id: src.source_id,
-            source_key: src.source_key,
-            canonical_url: src.canonical_url,
-            source_url: src.raw_url,
-            source_name: src.source_name,
-            created_at: src.created_at,
-        })
-        .collect();
 
     Ok(Some(RecipeRecord {
         image_url: row.image_path.as_ref().map(|_| image_url(&row.id)),
@@ -1534,7 +1611,7 @@ pub fn hydrate_recipe(
         declared_nutrition: row.declared_nutrition,
         nutrition,
         content_fingerprint: row.content_fingerprint,
-        sources: source_views,
+        sources: source_views(sources),
         variations,
         merge_suggestions,
         import_outcome,
@@ -1999,6 +2076,11 @@ pub fn accept_merge_suggestion(
     let ts = now();
 
     // Move all variations from `merged` into `target`.
+    let moved: Vec<SelectRecipe> = tx
+        .select(())
+        .from(s.recipe)
+        .r#where(eq(s.recipe.dish_id, &merged.id))
+        .all()?;
     tx.update(s.recipe)
         .set(
             UpdateRecipe::default()
@@ -2007,6 +2089,9 @@ pub fn accept_merge_suggestion(
         )
         .r#where(eq(s.recipe.dish_id, &merged.id))
         .execute()?;
+    for recipe in moved {
+        touch(tx, s, EntityType::Recipe, &recipe.id)?;
+    }
 
     // Move any aliases from `merged` to `target`.
     tx.update(s.dish_alias)

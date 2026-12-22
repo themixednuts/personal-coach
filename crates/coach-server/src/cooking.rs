@@ -30,6 +30,7 @@ use coach_core::{
         Line, LineState, NotCountedReason, Pantry, Stock, compact_key, consume_line_state,
         match_key, staple_keys,
     },
+    sync::EntityType,
     units::{Quantity, canonical_unit},
 };
 use drizzle::core::{
@@ -46,6 +47,7 @@ use crate::storage::{
     SelectDish, SelectFoodProduct, SelectPantryItem, SelectRecipe, SelectRecipeIngredient,
     SelectRecipeSource, SelectRecipeStep, StorageError, UpdatePantryItem, now,
 };
+use crate::sync::touch;
 
 type Reply = (StatusCode, String);
 
@@ -595,6 +597,7 @@ async fn complete(
                             .values([InsertFoodLog::new(&food_req, &day, entry.clone())])
                             .on_conflict_do_nothing()
                             .execute()?;
+                        touch(tx, s, EntityType::FoodLog, &food_req)?;
                         (true, Some(entry), None)
                     }
                     Err(reason) => (false, None, Some(reason)),
@@ -772,6 +775,7 @@ async fn complete(
                             )
                             .r#where(eq(s.pantry_item.id, &slot.id))
                             .execute()?;
+                        touch(tx, s, EntityType::PantryItem, &slot.id)?;
 
                         let consume_req = format!("cook:{request_id}:{}:{slot_idx}", ing.position);
                         tx.insert(s.pantry_consumption)
@@ -960,7 +964,7 @@ mod tests {
     #[tokio::test]
     async fn cook_view_loads_any_sqlite_recipe_with_pantry_availability_and_verified_clips() {
         let (db, path) = temp_db("cooking-view");
-        db.write(|tx, s| {
+        db.write_fixture(|tx, s| {
             seed_catalog(tx, s)?;
             ingest_draft(
                 tx,
@@ -1066,7 +1070,7 @@ mod tests {
     async fn cook_complete_logs_food_only_when_nutrition_is_known_deducts_pantry_and_is_idempotent()
     {
         let (db, path) = temp_db("cooking-complete");
-        db.write(|tx, s| {
+        db.write_fixture(|tx, s| {
             // Recipe 1: known MyPlate nutrition + convertible units + staple + unconvertible unit.
             ingest_draft(
                 tx,

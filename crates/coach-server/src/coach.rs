@@ -306,7 +306,7 @@ mod tests {
         // USDA data and one linked ingredient, plus a career step due today.
         fixtures::load(&db).await;
         let today = crate::foods::today().to_string();
-        db.write(move |tx, s| {
+        db.write_fixture(move |tx, s| {
             crate::ingredients::ensure(tx, s, "white rice")?;
             tx.insert(s.ingredient_fdc_map)
                 .values([InsertIngredientFdcMap::new("white-rice", 169_756, "owner")])

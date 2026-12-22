@@ -162,6 +162,11 @@ fn current(tx: &Tx<'_>, s: Schema) -> DbResult<Preferences> {
     ))
 }
 
+/// The preferences as the change feed sends them: `GET /v1/preferences`.
+pub(crate) fn sync_record(tx: &Tx<'_>, s: Schema) -> DbResult<serde_json::Value> {
+    Ok(serde_json::to_value(current(tx, s)?)?)
+}
+
 pub(crate) fn current_pantry_staples(tx: &Tx<'_>, s: Schema) -> DbResult<Vec<String>> {
     Ok(current(tx, s)?.pantry_staples)
 }
@@ -266,6 +271,12 @@ async fn save(
                     .r#where(eq(prefs.id, 1))
                     .execute()?;
             }
+            crate::sync::touch(
+                tx,
+                s,
+                coach_core::sync::EntityType::AppPreferences,
+                coach_core::sync::SINGLETON_ID,
+            )?;
             current(tx, s).map(Some)
         })
         .await

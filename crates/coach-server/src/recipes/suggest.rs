@@ -468,7 +468,7 @@ mod tests {
     }
 
     async fn stock(db: &CoachDb, name: &'static str, quantity: f64, unit: &'static str) {
-        db.write(move |tx, s| {
+        db.write_fixture(move |tx, s| {
             let milli = Quantity::from_f64(quantity).unwrap().milli();
             tx.insert(s.pantry_item)
                 .values([InsertPantryItem::new(
@@ -865,7 +865,7 @@ mod tests {
         unit: &'static str,
         days_ago: i32,
     ) {
-        db.write(move |tx, s| {
+        db.write_fixture(move |tx, s| {
             let item = format!("item-paid-{key}-{days_ago}");
             tx.insert(s.pantry_item)
                 .values([InsertPantryItem::new(

@@ -12,6 +12,7 @@ use axum::{
     routing::get,
 };
 use coach_core::body::{HealthReadPrefs, HealthRecordsPrefs, HealthWritePrefs};
+use coach_core::sync::EntityType;
 use drizzle::core::{desc, expr::eq};
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -22,6 +23,7 @@ use crate::storage::{
     CoachDb, DbResult, InsertHealthDeviceStatus, Schema, SelectHealthDeviceStatus, StorageError,
     Tx, UpdateHealthDeviceStatus, now, nullable, set_nullable, time_text,
 };
+use crate::sync::touch;
 
 const DEFAULT_DEVICE_ID: &str = "primary";
 const DEFAULT_DEVICE_NAME: &str = "Apple Health";
@@ -113,6 +115,21 @@ fn to_device_view(row: SelectHealthDeviceStatus) -> HealthDeviceView {
         updated_at: Some(row.updated_at),
         version: row.version,
     }
+}
+
+/// One phone's settings as the change feed sends them: an entry of `devices`.
+pub(crate) fn sync_record(
+    tx: &Tx<'_>,
+    s: Schema,
+    device_id: &str,
+) -> DbResult<Option<serde_json::Value>> {
+    let row: Option<SelectHealthDeviceStatus> = tx
+        .select(())
+        .from(s.health_device_status)
+        .r#where(eq(s.health_device_status.device_id, device_id))
+        .get()?;
+    row.map(|row| Ok(serde_json::to_value(to_device_view(row))?))
+        .transpose()
 }
 
 fn load_status(tx: &Tx<'_>, s: Schema, device_id: Option<&str>) -> DbResult<HealthStatusView> {
@@ -285,6 +302,7 @@ async fn save_status(State(db): State<CoachDb>, Json(input): Json<UpdateStatusIn
                     .r#where(eq(table.device_id, &device_id))
                     .execute()?;
             }
+            touch(tx, s, EntityType::HealthDevice, &device_id)?;
             Ok(SavedStatus::Current(load_status(tx, s, Some(&device_id))?))
         })
         .await;

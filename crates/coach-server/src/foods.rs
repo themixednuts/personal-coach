@@ -276,6 +276,7 @@ fn store_fetched(tx: &Tx<'_>, s: Schema, data: ProductData) -> DbResult<Product>
                 .with_gtin(&gtin)
                 .with_name(nullable(data.name))])
                 .execute()?;
+            crate::pantry::product_added(tx, s, &gtin)?;
         }
     }
     forget_miss(tx, s, &gtin)?;
@@ -519,6 +520,7 @@ async fn create_product(
                 .execute()?;
             if let Some(gtin) = gtin {
                 forget_miss(tx, s, &gtin)?;
+                crate::pantry::product_added(tx, s, &gtin)?;
             }
             let product = product_by_id(tx, s, &id)?.ok_or_else(|| vanished("the new product"))?;
             Ok(Saved::Created(product))

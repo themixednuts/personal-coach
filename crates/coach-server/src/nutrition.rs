@@ -5,10 +5,11 @@ use axum::{
     routing::get,
 };
 use coach_core::nutrition::{FoodEntry, FoodInput, Nutrient, totals};
+use drizzle::core::expr::eq;
 use serde::Serialize;
 use time::{Date, macros::format_description};
 
-use crate::storage::CoachDb;
+use crate::storage::{CoachDb, DbResult, Schema, SelectFoodLog, Tx};
 
 pub fn routes(db: CoachDb) -> Router {
     Router::new()
@@ -20,6 +21,36 @@ pub fn routes(db: CoachDb) -> Router {
 struct Diary {
     entries: Vec<FoodEntry>,
     nutrients: [Nutrient; 4],
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EntryRecord {
+    request_id: String,
+    day: String,
+    #[serde(flatten)]
+    entry: FoodEntry,
+}
+
+/// One diary entry as the change feed sends it, with its day.
+pub(crate) fn sync_record(
+    tx: &Tx<'_>,
+    s: Schema,
+    request_id: &str,
+) -> DbResult<Option<serde_json::Value>> {
+    let row: Option<SelectFoodLog> = tx
+        .select(())
+        .from(s.food_log)
+        .r#where(eq(s.food_log.request_id, request_id))
+        .get()?;
+    row.map(|row| {
+        Ok(serde_json::to_value(EntryRecord {
+            request_id: row.request_id,
+            day: row.day,
+            entry: row.payload,
+        })?)
+    })
+    .transpose()
 }
 
 fn valid_day(day: &str) -> bool {

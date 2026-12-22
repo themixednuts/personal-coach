@@ -6,6 +6,7 @@ use std::{error::Error, fs, path::Path, sync::Arc, time::Duration};
 
 use coach_core::goals::Goal;
 use coach_core::nutrition::FoodEntry;
+use coach_core::sync::{EntityType, SINGLETON_ID};
 use drizzle::{
     core::{
         desc,
@@ -23,6 +24,8 @@ use drizzle::{
 };
 use rusqlite::Connection;
 use tokio::{sync::Mutex, task::spawn_blocking};
+
+use crate::sync::touch;
 
 pub use crate::schema::*;
 
@@ -74,6 +77,8 @@ pub fn vanished(what: &str) -> DrizzleError {
 #[derive(Clone)]
 pub struct CoachDb {
     db: Arc<Mutex<Drizzle<Schema>>>,
+    #[cfg(test)]
+    feed_check: feed_check::FeedCheck,
 }
 
 impl CoachDb {
@@ -84,12 +89,23 @@ impl CoachDb {
         {
             fs::create_dir_all(parent)?;
         }
-        let (db, _) = Drizzle::<Schema>::new(Connection::open(path)?);
+        let (mut db, _) = Drizzle::<Schema>::new(Connection::open(path)?);
         db.execute(Pragma::foreign_keys(true))?;
         db.migrate(&migrations(), Tracking::SQLITE)?;
         db.conn().busy_timeout(Duration::from_secs(2))?;
+        let feed_id = uuid::Uuid::new_v4().simple().to_string();
+        db.transaction(TransactionConfig::Immediate, |tx| {
+            tx.insert(tx.schema().sync_feed)
+                .values([InsertSyncFeed::new(feed_id).with_id(1)])
+                .on_conflict_do_nothing()
+                .execute()
+        })?;
+        #[cfg(test)]
+        let feed_check = feed_check::FeedCheck::watch(db.conn())?;
         Ok(Self {
             db: Arc::new(Mutex::new(db)),
+            #[cfg(test)]
+            feed_check,
         })
     }
 
@@ -115,6 +131,17 @@ impl CoachDb {
         &self,
         work: impl FnOnce(&Tx<'_>, Schema) -> DbResult<T> + Send + 'static,
     ) -> Result<T, StorageError> {
+        #[cfg(test)]
+        let work = self.feed_check.clone().around(work);
+        self.run(TransactionConfig::Immediate, work).await
+    }
+
+    /// A `write` for test fixtures that put rows straight into mirrored tables.
+    #[cfg(test)]
+    pub async fn write_fixture<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Tx<'_>, Schema) -> DbResult<T> + Send + 'static,
+    ) -> Result<T, StorageError> {
         self.run(TransactionConfig::Immediate, work).await
     }
 
@@ -128,6 +155,8 @@ impl CoachDb {
             .db
             .try_lock()
             .map_err(|_| StorageError::from("database busy during synchronous initialization"))?;
+        #[cfg(test)]
+        let work = self.feed_check.clone().around(work);
         Ok(db.transaction(TransactionConfig::Immediate, |tx| work(tx, *tx.schema()))?)
     }
 
@@ -155,6 +184,7 @@ impl CoachDb {
                     tx.insert(goals)
                         .values([InsertPersonalGoal::new(1u32, goal).with_id(1)])
                         .execute()?;
+                    touch(tx, s, EntityType::PersonalGoal, SINGLETON_ID)?;
                     Ok(true)
                 }
                 Some(row) if row.version == version => {
@@ -166,6 +196,7 @@ impl CoachDb {
                         )
                         .r#where(eq(goals.id, 1))
                         .execute()?;
+                    touch(tx, s, EntityType::PersonalGoal, SINGLETON_ID)?;
                     Ok(true)
                 }
                 row => Ok(row.is_some_and(|row| row.payload == goal)),
@@ -203,6 +234,7 @@ impl CoachDb {
                 .on_conflict_do_nothing()
                 .execute()?;
             if inserted == 1 {
+                touch(tx, s, EntityType::FoodLog, &request_id)?;
                 return Ok(true);
             }
             let receipt: Option<SelectFoodLog> = tx
@@ -215,6 +247,64 @@ impl CoachDb {
             }))
         })
         .await
+    }
+}
+
+/// Fails a test when a transaction changes a mirrored table and doesn't record it in the feed.
+#[cfg(test)]
+mod feed_check {
+    use std::{
+        collections::BTreeSet,
+        sync::{Arc, Mutex},
+    };
+
+    use drizzle::core::expr::gt;
+
+    use super::*;
+    use crate::sync::MIRRORED_TABLES;
+
+    #[derive(Clone)]
+    pub struct FeedCheck(Arc<Mutex<BTreeSet<String>>>);
+
+    impl FeedCheck {
+        pub fn watch(conn: &Connection) -> rusqlite::Result<Self> {
+            let changed = Arc::new(Mutex::new(BTreeSet::new()));
+            let seen = changed.clone();
+            conn.update_hook(Some(move |_, _: &str, table: &str, _| {
+                seen.lock().unwrap().insert(table.to_owned());
+            }))?;
+            Ok(Self(changed))
+        }
+
+        pub fn around<T>(
+            self,
+            work: impl FnOnce(&Tx<'_>, Schema) -> DbResult<T>,
+        ) -> impl FnOnce(&Tx<'_>, Schema) -> DbResult<T> {
+            let changed = self.0;
+            move |tx, s| {
+                changed.lock().unwrap().clear();
+                let latest = |after: i64| -> DbResult<Vec<SelectSyncChange>> {
+                    tx.select(())
+                        .from(s.sync_change)
+                        .r#where(gt(s.sync_change.seq, after))
+                        .all()
+                };
+                let before = latest(0)?.iter().map(|row| row.seq).max().unwrap_or(0);
+                let result = work(tx, s)?;
+                let recorded = latest(before)?;
+                let changed = std::mem::take(&mut *changed.lock().unwrap());
+                for (table, entity) in MIRRORED_TABLES {
+                    assert!(
+                        !changed.contains(table)
+                            || recorded
+                                .iter()
+                                .any(|row| row.entity_type == entity.as_str()),
+                        "a write to {table} wasn't recorded in the change feed"
+                    );
+                }
+                Ok(result)
+            }
+        }
     }
 }
 

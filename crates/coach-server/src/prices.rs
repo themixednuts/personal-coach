@@ -453,6 +453,10 @@ async fn set_deleted(db: CoachDb, id: String, deleted: bool) -> Result<StatusCod
                     )
                     .r#where(eq(p.id, &id))
                     .execute()?;
+                // A pantry item's record holds its price.
+                if let Some(item_id) = &row.pantry_item_id {
+                    crate::sync::touch(tx, s, coach_core::sync::EntityType::PantryItem, item_id)?;
+                }
             }
             Ok(true)
         })

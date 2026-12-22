@@ -30,6 +30,7 @@ use coach_core::plan::{DayType, FieldError, LocationPreset, PlanGoal, PlanVersio
 use coach_core::schedule::{
     AppAction, ItemKind, ScheduleDay, ScheduleItem, ScheduleSource, ScheduleTime,
 };
+use coach_core::sync::{EntityType, SINGLETON_ID};
 use coach_core::training::{self, LoggedSets, Today, Unavailable};
 use drizzle::core::{
     desc,
@@ -43,16 +44,18 @@ use uuid::Uuid;
 mod sessions;
 
 pub use sessions::summary_routes;
+pub(crate) use sessions::{session_missing, session_record};
 
 use crate::storage::{
     CoachDb, DbResult, InsertTrainingPlan, InsertTrainingSet, Schema, SelectTrainingPlan,
     SelectTrainingSet, SelectWorkoutSession, StorageError, Tx, UpdateTrainingPlan, nullable,
     time_text,
 };
+use crate::sync::touch;
 
 const HISTORY_LIMIT: usize = 30;
 
-struct PlanState {
+pub(crate) struct PlanState {
     db: CoachDb,
     library: Arc<[Exercise]>,
     index: HashMap<String, usize>,
@@ -64,12 +67,16 @@ impl PlanState {
     }
 }
 
-pub fn routes(db: CoachDb, library: Arc<[Exercise]>) -> Router {
+pub(crate) fn state(db: CoachDb, library: Arc<[Exercise]>) -> Arc<PlanState> {
     let index = library
         .iter()
         .enumerate()
         .map(|(position, exercise)| (exercise.id.clone(), position))
         .collect();
+    Arc::new(PlanState { db, library, index })
+}
+
+pub fn routes(db: CoachDb, library: Arc<[Exercise]>) -> Router {
     Router::new()
         .route("/", get(read).put(save))
         .route("/locations/presets/{preset}", post(preset))
@@ -83,8 +90,9 @@ pub fn routes(db: CoachDb, library: Arc<[Exercise]>) -> Router {
                 .delete(sessions::discard),
         )
         .route("/sessions/{id}/finish", post(sessions::finish))
-        .with_state(Arc::new(PlanState { db, library, index }))
+        .with_state(state(db, library))
 }
+
 // ---- Replies ----
 
 fn reply(status: StatusCode, body: serde_json::Value) -> Response {
@@ -363,6 +371,7 @@ fn save_plan(tx: &Tx<'_>, s: Schema, doc: PlanVersion) -> DbResult<Saved> {
             .r#where(eq(plans.id, 1))
             .execute()?;
     }
+    touch(tx, s, EntityType::TrainingPlan, SINGLETON_ID)?;
     Ok(Saved::Current(read_plan(tx, s)?))
 }
 
@@ -452,9 +461,59 @@ fn record_set(tx: &Tx<'_>, s: Schema, set: &LibrarySet) -> DbResult<Result<bool,
             .with_duration_sec(nullable(duration_sec))
             .with_load_tenths_lb(nullable(set.load_tenths_lb))
             .with_performed_at(nullable(performed_at))
-            .with_workout_session_id(nullable(session))])
+            .with_workout_session_id(nullable(session.as_deref()))])
         .execute()?;
+    touch(tx, s, EntityType::TrainingSet, &request_id)?;
+    // The workout's record holds its sets.
+    if let Some(session) = &session {
+        touch(tx, s, EntityType::WorkoutSession, session)?;
+    }
     Ok(Ok(true))
+}
+
+/// The plan as the change feed sends it.
+pub(crate) fn plan_record(tx: &Tx<'_>, s: Schema) -> DbResult<serde_json::Value> {
+    Ok(serde_json::to_value(read_plan(tx, s)?)?)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SetRecord {
+    request_id: String,
+    exercise_id: String,
+    #[serde(flatten)]
+    set: LoggedSet,
+}
+
+/// One set as the change feed sends it: what `GET /sets` returns, with its exercise.
+pub(crate) fn set_record(
+    tx: &Tx<'_>,
+    s: Schema,
+    request_id: &str,
+) -> DbResult<Option<serde_json::Value>> {
+    let row: Option<SelectTrainingSet> = tx
+        .select(())
+        .from(s.training_set)
+        .r#where(eq(s.training_set.request_id, request_id))
+        .get()?;
+    row.map(|row| {
+        Ok(serde_json::to_value(SetRecord {
+            request_id: row.request_id.clone(),
+            exercise_id: row.exercise_id.clone(),
+            set: logged_set(row),
+        })?)
+    })
+    .transpose()
+}
+
+fn logged_set(row: SelectTrainingSet) -> LoggedSet {
+    LoggedSet {
+        reps: row.reps,
+        duration_sec: row.duration_sec,
+        load_lb: row.load_tenths_lb.map(|load| f64::from(load) / 10.0),
+        performed_at: iso_time(row.performed_at.as_deref().unwrap_or(&row.recorded_at)),
+        workout_session_id: row.workout_session_id,
+    }
 }
 
 /// Newest first by when the set was performed.
@@ -470,16 +529,7 @@ fn exercise_sets(tx: &Tx<'_>, s: Schema, exercise_id: String) -> DbResult<Vec<Lo
         ))
         .limit(HISTORY_LIMIT)
         .all()?;
-    Ok(rows
-        .into_iter()
-        .map(|row| LoggedSet {
-            reps: row.reps,
-            duration_sec: row.duration_sec,
-            load_lb: row.load_tenths_lb.map(|load| f64::from(load) / 10.0),
-            performed_at: iso_time(row.performed_at.as_deref().unwrap_or(&row.recorded_at)),
-            workout_session_id: row.workout_session_id,
-        })
-        .collect())
+    Ok(rows.into_iter().map(logged_set).collect())
 }
 // ---- Schedule ----
 

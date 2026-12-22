@@ -14,6 +14,7 @@ use axum::{
 use coach_core::body::{
     WeightSample, WeightTrend, compute_trend, parse_weight_kg, parse_weight_lb, tenths_to_lb,
 };
+use coach_core::sync::EntityType;
 use drizzle::core::expr::{eq, is_null};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,7 @@ use crate::storage::{
     CoachDb, DbResult, InsertBodyWeight, Schema, SelectBodyWeight, StorageError, Tx,
     UpdateBodyWeight, now, nullable, set_nullable, time_text, vanished,
 };
+use crate::sync::touch;
 
 type Reply = (StatusCode, String);
 
@@ -132,6 +134,19 @@ fn find_row(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<SelectBodyWeigh
         .from(s.body_weight)
         .r#where(eq(s.body_weight.id, id))
         .get()
+}
+
+/// A reading as the change feed sends it. `deltaLb` is left out: it depends on the other
+/// readings, and `coach_core::body::compute_trend` works it out from them.
+pub(crate) fn sync_record(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<serde_json::Value>> {
+    let Some(row) = find_row(tx, s, id)? else {
+        return Ok(None);
+    };
+    let mut record = serde_json::to_value(to_entry(row, None))?;
+    if let Some(fields) = record.as_object_mut() {
+        fields.remove("deltaLb");
+    }
+    Ok(Some(record))
 }
 
 // ---- Reads ----
@@ -351,6 +366,7 @@ async fn add(State(db): State<CoachDb>, Json(input): Json<NewWeight>) -> Result<
                 .with_device_name(nullable(device_name))
                 .with_note(nullable(note))])
                 .execute()?;
+            touch(tx, s, EntityType::BodyWeight, &id)?;
             let row = find_row(tx, s, &id)?.ok_or_else(|| vanished("the new body weight"))?;
             Ok(Saved::Created(Box::new(to_entry(row, None))))
         })
@@ -381,6 +397,7 @@ async fn set_deleted(db: CoachDb, id: String, deleted: bool) -> Result<StatusCod
                 )
                 .r#where(eq(s.body_weight.id, &id))
                 .execute()?;
+            touch(tx, s, EntityType::BodyWeight, &id)?;
             Ok(true)
         })
         .await

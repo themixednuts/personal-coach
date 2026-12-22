@@ -15,6 +15,7 @@ use axum::{
 use coach_core::schedule::{
     AppAction, ItemKind, ScheduleDay, ScheduleItem, ScheduleSource, ScheduleTime,
 };
+use coach_core::sync::EntityType;
 use drizzle::core::{
     asc,
     expr::{alias, count, eq, gte, is_null, lt, neq},
@@ -30,6 +31,7 @@ use crate::storage::{
     SelectCareerLog, StorageError, Tx, UpdateCareerLead, now, nullable, set_nullable, time_text,
     vanished,
 };
+use crate::sync::touch;
 
 type Reply = (StatusCode, String);
 
@@ -248,6 +250,13 @@ fn find(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<Lead>> {
         .collect();
     Ok(Some(lead))
 }
+/// A lead as the change feed sends it: `GET /v1/career/{id}`.
+pub(crate) fn sync_record(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<serde_json::Value>> {
+    find(tx, s, id)?
+        .map(|lead| Ok(serde_json::to_value(lead)?))
+        .transpose()
+}
+
 /// Soonest next step first; all-day steps before timed ones on the same day; leads without a
 /// next step last.
 fn by_next_due(left: &Lead, right: &Lead) -> std::cmp::Ordering {
@@ -641,6 +650,7 @@ async fn add(State(db): State<CoachDb>, Json(input): Json<NewLead>) -> Result<Re
             }
             let id = uuid::Uuid::new_v4().to_string();
             insert_lead(tx, s, &id, Some((&request_id, &body)), &fields, false)?;
+            touch(tx, s, EntityType::CareerLead, &id)?;
             let lead = find(tx, s, &id)?.ok_or_else(|| vanished("the new lead"))?;
             Ok(Saved::Created(Box::new(lead)))
         })
@@ -807,6 +817,7 @@ async fn update(
                 );
                 insert_log(tx, s, &id, None, now(), &moved)?;
             }
+            touch(tx, s, EntityType::CareerLead, &id)?;
             let lead = find(tx, s, &id)?.ok_or_else(|| vanished("the edited lead"))?;
             Ok(Edited::Saved(Box::new(lead)))
         })
@@ -880,6 +891,7 @@ async fn append_log(
                 .set(UpdateCareerLead::default().with_updated_at(now()))
                 .r#where(eq(leads.id, &id))
                 .execute()?;
+            touch(tx, s, EntityType::CareerLead, &id)?;
             let lead = find(tx, s, &id)?.ok_or_else(|| vanished("the logged lead"))?;
             Ok(Logged::Created(Box::new(lead)))
         })
@@ -915,6 +927,7 @@ async fn set_deleted(db: CoachDb, id: String, deleted: bool) -> Result<StatusCod
                 )
                 .r#where(eq(leads.id, &id))
                 .execute()?;
+            touch(tx, s, EntityType::CareerLead, &id)?;
             Ok(true)
         })
         .await
@@ -945,14 +958,23 @@ async fn clear_samples(State(db): State<CoachDb>) -> Result<Json<Cleared>, Reply
     db.write(|tx, s| {
         let leads = s.career_lead;
         let at = now();
-        tx.update(leads)
-            .set(
-                UpdateCareerLead::default()
-                    .with_deleted_at(&at)
-                    .with_updated_at(&at),
-            )
+        let samples: Vec<SelectCareerLead> = tx
+            .select(())
+            .from(leads)
             .r#where((eq(leads.sample, true), is_null(leads.deleted_at)))
-            .execute()
+            .all()?;
+        for sample in &samples {
+            tx.update(leads)
+                .set(
+                    UpdateCareerLead::default()
+                        .with_deleted_at(&at)
+                        .with_updated_at(&at),
+                )
+                .r#where(eq(leads.id, &sample.id))
+                .execute()?;
+            touch(tx, s, EntityType::CareerLead, &sample.id)?;
+        }
+        Ok(samples.len() as u64)
     })
     .await
     .map(|cleared| Json(Cleared { cleared }))
@@ -1048,6 +1070,7 @@ pub async fn seed_samples(db: &CoachDb, today: Date) -> Result<usize, StorageErr
             for (at, text) in log {
                 insert_log(tx, s, &id, None, at, &text)?;
             }
+            touch(tx, s, EntityType::CareerLead, &id)?;
         }
         Ok(count)
     })

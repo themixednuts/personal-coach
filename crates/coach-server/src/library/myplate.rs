@@ -1146,7 +1146,7 @@ async fn cache_single_wayback_image(
                 .set(UpdateRecipe::default().with_image_path(set_nullable(Some(&file_name))))
                 .r#where(and(eq(s.recipe.id, &rid), is_null(s.recipe.image_path)))
                 .execute()?;
-            Ok(())
+            crate::sync::touch(tx, s, coach_core::sync::EntityType::Recipe, &rid)
         })
         .await;
 }
@@ -1709,6 +1709,7 @@ async fn cache_myplate_images(
                         is_null(s.recipe.image_path),
                     ))
                     .execute()?;
+                crate::sync::touch(tx, s, coach_core::sync::EntityType::Recipe, &recipe_id)?;
             }
             tx.update(s.data_source)
                 .set(UpdateDataSource::default().with_done(current_done))

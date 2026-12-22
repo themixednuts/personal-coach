@@ -1865,7 +1865,7 @@ mod tests {
         let deleted_ts = now();
         let ts_clone = deleted_ts.clone();
         env.db
-            .write(move |tx, s| {
+            .write_fixture(move |tx, s| {
                 tx.update(s.recipe)
                     .set(
                         crate::storage::UpdateRecipe::default()
@@ -2012,7 +2012,7 @@ mod tests {
         // What an older build stored for the same meal.
         let (recipe_id, dish_id, salt_id) = (fresh.id.clone(), fresh.dish_id.clone(), salt.id);
         env.db
-            .write(move |tx, s| {
+            .write_fixture(move |tx, s| {
                 tx.update(s.recipe)
                     .set(UpdateRecipe::default().with_course(set_nullable(Some("main"))))
                     .r#where(eq(s.recipe.id, &recipe_id))

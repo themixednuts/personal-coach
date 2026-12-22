@@ -17,6 +17,7 @@ use axum::{
 use coach_core::{
     barcode::{Scan, Symbology, parse_scan},
     suggest::match_key,
+    sync::EntityType,
     units::{Quantity, canonical_unit},
 };
 use drizzle::core::expr::{eq, is_null};
@@ -30,6 +31,7 @@ use crate::storage::{
     SelectPantryConsumption, SelectPantryItem, SelectPriceObservation, StorageError, Tx,
     UpdatePantryItem, now, nullable, set_nullable, vanished,
 };
+use crate::sync::touch;
 
 type Reply = (StatusCode, String);
 
@@ -174,6 +176,26 @@ fn find(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<Item>> {
     };
     let price = prices::for_item(tx, s, id)?;
     Ok(Some(to_item(row, price)))
+}
+
+/// An item as the change feed sends it, with its price.
+pub(crate) fn sync_record(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<serde_json::Value>> {
+    find(tx, s, id)?
+        .map(|item| Ok(serde_json::to_value(item)?))
+        .transpose()
+}
+
+/// Records the items with this barcode as changed: they now link to its new product.
+pub(crate) fn product_added(tx: &Tx<'_>, s: Schema, gtin: &str) -> DbResult<()> {
+    let items: Vec<SelectPantryItem> = tx
+        .select(())
+        .from(s.pantry_item)
+        .r#where(eq(s.pantry_item.gtin, gtin))
+        .all()?;
+    for item in items {
+        touch(tx, s, EntityType::PantryItem, &item.id)?;
+    }
+    Ok(())
 }
 
 /// The brand of the item's product (by product id, else by barcode), removed from its
@@ -516,6 +538,7 @@ async fn add(State(foods): State<Foods>, Json(input): Json<NewItem>) -> Result<R
                     },
                 )?;
             }
+            touch(tx, s, EntityType::PantryItem, &id)?;
             let item = find(tx, s, &id)?.ok_or_else(|| vanished("the new item"))?;
             Ok(Saved::Created(item))
         })
@@ -610,6 +633,7 @@ async fn add_price(
                     observed_on: today(),
                 },
             )?;
+            touch(tx, s, EntityType::PantryItem, &id)?;
             let item = find(tx, s, &id)?.ok_or_else(|| vanished("the priced item"))?;
             Ok(Priced::Created(Box::new(item)))
         })
@@ -723,6 +747,7 @@ async fn update(
                 )
                 .r#where(eq(items.id, &id))
                 .execute()?;
+            touch(tx, s, EntityType::PantryItem, &id)?;
             let item = find(tx, s, &id)?.ok_or_else(|| vanished("the edited item"))?;
             Ok(Edited::Saved(Box::new(item)))
         })
@@ -814,6 +839,7 @@ async fn consume(
                     used.milli(),
                 )])
                 .execute()?;
+            touch(tx, s, EntityType::PantryItem, &id)?;
             let item = find(tx, s, &id)?.ok_or_else(|| vanished("the used item"))?;
             Ok(Consumed::Saved(Box::new(item)))
         })
@@ -854,6 +880,7 @@ async fn set_deleted(foods: Foods, id: String, deleted: bool) -> Result<StatusCo
                 )
                 .r#where(eq(items.id, &id))
                 .execute()?;
+            touch(tx, s, EntityType::PantryItem, &id)?;
             Ok(true)
         })
         .await

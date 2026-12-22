@@ -31,6 +31,7 @@ use axum::{
 use coach_core::fitness::{LibrarySet, SetEffort};
 use coach_core::plan::DayType;
 use coach_core::schedule::ScheduleDay;
+use coach_core::sync::EntityType;
 use coach_core::training::{
     self, PlannedExercise, Prescription, SessionContext, Today, Unavailable,
 };
@@ -51,6 +52,7 @@ use crate::storage::{
     CoachDb, DbResult, InsertWorkoutSession, Schema, SelectTrainingSet, SelectWorkoutSession, Tx,
     UpdateWorkoutSession, now, time_text, vanished,
 };
+use crate::sync::touch;
 
 /// Sets for an exercise added by hand. A validation bound only; added exercises default to
 /// the session's volume row.
@@ -243,6 +245,23 @@ fn find(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<SelectWorkoutSessio
         .get()
 }
 
+/// Whether a workout was discarded.
+pub(crate) fn session_missing(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<bool> {
+    Ok(find(tx, s, id)?.is_none())
+}
+
+/// A workout as the change feed sends it: `GET /sessions/{id}`.
+pub(crate) fn session_record(
+    tx: &Tx<'_>,
+    s: Schema,
+    state: &PlanState,
+    id: &str,
+) -> DbResult<Option<serde_json::Value>> {
+    find(tx, s, id)?
+        .map(|row| Ok(serde_json::to_value(view(tx, s, state, row)?)?))
+        .transpose()
+}
+
 fn active(tx: &Tx<'_>, s: Schema) -> DbResult<Option<SelectWorkoutSession>> {
     tx.select(())
         .from(s.workout_session)
@@ -409,6 +428,7 @@ pub(super) async fn start(State(state): State<Arc<PlanState>>, body: Bytes) -> R
                     workout.context,
                 )])
                 .execute()?;
+            touch(tx, s, EntityType::WorkoutSession, &id)?;
             let row = find(tx, s, &id)?.ok_or_else(|| vanished("the new workout"))?;
             Ok(Started::Created(Box::new(view(tx, s, &worker, row)?)))
         })
@@ -664,6 +684,7 @@ pub(super) async fn edit(
                 )
                 .r#where(eq(sessions.id, &id))
                 .execute()?;
+            touch(tx, s, EntityType::WorkoutSession, &id)?;
             let row = find(tx, s, &id)?.ok_or_else(|| vanished("the edited workout"))?;
             Ok(Edited::Saved(Box::new(view(tx, s, &worker, row)?)))
         })
@@ -709,6 +730,7 @@ pub(super) async fn finish(
                     )
                     .r#where(eq(sessions.id, &id))
                     .execute()?;
+                touch(tx, s, EntityType::WorkoutSession, &id)?;
                 find(tx, s, &id)?.ok_or_else(|| vanished("the finished workout"))?
             };
             view(tx, s, &worker, row).map(Some)
@@ -744,6 +766,7 @@ pub(super) async fn discard(
             tx.delete(sessions)
                 .r#where(eq(sessions.id, &id))
                 .execute()?;
+            touch(tx, s, EntityType::WorkoutSession, &id)?;
             Ok(Discarded::Done)
         })
         .await;

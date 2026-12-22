@@ -26,6 +26,7 @@ use coach_core::{
     ingredient_line::{self, Ingredient},
     recipe::{map_course, map_cuisine},
     recipe_identity::{build_search_text, canonicalize_url},
+    sync::EntityType,
     units::canonical_unit,
 };
 use drizzle::core::expr::eq;
@@ -36,6 +37,7 @@ use crate::storage::{
     CoachDb, InsertRecipe, InsertRecipeSource, StorageError, UpdateRecipe, now, nullable,
     set_nullable, vanished,
 };
+use crate::sync::touch;
 pub use fetch::HttpFetcher;
 use fetch::{
     FetchError, IMAGE_MAX_BYTES, PAGE_MAX_BYTES, PageFetcher, UrlProblem, check_url, image_format,
@@ -317,7 +319,7 @@ async fn image(State(recipes): State<Recipes>, Path(id): Path<String>) -> Result
                         )
                         .r#where(eq(s.recipe.id, &update_id))
                         .execute()?;
-                    Ok(())
+                    touch(tx, s, EntityType::Recipe, &update_id)
                 })
                 .await;
         }
@@ -1073,6 +1075,7 @@ async fn create_variation(
             write_recipe_children(tx, s, &new_id, &ing_drafts, &step_drafts)?;
             record_receipt(tx, s, &request_id, &body, &new_id, "created")?;
 
+            touch(tx, s, EntityType::Recipe, &new_id)?;
             let created = hydrate_recipe(tx, s, &new_id, None)?
                 .ok_or_else(|| vanished("the new recipe variation"))?;
             Ok(VariationOutcome::Created(Box::new(created)))
@@ -1302,6 +1305,7 @@ async fn update(
                     )
                     .r#where(eq(s.recipe.id, &id))
                     .execute()?;
+                touch(tx, s, EntityType::Recipe, &id)?;
                 let updated = hydrate_recipe(tx, s, &id, None)?
                     .ok_or_else(|| vanished("the edited recipe"))?;
                 return Ok(Edited::Saved(Box::new(updated)));
@@ -1381,6 +1385,7 @@ async fn update(
                 })
                 .collect();
             write_recipe_children(tx, s, &id, &ing_drafts, &step_drafts)?;
+            touch(tx, s, EntityType::Recipe, &id)?;
 
             let recipe =
                 hydrate_recipe(tx, s, &id, None)?.ok_or_else(|| vanished("the edited recipe"))?;
@@ -1434,6 +1439,7 @@ async fn set_deleted(recipes: Recipes, id: String, deleted: bool) -> Result<Stat
                 )
                 .r#where(eq(s.recipe.id, &id))
                 .execute()?;
+            touch(tx, s, EntityType::Recipe, &id)?;
             Ok(DeleteOutcome::Done)
         })
         .await

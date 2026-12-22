@@ -1155,6 +1155,43 @@ pub struct DeviceToken {
     pub last_used_at: Option<String>,
 }
 
+// ---- Change feed ----
+
+/// The latest change to each entity the apps mirror (`sync`). A newer change replaces the row
+/// with one at the end, so `seq` only grows and every entity appears once.
+#[SQLiteTable]
+pub struct SyncChange {
+    #[column(primary, autoincrement)]
+    pub seq: i64,
+    #[column(
+        check = "entity_type IN ('trainingPlan', 'workoutSession', 'trainingSet', 'personalGoal', 'foodLog', 'pantryItem', 'recipe', 'careerLead', 'bodyWeight', 'scheduleDone', 'healthDevice', 'appPreferences')"
+    )]
+    pub entity_type: String,
+    #[column(check = "length(entity_id) BETWEEN 1 AND 200")]
+    pub entity_id: String,
+    #[column(check = "op IN ('upsert', 'delete')")]
+    pub op: String,
+    pub changed_at: String,
+}
+
+#[SQLiteIndex(unique, name = "sync_change_entity")]
+pub struct SyncChangeEntity(SyncChange::entity_type, SyncChange::entity_id);
+
+#[SQLiteIndex(name = "sync_change_age")]
+pub struct SyncChangeAge(SyncChange::op, SyncChange::changed_at);
+
+/// Which feed this is, so a cursor from another database is recognised.
+#[SQLiteTable(check(name = "sync_feed_singleton", expr = "id = 1"))]
+pub struct SyncFeed {
+    #[column(primary)]
+    pub id: i64,
+    #[column(check = "length(feed_id) BETWEEN 1 AND 64")]
+    pub feed_id: String,
+    /// The last `seq` among deletes dropped for age.
+    #[column(default = 0, check = "dropped_through >= 0")]
+    pub dropped_through: i64,
+}
+
 #[derive(SQLiteSchema)]
 pub struct Schema {
     pub training_plan: TrainingPlan,
@@ -1233,4 +1270,8 @@ pub struct Schema {
     pub cook_completion: CookCompletion,
     pub pairing_code: PairingCode,
     pub device_token: DeviceToken,
+    pub sync_change: SyncChange,
+    pub sync_change_entity: SyncChangeEntity,
+    pub sync_change_age: SyncChangeAge,
+    pub sync_feed: SyncFeed,
 }

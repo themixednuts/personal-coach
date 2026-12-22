@@ -289,7 +289,7 @@ mod tests {
     #[tokio::test]
     async fn expected_items_offer_known_actions_and_point_unknown_details_to_a_screen() {
         let (db, path) = temp_db("schedule-expected");
-        db.write(|tx, s| {
+        db.write_fixture(|tx, s| {
             tx.insert(s.career_lead)
                 .values([InsertCareerLead::new(
                     "northwind",
