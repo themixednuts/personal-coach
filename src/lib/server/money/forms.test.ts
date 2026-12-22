@@ -37,6 +37,19 @@ async function post(
 	const sent: Sent[] = [];
 	const form = new FormData();
 	for (const [name, value] of Object.entries({ requestId: key, ...fields })) form.set(name, value);
+	const coach = async (input: RequestInfo | URL, init?: RequestInit) => {
+		const request = new Request(input, init);
+		const text = await request.text();
+		sent.push({
+			method: request.method,
+			path: new URL(request.url).pathname,
+			headers: request.headers,
+			body: text ? JSON.parse(text) : {}
+		});
+		if (reply === 'dropped') throw new TypeError('fetch failed');
+		return Response.json(reply.body, { status: reply.status });
+	};
+	vi.stubGlobal('fetch', coach);
 	const event = {
 		request: new Request('http://web.test/money', {
 			method: 'POST',
@@ -44,18 +57,7 @@ async function post(
 			headers: enhanced ? { 'x-sveltekit-action': 'true' } : {}
 		}),
 		params: { id },
-		fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
-			const request = new Request(input, init);
-			const text = await request.text();
-			sent.push({
-				method: request.method,
-				path: new URL(request.url).pathname,
-				headers: request.headers,
-				body: text ? JSON.parse(text) : {}
-			});
-			if (reply === 'dropped') throw new TypeError('fetch failed');
-			return Response.json(reply.body, { status: reply.status });
-		}
+		fetch: coach
 	};
 	const answer: unknown = await Promise.resolve((action as Action)(event as never)).catch(
 		(thrown: unknown) => thrown
@@ -78,7 +80,10 @@ const transaction = {
 };
 
 beforeEach(() => vi.spyOn(console, 'error').mockImplementation(() => {}));
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
 
 describe('an answer that never came', () => {
 	it('may already be saved, and the form keeps its key', async () => {
