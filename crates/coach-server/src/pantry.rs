@@ -606,7 +606,7 @@ async fn add_price(
             let Some(row) = find_row(tx, s, &id)?.filter(|row| row.deleted_at.is_none()) else {
                 return Ok(Priced::Missing);
             };
-            if prices::for_item(tx, s, &id)?.is_some() {
+            if prices::for_item(tx, s, &id)?.is_some_and(|price| price.deleted_at.is_none()) {
                 return Ok(Priced::Conflict(
                     "This item already has a price. Delete it to enter a different one.",
                 ));
@@ -1145,6 +1145,59 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(prices_listed(&foods, false).await.len(), 2);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn a_deleted_price_can_be_replaced() {
+        let (foods, _off, path) = setup("pantry-reprice", Answer::Missing);
+        let (_, item) = post_item(
+            &foods,
+            json!({"requestId": "reprice-item", "name": "Milk", "quantity": 1, "unit": "l",
+                "location": "fridge", "price": {"cents": 9249}}),
+        )
+        .await;
+        let id = item["id"].as_str().unwrap();
+        let db = foods.db().clone();
+        let delete = async |price: &Value| {
+            let price = price["id"].as_str().unwrap().to_owned();
+            crate::prices::remove(State(db.clone()), Path(price)).await
+        };
+        let restore = async |price: &Value| {
+            let price = price["id"].as_str().unwrap().to_owned();
+            crate::prices::restore(State(db.clone()), Path(price)).await
+        };
+        let mistake = item["price"].clone();
+        delete(&mistake).await.unwrap();
+
+        let second = json!({"requestId": "reprice-second", "cents": 259});
+        let (status, item) = price_item(&foods, id, second.clone()).await;
+        assert_eq!(status, StatusCode::CREATED, "{item}");
+        assert_eq!(
+            (&item["price"]["cents"], &item["price"]["deletedAt"]),
+            (&json!(259), &Value::Null)
+        );
+        // Sending it again adds nothing, and there is still only one at a time.
+        assert_eq!(price_item(&foods, id, second).await.0, StatusCode::OK);
+        let third = json!({"requestId": "reprice-third", "cents": 269});
+        assert_eq!(
+            price_item(&foods, id, third.clone()).await.0,
+            StatusCode::CONFLICT
+        );
+
+        // The list shows the price that counts, and both stay in the history.
+        assert_eq!(listed(&foods, false).await[0]["price"]["cents"], 259);
+        assert_eq!(prices_listed(&foods, false).await.len(), 1);
+        assert_eq!(prices_listed(&foods, true).await.len(), 2);
+
+        // The mistake can't come back beside it, only instead of it.
+        let (status, message) = restore(&mistake).await.unwrap_err();
+        assert_eq!(status, StatusCode::CONFLICT, "{message}");
+        delete(&item["price"]).await.unwrap();
+        restore(&mistake).await.unwrap();
+        delete(&mistake).await.unwrap();
+        // Deleted twice, it can be priced a third time.
+        assert_eq!(price_item(&foods, id, third).await.0, StatusCode::CREATED);
         let _ = std::fs::remove_file(path);
     }
 

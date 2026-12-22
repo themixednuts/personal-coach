@@ -143,24 +143,44 @@ pub fn follow_item(tx: &Tx<'_>, s: Schema, item_id: &str, ingredient_id: &str) -
     Ok(())
 }
 
+/// The item's price, or the one deleted last when it has none.
 pub fn for_item(tx: &Tx<'_>, s: Schema, item_id: &str) -> DbResult<Option<SelectPriceObservation>> {
-    tx.select(())
+    let rows: Vec<SelectPriceObservation> = tx
+        .select(())
         .from(s.price_observation)
         .r#where(eq(s.price_observation.pantry_item_id, item_id))
-        .get()
+        .all()?;
+    Ok(rows.into_iter().reduce(shown))
 }
 
-/// Every pantry item's price, by item id.
+/// Which of an item's prices to show: at most one isn't deleted.
+fn shown(a: SelectPriceObservation, b: SelectPriceObservation) -> SelectPriceObservation {
+    match (&a.deleted_at, &b.deleted_at) {
+        (None, _) => a,
+        (Some(first), Some(second)) if first >= second => a,
+        _ => b,
+    }
+}
+
+/// Every pantry item's price as `for_item` gives it, by item id.
 pub fn by_item(tx: &Tx<'_>, s: Schema) -> DbResult<HashMap<String, SelectPriceObservation>> {
     let rows: Vec<SelectPriceObservation> = tx
         .select(())
         .from(s.price_observation)
         .r#where(is_not_null(s.price_observation.pantry_item_id))
         .all()?;
-    Ok(rows
-        .into_iter()
-        .filter_map(|row| row.pantry_item_id.clone().map(|id| (id, row)))
-        .collect())
+    let mut prices = HashMap::new();
+    for row in rows {
+        let Some(item_id) = row.pantry_item_id.clone() else {
+            continue;
+        };
+        let price = match prices.remove(&item_id) {
+            Some(other) => shown(other, row),
+            None => row,
+        };
+        prices.insert(item_id, price);
+    }
+    Ok(prices)
 }
 
 fn oldest(today: Date) -> Option<Date> {
@@ -435,16 +455,28 @@ async fn one(State(db): State<CoachDb>, Path(id): Path<String>) -> Result<Json<P
     .ok_or_else(not_found)
 }
 
+enum Marked {
+    Done,
+    Missing,
+    /// The item has got another price since this one was deleted.
+    Replaced,
+}
+
 async fn set_deleted(db: CoachDb, id: String, deleted: bool) -> Result<StatusCode, Reply> {
-    let found = db
+    let marked = db
         .write(move |tx, s| {
             let p = s.price_observation;
             let row: Option<SelectPriceObservation> =
                 tx.select(()).from(p).r#where(eq(p.id, &id)).get()?;
             let Some(row) = row else {
-                return Ok(false);
+                return Ok(Marked::Missing);
             };
             if row.deleted_at.is_some() != deleted {
+                if let Some(item_id) = row.pantry_item_id.as_deref().filter(|_| !deleted)
+                    && for_item(tx, s, item_id)?.is_some_and(|price| price.deleted_at.is_none())
+                {
+                    return Ok(Marked::Replaced);
+                }
                 let stamp = deleted.then(now);
                 tx.update(p)
                     .set(
@@ -458,18 +490,22 @@ async fn set_deleted(db: CoachDb, id: String, deleted: bool) -> Result<StatusCod
                     crate::sync::touch(tx, s, coach_core::sync::EntityType::PantryItem, item_id)?;
                 }
             }
-            Ok(true)
+            Ok(Marked::Done)
         })
         .await
         .map_err(unavailable)?;
-    if found {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(not_found())
+    match marked {
+        Marked::Done => Ok(StatusCode::NO_CONTENT),
+        Marked::Missing => Err(not_found()),
+        Marked::Replaced => Err((
+            StatusCode::CONFLICT,
+            "This item has a newer price. Delete that one to bring this one back.".into(),
+        )),
     }
 }
 
-/// A price entered by mistake. Soft delete; restore undoes it.
+/// A price entered by mistake. Soft delete; restore undoes it, unless the item has another price
+/// by then.
 pub(crate) async fn remove(
     State(db): State<CoachDb>,
     Path(id): Path<String>,

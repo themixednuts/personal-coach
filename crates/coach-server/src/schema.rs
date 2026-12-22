@@ -635,8 +635,7 @@ pub struct PriceObservation {
     #[column(unique, check = "length(request_id) BETWEEN 8 AND 64")]
     pub request_id: String,
     pub request_body: String,
-    /// One price per pantry add.
-    #[column(unique, references = PantryItem::id)]
+    #[column(references = PantryItem::id)]
     pub pantry_item_id: Option<String>,
     /// The budget (ynab-rs) transaction the price was itemised from.
     #[column(check = "length(source_transaction_id) BETWEEN 1 AND 200")]
@@ -665,6 +664,10 @@ pub struct PriceObservationIngredient(
     PriceObservation::canonical_ingredient_id,
     PriceObservation::observed_on,
 );
+
+/// One price per pantry item. Deleted ones don't count, so a mistake can be replaced.
+#[SQLiteIndex(unique, name = "price_observation_item", where = "deleted_at IS NULL")]
+pub struct PriceObservationItem(PriceObservation::pantry_item_id);
 
 // ---- Recipes: normalized Dish -> Variations (Recipe) -> Sources & Ingredients/Steps ----
 
@@ -1313,6 +1316,7 @@ pub struct Schema {
     pub ingredient_fdc_rejection_food: IngredientFdcRejectionFood,
     pub price_observation: PriceObservation,
     pub price_observation_ingredient: PriceObservationIngredient,
+    pub price_observation_item: PriceObservationItem,
     pub dish: Dish,
     pub dish_name_key_unique: DishNameKeyUnique,
     pub dish_browse: DishBrowse,

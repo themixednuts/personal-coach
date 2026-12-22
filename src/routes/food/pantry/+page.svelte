@@ -245,7 +245,7 @@
 				</dd>
 			</div>
 		</dl>
-		{#if !item.price}
+		{#if !item.price || item.price.deletedAt}
 			<!-- Only a real price paid; it prices recipes that need this ingredient (Wave 2A). -->
 			<form class="price-form" method="POST" action="?/price" use:enhance={change(item)}>
 				<input type="hidden" name="id" value={item.id} />
