@@ -5,6 +5,7 @@ use axum::{
     http::Request,
     middleware::from_fn_with_state,
 };
+use coach_core::devices::UNAUTHORIZED;
 use serde_json::Value;
 use tower::ServiceExt;
 
