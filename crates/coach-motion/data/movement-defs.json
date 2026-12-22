@@ -1,0 +1,257 @@
+{
+	"exercises": [
+		{
+			"id": "barbell-squat",
+			"mode": "reps",
+			"phaseOrder": "eccentricFirst",
+			"angle": { "from": "hip", "at": "knee", "to": "ankle" },
+			"excursion": "closing",
+			"sides": "both",
+			"minRangeDeg": 40,
+			"travel": { "point": "root", "anchor": "ankles", "axis": "up" },
+			"minTravelMm": 150,
+			"restPosture": "trunkUpright",
+			"view2d": "side"
+		},
+		{
+			"id": "dumbbell-bench-press",
+			"mode": "reps",
+			"phaseOrder": "eccentricFirst",
+			"mayStartAtTurnaround": true,
+			"angle": { "from": "shoulder", "at": "elbow", "to": "wrist" },
+			"excursion": "closing",
+			"sides": "both",
+			"minRangeDeg": 45,
+			"travel": { "point": "wrists", "anchor": "centerShoulder", "axis": "up" },
+			"minTravelMm": 150,
+			"restPosture": "trunkHorizontal",
+			"view2d": "front",
+			"watchVertical": true
+		},
+		{
+			"id": "seated-cable-rows",
+			"mode": "reps",
+			"phaseOrder": "concentricFirst",
+			"angle": { "from": "shoulder", "at": "elbow", "to": "wrist" },
+			"excursion": "closing",
+			"sides": "both",
+			"minRangeDeg": 40,
+			"travel": { "point": "wrists", "anchor": "root", "axis": "path" },
+			"minTravelMm": 150,
+			"restPosture": "trunkUpright",
+			"view2d": "side"
+		},
+		{
+			"id": "pushups",
+			"mode": "reps",
+			"phaseOrder": "eccentricFirst",
+			"angle": { "from": "shoulder", "at": "elbow", "to": "wrist" },
+			"excursion": "closing",
+			"sides": "both",
+			"minRangeDeg": 45,
+			"travel": { "point": "centerShoulder", "anchor": "wrists", "axis": "up" },
+			"minTravelMm": 100,
+			"restPosture": "trunkHorizontal",
+			"view2d": "side"
+		},
+		{
+			"id": "superman",
+			"mode": "reps",
+			"phaseOrder": "concentricFirst",
+			"angle": { "from": "shoulder", "at": "hip", "to": "knee", "pastStraight": true },
+			"excursion": "opening",
+			"sides": "both",
+			"minRangeDeg": 12,
+			"travel": { "point": "centerShoulder", "anchor": "root", "axis": "up" },
+			"minTravelMm": null,
+			"restPosture": "trunkHorizontal",
+			"view2d": "side"
+		},
+		{
+			"id": "hip-circles-prone",
+			"mode": "reps",
+			"phaseOrder": "concentricFirst",
+			"angle": { "from": "oppositeHip", "at": "hip", "to": "knee" },
+			"excursion": "opening",
+			"sides": "one",
+			"minRangeDeg": 25,
+			"travel": null,
+			"minTravelMm": null,
+			"restPosture": "trunkHorizontal",
+			"view2d": "front"
+		},
+		{
+			"id": "alternating-lateral-lunge-with-overhead-reach",
+			"mode": "reps",
+			"phaseOrder": "eccentricFirst",
+			"angle": { "from": "hip", "at": "knee", "to": "ankle" },
+			"excursion": "closing",
+			"sides": "one",
+			"minRangeDeg": 35,
+			"travel": { "point": "root", "anchor": "lowerAnkle", "axis": "up" },
+			"minTravelMm": 150,
+			"restPosture": "trunkUpright",
+			"view2d": null
+		},
+		{
+			"id": "pullups",
+			"mode": "reps",
+			"phaseOrder": "concentricFirst",
+			"angle": { "from": "shoulder", "at": "elbow", "to": "wrist" },
+			"excursion": "closing",
+			"sides": "both",
+			"minRangeDeg": 60,
+			"travel": { "point": "centerShoulder", "anchor": "wrists", "axis": "up" },
+			"minTravelMm": 150,
+			"restPosture": "handsAboveShoulders",
+			"view2d": "front"
+		},
+		{
+			"id": "chin-up",
+			"mode": "reps",
+			"phaseOrder": "concentricFirst",
+			"angle": { "from": "shoulder", "at": "elbow", "to": "wrist" },
+			"excursion": "closing",
+			"sides": "both",
+			"minRangeDeg": 60,
+			"travel": { "point": "centerShoulder", "anchor": "wrists", "axis": "up" },
+			"minTravelMm": 150,
+			"restPosture": "handsAboveShoulders",
+			"view2d": "side"
+		}
+	],
+	"patterns": [
+		{
+			"pattern": "squat",
+			"definition": {
+				"id": "pattern-squat",
+				"mode": "reps",
+				"phaseOrder": "eccentricFirst",
+				"angle": { "from": "hip", "at": "knee", "to": "ankle" },
+				"excursion": "closing",
+				"sides": "either",
+				"minRangeDeg": 40,
+				"travel": { "point": "root", "anchor": "ankles", "axis": "path" },
+				"minTravelMm": 150,
+				"restPosture": null,
+				"view2d": "side"
+			}
+		},
+		{
+			"pattern": "hinge",
+			"definition": {
+				"id": "pattern-hinge",
+				"mode": "reps",
+				"phaseOrder": "eccentricFirst",
+				"mayStartAtTurnaround": true,
+				"angle": { "from": "shoulder", "at": "hip", "to": "knee" },
+				"excursion": "closing",
+				"sides": "either",
+				"minRangeDeg": 30,
+				"travel": null,
+				"minTravelMm": null,
+				"restPosture": null,
+				"view2d": "side"
+			}
+		},
+		{
+			"pattern": "lunge",
+			"definition": {
+				"id": "pattern-lunge",
+				"mode": "reps",
+				"phaseOrder": "eccentricFirst",
+				"angle": { "from": "hip", "at": "knee", "to": "ankle" },
+				"excursion": "closing",
+				"sides": "either",
+				"minRangeDeg": 35,
+				"travel": { "point": "root", "anchor": "lowerAnkle", "axis": "up" },
+				"minTravelMm": 150,
+				"restPosture": null,
+				"view2d": "side"
+			}
+		},
+		{
+			"pattern": "horizontalPush",
+			"definition": {
+				"id": "pattern-horizontal-push",
+				"mode": "reps",
+				"phaseOrder": "eccentricFirst",
+				"mayStartAtTurnaround": true,
+				"angle": { "from": "shoulder", "at": "elbow", "to": "wrist" },
+				"excursion": "closing",
+				"sides": "either",
+				"minRangeDeg": 45,
+				"travel": { "point": "wrists", "anchor": "centerShoulder", "axis": "path" },
+				"minTravelMm": 100,
+				"restPosture": null,
+				"view2d": null
+			}
+		},
+		{
+			"pattern": "verticalPush",
+			"definition": {
+				"id": "pattern-vertical-push",
+				"mode": "reps",
+				"phaseOrder": "eccentricFirst",
+				"mayStartAtTurnaround": true,
+				"angle": { "from": "shoulder", "at": "elbow", "to": "wrist" },
+				"excursion": "closing",
+				"sides": "either",
+				"minRangeDeg": 45,
+				"travel": { "point": "wrists", "anchor": "centerShoulder", "axis": "path" },
+				"minTravelMm": 100,
+				"restPosture": null,
+				"view2d": null
+			}
+		},
+		{
+			"pattern": "horizontalPull",
+			"definition": {
+				"id": "pattern-horizontal-pull",
+				"mode": "reps",
+				"phaseOrder": "concentricFirst",
+				"angle": { "from": "shoulder", "at": "elbow", "to": "wrist" },
+				"excursion": "closing",
+				"sides": "either",
+				"minRangeDeg": 40,
+				"travel": { "point": "wrists", "anchor": "root", "axis": "path" },
+				"minTravelMm": 100,
+				"restPosture": null,
+				"view2d": "side"
+			}
+		},
+		{
+			"pattern": "verticalPull",
+			"definition": {
+				"id": "pattern-vertical-pull",
+				"mode": "reps",
+				"phaseOrder": "concentricFirst",
+				"angle": { "from": "shoulder", "at": "elbow", "to": "wrist" },
+				"excursion": "closing",
+				"sides": "either",
+				"minRangeDeg": 60,
+				"travel": { "point": "wrists", "anchor": "centerShoulder", "axis": "path" },
+				"minTravelMm": 150,
+				"restPosture": null,
+				"view2d": null
+			}
+		},
+		{
+			"pattern": "core",
+			"isStatic": true,
+			"definition": {
+				"id": "pattern-core-hold",
+				"mode": "hold",
+				"phaseOrder": "eccentricFirst",
+				"angle": { "from": "shoulder", "at": "hip", "to": "ankle" },
+				"excursion": "closing",
+				"sides": "both",
+				"minRangeDeg": 40,
+				"travel": null,
+				"minTravelMm": null,
+				"restPosture": "proppedOnArms",
+				"view2d": "side"
+			}
+		}
+	]
+}
