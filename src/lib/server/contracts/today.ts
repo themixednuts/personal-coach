@@ -1,0 +1,92 @@
+/**
+ * `/v1/schedule/*` contracts, hand-maintained against coach-server (tech design §4.3). Keys the
+ * app doesn't read are left out; decoding ignores them.
+ */
+import { Schema } from 'effect';
+
+export const blockStates = ['past', 'now', 'next', 'later', 'due'] as const;
+
+export const Block = Schema.Struct({
+	id: Schema.NonEmptyString,
+	source: Schema.NonEmptyString,
+	area: Schema.NonEmptyString,
+	title: Schema.NonEmptyString,
+	/** A factual sub-line from stored state; absent or null when unknown (Wave 1.2). */
+	reason: Schema.optional(Schema.NullOr(Schema.String)),
+	/** Finished (a workout, a career log) or checked off. */
+	done: Schema.optional(Schema.Boolean),
+	kind: Schema.Literals(['block', 'calendarEvent', 'reminder']),
+	sample: Schema.Boolean,
+	start: Schema.String,
+	minutes: Schema.NullOr(Schema.Number),
+	state: Schema.Literals(blockStates),
+	action: Schema.NullOr(Schema.Struct({ label: Schema.String, href: Schema.String }))
+});
+export type Block = typeof Block.Type;
+
+/** `GET /v1/schedule/day`: Today's line. */
+export const Agenda = Schema.Struct({
+	clock: Schema.String,
+	greeting: Schema.String,
+	blocks: Schema.Array(Block),
+	nextActionId: Schema.NullOr(Schema.String),
+	nextActionWhen: Schema.NullOr(Schema.String),
+	remaining: Schema.Number,
+	hasCurrent: Schema.Boolean,
+	failedSources: Schema.Array(Schema.String)
+});
+export type Agenda = typeof Agenda.Type;
+
+/** `GET /v1/schedule/week?start=`: the same projection, seven days at a time. */
+export const Week = Schema.Struct({
+	start: Schema.String,
+	end: Schema.String,
+	today: Schema.String,
+	days: Schema.Array(
+		Schema.Struct({
+			date: Schema.String,
+			isToday: Schema.Boolean,
+			blocks: Schema.Array(Block),
+			remaining: Schema.Number,
+			failedSources: Schema.Array(Schema.String)
+		})
+	)
+});
+export type Week = typeof Week.Type;
+
+const ProposedCall = Schema.Struct({
+	tool: Schema.String,
+	tier: Schema.Number,
+	tierName: Schema.String,
+	input: Schema.Record(Schema.String, Schema.Unknown),
+	line: Schema.String
+});
+
+/**
+ * `GET /v1/schedule/expected?around=now` ("What happened?"): today's items expected by now that
+ * aren't done. `action` is set only when every detail is stored; otherwise `why` and `screen`
+ * say where to log the details. `checkOff` is always mark_schedule_block_done.
+ */
+export const Expected = Schema.Struct({
+	around: Schema.String,
+	day: Schema.String,
+	items: Schema.Array(
+		Schema.Struct({
+			blockId: Schema.String,
+			area: Schema.String,
+			title: Schema.String,
+			start: Schema.String,
+			minutes: Schema.NullOr(Schema.Number),
+			state: Schema.Literals(blockStates),
+			sample: Schema.Boolean,
+			reason: Schema.NullOr(Schema.String),
+			detailsKnown: Schema.Boolean,
+			action: Schema.NullOr(ProposedCall),
+			checkOff: ProposedCall,
+			screen: Schema.NullOr(Schema.Struct({ label: Schema.String, href: Schema.String })),
+			why: Schema.NullOr(Schema.String)
+		})
+	),
+	failedSources: Schema.Array(Schema.String)
+});
+export type Expected = typeof Expected.Type;

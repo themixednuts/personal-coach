@@ -1,0 +1,18 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/budgets/household-budget/transactions"
+  },
+  "response": {
+    "status": 428,
+    "revision": null,
+    "retryAfterPresent": false,
+    "body": {
+      "error": {
+        "code": "idempotency_key_required",
+        "message": "Send an Idempotency-Key header with every write so a retry can never apply it twice.",
+        "retryable": false
+      }
+    }
+  }
+}

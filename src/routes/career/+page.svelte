@@ -1,0 +1,672 @@
+<script lang="ts">
+	import { enhance, type SubmitFunction } from '$app/forms';
+	import { invalidate } from '$app/navigation';
+	import { Briefcase, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Pencil, Plus } from '@lucide/svelte';
+	import Sheet from '#lib/ui/Sheet.svelte';
+	import { showToast } from '#lib/ui/toast.svelte.js';
+	import { useWebMcp } from '#lib/webmcp/use.svelte.js';
+	import type { PageProps } from './$types.js';
+
+	/**
+	 * Career (StCareer): the next steps across leads (Done or move to tomorrow), the leads, and the
+	 * proof still to build. A lead opens its detail (`?lead=`; the right pane on wide screens).
+	 * TODO(server): evidence can't be marked built, so Proof to build has no Mark built.
+	 */
+	let { data, form }: PageProps = $props();
+	const summary = $derived(data.summary);
+	// WebMCP: log activity on the lead that's open.
+	useWebMcp(
+		() => ['add_career_log'],
+		() => (data.leadId ? { leadId: data.leadId } : {})
+	);
+	type SummaryLead = (typeof summary.stages)[number]['leads'][number];
+
+	const stageLabel = $derived(Object.fromEntries(summary.stages.map((s) => [s.stage, s.label])));
+	const all = $derived(summary.stages.flatMap((s) => s.leads));
+	const active = $derived(all.filter((l) => l.stage !== 'closed'));
+	// Soonest next step first; leads without one go last.
+	const byDue = (a: SummaryLead, b: SummaryLead) =>
+		(a.dueInDays ?? 9999) - (b.dueInDays ?? 9999) || (a.nextStep?.time ?? '99').localeCompare(b.nextStep?.time ?? '99');
+	const dueSoon = $derived(active.filter((l) => l.dueInDays !== null && l.dueInDays <= 7));
+	const shown = $derived(
+		(data.filter === 'all'
+			? active
+			: data.filter === 'due'
+				? dueSoon
+				: all.filter((l) => l.stage === data.filter)
+		).toSorted(byDue)
+	);
+
+	// Wide screens open the first lead when none is chosen; phones show the list.
+	const selected = $derived(all.find((l) => l.id === data.leadId) ?? shown[0] ?? null);
+	const hasLead = $derived(!!data.leadId && all.some((l) => l.id === data.leadId));
+
+	const filters = $derived([
+		{ id: 'due', label: 'Due soon', count: dueSoon.length },
+		{ id: 'all', label: 'All', count: active.length },
+		...summary.stages
+			.filter((s) => s.count > 0 || data.filter === s.stage)
+			.map((s) => ({ id: s.stage, label: s.label, count: s.count }))
+	]);
+	const filterHref = (id: string) => (id === 'all' ? '/career' : `/career?stage=${id}`);
+	const leadHref = (id: string) =>
+		`/career?${data.filter === 'all' ? '' : `stage=${data.filter}&`}lead=${encodeURIComponent(id)}`;
+
+	const dayFmt = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+	const logFmt = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
+	function dueLabel(lead: SummaryLead) {
+		const step = lead.nextStep;
+		if (!step?.dueOn || lead.dueInDays === null) return null;
+		const day =
+			lead.dueInDays < 0
+				? `${-lead.dueInDays}d overdue`
+				: lead.dueInDays === 0
+					? 'Today'
+					: lead.dueInDays === 1
+						? 'Tomorrow'
+						: dayFmt.format(new Date(`${step.dueOn}T00:00:00Z`));
+		return step.time && lead.dueInDays >= 0 ? `${day} ${step.time}` : day;
+	}
+	const dueTone = (days: number | null) =>
+		days === null ? undefined : days < 0 ? 'danger' : days === 0 ? 'accent' : days <= 2 ? 'warn' : undefined;
+
+	const strengthMeta = {
+		strong: { label: 'Direct', tone: 'pc-pill--good' },
+		partial: { label: 'Partial', tone: 'pc-pill--done' },
+		gap: { label: 'Gap', tone: 'pc-pill--soon' }
+	} as const;
+
+	// ---- Actions ----
+	let busy = $state(false);
+	let nextOpen = $state(false);
+	let addOpen = $state(false);
+	let stageOpen = $state(false);
+	const failure = $derived(form && 'message' in form && !('create' in form) ? form.message : null);
+
+	const act =
+		(done: string): SubmitFunction =>
+		() => {
+			busy = true;
+			return async ({ result, update }) => {
+				try {
+					await update({ reset: true, invalidateAll: false });
+					await invalidate('coach:career');
+					if (result.type === 'success') {
+						nextOpen = false;
+						if (done) showToast(done);
+					} else if (result.type === 'failure') showToast(String(result.data?.message ?? "Couldn't save."));
+				} finally {
+					busy = false;
+				}
+			};
+		};
+
+	// Success redirects to the new lead; a rejected form stays open with its message.
+	const create: SubmitFunction = ({ formData }) => {
+		busy = true;
+		const company = String(formData.get('company') ?? '').trim();
+		return async ({ result, update }) => {
+			try {
+				if (result.type === 'redirect') {
+					addOpen = false;
+					showToast(`Added ${company}.`);
+				}
+				await update();
+			} finally {
+				busy = false;
+			}
+		};
+	};
+
+	// Steps across active leads, soonest first.
+	const steps = $derived(active.filter((l) => l.nextStep).toSorted(byDue));
+	const proofs = $derived(
+		active.flatMap((l) => l.evidence.filter((e) => e.strength !== 'strong').map((e) => ({ ...e, lead: l })))
+	);
+	const tomorrow = $derived.by(() => {
+		const d = new Date(`${data.today}T00:00:00Z`);
+		d.setUTCDate(d.getUTCDate() + 1);
+		return d.toISOString().slice(0, 10);
+	});
+	const initial = (text: string) => (text.trim()[0] ?? '·').toUpperCase();
+	const stageTone = (stage: string) => (stage === 'interview' || stage === 'offer' ? 'pc-pill--soon' : stage === 'closed' ? '' : 'pc-pill--done');
+</script>
+
+<svelte:head><title>{hasLead && selected ? `${selected.company} · Career` : 'Career · Personal Coach'}</title></svelte:head>
+
+<div class="page career" data-has-lead={hasLead}>
+	<div class="split">
+		<div class="pipeline">
+			{#if data.deleted}
+				<form class="pc-card undo-row" method="POST" action="?/restore" role="status">
+					<span>Lead deleted.</span>
+					<input type="hidden" name="id" value={data.deleted} />
+					<button class="pc-btn pc-btn--sm">Undo</button>
+				</form>
+			{/if}
+
+			<section aria-labelledby="steps-h">
+				<div class="pc-sh first">
+					<h2 class="pc-sh__title" id="steps-h">Next steps</h2>
+					<span class="pc-sh__meta">{summary.counts.active} open · {summary.counts.dueToday} today</span>
+				</div>
+				{#if steps.length}
+					<ul class="pc-card is-flush pc-list">
+						{#each steps as lead (lead.id)}
+							{@const due = dueLabel(lead)}
+							<li class="step">
+								<p class="step-top">
+									{#if due}<span class="pc-pill" class:pc-pill--soon={(lead.dueInDays ?? 9) <= 0}>{due}</span>{/if}
+									<a class="pc-caption co" href={leadHref(lead.id)} data-sveltekit-noscroll>{lead.company}</a>
+								</p>
+								<p class="step-text">{lead.nextStep?.text}</p>
+								<div class="pc-actions">
+									<form method="POST" action="?/done" use:enhance={act('Step done. Set the next one.')}>
+										<input type="hidden" name="id" value={lead.id} />
+										<input type="hidden" name="version" value={lead.version} />
+										<input type="hidden" name="text" value={lead.nextStep?.text ?? ''} />
+										<input type="hidden" name="requestId" value={data.requestId} />
+										<button class="pc-btn pc-btn--sm pc-btn--primary" disabled={busy}>Done</button>
+									</form>
+									<form method="POST" action="?/next" use:enhance={act('Moved to tomorrow.')}>
+										<input type="hidden" name="id" value={lead.id} />
+										<input type="hidden" name="version" value={lead.version} />
+										<input type="hidden" name="text" value={lead.nextStep?.text ?? ''} />
+										<input type="hidden" name="dueOn" value={tomorrow} />
+										<input type="hidden" name="time" value={lead.nextStep?.time ?? ''} />
+										<button class="pc-btn pc-btn--sm" disabled={busy}>Tomorrow</button>
+									</form>
+								</div>
+								{#if failure && form && 'id' in form && form.id === lead.id}<p class="error" role="alert">{failure}</p>{/if}
+							</li>
+						{/each}
+					</ul>
+				{:else}
+					<div class="pc-empty">
+						<span class="pc-empty__icon"><Briefcase size={24} aria-hidden="true" /></span>
+						<p class="pc-empty__title">{active.length ? 'No next steps set' : 'No leads yet'}</p>
+						<p class="pc-empty__body">{active.length ? 'Open a lead and set what comes next.' : 'Add a company and role, and the step you will take.'}</p>
+						<div class="pc-actions"><a class="pc-btn pc-btn--primary" href="#add-lead">Add lead</a></div>
+					</div>
+				{/if}
+			</section>
+
+			<section aria-labelledby="leads-h">
+				<div class="pc-sh">
+					<h2 class="pc-sh__title" id="leads-h">Leads</h2>
+					<a class="pc-sh__link" href="#add-lead"><Plus size={16} aria-hidden="true" />Add lead</a>
+				</div>
+				<nav class="pc-chips is-scroll filters" aria-label="Filter leads">
+					{#each filters as f (f.id)}
+						<a class="pc-chip" href={filterHref(f.id)} aria-current={data.filter === f.id ? 'true' : undefined} data-sveltekit-replacestate data-sveltekit-noscroll>
+							{f.label} <span class="pc-num">{f.count}</span>
+						</a>
+					{/each}
+				</nav>
+				{#if shown.length}
+					<ul class="pc-shelf leads">
+						{#each shown as lead (lead.id)}
+							<li>
+								<a
+									class="pc-card lead"
+									href={leadHref(lead.id)}
+									aria-current={hasLead && lead.id === selected?.id ? 'true' : undefined}
+									data-sveltekit-noscroll
+									data-sveltekit-replacestate
+								>
+									<span class="pc-circle avatar" aria-hidden="true">{initial(lead.company)}</span>
+									<span class="pc-headline name">{lead.company}</span>
+									<span class="pc-row__sub role">{lead.role}{lead.location ? ` · ${lead.location}` : ''}</span>
+									<span class="pc-pill {stageTone(lead.stage)}">{stageLabel[lead.stage]}</span>
+								</a>
+							</li>
+						{/each}
+					</ul>
+				{:else}
+					<p class="pc-section-note">{data.filter === 'due' ? 'Nothing due this week.' : data.filter === 'all' ? 'No active leads.' : `No ${stageLabel[data.filter]?.toLowerCase() ?? ''} leads.`}</p>
+				{/if}
+			</section>
+
+			{#if proofs.length}
+				<section aria-labelledby="proof-h">
+					<div class="pc-sh"><h2 class="pc-sh__title" id="proof-h">Proof to build</h2><span class="pc-sh__meta">{proofs.length}</span></div>
+					<ul class="pc-card is-flush pc-list">
+						{#each proofs as p, i (`${p.lead.id}${p.need}${i}`)}
+							<li class="pc-row proof-row">
+								<span class="pc-row__body">
+									<span class="proof-top"><span class="pc-row__title">{p.need}</span><span class="pc-pill {strengthMeta[p.strength].tone}">{strengthMeta[p.strength].label}</span></span>
+									<span class="pc-row__sub">{p.proof}</span>
+									<span class="pc-row__meta">For {p.lead.company}{#if p.guideUrl} · <a href={p.guideUrl} rel="noreferrer">Guide</a>{/if}</span>
+								</span>
+							</li>
+						{/each}
+					</ul>
+				</section>
+			{/if}
+
+			{#if summary.sample}
+				<form class="clear" method="POST" action="?/clearSamples">
+					<p class="pc-section-note">These leads are sample data.</p>
+					<button class="pc-btn pc-btn--plain pc-btn--sm">Clear sample leads</button>
+				</form>
+			{/if}
+		</div>
+
+		{#if selected}
+			{@const lead = selected}
+			{@const due = dueLabel(lead)}
+			<article class="detail" aria-labelledby="detail-h">
+				<a class="pc-back back" href={data.filter === 'all' ? '/career' : `/career?stage=${data.filter}`} data-sveltekit-noscroll>
+					<ChevronLeft size={22} aria-hidden="true" />Career
+				</a>
+				<header class="detail-head">
+					<h2 class="pc-title" id="detail-h">{lead.company}</h2>
+					<p class="role">{lead.role}{lead.location ? ` · ${lead.location}` : ''}{lead.comp ? ` · ${lead.comp}` : ''}</p>
+				</header>
+
+				<a class="pc-chip stage-change" href="#stage-picker" aria-label="Stage: {stageLabel[lead.stage]}. Change stage">
+					{stageLabel[lead.stage]}
+					<ChevronDown size={16} aria-hidden="true" />
+				</a>
+
+				<section class="pc-card next" aria-labelledby="next-h">
+					<div class="next-top">
+						<h3 class="pc-caption" id="next-h">Next step</h3>
+						{#if due}<span class="pc-pill" class:pc-pill--soon={(lead.dueInDays ?? 9) <= 0}>{due}</span>{/if}
+					</div>
+					{#if lead.nextStep}
+						<p class="next-text">{lead.nextStep.text}</p>
+						<div class="next-actions">
+							<form method="POST" action="?/done" use:enhance={act('Step done. Set the next one.')}>
+								<input type="hidden" name="id" value={lead.id} />
+								<input type="hidden" name="version" value={lead.version} />
+								<input type="hidden" name="text" value={lead.nextStep.text} />
+								<input type="hidden" name="requestId" value={data.requestId} />
+								<button class="pc-btn pc-btn--primary" disabled={busy}><Check size={16} strokeWidth={2.5} aria-hidden="true" /> Done</button>
+							</form>
+							<a class="pc-btn" href="#next-step" onclick={(e) => { e.preventDefault(); nextOpen = true; }}><Pencil size={15} aria-hidden="true" /> Change</a>
+						</div>
+					{:else}
+						<p class="next-text muted">None set.</p>
+						<div class="next-actions">
+							<a class="pc-btn pc-btn--primary" href="#next-step" onclick={(e) => { e.preventDefault(); nextOpen = true; }}>Set next step</a>
+						</div>
+					{/if}
+					{#if failure && form && 'id' in form && form.id === lead.id}<p class="error" role="alert">{failure}</p>{/if}
+				</section>
+
+				{#if lead.contact?.name || lead.fit}
+					<section aria-labelledby="contact-h">
+						<div class="pc-sh"><h3 class="pc-sh__title" id="contact-h">Contact</h3></div>
+						<div class="pc-card block">
+							{#if lead.contact?.name}
+								<p><strong>{lead.contact.name}</strong>{#if lead.contact.title}<span class="muted">{` · ${lead.contact.title}`}</span>{/if}</p>
+							{/if}
+							{#if lead.fit}<p class="fit">{lead.fit}</p>{/if}
+						</div>
+					</section>
+				{/if}
+
+				{#if lead.evidence.length}
+					<section aria-labelledby="ev-h">
+						<div class="pc-sh"><h3 class="pc-sh__title" id="ev-h">Evidence</h3></div>
+						<ul class="pc-card is-flush pc-list evidence">
+							{#each lead.evidence as item (item.need)}
+								<li>
+									<div class="ev-top">
+										<span class="need">{item.need}</span>
+										<span class="pc-pill {strengthMeta[item.strength].tone}">{strengthMeta[item.strength].label}</span>
+									</div>
+									<p class="proof">
+										{item.proof}
+										{#if item.guideUrl}<a href={item.guideUrl} rel="noreferrer">Guide<ExternalLink size={12} aria-hidden="true" /></a>{/if}
+									</p>
+								</li>
+							{/each}
+						</ul>
+					</section>
+				{/if}
+
+				<section aria-labelledby="log-h">
+					<div class="pc-sh"><h3 class="pc-sh__title" id="log-h">Activity</h3></div>
+					<div class="pc-card is-flush log">
+						<form class="log-add" method="POST" action="?/log" use:enhance={act('Update logged.')}>
+							<input type="hidden" name="id" value={lead.id} />
+							<input type="hidden" name="requestId" value={data.requestId} />
+							<label class="pc-sr" for="log-text">Log an update for {lead.company}</label>
+							<input id="log-text" name="text" maxlength="300" autocomplete="off" placeholder="Log an update" required />
+							<button class="pc-btn pc-btn--sm" disabled={busy}>Log</button>
+						</form>
+						{#if lead.log.length}
+							<ol>
+								{#each lead.log.toReversed() as entry, i (`${entry.at}${i}`)}
+									<li>
+										<time class="pc-num when" datetime={entry.at}>{logFmt.format(new Date(entry.at))}</time>
+										<span>{entry.text}</span>
+									</li>
+								{/each}
+							</ol>
+						{/if}
+					</div>
+				</section>
+
+				<form class="delete" method="POST" action="?/delete">
+					<input type="hidden" name="id" value={lead.id} />
+					<button class="pc-btn pc-btn--plain danger">Delete lead</button>
+				</form>
+			</article>
+
+			<Sheet id="next-step" title="Next step" bind:open={nextOpen}>
+				<form class="sheet-form" method="POST" action="?/next" use:enhance={act('Next step saved.')}>
+					<input type="hidden" name="id" value={lead.id} />
+					<input type="hidden" name="version" value={lead.version} />
+					<div class="pc-fields">
+						<label class="pc-field">
+							<span>Next step</span>
+							<input name="text" maxlength="300" autocomplete="off" required value={lead.nextStep?.text ?? ''} placeholder="Send the repository link" />
+						</label>
+						<label class="pc-field">
+							<span>Due</span>
+							<input name="dueOn" type="date" value={lead.nextStep?.dueOn ?? ''} />
+						</label>
+						<label class="pc-field">
+							<span>Time</span>
+							<input name="time" type="time" value={lead.nextStep?.time ?? ''} />
+						</label>
+					</div>
+					<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={busy}>Save</button>
+				</form>
+			</Sheet>
+
+			<Sheet id="stage-picker" title="Stage" bind:open={stageOpen}>
+				<form method="POST" action="?/stage" use:enhance={act('')} onsubmit={() => (stageOpen = false)} aria-label="Stage">
+					<input type="hidden" name="id" value={lead.id} />
+					<input type="hidden" name="version" value={lead.version} />
+					<ul class="pc-card is-flush pc-list stage-list">
+						{#each summary.stages as s (s.stage)}
+							<li>
+								<button class="pc-row" name="stage" value={s.stage} aria-pressed={lead.stage === s.stage} disabled={busy}>
+									<span class="pc-row__title">{s.label}</span>
+									{#if lead.stage === s.stage}<Check size={18} strokeWidth={2.5} aria-hidden="true" />{/if}
+								</button>
+							</li>
+						{/each}
+					</ul>
+				</form>
+			</Sheet>
+		{/if}
+	</div>
+</div>
+
+<Sheet id="add-lead" title="Add lead" bind:open={addOpen} initiallyOpen={!!form && 'create' in form}>
+	<form class="sheet-form" method="POST" action="?/create" use:enhance={create}>
+		<input type="hidden" name="requestId" value={data.requestId} />
+		<div class="pc-fields">
+			<label class="pc-field">
+				<span>Company</span>
+				<input name="company" maxlength="120" autocomplete="off" required value={form && 'create' in form ? form.create?.company : ''} />
+			</label>
+			<label class="pc-field">
+				<span>Role</span>
+				<input name="role" maxlength="160" autocomplete="off" required value={form && 'create' in form ? form.create?.role : ''} />
+			</label>
+		</div>
+		<div class="pc-fields">
+			<label class="pc-field">
+				<span>Next step</span>
+				<input name="next" maxlength="300" autocomplete="off" placeholder="Apply" value={form && 'create' in form ? form.create?.next : ''} />
+			</label>
+			<label class="pc-field">
+				<span>Due</span>
+				<input name="dueOn" type="date" value={form && 'create' in form ? form.create?.dueOn : ''} />
+			</label>
+		</div>
+		{#if form && 'create' in form && form.create?.message}<p class="error" role="alert">{form.create.message}</p>{/if}
+		<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={busy}>{busy ? 'Adding…' : 'Add'}</button>
+	</form>
+</Sheet>
+
+<style>
+	.undo-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3);
+		margin-bottom: var(--space-3);
+		padding-block: var(--space-2);
+	}
+	.pc-sh.first {
+		margin-top: var(--space-2);
+	}
+	.step {
+		padding: var(--space-4);
+	}
+	.step-top {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+	.co {
+		text-decoration: none;
+	}
+	.step-text {
+		margin-top: 6px;
+		font-size: 16px;
+		line-height: 22px;
+		font-weight: 600;
+		text-wrap: pretty;
+	}
+	.step .pc-actions {
+		margin-top: var(--space-3);
+	}
+	.filters {
+		margin-bottom: var(--space-3);
+	}
+	.filters .pc-num {
+		color: inherit;
+		opacity: 0.7;
+	}
+	.lead {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 4px;
+		width: 168px;
+		min-height: 156px;
+		color: var(--ink);
+		text-decoration: none;
+	}
+	.lead:hover,
+	.lead[aria-current='true'] {
+		background: var(--surface-2);
+	}
+	.avatar {
+		width: 36px;
+		height: 36px;
+		margin-bottom: var(--space-2);
+	}
+	.lead .role {
+		flex: 1;
+		font-size: 13px;
+		line-height: 17px;
+	}
+	.proof-row {
+		align-items: flex-start;
+	}
+	.proof-top {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: var(--space-2);
+	}
+	.proof-row a {
+		color: var(--done);
+		font-weight: 600;
+	}
+	.clear {
+		display: grid;
+		justify-items: center;
+		margin-top: var(--space-4);
+	}
+
+	/* ---- Detail ---- */
+	.detail {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		align-content: start;
+		gap: var(--space-3);
+		min-width: 0;
+	}
+	.back {
+		margin-left: calc(var(--space-2) * -1);
+	}
+	.role {
+		margin-top: var(--space-1);
+		color: var(--ink-2);
+	}
+	.stage-change {
+		justify-self: start;
+	}
+	.stage-list button {
+		justify-content: space-between;
+	}
+	.next {
+		display: grid;
+		gap: var(--space-2);
+	}
+	.next-top {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2);
+	}
+	.next-text {
+		font-size: 17px;
+		font-weight: 700;
+		line-height: 23px;
+		text-wrap: pretty;
+	}
+	.next-text.muted {
+		color: var(--ink-2);
+		font-weight: 500;
+	}
+	.next-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		margin-top: var(--space-2);
+	}
+	.block {
+		display: grid;
+		gap: var(--space-2);
+	}
+	.fit {
+		color: var(--ink-2);
+		font-size: 14px;
+	}
+	.evidence li {
+		display: grid;
+		gap: var(--space-1);
+		padding: var(--space-3) var(--space-4);
+	}
+	.ev-top {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3);
+	}
+	.need {
+		font-weight: 600;
+	}
+	.proof {
+		color: var(--ink-2);
+		font-size: 14px;
+		text-wrap: pretty;
+	}
+	.proof a {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.2em;
+		margin-inline-start: var(--space-1);
+		color: var(--done);
+		font-weight: 600;
+		text-decoration: none;
+	}
+	.log-add {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+	}
+	.log-add input {
+		flex: 1;
+		min-width: 0;
+		min-height: var(--tap);
+		border: 0;
+		background: transparent;
+		color: var(--ink);
+		font-size: 16px;
+	}
+	.log-add input::placeholder {
+		color: var(--ink-3);
+	}
+	.log-add:has(input:focus-visible) {
+		box-shadow: inset 0 0 0 2px var(--ink);
+	}
+	.log-add input:focus-visible {
+		outline: none;
+	}
+	.log ol > li {
+		display: grid;
+		grid-template-columns: 4rem minmax(0, 1fr);
+		gap: var(--space-3);
+		padding: var(--space-3) var(--space-4);
+		box-shadow: inset 0 1px 0 var(--hairline);
+		font-size: 14px;
+	}
+	.when {
+		color: var(--ink-3);
+	}
+	.delete {
+		display: flex;
+		justify-content: center;
+		margin-top: var(--space-3);
+	}
+	.danger {
+		color: var(--danger);
+	}
+	.error {
+		margin-top: var(--space-2);
+		color: var(--danger);
+		font-size: 13px;
+		font-weight: 600;
+	}
+	.sheet-form {
+		display: grid;
+		gap: var(--space-3);
+	}
+
+	/* Phones: the overview, or one lead. */
+	@media (max-width: 59.999rem) {
+		.career[data-has-lead='false'] .detail,
+		.career[data-has-lead='true'] .pipeline {
+			display: none;
+		}
+	}
+	@media (min-width: 60rem) {
+		.split {
+			display: grid;
+			grid-template-columns: minmax(22rem, 1fr) minmax(0, 1fr);
+			align-items: start;
+			gap: var(--space-8);
+		}
+		.detail {
+			position: sticky;
+			top: var(--space-6);
+			padding-top: var(--space-2);
+		}
+		.back {
+			display: none;
+		}
+	}
+</style>

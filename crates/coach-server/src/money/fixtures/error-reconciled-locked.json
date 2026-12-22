@@ -1,0 +1,23 @@
+{
+  "request": {
+    "method": "PATCH",
+    "path": "/api/v1/budgets/household-budget/transactions/{transactionId}"
+  },
+  "response": {
+    "status": 409,
+    "revision": null,
+    "retryAfterPresent": false,
+    "body": {
+      "error": {
+        "code": "reconciled_locked",
+        "message": "This transaction is reconciled and can no longer be changed here.",
+        "retryable": false,
+        "details": {
+          "reason": "reconciled",
+          "scope": "transaction",
+          "id": "transaction-42294ed6a9d1e908b1ffdcb72275624a"
+        }
+      }
+    }
+  }
+}

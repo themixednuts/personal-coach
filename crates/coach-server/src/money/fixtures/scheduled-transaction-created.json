@@ -1,0 +1,20 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/budgets/household-budget/scheduled-transactions"
+  },
+  "response": {
+    "status": 201,
+    "revision": "8",
+    "retryAfterPresent": false,
+    "body": {
+      "commandId": "api-41055184b7fb4f55595d1e4ff0b4e903a92ed22f",
+      "scheduleId": "schedule-2c2d0583e9e2177e54cf292f8b800bd8",
+      "status": "active",
+      "nextOccurrenceDate": "2027-01-01",
+      "previousScheduleRevision": null,
+      "revision": 8,
+      "committedAtMillis": 1796925600000
+    }
+  }
+}

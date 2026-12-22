@@ -1,0 +1,178 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/budgets/household-budget/months/2026-12"
+  },
+  "response": {
+    "status": 200,
+    "revision": "7",
+    "retryAfterPresent": false,
+    "body": {
+      "id": "household-budget",
+      "actorRole": "owner",
+      "lifecycleStatus": "active",
+      "deletionRecoverUntilMillis": null,
+      "name": "Household Budget",
+      "currencyCode": "USD",
+      "timeZone": "America/Chicago",
+      "month": "2026-12",
+      "monthLabel": "December 2026",
+      "currentMonth": "2026-12",
+      "futureMostMonth": "2026-12",
+      "readyToAssignMilliunits": 700000,
+      "assignedMilliunits": 300000,
+      "activityMilliunits": -60000,
+      "availableMilliunits": 240000,
+      "cashOverspendingMilliunits": 0,
+      "creditOverspendingMilliunits": 0,
+      "revision": 7,
+      "groups": [
+        {
+          "id": "bills",
+          "name": "Bills",
+          "hidden": false,
+          "availableMilliunits": 0,
+          "categories": [
+            {
+              "id": "housing",
+              "name": "Housing",
+              "kind": "spending",
+              "linkedAccountId": null,
+              "hidden": false,
+              "assignedMilliunits": 0,
+              "activityMilliunits": 0,
+              "cashBackedMilliunits": 0,
+              "cashOverspendingMilliunits": 0,
+              "creditOverspendingMilliunits": 0,
+              "availableMilliunits": 0
+            },
+            {
+              "id": "utilities",
+              "name": "Utilities",
+              "kind": "spending",
+              "linkedAccountId": null,
+              "hidden": false,
+              "assignedMilliunits": 0,
+              "activityMilliunits": 0,
+              "cashBackedMilliunits": 0,
+              "cashOverspendingMilliunits": 0,
+              "creditOverspendingMilliunits": 0,
+              "availableMilliunits": 0
+            }
+          ]
+        },
+        {
+          "id": "needs",
+          "name": "Needs",
+          "hidden": false,
+          "availableMilliunits": 0,
+          "categories": [
+            {
+              "id": "groceries",
+              "name": "Groceries",
+              "kind": "spending",
+              "linkedAccountId": null,
+              "hidden": false,
+              "assignedMilliunits": 0,
+              "activityMilliunits": 0,
+              "cashBackedMilliunits": 0,
+              "cashOverspendingMilliunits": 0,
+              "creditOverspendingMilliunits": 0,
+              "availableMilliunits": 0
+            },
+            {
+              "id": "transportation",
+              "name": "Transportation",
+              "kind": "spending",
+              "linkedAccountId": null,
+              "hidden": false,
+              "assignedMilliunits": 0,
+              "activityMilliunits": 0,
+              "cashBackedMilliunits": 0,
+              "cashOverspendingMilliunits": 0,
+              "creditOverspendingMilliunits": 0,
+              "availableMilliunits": 0
+            }
+          ]
+        },
+        {
+          "id": "goals",
+          "name": "Goals",
+          "hidden": false,
+          "availableMilliunits": 0,
+          "categories": [
+            {
+              "id": "emergency-fund",
+              "name": "Emergency fund",
+              "kind": "spending",
+              "linkedAccountId": null,
+              "hidden": false,
+              "assignedMilliunits": 0,
+              "activityMilliunits": 0,
+              "cashBackedMilliunits": 0,
+              "cashOverspendingMilliunits": 0,
+              "creditOverspendingMilliunits": 0,
+              "availableMilliunits": 0
+            }
+          ]
+        },
+        {
+          "id": "api-bills",
+          "name": "Coach Test",
+          "hidden": false,
+          "availableMilliunits": 240000,
+          "categories": [
+            {
+              "id": "api-groceries",
+              "name": "Groceries",
+              "kind": "spending",
+              "linkedAccountId": null,
+              "hidden": false,
+              "assignedMilliunits": 250000,
+              "activityMilliunits": -45000,
+              "cashBackedMilliunits": 205000,
+              "cashOverspendingMilliunits": 0,
+              "creditOverspendingMilliunits": 0,
+              "availableMilliunits": 205000
+            },
+            {
+              "id": "api-rent",
+              "name": "Rent",
+              "kind": "spending",
+              "linkedAccountId": null,
+              "hidden": false,
+              "assignedMilliunits": 50000,
+              "activityMilliunits": -15000,
+              "cashBackedMilliunits": 35000,
+              "cashOverspendingMilliunits": 0,
+              "creditOverspendingMilliunits": 0,
+              "availableMilliunits": 35000
+            }
+          ]
+        }
+      ],
+      "cashAccounts": [
+        {
+          "id": "checking",
+          "name": "Everyday Checking",
+          "kind": "cash",
+          "status": "active",
+          "balanceMilliunits": 940000,
+          "paymentCategoryId": null,
+          "replacedByAccountId": null
+        }
+      ],
+      "accounts": [
+        {
+          "id": "checking",
+          "name": "Everyday Checking",
+          "kind": "cash",
+          "status": "active",
+          "balanceMilliunits": 940000,
+          "paymentCategoryId": null,
+          "replacedByAccountId": null
+        }
+      ]
+    }
+  }
+}

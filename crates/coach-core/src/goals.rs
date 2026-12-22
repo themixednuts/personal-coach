@@ -1,0 +1,195 @@
+use serde::{Deserialize, Serialize};
+
+/// Cuisine ids the owner can prefer. A preference may only boost a recipe's rank; it never
+/// filters other cuisines out. Nothing ranks by it yet.
+pub const CUISINES: [&str; 14] = [
+    "dominican",
+    "mexican",
+    "italian",
+    "chinese",
+    "japanese",
+    "korean",
+    "indian",
+    "thai",
+    "vietnamese",
+    "mediterranean",
+    "middleEastern",
+    "american",
+    "french",
+    "caribbean",
+];
+pub const MAX_CUISINE_PREFERENCES: usize = 8;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Goal {
+    pub weight_lb: Option<f64>,
+    pub height_in: Option<f64>,
+    pub exercise: String,
+    pub calories: Option<u16>,
+    pub protein_g: Option<u16>,
+    pub fat_g: Option<u16>,
+    /// Ids from `CUISINES`, in the owner's order, without repeats.
+    pub cuisine_preferences: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoalInput {
+    pub version: u32,
+    pub weight_lb: String,
+    pub height_in: String,
+    pub exercise: String,
+    pub calories: String,
+    pub protein_g: String,
+    pub fat_g: String,
+    #[serde(default)]
+    pub cuisine_preferences: Vec<String>,
+}
+
+impl GoalInput {
+    pub fn validate(&self) -> Result<Goal, &'static str> {
+        let goal = Goal {
+            weight_lb: optional_number(&self.weight_lb, |value| {
+                value
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|value| (1.0..=1500.0).contains(value))
+            })
+            .ok_or("Enter a weight between 1 and 1500 lb.")?,
+            height_in: optional_number(&self.height_in, |value| {
+                value
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|value| (1.0..=120.0).contains(value))
+            })
+            .ok_or("Enter a height between 1 and 120 inches.")?,
+            exercise: self.exercise.trim().to_owned(),
+            calories: optional_number(&self.calories, positive_whole)
+                .ok_or("Enter a positive whole number for calories.")?,
+            protein_g: optional_number(&self.protein_g, positive_whole)
+                .ok_or("Enter a positive whole number for protein.")?,
+            fat_g: optional_number(&self.fat_g, positive_whole)
+                .ok_or("Enter a positive whole number for fat.")?,
+            cuisine_preferences: cuisine_preferences(&self.cuisine_preferences)?,
+        };
+        if goal.exercise.encode_utf16().count() > 80 {
+            return Err("Keep the exercise focus to 80 characters.");
+        }
+        if goal.carbs_g().is_some_and(|carbs| carbs < 0) {
+            return Err("Protein and fat exceed the calorie target. Adjust those targets first.");
+        }
+        Ok(goal)
+    }
+}
+
+/// Trims and drops repeats; rejects ids outside `CUISINES` and more than
+/// `MAX_CUISINE_PREFERENCES`.
+fn cuisine_preferences(ids: &[String]) -> Result<Vec<String>, &'static str> {
+    let mut chosen: Vec<String> = Vec::new();
+    for id in ids {
+        let id = id.trim();
+        if !CUISINES.contains(&id) {
+            return Err("Choose cuisines from the list.");
+        }
+        if !chosen.iter().any(|known| known == id) {
+            chosen.push(id.to_owned());
+        }
+    }
+    if chosen.len() > MAX_CUISINE_PREFERENCES {
+        return Err("Choose up to 8 cuisines.");
+    }
+    Ok(chosen)
+}
+
+fn positive_whole(value: &str) -> Option<u16> {
+    value.parse::<u16>().ok().filter(|value| *value > 0)
+}
+
+fn optional_number<T>(value: &str, parse: impl FnOnce(&str) -> Option<T>) -> Option<Option<T>> {
+    let value = value.trim();
+    if value.is_empty() {
+        Some(None)
+    } else {
+        parse(value).map(Some)
+    }
+}
+
+impl Goal {
+    pub fn carbs_g(&self) -> Option<i32> {
+        let energy = i32::from(self.calories?);
+        let used = 4 * i32::from(self.protein_g?) + 9 * i32::from(self.fat_g?);
+        Some((energy - used).div_euclid(4))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(cuisines: &[&str]) -> GoalInput {
+        GoalInput {
+            version: 0,
+            weight_lb: String::new(),
+            height_in: String::new(),
+            exercise: String::new(),
+            calories: String::new(),
+            protein_g: String::new(),
+            fat_g: String::new(),
+            cuisine_preferences: cuisines.iter().map(|id| (*id).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn cuisine_preferences_are_known_ids_without_repeats_and_at_most_eight() {
+        let goal = input(&["dominican", " thai ", "dominican", "middleEastern"])
+            .validate()
+            .unwrap();
+        assert_eq!(
+            goal.cuisine_preferences,
+            ["dominican", "thai", "middleEastern"]
+        );
+        assert!(
+            input(&[])
+                .validate()
+                .unwrap()
+                .cuisine_preferences
+                .is_empty()
+        );
+
+        assert_eq!(
+            input(&["Dominican"]).validate(),
+            Err("Choose cuisines from the list.")
+        );
+        assert_eq!(
+            input(&["klingon"]).validate(),
+            Err("Choose cuisines from the list.")
+        );
+        assert_eq!(
+            input(&CUISINES[..9]).validate(),
+            Err("Choose up to 8 cuisines.")
+        );
+        assert_eq!(
+            input(&CUISINES[..8])
+                .validate()
+                .unwrap()
+                .cuisine_preferences
+                .len(),
+            8
+        );
+    }
+
+    #[test]
+    fn json_uses_camel_case_cuisine_preferences() {
+        let goal: Goal = serde_json::from_value(serde_json::json!({
+            "weightLb": null, "heightIn": null, "exercise": "", "calories": null,
+            "proteinG": null, "fatG": null, "cuisinePreferences": ["korean"]
+        }))
+        .unwrap();
+        assert_eq!(goal.cuisine_preferences, ["korean"]);
+        assert_eq!(
+            serde_json::to_value(&goal).unwrap()["cuisinePreferences"],
+            serde_json::json!(["korean"])
+        );
+    }
+}

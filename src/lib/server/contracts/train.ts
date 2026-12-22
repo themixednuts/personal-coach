@@ -1,0 +1,239 @@
+/**
+ * `/v1/fitness/*` contracts. The plan is a whole document the app reads and PUTs back, so its
+ * contract lists every key the server sends (a key left out here would be dropped on save).
+ */
+import { Schema } from 'effect';
+
+const num = Schema.NullOr(Schema.Number);
+const text = Schema.NullOr(Schema.String);
+
+export const dayTypes = ['fullBody', 'upper', 'lower', 'push', 'pull', 'legs'] as const;
+export const goals = ['strength', 'muscleGrowth', 'general', 'endurance'] as const;
+export const experiences = ['beginner', 'intermediate', 'advanced'] as const;
+export const splitModes = ['automatic', 'fullBody', 'upperLower', 'pushPullLegs'] as const;
+export const regions = ['lowerBack', 'shoulder', 'knee', 'wristElbow', 'hipAnkle', 'neck'] as const;
+
+const DayType = Schema.Literals(dayTypes);
+const Goal = Schema.Literals(goals);
+const Experience = Schema.Literals(experiences);
+const Region = Schema.Literals(regions);
+
+export const Location = Schema.Struct({
+	id: Schema.String,
+	name: Schema.String,
+	isDefault: Schema.Boolean,
+	equipment: Schema.Array(Schema.String),
+	dumbbellIncrements: Schema.NullOr(
+		Schema.Union([
+			Schema.Struct({ minLb: Schema.Number, maxLb: Schema.Number, stepLb: Schema.Number }),
+			Schema.Struct({ weightsLb: Schema.Array(Schema.Number) })
+		])
+	)
+});
+
+/** `GET /v1/fitness/plan` (and the body of `PUT`). */
+export const Plan = Schema.Struct({
+	version: Schema.Number,
+	goal: Goal,
+	experience: Schema.NullOr(Experience),
+	daysPerWeek: num,
+	preferredDays: Schema.Array(Schema.String),
+	sessionMinutes: num,
+	splitMode: Schema.Literals(splitModes),
+	focus: Schema.NullOr(DayType),
+	locations: Schema.Array(Location),
+	limitations: Schema.Array(
+		Schema.Struct({
+			region: Region,
+			severity: Schema.Literals(['avoidLoading', 'modify']),
+			active: Schema.Boolean
+		})
+	),
+	exercisePrefs: Schema.Record(Schema.String, Schema.Literals(['prefer', 'exclude'])),
+	units: Schema.Literals(['lb', 'kg']),
+	defaultRestSec: num,
+	includeWarmup: Schema.Boolean
+});
+
+/** `POST /v1/fitness/plan/locations/presets/{preset}`. */
+export const LocationPreset = Schema.Struct({
+	preset: Schema.String,
+	name: Schema.String,
+	equipment: Schema.Array(Schema.String)
+});
+
+export const PlannedExercise = Schema.Struct({
+	exerciseId: Schema.String,
+	name: Schema.String,
+	primaryAreas: Schema.Array(Schema.String),
+	sets: Schema.Number,
+	/** Working-set target: reps for dynamic exercises, seconds for isometric holds. */
+	prescription: Schema.Struct({
+		kind: Schema.Literals(['reps', 'seconds']),
+		low: Schema.Number,
+		high: Schema.Number
+	}),
+	prescriptionRule: Schema.Literals(['primary', 'assistance', 'unloaded', 'isometric']),
+	restSec: Schema.Number,
+	lighterLoadNote: Schema.optionalKey(Schema.String)
+});
+
+/** `GET /v1/fitness/plan/today`: the generated workout and why. */
+export const Workout = Schema.Struct({
+	title: Schema.String,
+	dayType: DayType,
+	locationId: Schema.String,
+	locationName: Schema.String,
+	minutes: Schema.Number,
+	includeWarmup: Schema.Boolean,
+	exercises: Schema.Array(PlannedExercise),
+	rationale: Schema.Struct({
+		policy: Schema.String,
+		evidence: Schema.Array(Schema.String),
+		inputs: Schema.Struct({
+			goal: Goal,
+			experienceUsed: Experience,
+			windowDays: Schema.Number,
+			locationSource: Schema.String,
+			minutesSource: Schema.String,
+			activeLimitations: Schema.Array(Schema.Struct({ region: Region }))
+		}),
+		split: Schema.String,
+		dayTypeSource: Schema.String,
+		dayTypes: Schema.Array(
+			Schema.Struct({ dayType: DayType, setsInWindow: Schema.Number, lastTrained: text })
+		),
+		areaSets: Schema.Array(Schema.Struct({ area: Schema.String, sets: Schema.Number })),
+		candidates: Schema.Number,
+		excluded: Schema.Array(
+			Schema.Struct({
+				reason: Schema.String,
+				region: Schema.optionalKey(Region),
+				count: Schema.Number
+			})
+		)
+	})
+});
+
+export const ExerciseSummary = Schema.Struct({
+	id: Schema.String,
+	name: Schema.String,
+	primaryAreas: Schema.Array(Schema.String),
+	equipment: Schema.Array(Schema.String),
+	category: Schema.String,
+	level: Schema.String,
+	mediaKind: Schema.Literals(['video3d', 'images', 'none']),
+	thumbnailUrl: text
+});
+
+/** `GET /v1/fitness/exercises?q&muscle&equipment&limit&offset`. */
+export const ExercisePage = Schema.Struct({
+	total: Schema.Number,
+	limit: Schema.Number,
+	offset: Schema.Number,
+	items: Schema.Array(ExerciseSummary)
+});
+
+const ClipCue = Schema.Struct({ atMs: Schema.Number, label: Schema.String, cue: Schema.String });
+
+export const ExerciseMedia = Schema.Union([
+	Schema.Struct({
+		kind: Schema.Literal('video3d'),
+		url: Schema.String,
+		posterUrl: Schema.String,
+		title: Schema.String,
+		credit: Schema.String,
+		license: Schema.String,
+		sourceUrl: Schema.String,
+		/** Keyframes on the real clip, when the catalog has them. */
+		cues: Schema.optionalKey(Schema.Array(ClipCue))
+	}),
+	Schema.Struct({
+		kind: Schema.Literal('image'),
+		url: Schema.String,
+		license: Schema.String,
+		sourceUrl: Schema.String
+	})
+]);
+
+/** `GET /v1/fitness/exercises/{id}`. */
+export const Exercise = Schema.Struct({
+	...ExerciseSummary.fields,
+	primaryMuscles: Schema.Array(Schema.String),
+	secondaryMuscles: Schema.Array(Schema.String),
+	secondaryAreas: Schema.Array(Schema.String),
+	instructions: Schema.Array(Schema.String),
+	media: Schema.Array(ExerciseMedia),
+	source: Schema.Struct({
+		name: Schema.String,
+		license: Schema.String,
+		licenseUrl: Schema.String,
+		attribution: Schema.String,
+		url: Schema.String
+	})
+});
+
+const SetResult = Schema.Struct({
+	reps: num,
+	durationSec: num,
+	loadLb: num,
+	performedAt: Schema.String
+});
+
+/** `GET /v1/fitness/plan/sets?exerciseId=`: newest first. */
+export const SetHistory = Schema.Struct({
+	sets: Schema.Array(Schema.Struct({ ...SetResult.fields, workoutSessionId: text }))
+});
+
+const ExerciseTotals = {
+	sets: Schema.Number,
+	reps: Schema.Number,
+	durationSec: Schema.Number,
+	volumeLb: num
+};
+
+export const SessionSummary = Schema.Struct({
+	...ExerciseTotals,
+	exercises: Schema.Array(
+		Schema.Struct({ exerciseId: Schema.String, name: Schema.String, ...ExerciseTotals })
+	)
+});
+
+/** A pinned session: the workout fixed at start, and the sets logged against it. */
+export const Session = Schema.Struct({
+	id: Schema.String,
+	version: Schema.Number,
+	startedAt: Schema.String,
+	finishedAt: text,
+	workout: Workout,
+	/** Sets logged against this session, grouped by exercise in the workout's order. */
+	logged: Schema.Array(
+		Schema.Struct({ exerciseId: Schema.String, name: Schema.String, sets: Schema.Array(SetResult) })
+	),
+	summary: Schema.optionalKey(SessionSummary)
+});
+
+/** `GET /v1/fitness/plan/sessions?active=true`: the unfinished session, or null. */
+export const ActiveSession = Schema.NullOr(Session);
+
+/** `POST /v1/fitness/plan/sessions/{id}/finish`: the session with its summary. */
+export const FinishedSession = Schema.Struct({ ...Session.fields, summary: SessionSummary });
+
+/** `POST /v1/fitness/plan/sessions`: only the id is read back. */
+export const StartedSession = Schema.Struct({ id: Schema.String });
+
+/** `GET /v1/fitness/summary?date=`. */
+export const DaySummary = Schema.Struct({
+	date: Schema.String,
+	setsLogged: Schema.Number,
+	exercises: Schema.Number,
+	activeSessionId: text,
+	finishedSessions: Schema.Array(
+		Schema.Struct({
+			id: Schema.String,
+			title: Schema.String,
+			finishedAt: Schema.String,
+			sets: Schema.Number
+		})
+	)
+});

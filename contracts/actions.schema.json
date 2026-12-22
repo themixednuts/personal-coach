@@ -1,0 +1,2174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "actions": [
+    {
+      "annotations": {
+        "consequentialHint": false,
+        "readOnlyHint": true,
+        "untrustedContentHint": true
+      },
+      "calls": [
+        {
+          "method": "GET",
+          "path": "/v1/schedule/day"
+        }
+      ],
+      "description": "Reads today's schedule: each block's id, area, title, start, state (past, now, next, later, due) and whether it is done. Use a block id with mark_schedule_block_done.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "get_today_agenda",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "blocks": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "area": {
+                  "type": "string"
+                },
+                "done": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sample": {
+                  "type": "boolean"
+                },
+                "start": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "past",
+                    "now",
+                    "next",
+                    "later",
+                    "due"
+                  ],
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "area",
+                "title",
+                "start",
+                "state",
+                "done",
+                "reason",
+                "sample"
+              ],
+              "type": "object"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "clock": {
+            "type": "string"
+          },
+          "failedSources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "nextActionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok",
+          "clock",
+          "nextActionId",
+          "blocks",
+          "failedSources"
+        ],
+        "type": "object"
+      },
+      "requestId": "none",
+      "route": null,
+      "tier": 1,
+      "tierName": "read",
+      "title": "Today's schedule"
+    },
+    {
+      "annotations": {
+        "consequentialHint": false,
+        "readOnlyHint": true,
+        "untrustedContentHint": true
+      },
+      "calls": [
+        {
+          "method": "GET",
+          "path": "/v1/recipes/suggest"
+        }
+      ],
+      "description": "Ranks dishes for a meal by what is in the pantry, cost, calorie fit, cuisine preference and time. Returns at most 10, each with the facts behind its rank. Nothing is estimated.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cookNow": {
+            "description": "Only dishes cookable from the pantry now.",
+            "type": "boolean"
+          },
+          "limit": {
+            "maximum": 10,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "maxMinutes": {
+            "maximum": 600,
+            "minimum": 5,
+            "type": "integer"
+          },
+          "meal": {
+            "enum": [
+              "breakfast",
+              "lunch",
+              "dinner",
+              "snack",
+              "any"
+            ],
+            "type": "string"
+          },
+          "q": {
+            "maxLength": 80,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "suggest_recipes",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "dishName": {
+                  "type": "string"
+                },
+                "haveCount": {
+                  "type": "number"
+                },
+                "href": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "needCount": {
+                  "type": "number"
+                },
+                "reasons": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 6,
+                  "type": "array"
+                },
+                "totalMinutes": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "dishName",
+                "totalMinutes",
+                "haveCount",
+                "needCount",
+                "reasons",
+                "href"
+              ],
+              "type": "object"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "ok": {
+            "const": true
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "ok",
+          "total",
+          "items"
+        ],
+        "type": "object"
+      },
+      "requestId": "none",
+      "route": null,
+      "tier": 1,
+      "tierName": "read",
+      "title": "Suggest recipes"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "PUT",
+          "path": "/v1/schedule/blocks/{id}/done"
+        },
+        {
+          "method": "DELETE",
+          "path": "/v1/schedule/blocks/{id}/done"
+        }
+      ],
+      "description": "Checks a block on today's schedule off (done: true) or clears the check (done: false). Get ids from get_today_agenda.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "done": {
+            "type": "boolean"
+          },
+          "id": {
+            "description": "A block id from get_today_agenda.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "done"
+        ],
+        "type": "object"
+      },
+      "name": "mark_schedule_block_done",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Mark a block done"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/fitness/plan/sets"
+        }
+      ],
+      "description": "Logs one set: reps for a dynamic exercise or durationSec for a hold, and the load in pounds when there is one. Pass workoutSessionId to log against the workout in progress.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "durationSec": {
+            "maximum": 3600,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "exerciseId": {
+            "description": "An exercise id, e.g. barbell-squat.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "loadLb": {
+            "description": "Load in pounds; leave out for bodyweight.",
+            "maximum": 100000.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "reps": {
+            "maximum": 500,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "workoutSessionId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "exerciseId"
+        ],
+        "type": "object"
+      },
+      "name": "log_training_set",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Log a set"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/body/weight"
+        }
+      ],
+      "description": "Logs a body weight reading in pounds, measured now. The owner can undo it from the toast.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "weightLb": {
+            "description": "Pounds, one decimal.",
+            "maximum": 1500.0,
+            "minimum": 1.0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "weightLb"
+        ],
+        "type": "object"
+      },
+      "name": "log_body_weight",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Log body weight"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/nutrition/diary/{day}"
+        }
+      ],
+      "description": "Adds a food to the diary. Give only amounts you know: leave a nutrient out when unknown, never guess 0. source says where the numbers came from.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "calories": {
+            "description": "kcal for the portion.",
+            "maximum": 100000.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "carbsG": {
+            "description": "Grams of carbohydrate.",
+            "maximum": 100000.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "day": {
+            "description": "A date, YYYY-MM-DD.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "fatG": {
+            "description": "Grams of fat.",
+            "maximum": 100000.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "name": {
+            "description": "What was eaten.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "portion": {
+            "description": "How much, e.g. \"1 cup\" or \"150 g\".",
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          },
+          "proteinG": {
+            "description": "Grams of protein.",
+            "maximum": 100000.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "source": {
+            "description": "packageLabel, foodDatabase, or estimate (a guess the owner should check).",
+            "enum": [
+              "packageLabel",
+              "foodDatabase",
+              "estimate"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "portion",
+          "source"
+        ],
+        "type": "object"
+      },
+      "name": "log_food",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Log food"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/pantry"
+        }
+      ],
+      "description": "Adds an item to the fridge, freezer or pantry, by name or barcode. The owner can undo it from the toast.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "barcode": {
+            "pattern": "^\\d{6,14}$",
+            "type": "string"
+          },
+          "expiresOn": {
+            "description": "A date, YYYY-MM-DD.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "location": {
+            "enum": [
+              "fridge",
+              "freezer",
+              "pantry"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "description": "Item name. Give a name or a barcode.",
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          },
+          "price": {
+            "additionalProperties": false,
+            "description": "What was paid, when known.",
+            "properties": {
+              "amount": {
+                "description": "Package size, e.g. 500.",
+                "exclusiveMinimum": 0.0,
+                "maximum": 10000.0,
+                "type": "number"
+              },
+              "cents": {
+                "description": "Price paid in cents.",
+                "maximum": 10000000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "unit": {
+                "description": "e.g. g, ml, each.",
+                "maxLength": 20,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "cents"
+            ],
+            "type": "object"
+          },
+          "quantity": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 10000.0,
+            "type": "number"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "unit": {
+            "description": "e.g. each, g, ml, can.",
+            "maxLength": 20,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "quantity",
+          "location"
+        ],
+        "type": "object"
+      },
+      "name": "add_pantry_item",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Add to pantry"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/career/{leadId}/log"
+        }
+      ],
+      "description": "Appends an activity line to a job lead. On a lead, leadId defaults to the one open.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "leadId": {
+            "description": "The lead, from the Career screen.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "text": {
+            "description": "What happened.",
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
+      "name": "add_career_log",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": "^/career$",
+      "tier": 2,
+      "tierName": "log",
+      "title": "Log career activity"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/cooking/recipes/{recipeId}/complete"
+        }
+      ],
+      "description": "Records cooking the open recipe: logs the servings eaten when its nutrition is known and, if deductPantry, takes its ingredients out of the pantry. The owner confirms in the app first.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "deductPantry": {
+            "type": "boolean"
+          },
+          "recipeId": {
+            "description": "Defaults to the recipe on screen.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "servingsEaten": {
+            "maximum": 50.0,
+            "minimum": 0.05,
+            "type": "number"
+          }
+        },
+        "required": [
+          "servingsEaten",
+          "deductPantry"
+        ],
+        "type": "object"
+      },
+      "name": "complete_recipe_cook",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": "^/food/recipes/[^/]+(/cook)?$",
+      "tier": 3,
+      "tierName": "confirm",
+      "title": "I cooked this"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "DELETE",
+          "path": "/v1/body/weight/{id}"
+        }
+      ],
+      "description": "Removes a body weight reading. It can be restored.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The reading.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "remove_body_weight",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Remove a weight reading"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/body/weight/{id}/restore"
+        }
+      ],
+      "description": "Brings back a removed body weight reading.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The reading.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "restore_body_weight",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Restore a weight reading"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "PATCH",
+          "path": "/v1/pantry/{id}"
+        },
+        {
+          "method": "DELETE",
+          "path": "/v1/pantry/{id}"
+        }
+      ],
+      "description": "Sets how many of a pantry item are left; 0 removes it (it can be restored).",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The pantry item.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "quantity": {
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "quantity"
+        ],
+        "type": "object"
+      },
+      "name": "set_pantry_quantity",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Change a pantry count"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "DELETE",
+          "path": "/v1/pantry/{id}"
+        }
+      ],
+      "description": "Removes a pantry item. It can be restored.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The pantry item.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "remove_pantry_item",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Remove a pantry item"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/pantry/{id}/restore"
+        }
+      ],
+      "description": "Brings back a removed pantry item.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The pantry item.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "restore_pantry_item",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Restore a pantry item"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/pantry/{id}/price"
+        }
+      ],
+      "description": "Records what a pantry item cost, for the whole package or for the amount and unit given.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "description": "Package size, e.g. 500.",
+            "exclusiveMinimum": 0.0,
+            "maximum": 10000.0,
+            "type": "number"
+          },
+          "cents": {
+            "description": "Price paid in cents.",
+            "maximum": 10000000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "id": {
+            "description": "The pantry item.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "unit": {
+            "description": "e.g. g, ml, each.",
+            "maxLength": 20,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "cents"
+        ],
+        "type": "object"
+      },
+      "name": "set_pantry_price",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Record a price paid"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "PUT",
+          "path": "/v1/ingredients/{id}/fdc"
+        }
+      ],
+      "description": "Links an ingredient to a FoodData Central food for its nutrition. It replaces any automatic match.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "fdcId": {
+            "description": "A FoodData Central food id.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "ingredientId": {
+            "description": "The ingredient.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ingredientId",
+          "fdcId"
+        ],
+        "type": "object"
+      },
+      "name": "link_ingredient_food",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Link an ingredient to a food"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "PUT",
+          "path": "/v1/ingredients/{id}/fdc/rejections/{fdcId}"
+        }
+      ],
+      "description": "Marks a FoodData Central food as wrong for an ingredient: it is never linked automatically or offered again.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "fdcId": {
+            "description": "A FoodData Central food id.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "ingredientId": {
+            "description": "The ingredient.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ingredientId",
+          "fdcId"
+        ],
+        "type": "object"
+      },
+      "name": "reject_ingredient_food",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Reject a food match"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "PATCH",
+          "path": "/v1/library/sources/{source}"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/library/refresh"
+        }
+      ],
+      "description": "Turns on a FoodData Central release and downloads it. The owner confirms the download first.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "fdcFoundation",
+              "fdcSrLegacy"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "description": "The source version shown.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source",
+          "version"
+        ],
+        "type": "object"
+      },
+      "name": "load_usda_source",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 3,
+      "tierName": "confirm",
+      "title": "Load USDA food data"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/career"
+        }
+      ],
+      "description": "Adds a job lead at the sourced stage, with an optional next step.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "company": {
+            "description": "The company.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "dueOn": {
+            "description": "A date, YYYY-MM-DD.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "next": {
+            "description": "The next step.",
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "role": {
+            "description": "The role.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "company",
+          "role"
+        ],
+        "type": "object"
+      },
+      "name": "add_career_lead",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Add a lead"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "PATCH",
+          "path": "/v1/career/{leadId}"
+        }
+      ],
+      "description": "Moves a lead to another stage, against the version shown.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "leadId": {
+            "description": "The lead.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "stage": {
+            "enum": [
+              "sourced",
+              "applied",
+              "screen",
+              "interview",
+              "offer",
+              "closed"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "leadId",
+          "version",
+          "stage"
+        ],
+        "type": "object"
+      },
+      "name": "set_career_stage",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Move a lead's stage"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "PATCH",
+          "path": "/v1/career/{leadId}"
+        }
+      ],
+      "description": "Sets or clears (no text) a lead's next step, against the version shown.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "dueOn": {
+            "description": "A date, YYYY-MM-DD.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "leadId": {
+            "description": "The lead.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "text": {
+            "description": "The step; leave out to clear.",
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "time": {
+            "pattern": "^\\d{2}:\\d{2}$",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "leadId",
+          "version"
+        ],
+        "type": "object"
+      },
+      "name": "set_career_next_step",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Set a lead's next step"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/career/{leadId}/log"
+        },
+        {
+          "method": "PATCH",
+          "path": "/v1/career/{leadId}"
+        }
+      ],
+      "description": "Logs a lead's next step as done, then clears it.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "leadId": {
+            "description": "The lead.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "text": {
+            "description": "The step that was done.",
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "leadId",
+          "text"
+        ],
+        "type": "object"
+      },
+      "name": "complete_career_step",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Tick off a next step"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "DELETE",
+          "path": "/v1/career/{leadId}"
+        }
+      ],
+      "description": "Deletes a lead. It can be restored.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "leadId": {
+            "description": "The lead.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "leadId"
+        ],
+        "type": "object"
+      },
+      "name": "delete_career_lead",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Delete a lead"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/career/{leadId}/restore"
+        }
+      ],
+      "description": "Brings back a deleted lead.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "leadId": {
+            "description": "The lead.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "leadId"
+        ],
+        "type": "object"
+      },
+      "name": "restore_career_lead",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Restore a lead"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/career/sample/clear"
+        }
+      ],
+      "description": "Removes every sample lead.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "clear_sample_leads",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 3,
+      "tierName": "confirm",
+      "title": "Clear the sample leads"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/money/cash"
+        }
+      ],
+      "description": "Keeps a cash expense (\"$6.40 coffee\") waiting to sync with the budget until the owner picks its account, payee and category. Until then it is in no figure.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "amountCents": {
+            "maximum": 1000000000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "memo": {
+            "maxLength": 120,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "spentOn": {
+            "description": "A date, YYYY-MM-DD; today when left out.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amountCents"
+        ],
+        "type": "object"
+      },
+      "name": "add_cash_entry",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Add a cash entry"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "PUT",
+          "path": "/v1/money/outbox/{id}/details"
+        }
+      ],
+      "description": "Gives a waiting cash entry its account, payee and category (or Ready to Assign), then sends it to the budget, or keeps it waiting to sync if the budget can't be reached.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "categoryId": {
+            "description": "Required when categoryKind is category.",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "categoryKind": {
+            "enum": [
+              "category",
+              "ready-to-assign"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "description": "The cash entry.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "payee": {
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "accountId",
+          "payee",
+          "categoryKind"
+        ],
+        "type": "object"
+      },
+      "name": "complete_cash_entry",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Send a cash entry to the budget"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "DELETE",
+          "path": "/v1/money/outbox/{id}"
+        }
+      ],
+      "description": "Discards a budget change that is waiting to sync or on the review list. It can be restored.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The waiting change.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "discard_money_change",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Discard a waiting change"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/money/outbox/{id}/restore"
+        }
+      ],
+      "description": "Brings back a discarded budget change; it waits to sync again.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The waiting change.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "restore_money_change",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Restore a discarded change"
+    }
+  ],
+  "description": "Generated by `cargo run -p coach-core --bin emit-actions` from coach_core::actions::registry. Do not edit by hand.",
+  "title": "Personal Coach actions"
+}

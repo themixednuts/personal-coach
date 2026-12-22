@@ -1,0 +1,19 @@
+node_modules/
+.svelte-kit/
+build/
+target/
+target-*/
+.coach-data/
+*.sqlite3
+*.sqlite3-*
+*.db
+/media/
+*.p8
+*.p12
+*.mobileprovision
+.env
+.env.*
+!.env.example
+
+# Design exports (may contain uploaded third-party images)
+*.zip

@@ -1,0 +1,1482 @@
+//! Job leads: stage, next step, evidence for each requirement, and an activity log.
+//! A fresh database starts with the sample leads from `seed/career-sample.json`, flagged
+//! `sample`, until the owner clears them. Removing a lead only sets `deleted_at`.
+//! Next steps also feed the schedule (`NextSteps`), so they show on Today and Week.
+
+use std::collections::HashMap;
+
+use axum::{
+    Json, Router,
+    extract::{Path, Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use coach_core::schedule::{
+    AppAction, ItemKind, ScheduleDay, ScheduleItem, ScheduleSource, ScheduleTime,
+};
+use drizzle::core::{
+    asc,
+    expr::{alias, count, eq, gte, is_null, lt, neq},
+};
+use drizzle::error::DrizzleError;
+use drizzle::sqlite::prelude::SQLiteUpdateValue;
+use jiff::{ToSpan, civil::Date};
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::foods::{clean_text, today, valid_request_id};
+use crate::storage::{
+    CoachDb, DbResult, InsertCareerLead, InsertCareerLog, Schema, SelectCareerLead,
+    SelectCareerLog, StorageError, Tx, UpdateCareerLead, now, nullable, set_nullable, time_text,
+    vanished,
+};
+
+type Reply = (StatusCode, String);
+
+const SAMPLE: &str = include_str!("../seed/career-sample.json");
+const MAX_EVIDENCE: usize = 30;
+
+pub fn routes(db: CoachDb) -> Router {
+    Router::new()
+        .route("/", get(list).post(add))
+        .route("/summary", get(summary))
+        .route("/sample/clear", post(clear_samples))
+        .route("/{id}", get(one).patch(update).delete(remove))
+        .route("/{id}/log", post(append_log))
+        .route("/{id}/restore", post(restore))
+        .with_state(db)
+}
+
+fn unavailable(error: StorageError) -> Reply {
+    eprintln!("Career storage unavailable: {error}");
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Couldn't reach your leads. Try again.".into(),
+    )
+}
+
+fn invalid(message: impl Into<String>) -> Reply {
+    (StatusCode::UNPROCESSABLE_ENTITY, message.into())
+}
+
+fn not_found() -> Reply {
+    (StatusCode::NOT_FOUND, "Unknown lead.".into())
+}
+
+// ---- Model ----
+
+/// Pipeline order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Stage {
+    Sourced,
+    Applied,
+    Screen,
+    Interview,
+    Offer,
+    Closed,
+}
+
+impl Stage {
+    const ALL: [Self; 6] = [
+        Self::Sourced,
+        Self::Applied,
+        Self::Screen,
+        Self::Interview,
+        Self::Offer,
+        Self::Closed,
+    ];
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Sourced => "sourced",
+            Self::Applied => "applied",
+            Self::Screen => "screen",
+            Self::Interview => "interview",
+            Self::Offer => "offer",
+            Self::Closed => "closed",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Sourced => "Sourced",
+            Self::Applied => "Applied",
+            Self::Screen => "Screen",
+            Self::Interview => "Interview",
+            Self::Offer => "Offer",
+            Self::Closed => "Closed",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|stage| stage.as_str() == value)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Strength {
+    Strong,
+    Partial,
+    Gap,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Contact {
+    name: String,
+    #[serde(default)]
+    title: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Evidence {
+    need: String,
+    #[serde(default)]
+    proof: String,
+    strength: Strength,
+    #[serde(default)]
+    guide_url: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct NextStep {
+    text: String,
+    due_on: Date,
+    /// Local time, `HH:MM`.
+    #[serde(default)]
+    time: Option<String>,
+}
+
+/// Everything the owner edits on a lead.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Fields {
+    company: String,
+    role: String,
+    location: String,
+    comp: Option<String>,
+    stage: Stage,
+    contact: Option<Contact>,
+    fit: Option<String>,
+    evidence: Vec<Evidence>,
+    next_step: Option<NextStep>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LogEntry {
+    at: String,
+    text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Lead {
+    id: String,
+    #[serde(flatten)]
+    fields: Fields,
+    /// Oldest first. Appending does not change `version`.
+    log: Vec<LogEntry>,
+    sample: bool,
+    created_at: String,
+    updated_at: String,
+    deleted_at: Option<String>,
+    version: u32,
+}
+
+fn to_lead(row: SelectCareerLead) -> DbResult<Lead> {
+    let next_step = match (row.next_text, row.next_due_on) {
+        (Some(text), Some(due)) => Some(NextStep {
+            text,
+            due_on: due.parse().map_err(|error: jiff::Error| {
+                DrizzleError::Other(format!("stored next step date: {error}").into())
+            })?,
+            time: row.next_time,
+        }),
+        _ => None,
+    };
+    Ok(Lead {
+        id: row.id,
+        fields: Fields {
+            company: row.company,
+            role: row.role,
+            location: row.location,
+            comp: row.comp,
+            stage: Stage::parse(&row.stage).unwrap_or(Stage::Sourced),
+            contact: row.contact,
+            fit: row.fit,
+            evidence: row.evidence,
+            next_step,
+        },
+        log: Vec::new(),
+        sample: row.sample,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+        deleted_at: row.deleted_at,
+        version: row.version,
+    })
+}
+
+fn find_row(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<SelectCareerLead>> {
+    tx.select(())
+        .from(s.career_lead)
+        .r#where(eq(s.career_lead.id, id))
+        .get()
+}
+
+fn find(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<Lead>> {
+    let Some(mut lead) = find_row(tx, s, id)?.map(to_lead).transpose()? else {
+        return Ok(None);
+    };
+    let logs = s.career_log;
+    let entries: Vec<SelectCareerLog> = tx
+        .select(())
+        .from(logs)
+        .r#where(eq(logs.lead_id, id))
+        .order_by((asc(logs.at), asc(logs.id)))
+        .all()?;
+    lead.log = entries
+        .into_iter()
+        .map(|entry| LogEntry {
+            at: entry.at,
+            text: entry.text,
+        })
+        .collect();
+    Ok(Some(lead))
+}
+/// Soonest next step first; all-day steps before timed ones on the same day; leads without a
+/// next step last.
+fn by_next_due(left: &Lead, right: &Lead) -> std::cmp::Ordering {
+    let key = |lead: &Lead| {
+        (
+            lead.fields.next_step.is_none(),
+            lead.fields
+                .next_step
+                .as_ref()
+                .map(|next| (next.due_on, next.time.clone())),
+            lead.fields.company.to_lowercase(),
+            lead.id.clone(),
+        )
+    };
+    key(left).cmp(&key(right))
+}
+
+fn load_leads(tx: &Tx<'_>, s: Schema, include_deleted: bool) -> DbResult<Vec<Lead>> {
+    let (leads_table, logs) = (s.career_lead, s.career_log);
+    let rows: Vec<SelectCareerLead> = tx
+        .select(())
+        .from(leads_table)
+        .r#where((!include_deleted).then(|| is_null(leads_table.deleted_at)))
+        .all()?;
+    let mut leads = rows
+        .into_iter()
+        .map(to_lead)
+        .collect::<DbResult<Vec<_>>>()?;
+    let index: HashMap<String, usize> = leads
+        .iter()
+        .enumerate()
+        .map(|(position, lead)| (lead.id.clone(), position))
+        .collect();
+    let entries: Vec<SelectCareerLog> = tx
+        .select(())
+        .from(logs)
+        .order_by((asc(logs.at), asc(logs.id)))
+        .all()?;
+    for entry in entries {
+        if let Some(&position) = index.get(&entry.lead_id) {
+            leads[position].log.push(LogEntry {
+                at: entry.at,
+                text: entry.text,
+            });
+        }
+    }
+    leads.sort_by(by_next_due);
+    Ok(leads)
+}
+/// Distinguishes a field set to `null` from one that was left out.
+fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+
+fn text(value: &str, max: usize, what: &str) -> Result<Option<String>, Reply> {
+    clean_text(value, max).map_err(|()| invalid(format!("Shorten {what} to {max} characters.")))
+}
+
+fn required(value: &str, max: usize, what: &str) -> Result<String, Reply> {
+    text(value, max, what)?.ok_or_else(|| invalid(format!("Enter {what}.")))
+}
+
+fn optional(value: Option<&str>, max: usize, what: &str) -> Result<Option<String>, Reply> {
+    Ok(value
+        .map(|value| text(value, max, what))
+        .transpose()?
+        .flatten())
+}
+
+fn valid_time(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 5
+        && bytes[2] == b':'
+        && value[..2].parse::<u8>().is_ok_and(|hour| hour < 24)
+        && value[3..].parse::<u8>().is_ok_and(|minute| minute < 60)
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(i, b)| i == 2 || b.is_ascii_digit())
+}
+
+fn valid_guide(value: &str) -> bool {
+    (value.starts_with("https://") || value.starts_with("http://"))
+        && value.len() <= 500
+        && !value.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+fn clean_contact(contact: Contact) -> Result<Option<Contact>, Reply> {
+    let Some(name) = text(&contact.name, 120, "the contact's name")? else {
+        return Ok(None);
+    };
+    Ok(Some(Contact {
+        name,
+        title: text(&contact.title, 120, "the contact's title")?.unwrap_or_default(),
+    }))
+}
+
+fn clean_evidence(items: Vec<Evidence>) -> Result<Vec<Evidence>, Reply> {
+    if items.len() > MAX_EVIDENCE {
+        return Err(invalid("Keep a lead to 30 requirements."));
+    }
+    items
+        .into_iter()
+        .map(|item| {
+            let guide_url = match item.guide_url.as_deref().map(str::trim) {
+                None | Some("") => None,
+                Some(url) if valid_guide(url) => Some(url.to_owned()),
+                Some(_) => return Err(invalid("A guide link must start with https://.")),
+            };
+            Ok(Evidence {
+                need: required(&item.need, 160, "the requirement")?,
+                proof: text(&item.proof, 1000, "the proof")?.unwrap_or_default(),
+                strength: item.strength,
+                guide_url,
+            })
+        })
+        .collect()
+}
+
+fn clean_next(next: NextStep) -> Result<NextStep, Reply> {
+    if !(1900..=9999).contains(&next.due_on.year()) {
+        return Err(invalid("Check the due date."));
+    }
+    let time = match next.time.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(time) if valid_time(time) => Some(time.to_owned()),
+        Some(_) => return Err(invalid("Enter the time as HH:MM.")),
+    };
+    Ok(NextStep {
+        text: required(&next.text, 300, "the next step")?,
+        due_on: next.due_on,
+        time,
+    })
+}
+
+// ---- Reads ----
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListQuery {
+    stage: Option<Stage>,
+    #[serde(default)]
+    include_deleted: bool,
+}
+
+async fn list(
+    State(db): State<CoachDb>,
+    Query(query): Query<ListQuery>,
+) -> Result<Json<Vec<Lead>>, Reply> {
+    let mut leads = db
+        .read(move |tx, s| load_leads(tx, s, query.include_deleted))
+        .await
+        .map_err(unavailable)?;
+    if let Some(stage) = query.stage {
+        leads.retain(|lead| lead.fields.stage == stage);
+    }
+    Ok(Json(leads))
+}
+
+async fn one(State(db): State<CoachDb>, Path(id): Path<String>) -> Result<Json<Lead>, Reply> {
+    db.read(move |tx, s| find(tx, s, &id))
+        .await
+        .map_err(unavailable)?
+        .map(Json)
+        .ok_or_else(not_found)
+}
+
+#[derive(Deserialize)]
+struct SummaryQuery {
+    today: Option<Date>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Summary {
+    today: Date,
+    /// Whether any active lead is sample data.
+    sample: bool,
+    counts: Counts,
+    /// Every stage in pipeline order, each sorted by next step due.
+    stages: Vec<StageGroup>,
+}
+
+#[derive(Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Counts {
+    /// Leads not closed.
+    active: usize,
+    overdue: usize,
+    due_today: usize,
+    /// Active leads with a next step due by `today` + 7 days, including overdue ones.
+    due_within_7_days: usize,
+    /// Requirements marked `gap` on active leads.
+    gaps: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StageGroup {
+    stage: Stage,
+    label: &'static str,
+    count: usize,
+    leads: Vec<SummaryLead>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SummaryLead {
+    #[serde(flatten)]
+    lead: Lead,
+    /// Days from `today` to the next step; negative when overdue.
+    due_in_days: Option<i32>,
+}
+
+fn days_between(from: Date, to: Date) -> Option<i32> {
+    from.until(to).ok().map(|span| span.get_days())
+}
+
+fn summarize(today: Date, leads: Vec<Lead>) -> Summary {
+    let mut counts = Counts::default();
+    let mut sample = false;
+    let mut stages: Vec<StageGroup> = Stage::ALL
+        .into_iter()
+        .map(|stage| StageGroup {
+            stage,
+            label: stage.label(),
+            count: 0,
+            leads: Vec::new(),
+        })
+        .collect();
+    for lead in leads {
+        let due_in_days = lead
+            .fields
+            .next_step
+            .as_ref()
+            .and_then(|next| days_between(today, next.due_on));
+        if lead.fields.stage != Stage::Closed {
+            counts.active += 1;
+            sample |= lead.sample;
+            counts.gaps += lead
+                .fields
+                .evidence
+                .iter()
+                .filter(|item| item.strength == Strength::Gap)
+                .count();
+            if let Some(days) = due_in_days {
+                counts.overdue += usize::from(days < 0);
+                counts.due_today += usize::from(days == 0);
+                counts.due_within_7_days += usize::from(days <= 7);
+            }
+        }
+        let group = &mut stages[Stage::ALL
+            .iter()
+            .position(|stage| *stage == lead.fields.stage)
+            .unwrap_or_default()];
+        group.count += 1;
+        group.leads.push(SummaryLead { lead, due_in_days });
+    }
+    Summary {
+        today,
+        sample,
+        counts,
+        stages,
+    }
+}
+
+async fn summary(
+    State(db): State<CoachDb>,
+    Query(query): Query<SummaryQuery>,
+) -> Result<Json<Summary>, Reply> {
+    let today = query.today.unwrap_or_else(today);
+    let leads = db
+        .read(|tx, s| load_leads(tx, s, false))
+        .await
+        .map_err(unavailable)?;
+    Ok(Json(summarize(today, leads)))
+}
+
+// ---- Add ----
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct NewLead {
+    request_id: String,
+    company: String,
+    role: String,
+    #[serde(default)]
+    location: String,
+    #[serde(default)]
+    comp: Option<String>,
+    #[serde(default)]
+    stage: Option<Stage>,
+    #[serde(default)]
+    contact: Option<Contact>,
+    #[serde(default)]
+    fit: Option<String>,
+    #[serde(default)]
+    evidence: Vec<Evidence>,
+    #[serde(default)]
+    next_step: Option<NextStep>,
+}
+
+enum Saved {
+    Created(Box<Lead>),
+    Existing(Box<Lead>),
+    Conflict,
+}
+
+fn insert_lead(
+    tx: &Tx<'_>,
+    s: Schema,
+    id: &str,
+    request: Option<(&str, &str)>,
+    fields: &Fields,
+    sample: bool,
+) -> DbResult<()> {
+    let next = fields.next_step.as_ref();
+    let row = InsertCareerLead::new(
+        id,
+        &fields.company,
+        &fields.role,
+        fields.stage.as_str(),
+        fields.evidence.clone(),
+    )
+    .with_request_id(nullable(request.map(|(request_id, _)| request_id)))
+    .with_request_body(nullable(request.map(|(_, body)| body)))
+    .with_location(&fields.location)
+    .with_comp(nullable(fields.comp.as_deref()))
+    .with_fit(nullable(fields.fit.as_deref()))
+    .with_next_text(nullable(next.map(|next| next.text.as_str())))
+    .with_next_due_on(nullable(next.map(|next| next.due_on.to_string())))
+    .with_next_time(nullable(next.and_then(|next| next.time.as_deref())))
+    .with_sample(sample);
+    let leads = s.career_lead;
+    match &fields.contact {
+        Some(contact) => tx
+            .insert(leads)
+            .values([row.with_contact(contact.clone())])
+            .execute()?,
+        None => tx.insert(leads).values([row]).execute()?,
+    };
+    Ok(())
+}
+
+fn insert_log(
+    tx: &Tx<'_>,
+    s: Schema,
+    lead_id: &str,
+    request_id: Option<&str>,
+    at: String,
+    text: &str,
+) -> DbResult<()> {
+    tx.insert(s.career_log)
+        .values([InsertCareerLog::new(lead_id, at, text).with_request_id(nullable(request_id))])
+        .execute()?;
+    Ok(())
+}
+async fn add(State(db): State<CoachDb>, Json(input): Json<NewLead>) -> Result<Response, Reply> {
+    if !valid_request_id(&input.request_id) {
+        return Err(invalid("Reload and try again."));
+    }
+    let fields = Fields {
+        company: required(&input.company, 120, "the company")?,
+        role: required(&input.role, 160, "the role")?,
+        location: text(&input.location, 120, "the location")?.unwrap_or_default(),
+        comp: optional(input.comp.as_deref(), 120, "the pay")?,
+        stage: input.stage.unwrap_or(Stage::Sourced),
+        contact: input.contact.map(clean_contact).transpose()?.flatten(),
+        fit: optional(input.fit.as_deref(), 2000, "the fit")?,
+        evidence: clean_evidence(input.evidence)?,
+        next_step: input.next_step.map(clean_next).transpose()?,
+    };
+    let body = serde_json::to_string(&fields).map_err(|error| unavailable(error.into()))?;
+    let request_id = input.request_id;
+    let saved = db
+        .write(move |tx, s| {
+            let leads = s.career_lead;
+            let stored: Option<SelectCareerLead> = tx
+                .select(())
+                .from(leads)
+                .r#where(eq(leads.request_id, &request_id))
+                .get()?;
+            if let Some(stored) = stored {
+                if stored.request_body.as_ref() != Some(&body) {
+                    return Ok(Saved::Conflict);
+                }
+                let lead = find(tx, s, &stored.id)?.ok_or_else(|| vanished("the receipt"))?;
+                return Ok(Saved::Existing(Box::new(lead)));
+            }
+            let id = uuid::Uuid::new_v4().to_string();
+            insert_lead(tx, s, &id, Some((&request_id, &body)), &fields, false)?;
+            let lead = find(tx, s, &id)?.ok_or_else(|| vanished("the new lead"))?;
+            Ok(Saved::Created(Box::new(lead)))
+        })
+        .await
+        .map_err(unavailable)?;
+    Ok(match saved {
+        Saved::Created(lead) => (StatusCode::CREATED, Json(*lead)).into_response(),
+        Saved::Existing(lead) => Json(*lead).into_response(),
+        Saved::Conflict => (
+            StatusCode::CONFLICT,
+            "This lead was already added with different details. Reload to add another.",
+        )
+            .into_response(),
+    })
+}
+
+// ---- Edit ----
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Changes {
+    version: u32,
+    #[serde(default)]
+    company: Option<String>,
+    #[serde(default)]
+    role: Option<String>,
+    #[serde(default)]
+    location: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    comp: Option<Option<String>>,
+    #[serde(default)]
+    stage: Option<Stage>,
+    #[serde(default, deserialize_with = "present")]
+    contact: Option<Option<Contact>>,
+    #[serde(default, deserialize_with = "present")]
+    fit: Option<Option<String>>,
+    #[serde(default)]
+    evidence: Option<Vec<Evidence>>,
+    #[serde(default, deserialize_with = "present")]
+    next_step: Option<Option<NextStep>>,
+}
+
+/// A cleaned set of changes; `None` leaves a field as it is.
+struct Patch {
+    company: Option<String>,
+    role: Option<String>,
+    location: Option<String>,
+    comp: Option<Option<String>>,
+    stage: Option<Stage>,
+    contact: Option<Option<Contact>>,
+    fit: Option<Option<String>>,
+    evidence: Option<Vec<Evidence>>,
+    next_step: Option<Option<NextStep>>,
+}
+
+impl Patch {
+    fn clean(changes: Changes) -> Result<Self, Reply> {
+        Ok(Self {
+            company: changes
+                .company
+                .map(|value| required(&value, 120, "the company"))
+                .transpose()?,
+            role: changes
+                .role
+                .map(|value| required(&value, 160, "the role"))
+                .transpose()?,
+            location: changes
+                .location
+                .map(|value| Ok(text(&value, 120, "the location")?.unwrap_or_default()))
+                .transpose()?,
+            comp: changes
+                .comp
+                .map(|value| optional(value.as_deref(), 120, "the pay"))
+                .transpose()?,
+            stage: changes.stage,
+            contact: changes
+                .contact
+                .map(|value| Ok(value.map(clean_contact).transpose()?.flatten()))
+                .transpose()?,
+            fit: changes
+                .fit
+                .map(|value| optional(value.as_deref(), 2000, "the fit"))
+                .transpose()?,
+            evidence: changes.evidence.map(clean_evidence).transpose()?,
+            next_step: changes
+                .next_step
+                .map(|value| value.map(clean_next).transpose())
+                .transpose()?,
+        })
+    }
+
+    fn apply(self, current: &Fields) -> Fields {
+        let current = current.clone();
+        Fields {
+            company: self.company.unwrap_or(current.company),
+            role: self.role.unwrap_or(current.role),
+            location: self.location.unwrap_or(current.location),
+            comp: self.comp.unwrap_or(current.comp),
+            stage: self.stage.unwrap_or(current.stage),
+            contact: self.contact.unwrap_or(current.contact),
+            fit: self.fit.unwrap_or(current.fit),
+            evidence: self.evidence.unwrap_or(current.evidence),
+            next_step: self.next_step.unwrap_or(current.next_step),
+        }
+    }
+}
+
+enum Edited {
+    Saved(Box<Lead>),
+    Stale,
+    Missing,
+}
+
+/// Fails with 409 when `version` is stale, unless the lead already holds exactly the
+/// requested values (a retried request that succeeded the first time). A stage change is
+/// also written to the activity log.
+async fn update(
+    State(db): State<CoachDb>,
+    Path(id): Path<String>,
+    Json(changes): Json<Changes>,
+) -> Result<Json<Lead>, Reply> {
+    let version = changes.version;
+    let patch = Patch::clean(changes)?;
+    let edited = db
+        .write(move |tx, s| {
+            let Some(lead) = find(tx, s, &id)?.filter(|lead| lead.deleted_at.is_none()) else {
+                return Ok(Edited::Missing);
+            };
+            let next = patch.apply(&lead.fields);
+            if next == lead.fields {
+                return Ok(Edited::Saved(Box::new(lead)));
+            }
+            if lead.version != version {
+                return Ok(Edited::Stale);
+            }
+            let step = next.next_step.as_ref();
+            let changes = UpdateCareerLead::default()
+                .with_company(&next.company)
+                .with_role(&next.role)
+                .with_location(&next.location)
+                .with_comp(set_nullable(next.comp.as_deref()))
+                .with_stage(next.stage.as_str())
+                .with_fit(set_nullable(next.fit.as_deref()))
+                .with_evidence(next.evidence.clone())
+                .with_next_text(set_nullable(step.map(|step| step.text.as_str())))
+                .with_next_due_on(set_nullable(step.map(|step| step.due_on.to_string())))
+                .with_next_time(set_nullable(step.and_then(|step| step.time.as_deref())))
+                .with_version(lead.version + 1)
+                .with_updated_at(now());
+            let changes = match &next.contact {
+                Some(contact) => changes.with_contact(contact.clone()),
+                None => changes.with_contact(SQLiteUpdateValue::Null),
+            };
+            let leads = s.career_lead;
+            tx.update(leads)
+                .set(changes)
+                .r#where(eq(leads.id, &id))
+                .execute()?;
+            if next.stage != lead.fields.stage {
+                let moved = format!(
+                    "Moved from {} to {}",
+                    lead.fields.stage.label(),
+                    next.stage.label()
+                );
+                insert_log(tx, s, &id, None, now(), &moved)?;
+            }
+            let lead = find(tx, s, &id)?.ok_or_else(|| vanished("the edited lead"))?;
+            Ok(Edited::Saved(Box::new(lead)))
+        })
+        .await
+        .map_err(unavailable)?;
+    match edited {
+        Edited::Saved(lead) => Ok(Json(*lead)),
+        Edited::Stale => Err((
+            StatusCode::CONFLICT,
+            "This lead changed since you opened it. Reload and try again.".into(),
+        )),
+        Edited::Missing => Err(not_found()),
+    }
+}
+
+// ---- Activity log ----
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct NewLogEntry {
+    request_id: String,
+    text: String,
+    /// When it happened; defaults to now.
+    #[serde(default)]
+    at: Option<jiff::Timestamp>,
+}
+
+enum Logged {
+    Created(Box<Lead>),
+    Existing(Box<Lead>),
+    Conflict,
+    Missing,
+}
+
+/// Appends an entry and answers with the whole lead. Retrying the same request adds nothing.
+async fn append_log(
+    State(db): State<CoachDb>,
+    Path(id): Path<String>,
+    Json(input): Json<NewLogEntry>,
+) -> Result<Response, Reply> {
+    if !valid_request_id(&input.request_id) {
+        return Err(invalid("Reload and try again."));
+    }
+    let entry = required(&input.text, 1000, "the note")?;
+    let at = input.at.map(time_text);
+    let logged = db
+        .write(move |tx, s| {
+            let logs = s.career_log;
+            let receipt: Option<SelectCareerLog> = tx
+                .select(())
+                .from(logs)
+                .r#where(eq(logs.request_id, &input.request_id))
+                .get()?;
+            if let Some(receipt) = receipt {
+                if receipt.lead_id != id
+                    || receipt.text != entry
+                    || at.as_ref().is_some_and(|at| *at != receipt.at)
+                {
+                    return Ok(Logged::Conflict);
+                }
+                let lead = find(tx, s, &id)?.ok_or_else(|| vanished("the receipt's lead"))?;
+                return Ok(Logged::Existing(Box::new(lead)));
+            }
+            if find_row(tx, s, &id)?.is_none_or(|lead| lead.deleted_at.is_some()) {
+                return Ok(Logged::Missing);
+            }
+            let at = at.unwrap_or_else(now);
+            insert_log(tx, s, &id, Some(&input.request_id), at, &entry)?;
+            let leads = s.career_lead;
+            tx.update(leads)
+                .set(UpdateCareerLead::default().with_updated_at(now()))
+                .r#where(eq(leads.id, &id))
+                .execute()?;
+            let lead = find(tx, s, &id)?.ok_or_else(|| vanished("the logged lead"))?;
+            Ok(Logged::Created(Box::new(lead)))
+        })
+        .await
+        .map_err(unavailable)?;
+    match logged {
+        Logged::Created(lead) => Ok((StatusCode::CREATED, Json(*lead)).into_response()),
+        Logged::Existing(lead) => Ok(Json(*lead).into_response()),
+        Logged::Conflict => Err((
+            StatusCode::CONFLICT,
+            "This entry was already logged with different details. Reload to add another.".into(),
+        )),
+        Logged::Missing => Err(not_found()),
+    }
+}
+
+// ---- Remove ----
+
+async fn set_deleted(db: CoachDb, id: String, deleted: bool) -> Result<StatusCode, Reply> {
+    let changed = db
+        .write(move |tx, s| {
+            let Some(lead) = find_row(tx, s, &id)? else {
+                return Ok(false);
+            };
+            // Removing again keeps the first removal time.
+            let deleted_at = deleted.then(|| lead.deleted_at.unwrap_or_else(now));
+            let leads = s.career_lead;
+            tx.update(leads)
+                .set(
+                    UpdateCareerLead::default()
+                        .with_deleted_at(set_nullable(deleted_at))
+                        .with_updated_at(now()),
+                )
+                .r#where(eq(leads.id, &id))
+                .execute()?;
+            Ok(true)
+        })
+        .await
+        .map_err(unavailable)?;
+    if changed {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(not_found())
+    }
+}
+
+async fn remove(State(db): State<CoachDb>, Path(id): Path<String>) -> Result<StatusCode, Reply> {
+    set_deleted(db, id, true).await
+}
+
+async fn restore(State(db): State<CoachDb>, Path(id): Path<String>) -> Result<StatusCode, Reply> {
+    set_deleted(db, id, false).await
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Cleared {
+    cleared: u64,
+}
+
+/// Removes every sample lead. Each one can still be restored like any other lead.
+async fn clear_samples(State(db): State<CoachDb>) -> Result<Json<Cleared>, Reply> {
+    db.write(|tx, s| {
+        let leads = s.career_lead;
+        let at = now();
+        tx.update(leads)
+            .set(
+                UpdateCareerLead::default()
+                    .with_deleted_at(&at)
+                    .with_updated_at(&at),
+            )
+            .r#where((eq(leads.sample, true), is_null(leads.deleted_at)))
+            .execute()
+    })
+    .await
+    .map(|cleared| Json(Cleared { cleared }))
+    .map_err(unavailable)
+}
+
+// ---- Sample data ----
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SeedLead {
+    id: String,
+    company: String,
+    role: String,
+    stage: Stage,
+    comp: Option<String>,
+    location: String,
+    contact: Option<Contact>,
+    next_step: Option<SeedNext>,
+    fit: Option<String>,
+    evidence: Vec<Evidence>,
+    log: Vec<SeedLog>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SeedNext {
+    text: String,
+    day_offset: i32,
+    #[serde(default)]
+    time: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SeedLog {
+    day_offset: i32,
+    text: String,
+}
+
+/// On a database that has never held a lead, adds the sample leads with dates relative to
+/// `today`. Returns how many were added.
+pub async fn seed_samples(db: &CoachDb, today: Date) -> Result<usize, StorageError> {
+    let zone = jiff::tz::TimeZone::system();
+    let mut leads = Vec::new();
+    for lead in serde_json::from_str::<Vec<SeedLead>>(SAMPLE)? {
+        let next_step = lead
+            .next_step
+            .map(|next| -> Result<NextStep, StorageError> {
+                Ok(NextStep {
+                    text: next.text,
+                    due_on: today.checked_add(next.day_offset.days())?,
+                    time: next.time,
+                })
+            })
+            .transpose()?;
+        let log = lead
+            .log
+            .into_iter()
+            .map(|entry| -> Result<(String, String), StorageError> {
+                let at = today
+                    .checked_add(entry.day_offset.days())?
+                    .at(12, 0, 0, 0)
+                    .to_zoned_datetime(zone.clone())?
+                    .timestamp();
+                Ok((time_text(at), entry.text))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let fields = Fields {
+            company: lead.company,
+            role: lead.role,
+            location: lead.location,
+            comp: lead.comp,
+            stage: lead.stage,
+            contact: lead.contact,
+            fit: lead.fit,
+            evidence: lead.evidence,
+            next_step,
+        };
+        leads.push((lead.id, fields, log));
+    }
+    db.write(move |tx, s| {
+        let any: i64 = tx
+            .select(alias(count(s.career_lead.id), "leads"))
+            .from(s.career_lead)
+            .get()?;
+        if any > 0 {
+            return Ok(0);
+        }
+        let count = leads.len();
+        for (id, fields, log) in leads {
+            insert_lead(tx, s, &id, None, &fields, true)?;
+            for (at, text) in log {
+                insert_log(tx, s, &id, None, at, &text)?;
+            }
+        }
+        Ok(count)
+    })
+    .await
+}
+// ---- Schedule ----
+
+/// Each active lead's next step, on the day it is due.
+pub struct NextSteps(pub CoachDb);
+
+impl ScheduleSource for NextSteps {
+    type Error = StorageError;
+
+    fn id(&self) -> &'static str {
+        "career"
+    }
+
+    async fn read(&self, day: &ScheduleDay) -> Result<Vec<ScheduleItem>, Self::Error> {
+        let date = day.date;
+        let zone = day.zone.clone();
+        let start = time_text(day.start);
+        let end = time_text(day.end);
+        let leads: Vec<(SelectCareerLead, bool)> = self
+            .0
+            .read(move |tx, s| {
+                let leads = s.career_lead;
+                let logs = s.career_log;
+                let due: Vec<SelectCareerLead> = tx
+                    .select(())
+                    .from(leads)
+                    .r#where((
+                        is_null(leads.deleted_at),
+                        neq(leads.stage, Stage::Closed.as_str()),
+                        eq(leads.next_due_on, date.to_string()),
+                    ))
+                    .order_by((asc(leads.next_time), asc(leads.id)))
+                    .all()?;
+                let mut out = Vec::with_capacity(due.len());
+                for lead in due {
+                    let (logged_today,) = tx
+                        .select(alias(count(logs.id), "logged"))
+                        .from(logs)
+                        .r#where((
+                            eq(logs.lead_id, &lead.id),
+                            gte(logs.at, &start),
+                            lt(logs.at, &end),
+                        ))
+                        .get::<(i64,), _, _>()?;
+                    out.push((lead, logged_today > 0));
+                }
+                Ok(out)
+            })
+            .await?;
+        leads
+            .into_iter()
+            .filter_map(|(lead, logged_today)| Some((lead.next_text.clone()?, lead, logged_today)))
+            .map(|(step, lead, logged_today)| -> Result<_, StorageError> {
+                let time = match lead
+                    .next_time
+                    .as_deref()
+                    .and_then(|time| time.split_once(':'))
+                {
+                    Some((hour, minute)) => ScheduleTime::Due {
+                        at: date
+                            .at(hour.parse()?, minute.parse()?, 0, 0)
+                            .to_zoned_datetime(zone.clone())?
+                            .timestamp(),
+                    },
+                    None => ScheduleTime::DueOn { date },
+                };
+                let stage_label = Stage::parse(&lead.stage).map(Stage::label);
+                let reason = match (lead.role.trim(), stage_label) {
+                    ("", Some(stage)) => Some(stage.to_owned()),
+                    (role, Some(stage)) => Some(format!("{role} · {stage}")),
+                    (role, None) if !role.is_empty() => Some(role.to_owned()),
+                    _ => None,
+                };
+                Ok(ScheduleItem {
+                    action: AppAction::new(
+                        format!("Open {}", lead.company),
+                        format!("/career?lead={}", lead.id),
+                    ),
+                    title: format!("{}: {step}", lead.company),
+                    reason,
+                    id: lead.id,
+                    workspace: "career".to_owned(),
+                    time,
+                    kind: ItemKind::Block,
+                    sample: lead.sample,
+                    done: logged_today,
+                })
+            })
+            .collect()
+    }
+}
+#[cfg(test)]
+mod tests {
+    use jiff::civil::date;
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::foods::tests::temp_db;
+
+    async fn body(response: Response) -> (StatusCode, Value) {
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    fn reply<T: IntoResponse>(result: Result<T, Reply>) -> Response {
+        match result {
+            Ok(value) => value.into_response(),
+            Err(reply) => reply.into_response(),
+        }
+    }
+
+    async fn post_lead(db: &CoachDb, input: Value) -> (StatusCode, Value) {
+        body(reply(
+            add(
+                State(db.clone()),
+                Json(serde_json::from_value(input).unwrap()),
+            )
+            .await,
+        ))
+        .await
+    }
+
+    async fn patch_lead(db: &CoachDb, id: &str, input: Value) -> (StatusCode, Value) {
+        body(reply(
+            update(
+                State(db.clone()),
+                Path(id.to_owned()),
+                Json(serde_json::from_value(input).unwrap()),
+            )
+            .await,
+        ))
+        .await
+    }
+
+    async fn log(db: &CoachDb, id: &str, input: Value) -> (StatusCode, Value) {
+        body(reply(
+            append_log(
+                State(db.clone()),
+                Path(id.to_owned()),
+                Json(serde_json::from_value(input).unwrap()),
+            )
+            .await,
+        ))
+        .await
+    }
+
+    async fn summary_on(db: &CoachDb, today: Date) -> Value {
+        let query = SummaryQuery { today: Some(today) };
+        body(reply(summary(State(db.clone()), Query(query)).await))
+            .await
+            .1
+    }
+
+    async fn listed(db: &CoachDb, include_deleted: bool) -> Vec<Value> {
+        let query = ListQuery {
+            stage: None,
+            include_deleted,
+        };
+        let (_, value) = body(reply(list(State(db.clone()), Query(query)).await)).await;
+        value.as_array().unwrap().clone()
+    }
+
+    fn ids(group: &Value) -> Vec<&str> {
+        group["leads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|lead| lead["id"].as_str().unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn samples_seed_once_and_the_summary_counts_and_groups_them() {
+        let (db, path) = temp_db("career-summary");
+        let seeded = date(2026, 12, 2);
+        assert_eq!(seed_samples(&db, seeded).await.unwrap(), 5);
+        assert_eq!(
+            seed_samples(&db, seeded).await.unwrap(),
+            0,
+            "only an empty table is seeded"
+        );
+
+        let today = summary_on(&db, seeded).await;
+        assert_eq!(today["today"], "2026-12-02");
+        assert_eq!(today["sample"], true);
+        assert_eq!(
+            today["counts"],
+            json!({"active": 5, "overdue": 0, "dueToday": 2, "dueWithin7Days": 5, "gaps": 8})
+        );
+        let stages: Vec<_> = today["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|group| {
+                (
+                    group["stage"].as_str().unwrap(),
+                    group["count"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            stages,
+            [
+                ("sourced", 1),
+                ("applied", 2),
+                ("screen", 1),
+                ("interview", 1),
+                ("offer", 0),
+                ("closed", 0)
+            ]
+        );
+        assert_eq!(
+            ids(&today["stages"][1]),
+            ["northwind", "tern"],
+            "sorted by next due"
+        );
+        let northwind = &today["stages"][1]["leads"][0];
+        assert_eq!(northwind["dueInDays"], 0);
+        assert_eq!(
+            northwind["nextStep"],
+            json!({"text": "Link the prep-inventory app and its test results in a short follow-up",
+                   "dueOn": "2026-12-02", "time": "10:30"})
+        );
+        assert_eq!(northwind["contact"]["name"], "Lena Ortiz");
+        assert_eq!(northwind["evidence"][0]["strength"], "gap");
+        assert_eq!(
+            northwind["evidence"][0]["guideUrl"],
+            "https://sqlite.org/lang_createtable.html"
+        );
+        assert_eq!(northwind["log"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            northwind["log"][0]["text"], "Applied with software-trainee-resume.pdf",
+            "oldest first"
+        );
+        assert_eq!(northwind["sample"], true);
+
+        let later = summary_on(&db, date(2026, 12, 5)).await;
+        assert_eq!(
+            later["counts"],
+            json!({"active": 5, "overdue": 3, "dueToday": 0, "dueWithin7Days": 5, "gaps": 8})
+        );
+        assert_eq!(later["stages"][0]["leads"][0]["dueInDays"], -1);
+        let far = summary_on(&db, date(2026, 11, 20)).await;
+        assert_eq!(far["counts"]["dueWithin7Days"], 0);
+
+        // Closing a lead removes it from the active counts but keeps it in its group.
+        let (status, _) = patch_lead(&db, "arcway", json!({"version": 1, "stage": "closed"})).await;
+        assert_eq!(status, StatusCode::OK);
+        let closed = summary_on(&db, seeded).await;
+        assert_eq!(closed["counts"]["active"], 4);
+        assert_eq!(closed["counts"]["gaps"], 6);
+        assert_eq!(ids(&closed["stages"][5]), ["arcway"]);
+
+        let (status, cleared) = body(reply(clear_samples(State(db.clone())).await)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cleared["cleared"], 5);
+        let empty = summary_on(&db, seeded).await;
+        assert_eq!(empty["sample"], false);
+        assert_eq!(empty["counts"]["active"], 0);
+        assert_eq!(
+            listed(&db, true).await.len(),
+            5,
+            "cleared samples are soft-deleted"
+        );
+        assert_eq!(
+            seed_samples(&db, seeded).await.unwrap(),
+            0,
+            "and not re-seeded"
+        );
+        let (_, again) = body(reply(clear_samples(State(db.clone())).await)).await;
+        assert_eq!(again["cleared"], 0);
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn leads_are_idempotent_versioned_and_log_stage_moves() {
+        let (db, path) = temp_db("career-crud");
+        let input = json!({
+            "requestId": "lead-000001",
+            "company": "  Acme   Robotics ",
+            "role": "PLC technician",
+            "location": "On site",
+            "stage": "applied",
+            "contact": {"name": "Sam Lee", "title": "Hiring manager"},
+            "evidence": [{"need": "Ladder logic", "proof": "Simulated start/stop", "strength": "partial",
+                          "guideUrl": "https://example.com/guide"}],
+            "nextStep": {"text": "Send the lab write-up", "dueOn": "2026-12-03", "time": "09:00"}
+        });
+        let (status, lead) = post_lead(&db, input.clone()).await;
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(lead["company"], "Acme Robotics");
+        assert_eq!(lead["stage"], "applied");
+        assert!(lead["comp"].is_null());
+        assert!(lead["fit"].is_null());
+        assert_eq!(lead["sample"], false);
+        assert_eq!(lead["version"], 1);
+        assert_eq!(lead["log"], json!([]));
+        let id = lead["id"].as_str().unwrap().to_owned();
+
+        let (status, retry) = post_lead(&db, input.clone()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(retry["id"], lead["id"]);
+        let mut changed = input.clone();
+        changed["role"] = json!("Controls technician");
+        assert_eq!(post_lead(&db, changed).await.0, StatusCode::CONFLICT);
+        assert_eq!(listed(&db, false).await.len(), 1);
+
+        for (field, bad) in [
+            ("company", json!("   ")),
+            ("requestId", json!("short")),
+            (
+                "nextStep",
+                json!({"text": "x", "dueOn": "2026-12-03", "time": "25:00"}),
+            ),
+            ("nextStep", json!({"text": " ", "dueOn": "2026-12-03"})),
+            (
+                "evidence",
+                json!([{"need": "x", "strength": "gap", "guideUrl": "javascript:alert(1)"}]),
+            ),
+            ("contact", json!({"name": "x".repeat(121)})),
+        ] {
+            let mut bad_input = input.clone();
+            bad_input["requestId"] = json!("lead-000099");
+            bad_input[field] = bad;
+            assert_eq!(
+                post_lead(&db, bad_input).await.0,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{field}"
+            );
+        }
+
+        let advance = json!({"version": 1, "stage": "screen",
+            "nextStep": {"text": "Screening call", "dueOn": "2026-12-04", "time": "14:00"}});
+        let (status, moved) = patch_lead(&db, &id, advance.clone()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(moved["stage"], "screen");
+        assert_eq!(moved["version"], 2);
+        assert_eq!(moved["log"][0]["text"], "Moved from Applied to Screen");
+        let (status, retried) = patch_lead(&db, &id, advance).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "a retried edit that applied succeeds"
+        );
+        assert_eq!(retried["version"], 2);
+        assert_eq!(retried["log"].as_array().unwrap().len(), 1, "logged once");
+        let (status, _) = patch_lead(&db, &id, json!({"version": 1, "comp": "$25/h"})).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+
+        let (status, cleared) = patch_lead(
+            &db,
+            &id,
+            json!({"version": 2, "nextStep": null, "comp": "$25/h"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(cleared["nextStep"].is_null());
+        assert_eq!(cleared["comp"], "$25/h");
+        assert_eq!(cleared["contact"]["name"], "Sam Lee", "omitted fields stay");
+        assert_eq!(cleared["version"], 3);
+
+        let note = json!({"requestId": "log-0000001", "text": "Called Sam, demo next week",
+            "at": "2026-11-01T15:30:00Z"});
+        let (status, logged) = log(&db, &id, note.clone()).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let entries = logged["log"].as_array().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(
+            entries[0],
+            json!({"at": "2026-11-01T15:30:00.000Z", "text": "Called Sam, demo next week"}),
+            "entries are in time order"
+        );
+        assert_eq!(logged["version"], 3, "logging doesn't change the version");
+        let (status, again) = log(&db, &id, note.clone()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(again["log"].as_array().unwrap().len(), 2);
+        let mut different = note;
+        different["text"] = json!("Something else");
+        assert_eq!(log(&db, &id, different).await.0, StatusCode::CONFLICT);
+        assert_eq!(
+            log(
+                &db,
+                "nope",
+                json!({"requestId": "log-0000002", "text": "x"})
+            )
+            .await
+            .0,
+            StatusCode::NOT_FOUND
+        );
+
+        assert_eq!(
+            remove(State(db.clone()), Path(id.clone())).await,
+            Ok(StatusCode::NO_CONTENT)
+        );
+        assert!(listed(&db, false).await.is_empty());
+        assert!(listed(&db, true).await[0]["deletedAt"].is_string());
+        let (status, _) = patch_lead(&db, &id, json!({"version": 3, "fit": "x"})).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "restore before editing");
+        assert_eq!(
+            log(&db, &id, json!({"requestId": "log-0000003", "text": "x"}))
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            restore(State(db.clone()), Path(id.clone())).await,
+            Ok(StatusCode::NO_CONTENT)
+        );
+        let Json(back) = one(State(db.clone()), Path(id.clone())).await.unwrap();
+        assert!(back.deleted_at.is_none());
+        assert_eq!(
+            remove(State(db.clone()), Path("nope".into()))
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+}

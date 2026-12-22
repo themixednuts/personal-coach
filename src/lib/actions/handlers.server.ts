@@ -1,0 +1,677 @@
+/**
+ * One handler per action in the catalog, over the same CoachApi modules the forms use, and the
+ * one way in: `invokeAction`. It decodes the input with the action's schema, fills a missing
+ * `requestId`, and applies the tier for every caller (capture sheet, WebMCP, voice, agents).
+ * Outputs are bounded and truncated: text an agent reads may come from imported pages.
+ */
+import { Cause, Effect, Option } from 'effect';
+import { readAgenda, setBlockDone } from '#lib/server/agenda.js';
+import { deleteWeight, logWeight, restoreWeight } from '#lib/server/body.js';
+import {
+	clearSamples,
+	createLead,
+	deleteLead,
+	logLead,
+	restoreLead,
+	updateLead
+} from '#lib/server/career.js';
+import { completeCook, readCookRecipe } from '#lib/server/cooking.js';
+import { CoachValidationError, type CoachError } from '#lib/server/effect/errors.js';
+import { validationError } from '#lib/server/effect/form.js';
+import type { CoachApi } from '#lib/server/effect/http.js';
+import { cashText } from '#lib/cash.js';
+import { moneyError } from '#lib/server/money/errors.js';
+import { addCash, completeCash, discardChange, restoreChange } from '#lib/server/money/api.js';
+import { logFood, today } from '#lib/server/nutrition.js';
+import {
+	addPantryItem,
+	removePantryItem,
+	restorePantryItem,
+	setPantryPrice,
+	updatePantryItem
+} from '#lib/server/pantry.js';
+import { linkIngredient, loadUsdaSource, rejectIngredientFood } from '#lib/server/ingredients.js';
+import { recordSet } from '#lib/server/plan.js';
+import { suggest } from '#lib/server/recipes.js';
+import { actions, careerStages, decodeInput, type ActionName } from './catalog.js';
+
+/** A string an agent will read, cut to `max` characters. */
+const clip = (text: string, max = 200) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+const num = (value: number | undefined) => (value === undefined ? '' : String(value));
+
+/** Optional follow-up the page offers after a write (never offered to agents). */
+export type Undo = {
+	tool: ActionName | InternalName;
+	input: Record<string, unknown>;
+	label: string;
+};
+export type ActionResult = {
+	ok: true;
+	message?: string;
+	id?: string;
+	/** Where the change shows. */
+	href?: string;
+	undo?: Undo;
+	[key: string]: unknown;
+};
+
+/** What the calling screen adds: the open recipe or lead. */
+export type Context = { recipeId?: string; leadId?: string };
+/** The app's own forms (the owner). */
+export const owner: Context = {};
+type Handler = (
+	input: never,
+	context: Context
+) => Effect.Effect<ActionResult, CoachError, CoachApi>;
+
+const id = () => crypto.randomUUID();
+
+const handlers = {
+	get_today_agenda: () =>
+		Effect.map(readAgenda, (agenda) => ({
+			ok: true as const,
+			clock: agenda.clock,
+			nextActionId: agenda.nextActionId,
+			blocks: agenda.blocks.slice(0, 20).map((b) => ({
+				id: b.id,
+				area: b.area,
+				title: clip(b.title),
+				start: b.start,
+				state: b.state,
+				done: b.done ?? false,
+				reason: b.reason ? clip(b.reason) : null,
+				sample: b.sample
+			})),
+			failedSources: [...agenda.failedSources]
+		})),
+
+	suggest_recipes: (input: {
+		meal?: 'breakfast' | 'lunch' | 'dinner' | 'snack' | 'any';
+		cookNow?: boolean;
+		maxMinutes?: number;
+		q?: string;
+		limit?: number;
+	}) =>
+		Effect.map(
+			suggest({
+				meal: input.meal ?? null,
+				cookNow: input.cookNow,
+				maxMinutes: input.maxMinutes ?? null,
+				q: input.q,
+				limit: Math.min(input.limit ?? 10, 10)
+			}),
+			(page) => ({
+				ok: true as const,
+				total: page.total,
+				items: page.items.slice(0, 10).map((s) => ({
+					id: s.id,
+					name: clip(s.name, 120),
+					dishName: clip(s.dishName, 120),
+					totalMinutes: s.totalMinutes,
+					haveCount: s.breakdown.haveCount,
+					needCount: s.breakdown.needCount,
+					reasons: s.reasons.slice(0, 6).map((r) => clip(r, 80)),
+					href: `/food/recipes/${encodeURIComponent(s.id)}`
+				}))
+			})
+		),
+
+	mark_schedule_block_done: (input: { id: string; done: boolean }) =>
+		Effect.as(setBlockDone(input.id, input.done), {
+			ok: true as const,
+			message: input.done ? 'Marked done.' : 'Marked not done.',
+			href: '/',
+			undo: {
+				tool: 'mark_schedule_block_done',
+				input: { id: input.id, done: !input.done },
+				label: 'Undo'
+			}
+		}),
+
+	log_training_set: (input: {
+		exerciseId: string;
+		reps?: number;
+		durationSec?: number;
+		loadLb?: number;
+		workoutSessionId?: string;
+		requestId?: string;
+	}) =>
+		Effect.as(
+			recordSet({
+				requestId: input.requestId ?? id(),
+				exerciseId: input.exerciseId,
+				...(input.durationSec !== undefined
+					? { durationSec: String(input.durationSec) }
+					: { reps: num(input.reps) }),
+				loadLb: num(input.loadLb),
+				...(input.workoutSessionId ? { workoutSessionId: input.workoutSessionId } : {})
+			}),
+			{
+				ok: true as const,
+				message: 'Set logged.',
+				href: input.workoutSessionId ? `/train/workout?session=${input.workoutSessionId}` : '/train'
+			}
+		),
+
+	log_body_weight: (input: { weightLb: number; note?: string; requestId?: string }) =>
+		Effect.map(
+			logWeight({
+				requestId: input.requestId ?? id(),
+				weightLb: Math.round(input.weightLb * 10) / 10,
+				...(input.note ? { note: input.note } : {})
+			}),
+			(logged) => ({
+				ok: true as const,
+				id: logged.id,
+				message: `Logged ${logged.weightLb} lb.`,
+				href: '/train/body',
+				weightLb: logged.weightLb,
+				undo: { tool: 'remove_body_weight', input: { id: logged.id }, label: 'Undo' }
+			})
+		),
+
+	log_food: (input: {
+		day?: string;
+		name: string;
+		portion: string;
+		source: string;
+		calories?: number;
+		proteinG?: number;
+		carbsG?: number;
+		fatG?: number;
+		requestId?: string;
+	}) => {
+		const day = input.day ?? today();
+		return Effect.as(
+			logFood(day, {
+				requestId: input.requestId ?? id(),
+				name: input.name,
+				portion: input.portion,
+				source: input.source,
+				calories: num(input.calories),
+				proteinG: num(input.proteinG),
+				carbsG: num(input.carbsG),
+				fatG: num(input.fatG)
+			}),
+			{
+				ok: true as const,
+				message: `Logged ${clip(input.name, 60)}.`,
+				href: `/food?day=${day}#diary`
+			}
+		);
+	},
+
+	add_pantry_item: (input: {
+		name?: string;
+		barcode?: string;
+		quantity: number;
+		unit?: string;
+		location: 'fridge' | 'freezer' | 'pantry';
+		expiresOn?: string;
+		price?: { cents: number; amount?: number; unit?: string };
+		requestId?: string;
+	}) =>
+		input.name || input.barcode
+			? Effect.map(
+					addPantryItem({
+						requestId: input.requestId ?? id(),
+						location: input.location,
+						quantity: input.quantity,
+						...(input.name ? { name: input.name } : {}),
+						...(input.barcode ? { barcode: input.barcode } : {}),
+						...(input.unit ? { unit: input.unit } : {}),
+						...(input.expiresOn ? { expiresOn: input.expiresOn } : {}),
+						...(input.price ? { price: input.price } : {})
+					}),
+					(item) => ({
+						ok: true as const,
+						id: item.id,
+						message: `Added ${clip(item.name, 60)} to the ${item.location}.`,
+						href: '/food/pantry',
+						item,
+						undo: { tool: 'remove_pantry_item', input: { id: item.id }, label: 'Undo' }
+					})
+				)
+			: Effect.fail(
+					new CoachValidationError({
+						message: 'Give a name or a barcode.',
+						fields: { name: 'Give a name or a barcode.' }
+					})
+				),
+
+	add_career_log: (
+		input: { leadId?: string; text: string; requestId?: string },
+		context: Context
+	) => {
+		const leadId = input.leadId ?? context.leadId;
+		if (!leadId)
+			return Effect.fail(
+				new CoachValidationError({
+					message: 'Open a lead or pass leadId.',
+					fields: { leadId: 'Open a lead or pass leadId.' }
+				})
+			);
+		return Effect.as(logLead(leadId, { requestId: input.requestId ?? id(), text: input.text }), {
+			ok: true as const,
+			message: 'Logged.',
+			href: `/career?lead=${encodeURIComponent(leadId)}`
+		});
+	},
+
+	complete_recipe_cook: (
+		input: { recipeId?: string; servingsEaten: number; deductPantry: boolean; requestId?: string },
+		context: Context
+	) => {
+		const recipeId = input.recipeId ?? context.recipeId;
+		if (!recipeId)
+			return Effect.fail(
+				new CoachValidationError({
+					message: 'Open a recipe or pass recipeId.',
+					fields: { recipeId: 'Open a recipe or pass recipeId.' }
+				})
+			);
+		return Effect.map(
+			completeCook(recipeId, {
+				requestId: input.requestId ?? id(),
+				servingsEaten: input.servingsEaten,
+				deductPantry: input.deductPantry
+			}),
+			(receipt) => ({
+				ok: true as const,
+				message: [
+					receipt.foodLogged
+						? 'Logged to the food diary.'
+						: 'Not logged to the diary (no nutrition).',
+					receipt.deductPantry
+						? `${receipt.pantryDeducted.length} pantry items updated.`
+						: 'Pantry left as it was.'
+				].join(' '),
+				href: `/food/recipes/${encodeURIComponent(recipeId)}`,
+				receipt,
+				foodLogged: receipt.foodLogged,
+				pantryDeducted: receipt.pantryDeducted.slice(0, 30).map((p) => ({
+					item: clip(p.itemName, 80),
+					deducted: p.deducted,
+					unit: p.unit,
+					remaining: p.remaining
+				}))
+			})
+		);
+	},
+	// ---- Owner-only actions (the app's forms) ----
+
+	remove_body_weight: (input: { id: string }) =>
+		Effect.as(deleteWeight(input.id), {
+			ok: true as const,
+			message: 'Reading removed.',
+			href: '/train/body',
+			undo: { tool: 'restore_body_weight', input: { id: input.id }, label: 'Undo' }
+		}),
+
+	restore_body_weight: (input: { id: string }) =>
+		Effect.as(restoreWeight(input.id), {
+			ok: true as const,
+			message: 'Reading restored.',
+			href: '/train/body'
+		}),
+
+	set_pantry_quantity: (input: { id: string; version: number; quantity: number }) =>
+		input.quantity <= 0
+			? Effect.as(removePantryItem(input.id), {
+					ok: true as const,
+					removed: true,
+					message: 'Used up.',
+					href: '/food/pantry',
+					undo: { tool: 'restore_pantry_item', input: { id: input.id }, label: 'Undo' }
+				})
+			: Effect.map(
+					updatePantryItem(input.id, { version: input.version, quantity: input.quantity }),
+					(item) => ({
+						ok: true as const,
+						removed: false,
+						id: item.id,
+						message: `${clip(item.name, 60)}: ${item.quantity} ${item.unit}.`,
+						href: '/food/pantry'
+					})
+				),
+
+	remove_pantry_item: (input: { id: string }) =>
+		Effect.as(removePantryItem(input.id), {
+			ok: true as const,
+			message: 'Removed.',
+			href: '/food/pantry',
+			undo: { tool: 'restore_pantry_item', input: { id: input.id }, label: 'Undo' }
+		}),
+
+	restore_pantry_item: (input: { id: string }) =>
+		Effect.as(restorePantryItem(input.id), {
+			ok: true as const,
+			message: 'Restored.',
+			href: '/food/pantry'
+		}),
+
+	add_career_lead: (input: {
+		company: string;
+		role: string;
+		next?: string;
+		dueOn?: string;
+		requestId?: string;
+	}) =>
+		Effect.map(
+			createLead({
+				requestId: input.requestId ?? id(),
+				company: input.company,
+				role: input.role,
+				stage: 'sourced',
+				...(input.next
+					? { nextStep: { text: input.next, dueOn: input.dueOn ?? null, time: null } }
+					: {})
+			}),
+			(lead) => ({
+				ok: true as const,
+				id: lead.id,
+				message: 'Lead added.',
+				href: `/career?lead=${encodeURIComponent(lead.id)}`
+			})
+		),
+
+	set_career_stage: (input: {
+		leadId: string;
+		version: number;
+		stage: (typeof careerStages)[number];
+	}) =>
+		Effect.as(updateLead(input.leadId, { version: input.version, stage: input.stage }), {
+			ok: true as const,
+			id: input.leadId,
+			message: 'Stage changed.',
+			href: `/career?lead=${encodeURIComponent(input.leadId)}`
+		}),
+
+	set_career_next_step: (input: {
+		leadId: string;
+		version: number;
+		text?: string;
+		dueOn?: string;
+		time?: string;
+	}) =>
+		Effect.as(
+			updateLead(input.leadId, {
+				version: input.version,
+				nextStep: input.text
+					? { text: input.text, dueOn: input.dueOn ?? null, time: input.time ?? null }
+					: null
+			}),
+			{
+				ok: true as const,
+				id: input.leadId,
+				message: input.text ? 'Next step saved.' : 'Next step cleared.',
+				href: `/career?lead=${encodeURIComponent(input.leadId)}`
+			}
+		),
+
+	/** Logs the step as done, then clears it against the version the log returned. */
+	complete_career_step: (input: { leadId: string; text: string; requestId?: string }) =>
+		Effect.gen(function* () {
+			const logged = yield* logLead(input.leadId, {
+				requestId: input.requestId ?? id(),
+				text: `Done: ${input.text}`
+			});
+			yield* updateLead(input.leadId, { version: logged.version, nextStep: null });
+			return {
+				ok: true as const,
+				id: input.leadId,
+				message: 'Step done.',
+				href: `/career?lead=${encodeURIComponent(input.leadId)}`
+			};
+		}),
+
+	delete_career_lead: (input: { leadId: string }) =>
+		Effect.as(deleteLead(input.leadId), {
+			ok: true as const,
+			id: input.leadId,
+			message: 'Lead deleted.',
+			href: `/career?deleted=${encodeURIComponent(input.leadId)}`,
+			undo: { tool: 'restore_career_lead', input: { leadId: input.leadId }, label: 'Undo' }
+		}),
+
+	restore_career_lead: (input: { leadId: string }) =>
+		Effect.as(restoreLead(input.leadId), {
+			ok: true as const,
+			id: input.leadId,
+			message: 'Lead restored.',
+			href: `/career?lead=${encodeURIComponent(input.leadId)}`
+		}),
+
+	clear_sample_leads: () =>
+		Effect.as(clearSamples, {
+			ok: true as const,
+			message: 'Sample leads cleared.',
+			href: '/career'
+		}),
+
+	discard_money_change: (input: { id: string }) =>
+		Effect.flatMap(discardChange(input.id), (refused) =>
+			refused
+				? Effect.fail(moneyError(refused))
+				: Effect.succeed({
+						ok: true as const,
+						message: 'Change discarded.',
+						href: '/money/sync',
+						undo: { tool: 'restore_money_change', input: { id: input.id }, label: 'Undo' }
+					})
+		),
+
+	restore_money_change: (input: { id: string }) =>
+		Effect.flatMap(restoreChange(input.id), (refused) =>
+			refused
+				? Effect.fail(moneyError(refused))
+				: Effect.succeed({
+						ok: true as const,
+						message: 'Change restored. It waits to sync again.',
+						href: '/money/sync'
+					})
+		),
+
+	/** A cash expense: kept here, in no figure, until the owner picks account, payee and category. */
+	add_cash_entry: (input: {
+		amountCents: number;
+		memo?: string;
+		spentOn?: string;
+		requestId?: string;
+	}) =>
+		Effect.flatMap(
+			addCash({
+				requestId: input.requestId ?? id(),
+				amountCents: input.amountCents,
+				...(input.memo ? { memo: input.memo } : {}),
+				...(input.spentOn ? { spentOn: input.spentOn } : {})
+			}),
+			(result) => {
+				if (result.kind !== 'needsDetails' && result.kind !== 'applied')
+					return Effect.fail(moneyError(result));
+				const entryId = result.change?.id;
+				return Effect.succeed({
+					ok: true as const,
+					...(entryId ? { id: entryId } : {}),
+					message: `Saved ${cashText({ amountCents: input.amountCents, memo: input.memo ?? null })}. Pick its account, payee and category in Money to send it to your budget.`,
+					href: '/money/sync',
+					...(entryId
+						? {
+								undo: {
+									tool: 'discard_money_change' as const,
+									input: { id: entryId },
+									label: 'Undo'
+								}
+							}
+						: {})
+				});
+			}
+		),
+
+	complete_cash_entry: (input: {
+		id: string;
+		accountId: string;
+		payee: string;
+		categoryKind: 'category' | 'ready-to-assign';
+		categoryId?: string;
+	}) => {
+		if (input.categoryKind === 'category' && !input.categoryId)
+			return invalid('Choose a category.', { categoryId: 'Choose a category.' });
+		return Effect.flatMap(
+			completeCash(input.id, {
+				accountId: input.accountId,
+				payee: input.payee,
+				categoryKind: input.categoryKind,
+				...(input.categoryKind === 'category' ? { categoryId: input.categoryId } : {})
+			}),
+			(result) =>
+				result.kind === 'applied'
+					? Effect.succeed({
+							ok: true as const,
+							id: input.id,
+							message: 'Sent to your budget.',
+							href: '/money'
+						})
+					: result.kind === 'waitingToSync'
+						? Effect.succeed({
+								ok: true as const,
+								id: input.id,
+								message: result.message,
+								href: '/money/sync'
+							})
+						: Effect.fail(moneyError(result))
+		);
+	},
+
+	set_pantry_price: (input: {
+		id: string;
+		cents: number;
+		amount?: number;
+		unit?: string;
+		requestId?: string;
+	}) =>
+		Effect.map(
+			setPantryPrice(input.id, {
+				requestId: input.requestId ?? id(),
+				cents: input.cents,
+				...(input.amount !== undefined ? { amount: input.amount } : {}),
+				...(input.unit ? { unit: input.unit } : {})
+			}),
+			(item) => ({
+				ok: true as const,
+				id: item.id,
+				item,
+				message: `Price saved for ${clip(item.name, 60)}.`,
+				href: `/food/pantry?item=${encodeURIComponent(item.id)}#pantry-item`
+			})
+		),
+
+	link_ingredient_food: (input: { ingredientId: string; fdcId: number }) =>
+		Effect.map(linkIngredient(input.ingredientId, input.fdcId), (detail) => ({
+			ok: true as const,
+			id: detail.id,
+			message: `${clip(detail.name, 60)} now uses ${clip(detail.link?.food.description ?? 'that food', 80)}.`,
+			href: `/food/ingredients/${encodeURIComponent(detail.id)}`
+		})),
+
+	reject_ingredient_food: (input: { ingredientId: string; fdcId: number }) =>
+		Effect.map(rejectIngredientFood(input.ingredientId, input.fdcId), (detail) => ({
+			ok: true as const,
+			id: detail.id,
+			message: "Won't be offered again.",
+			href: `/food/ingredients/${encodeURIComponent(detail.id)}`
+		})),
+
+	load_usda_source: (input: {
+		source: 'fdcFoundation' | 'fdcSrLegacy';
+		version: number;
+		requestId?: string;
+	}) =>
+		Effect.as(loadUsdaSource(input.source, input.version, input.requestId ?? id()), {
+			ok: true as const,
+			message: 'Loading on the coach server. This page shows its progress.',
+			href: '/food/ingredients'
+		})
+} satisfies Record<ActionName, Handler>;
+
+/** Page-only helpers: the confirm dialog's preview. Not actions, never offered to agents. */
+const internal = {
+	/** What "I cooked this" will touch, shown in the confirm dialog (outside the agent's context). */
+	preview_recipe_cook: (input: { recipeId: string }) =>
+		Effect.map(readCookRecipe(input.recipeId, '1'), (recipe) => ({
+			ok: true as const,
+			name: clip(recipe.name, 120),
+			canLogFood: recipe.canLogFood,
+			pantry: recipe.ingredients
+				.filter((i) => i.pantry.status !== 'notCounted')
+				.slice(0, 30)
+				.map((i) => ({ line: clip(i.line, 120), status: i.pantry.status }))
+		}))
+};
+type InternalName = keyof typeof internal;
+
+const isAction = (name: string): name is ActionName => Object.hasOwn(handlers, name);
+const isInternal = (name: string): name is InternalName => Object.hasOwn(internal, name);
+
+const invalid = (message: string, fields: Record<string, string> = {}, code?: string) =>
+	Effect.fail(new CoachValidationError({ message, fields, ...(code ? { code } : {}) }));
+
+export type InvokeOptions = {
+	context?: Context;
+	/**
+	 * The owner confirmed this exact call: the in-app confirm dialog, or their own form submit.
+	 * Without it a `confirm` action changes nothing and answers `confirmation_required`.
+	 */
+	confirmed?: boolean;
+};
+
+/**
+ * Runs one action: decode with its schema (the JSON Schema an agent saw), fill `requestId`,
+ * apply the tier, then the handler. Page-only helpers (previews, Undo) run here too.
+ */
+export function invokeAction(
+	name: string,
+	input: unknown,
+	options: InvokeOptions = {}
+): Effect.Effect<ActionResult, CoachError, CoachApi> {
+	const context = options.context ?? {};
+	if (isAction(name)) {
+		const decoded = decodeInput(name, input);
+		if (decoded._tag === 'Failure') {
+			const schemaError = Cause.findErrorOption(decoded.cause);
+			return Option.isSome(schemaError)
+				? Effect.fail(validationError(schemaError.value))
+				: invalid('Check the input.');
+		}
+		const value: Record<string, unknown> = { ...(decoded.value as Record<string, unknown>) };
+		const spec = actions[name];
+		if (spec.tier !== 'read') value.requestId ??= id();
+		if (spec.tier === 'confirm' && !options.confirmed)
+			return invalid(
+				`${spec.title}: the owner confirms this in the app first.`,
+				{},
+				'confirmation_required'
+			);
+		const run = handlers[name] as unknown as (
+			i: unknown,
+			c: Context
+		) => Effect.Effect<ActionResult, CoachError, CoachApi>;
+		return run(value, context);
+	}
+	if (isInternal(name)) {
+		const target = (input as { id?: unknown; recipeId?: unknown } | null) ?? {};
+		const key =
+			typeof target.id === 'string'
+				? target.id
+				: typeof target.recipeId === 'string'
+					? target.recipeId
+					: null;
+		if (!key || key.length > 120) return invalid('Missing id.');
+		const run = internal[name] as (i: {
+			id: string;
+			recipeId: string;
+		}) => Effect.Effect<ActionResult, CoachError, CoachApi>;
+		return run({ id: key, recipeId: key });
+	}
+	return invalid(`Unknown action ${clip(name, 40)}.`, {}, 'unknown_action');
+}

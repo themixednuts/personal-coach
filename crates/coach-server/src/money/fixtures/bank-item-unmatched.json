@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/budgets/household-budget/bank-items/{itemId}/unmatch"
+  },
+  "response": {
+    "status": 200,
+    "revision": "13",
+    "retryAfterPresent": false,
+    "body": {
+      "commandId": "api-329c17b90b68306f430b2e198354da1709c6eaf3",
+      "itemId": "bank-item:[\"feed-checking\",\"golden-bank-1\"]",
+      "operation": "unmatch",
+      "transactionId": null,
+      "matchKind": "ignored",
+      "previousBudgetRevision": 12,
+      "budgetRevision": 13,
+      "committedAtMillis": 1796925600000
+    }
+  }
+}

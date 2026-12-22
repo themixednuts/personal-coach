@@ -1,0 +1,395 @@
+<script lang="ts">
+	import { enhance } from '$app/forms';
+	import { ChevronDown, ChevronLeft, ChevronRight, Dumbbell, MapPin } from '@lucide/svelte';
+	import {
+		areaLabel,
+		dayTypeLabel,
+		equipmentLabel,
+		experienceLabel,
+		goalLabel,
+		dose,
+		placeEquipmentLabel,
+		regionLabel
+	} from '#lib/fitness/labels.js';
+	import FirstRun from '#lib/fitness/FirstRun.svelte';
+	import MuscleMap from '#lib/fitness/MuscleMap.svelte';
+	import { setupHref, setupTitle } from '#lib/fitness/setup.js';
+	import { focusChoices, minuteChoices, overrideQuery } from '#lib/fitness/overrides.js';
+	import PageHeader from '#lib/ui/PageHeader.svelte';
+	import Sheet from '#lib/ui/Sheet.svelte';
+	import type { PageProps } from './$types.js';
+
+	/** Train · Plan (StFitPlan): today's workout at the chosen place, its muscles and its moves. */
+	let { data, form }: PageProps = $props();
+	const workout = $derived(data.workout);
+	const chosen = $derived(data.chosen);
+
+	const currentPlace = $derived(
+		data.plan.locations.find((l) => l.id === (workout?.locationId ?? chosen.location)) ??
+			data.plan.locations.find((l) => l.isDefault) ??
+			null
+	);
+	const minutes = $derived(workout?.minutes ?? chosen.minutes ?? data.plan.sessionMinutes ?? 45);
+	const minutesText = $derived(`${minutes} min`);
+	const focusText = $derived(chosen.focus ? dayTypeLabel[chosen.focus as keyof typeof dayTypeLabel] : 'Auto');
+	// The plastic barbell's weight is unknown (StGear), so its moves log reps only.
+	const plasticBar = $derived(!!currentPlace?.equipment.includes('plasticBarbell'));
+	const gear = $derived((currentPlace?.equipment ?? []).map((id) => placeEquipmentLabel[id] ?? id));
+	const gearHref = $derived(currentPlace ? `/train/plan/places/${encodeURIComponent(currentPlace.id)}?from=fitness` : '/train/plan/places');
+	const totalSets = $derived(workout?.exercises.reduce((n, e) => n + e.sets, 0) ?? 0);
+	// The schedule's training block gives the time; without one the card just says Today.
+	const block = $derived(data.agenda?.blocks.find((b) => b.area === 'fitness') ?? null);
+	const status = $derived(
+		data.active ? { text: 'In progress', tone: 'soon' } : data.finishedToday ? { text: 'Done', tone: 'done' } : { text: 'Planned', tone: '' }
+	);
+	// Target muscles: today's moves grouped by their primary areas.
+	const muscles = $derived.by(() => {
+		const by = new Map<string, { area: string; sets: number; moves: number }>();
+		for (const e of workout?.exercises ?? [])
+			for (const area of e.primaryAreas) {
+				const m = by.get(area) ?? { area, sets: 0, moves: 0 };
+				m.sets += e.sets;
+				m.moves += 1;
+				by.set(area, m);
+			}
+		return [...by.values()].sort((a, b) => b.sets - a.sets);
+	});
+	const exclusionText = (reason: string, region?: string) =>
+		({
+			notWorkingSets: 'not strength work',
+			noBodyMapArea: 'no muscle map',
+			equipment: 'equipment not here',
+			excludedByYou: 'excluded by you',
+			limitation: `${region ? regionLabel[region as keyof typeof regionLabel] : 'limitation'} limitation`,
+			experience: 'experience level'
+		})[reason] ?? reason;
+
+	const sourceText = (source: string) =>
+		({ request: 'chosen today', plan: 'from your plan', split: 'next in your split', goal: 'from your goal', default: 'default' })[
+			source
+		] ?? source;
+
+	const setupBack = $derived.by(() => {
+		const setup = data.setup;
+		if (setup?.step === 'days') return setupHref('goal', setup.answers);
+		if (setup?.step === 'place') return setupHref('days', setup.answers);
+		return null;
+	});
+
+	let shelf = $state<HTMLElement>();
+	let mounted = $state(false);
+	$effect(() => {
+		mounted = true;
+	});
+</script>
+
+<svelte:head>
+	<title
+		>{data.setup
+			? `${setupTitle[data.setup.step]} · Set up Train`
+			: workout
+				? `${workout.title} · Train`
+				: 'Train · Personal Coach'}</title
+	>
+</svelte:head>
+
+{#snippet choice(href: string, label: string, current: boolean)}
+	<a class="pc-chip" {href} aria-current={current ? 'true' : undefined} data-sveltekit-noscroll data-sveltekit-replacestate>
+		{label}
+	</a>
+{/snippet}
+
+<div class="page train">
+	{#if data.setup}
+		<PageHeader title="Set up Train" back={setupBack ? { href: setupBack, label: 'Back' } : undefined} />
+		<FirstRun
+			step={data.setup.step}
+			answers={data.setup.answers}
+			presets={data.setup.presets}
+			pickGear={data.setup.pickGear}
+			message={form?.message}
+		/>
+	{:else}
+		<!-- Today-only place: it never changes the saved plan. -->
+		<nav class="pc-chips is-scroll places" aria-label="Place, today only">
+			{#each data.plan.locations as location (location.id)}
+				<a
+					class="pc-chip"
+					href={overrideQuery(chosen, { location: location.id }) || '/train'}
+					aria-current={location.id === currentPlace?.id ? 'true' : undefined}
+					data-sveltekit-noscroll
+					data-sveltekit-replacestate><MapPin size={16} aria-hidden="true" />{location.name}</a
+				>
+			{/each}
+			{#if currentPlace}<a class="pc-chip is-soft" href={gearHref} aria-label="Edit {currentPlace.name} gear">Edit gear</a>{/if}
+		</nav>
+
+		{#if workout}
+			<section class="pc-card session" aria-labelledby="session-h">
+				<div class="pc-card__head">
+					<div>
+						<p class="pc-caption">Today{block && /^\d/.test(block.start) ? ` · ${block.start}` : ''}</p>
+						<h2 class="pc-title" id="session-h">{workout.title}</h2>
+					</div>
+					<span class="pc-pill" class:pc-pill--soon={status.tone === 'soon'} class:pc-pill--done={status.tone === 'done'}>{status.text}</span>
+				</div>
+				<dl class="pc-stats stats">
+					<div><dt class="pc-stat__label">Time</dt><dd class="pc-stat__value">{minutes}<small>min</small></dd></div>
+					<div><dt class="pc-stat__label">Moves</dt><dd class="pc-stat__value">{workout.exercises.length}</dd></div>
+					<div><dt class="pc-stat__label">Sets</dt><dd class="pc-stat__value">{totalSets}</dd></div>
+					<div>
+						<dt class="pc-stat__label">Done</dt>
+						{#if data.setsToday === null}
+							<dd class="pc-stat__value is-unknown">Unknown</dd>
+						{:else}
+							<dd class="pc-stat__value">{data.setsToday}<small>/ {totalSets}</small></dd>
+						{/if}
+					</div>
+				</dl>
+				<div class="pc-chips mods">
+					<a class="pc-chip is-soft" href="#minutes-sheet" aria-label="Length: {minutesText}">{minutesText} <ChevronDown size={16} aria-hidden="true" /></a>
+					<a class="pc-chip is-soft" href="#focus-sheet" aria-label="Focus: {focusText}">{focusText} <ChevronDown size={16} aria-hidden="true" /></a>
+					<a class="pc-chip is-soft" href="#why">Why this</a>
+				</div>
+				<!-- Start pins this workout on the server; one in progress is resumed instead. -->
+				{#if data.active}
+					<a class="pc-btn pc-btn--lg pc-btn--primary resume" href="/train/workout?session={data.active.id}">Resume workout</a>
+					{#if data.active.title !== workout.title}<p class="pc-section-note">{data.active.title} is in progress.</p>{/if}
+				{:else}
+					<!-- The overrides ride in the action URL too, so a refused start re-renders the same workout. -->
+					<form class="start" method="POST" action="?/start{overrideQuery(chosen).replace('?', '&')}" use:enhance>
+						<input type="hidden" name="requestId" value={data.requestId} />
+						{#if chosen.location}<input type="hidden" name="location" value={chosen.location} />{/if}
+						{#if chosen.minutes}<input type="hidden" name="minutes" value={chosen.minutes} />{/if}
+						{#if chosen.focus}<input type="hidden" name="focus" value={chosen.focus} />{/if}
+						<button class="pc-btn pc-btn--lg pc-btn--primary">Start workout</button>
+						{#if form?.message}<p class="error" role="alert">{form.message}</p>{/if}
+					</form>
+				{/if}
+			</section>
+
+			{#if muscles.length}
+				<section aria-labelledby="muscles-h">
+					<div class="pc-sh">
+						<h2 class="pc-sh__title" id="muscles-h">Target muscles</h2>
+						{#if mounted}
+							<div class="shelf-nav">
+								<button class="pc-iconbtn is-sm" onclick={() => shelf?.scrollBy({ left: -180 })} aria-label="Scroll back"><ChevronLeft size={18} aria-hidden="true" /></button>
+								<button class="pc-iconbtn is-sm" onclick={() => shelf?.scrollBy({ left: 180 })} aria-label="Scroll on"><ChevronRight size={18} aria-hidden="true" /></button>
+							</div>
+						{/if}
+					</div>
+					<!-- svelte-ignore a11y_no_noninteractive_tabindex (the cards have no links, so the shelf itself takes focus to scroll by keyboard) -->
+					<ul class="pc-shelf" bind:this={shelf} aria-labelledby="muscles-h" tabindex="0">
+						{#each muscles as m (m.area)}
+							<li class="pc-musclecard">
+								<span class="mini"><MuscleMap primary={[m.area]} label={areaLabel[m.area] ?? m.area} compact /></span>
+								<span>
+									<span class="pc-headline">{areaLabel[m.area] ?? m.area}</span>
+									<span class="pc-row__meta">{m.moves} {m.moves === 1 ? 'move' : 'moves'}<br />{m.sets} {m.sets === 1 ? 'set' : 'sets'}</span>
+								</span>
+							</li>
+						{/each}
+					</ul>
+				</section>
+			{/if}
+
+			<section aria-labelledby="moves-h">
+				<div class="pc-sh">
+					<h2 class="pc-sh__title" id="moves-h">{workout.exercises.length} {workout.exercises.length === 1 ? 'exercise' : 'exercises'}</h2>
+					{#if gear.length}<span class="pc-sh__meta gear">{gear.join(' · ')}</span>{/if}
+				</div>
+				<ol class="pc-card is-flush pc-list">
+					{#each workout.exercises as exercise, index (exercise.exerciseId)}
+						{@const detail = data.exercises[index]}
+						{@const needs = detail?.equipment.map((x) => equipmentLabel[x] ?? x).join(', ') || 'Bodyweight'}
+						{@const unweighed = plasticBar && !!detail?.equipment.includes('barbell')}
+						<li>
+							<a class="pc-row" href="/train/exercises/{exercise.exerciseId}?from=fitness">
+								<span class="pc-thumb">
+									<!-- The icon shows when there is no picture or it can't load (offline, not cached). -->
+									<Dumbbell size={20} aria-hidden="true" />
+									{#if detail?.thumbnailUrl}
+										<img src={detail.thumbnailUrl} alt="" width="48" height="48" loading="lazy" onerror={(e) => e.currentTarget.remove()} />
+									{/if}
+								</span>
+								<span class="pc-row__body">
+									<span class="pc-row__title">{exercise.name}</span>
+									<span class="pc-row__sub"
+										>{needs}{unweighed ? ' · load not weighed' : ''}{detail && !detail.clip ? ' · no clip' : ''}</span
+									>
+									{#if exercise.primaryAreas.length}
+										<span class="pc-tags">
+											{#each exercise.primaryAreas.slice(0, 2) as area (area)}<span class="pc-tag">{areaLabel[area] ?? area}</span>{/each}
+										</span>
+									{/if}
+									{#if exercise.lighterLoadNote}<span class="pc-row__meta">{exercise.lighterLoadNote}</span>{/if}
+								</span>
+								<span class="pc-row__trail pc-num">{exercise.sets} × {dose(exercise.prescription)}</span>
+								<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
+							</a>
+						</li>
+					{/each}
+				</ol>
+				{#if plasticBar}
+					<!-- TODO(server): no bar weight is stored yet, so it is always unmeasured. -->
+					<p class="pc-section-note">Barbell weight not measured, so barbell moves log reps only. <a href={gearHref}>Edit gear</a></p>
+				{/if}
+			</section>
+		{:else if data.noExercises}
+			<div class="pc-empty" role="status">
+				<span class="pc-empty__icon"><Dumbbell size={24} aria-hidden="true" /></span>
+				<p class="pc-empty__title">Nothing fits here</p>
+				<p class="pc-empty__body">{data.noExercises}</p>
+				<div class="pc-actions"><a class="pc-btn" href={gearHref}>Edit gear</a></div>
+			</div>
+		{:else}
+			<div class="pc-empty">
+				<span class="pc-empty__icon"><Dumbbell size={24} aria-hidden="true" /></span>
+				<p class="pc-empty__title">Workout unavailable</p>
+				<p class="pc-empty__body">The workout service didn't answer. Reload to try again.</p>
+			</div>
+		{/if}
+
+		<section aria-labelledby="more-h">
+			<div class="pc-sh"><h2 class="pc-sh__title" id="more-h">More in Train</h2></div>
+			<ul class="pc-card is-flush pc-list">
+				<li>
+					<a class="pc-row" href="/train/exercises">
+						<span class="pc-row__body"><span class="pc-row__title">Exercise library</span></span>
+						<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
+					</a>
+				</li>
+				<li>
+					<a class="pc-row" href="/train/plan">
+						<span class="pc-row__body"><span class="pc-row__title">My plan</span><span class="pc-row__sub">Goal, days, places, limits</span></span>
+						<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
+					</a>
+				</li>
+				<li>
+					<a class="pc-row" href="/train/progress">
+						<span class="pc-row__body"><span class="pc-row__title">Progress</span><span class="pc-row__sub">Clips and photos</span></span>
+						<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
+					</a>
+				</li>
+			</ul>
+		</section>
+	{/if}
+</div>
+
+<Sheet id="minutes-sheet" title="Length">
+	<div class="pc-chips" role="group" aria-label="Length">
+		{#each minuteChoices as m (m)}
+			{@render choice(overrideQuery(chosen, { minutes: m }) || '/train', `${m} min`, `${m} min` === minutesText)}
+		{/each}
+	</div>
+	<p class="pc-section-note">Today only.</p>
+</Sheet>
+
+<Sheet id="focus-sheet" title="Focus">
+	<div class="pc-chips" role="group" aria-label="Focus">
+		{@render choice(overrideQuery(chosen, { focus: null }) || '/train', 'Auto', !chosen.focus)}
+		{#each focusChoices as focus (focus)}
+			{@render choice(overrideQuery(chosen, { focus }), dayTypeLabel[focus], chosen.focus === focus)}
+		{/each}
+	</div>
+	<p class="pc-section-note">Today only. Auto follows your split.</p>
+</Sheet>
+
+{#if workout}
+	{@const r = workout.rationale}
+	<Sheet id="why" title="Why this">
+		<dl class="pc-card is-flush facts">
+			<div class="pc-row is-fact"><dt class="pc-row__meta">Day</dt><dd>{dayTypeLabel[workout.dayType]} · {sourceText(r.dayTypeSource)}</dd></div>
+			<div class="pc-row is-fact">
+				<dt class="pc-row__meta">Last {r.inputs.windowDays} days</dt>
+				<dd>
+					{#each r.dayTypes as d, i (d.dayType)}{i ? ' · ' : ''}<span class="pc-num">{d.setsInWindow}</span>
+						{dayTypeLabel[d.dayType].toLowerCase()}{/each} sets
+				</dd>
+			</div>
+			<div class="pc-row is-fact"><dt class="pc-row__meta">Goal</dt><dd>{goalLabel[r.inputs.goal]} · {experienceLabel[r.inputs.experienceUsed]}</dd></div>
+			<div class="pc-row is-fact"><dt class="pc-row__meta">Place</dt><dd>{workout.locationName} · {sourceText(r.inputs.locationSource)}</dd></div>
+			{#if r.excluded.length}
+				<div class="pc-row is-fact">
+					<dt class="pc-row__meta">Left out</dt>
+					<dd>
+						{#each r.excluded as e, i (`${e.reason}${e.region ?? ''}`)}{i ? ' · ' : ''}<span class="pc-num">{e.count}</span>
+							{exclusionText(e.reason, e.region)}{/each}
+					</dd>
+				</div>
+			{/if}
+			{#if r.areaSets.length}
+				<div class="pc-row is-fact"><dt class="pc-row__meta">Muscles today</dt><dd>{r.areaSets.map((a) => areaLabel[a.area] ?? a.area).join(', ')}</dd></div>
+			{/if}
+		</dl>
+		<p class="pc-section-note">
+			Rule-based. Never sets loads or judges recovery.
+			{#each r.evidence as url, i (url)}{i ? ' · ' : 'Sources: '}<a href={url} rel="noreferrer">{new URL(url).hostname.replace(/^www\./, '')}</a>{/each}
+		</p>
+	</Sheet>
+{/if}
+
+<style>
+	.places {
+		margin-bottom: var(--space-4);
+	}
+	.session .pc-title {
+		margin-top: 2px;
+	}
+	.stats {
+		margin-top: var(--space-4);
+	}
+	.stats dd {
+		margin: 0;
+	}
+	.mods {
+		margin-top: var(--space-4);
+	}
+	.start {
+		display: block;
+		margin-top: var(--space-4);
+	}
+	.resume {
+		margin-top: var(--space-4);
+	}
+	.shelf-nav {
+		display: flex;
+		gap: var(--space-2);
+	}
+	.mini {
+		display: block;
+		flex: none;
+		width: 48px;
+		padding: 4px 6px;
+		border-radius: var(--radius-sm);
+		background: var(--surface-2);
+	}
+	.pc-musclecard .pc-row__meta {
+		margin-top: 2px;
+	}
+	.gear {
+		overflow: hidden;
+		max-width: 60%;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+	.error {
+		margin-top: var(--space-2);
+		color: var(--danger);
+		font-size: 13px;
+		font-weight: 600;
+	}
+	.facts dd {
+		margin: 0;
+	}
+	.pc-section-note a {
+		color: var(--done);
+		font-weight: 600;
+	}
+	@media (min-width: 60rem) {
+		.shelf-nav {
+			display: none;
+		}
+	}
+</style>

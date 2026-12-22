@@ -1,0 +1,87 @@
+import { fail } from '@sveltejs/kit';
+import { Effect, Schema } from 'effect';
+import { invokeAction, owner } from '#lib/actions/handlers.server.js';
+import { whenAvailable } from '#lib/server/effect/errors.js';
+import { decodeForm, requestIdOf } from '#lib/server/effect/form.js';
+import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
+import { suggest } from '#lib/server/recipes.js';
+import type { Actions, PageServerLoad } from './$types.js';
+
+/** Today's line comes from the layout; Today adds the dinner suggestions for its Kitchen item. */
+export const load: PageServerLoad = async (event) => {
+	event.depends('coach:agenda');
+	// Dinner ideas are optional on Today: unreachable recipes read as "no suggestions".
+	return { dinner: await runLoad(event, whenAvailable(suggest({ meal: 'dinner', limit: 3 }))) };
+};
+
+const DoneForm = Schema.Struct({
+	id: Schema.NonEmptyString,
+	done: Schema.Literals(['0', '1']),
+	/** Where a plain post goes back to ("What happened?" opens on any screen). */
+	from: Schema.optionalKey(Schema.String)
+});
+
+const safePath = (path: string | undefined) =>
+	path?.startsWith('/') && !path.startsWith('//') ? path : '/';
+
+/** What "What happened?" may run: an item's check-off, or its ready action (a career step today). */
+const happenedTools = new Set(['mark_schedule_block_done', 'complete_career_step']);
+
+export const actions: Actions = {
+	/** One tap in "What happened?": the item's ready action or its check-off, through the action layer. */
+	happened: async (event) => {
+		const form = await event.request.formData();
+		const tool = String(form.get('tool') ?? '');
+		const back = safePath(String(form.get('from') ?? '/'));
+		let input: unknown = null;
+		try {
+			input = JSON.parse(String(form.get('input') ?? 'null'));
+		} catch {
+			input = null;
+		}
+		if (!happenedTools.has(tool) || !input || typeof input !== 'object')
+			return fail(422, { message: 'That item changed. Open What happened? again.' });
+		return runAction(
+			event,
+			Effect.map(
+				invokeAction(
+					tool as 'mark_schedule_block_done',
+					{ ...input, ...requestIdOf(form) },
+					{ context: owner }
+				),
+				(result) => ({ happened: tool, message: String(result.message ?? 'Done.') })
+			),
+			{
+				redirectTo: () => back,
+				failure: (problem) => ({
+					message: problem.status === 422 ? problem.message : "Couldn't save that."
+				})
+			}
+		);
+	},
+
+	/** Checks a schedule block off (`done=1`) or clears the check (`done=0`). */
+	done: async (event) => {
+		const form = await event.request.formData();
+		let done = true;
+		let back = '/';
+		return runAction(
+			event,
+			Effect.gen(function* () {
+				const input = yield* decodeForm(DoneForm)(form);
+				done = input.done === '1';
+				back = safePath(input.from);
+				yield* invokeAction(
+					'mark_schedule_block_done',
+					{ id: input.id, done, ...requestIdOf(form) },
+					{ context: owner }
+				);
+				return { id: input.id, done };
+			}),
+			{
+				redirectTo: () => back,
+				failure: () => ({ message: done ? "Couldn't mark it done." : "Couldn't undo that." })
+			}
+		);
+	}
+};

@@ -1,0 +1,207 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/budgets/household-budget/accounts/checking/register?pageSize=5"
+  },
+  "response": {
+    "status": 200,
+    "revision": "7",
+    "retryAfterPresent": false,
+    "body": {
+      "budgetName": "Household Budget",
+      "actorRole": "owner",
+      "currencyCode": "USD",
+      "today": "2026-12-10",
+      "revision": 7,
+      "selectedAccountId": "checking",
+      "accounts": [
+        {
+          "id": "checking",
+          "name": "Everyday Checking",
+          "kind": "cash",
+          "status": "active",
+          "balanceMilliunits": 940000,
+          "paymentCategoryId": null,
+          "replacedByAccountId": null
+        }
+      ],
+      "categories": [
+        {
+          "id": "housing",
+          "groupName": "Bills",
+          "name": "Housing",
+          "kind": "spending",
+          "hidden": false,
+          "availableMilliunits": 0
+        },
+        {
+          "id": "utilities",
+          "groupName": "Bills",
+          "name": "Utilities",
+          "kind": "spending",
+          "hidden": false,
+          "availableMilliunits": 0
+        },
+        {
+          "id": "groceries",
+          "groupName": "Needs",
+          "name": "Groceries",
+          "kind": "spending",
+          "hidden": false,
+          "availableMilliunits": 0
+        },
+        {
+          "id": "transportation",
+          "groupName": "Needs",
+          "name": "Transportation",
+          "kind": "spending",
+          "hidden": false,
+          "availableMilliunits": 0
+        },
+        {
+          "id": "emergency-fund",
+          "groupName": "Goals",
+          "name": "Emergency fund",
+          "kind": "spending",
+          "hidden": false,
+          "availableMilliunits": 0
+        },
+        {
+          "id": "api-groceries",
+          "groupName": "Coach Test",
+          "name": "Groceries",
+          "kind": "spending",
+          "hidden": false,
+          "availableMilliunits": 205000
+        },
+        {
+          "id": "api-rent",
+          "groupName": "Coach Test",
+          "name": "Rent",
+          "kind": "spending",
+          "hidden": false,
+          "availableMilliunits": 35000
+        }
+      ],
+      "transactions": [
+        {
+          "id": "transaction-42294ed6a9d1e908b1ffdcb72275624a",
+          "accountId": "checking",
+          "date": "2026-12-10",
+          "payee": "Corner Market",
+          "memo": "",
+          "categoryKind": "split",
+          "categoryId": null,
+          "categoryName": "Split",
+          "amountMilliunits": -60000,
+          "clearedStatus": "cleared",
+          "approved": true,
+          "flag": null,
+          "categoryAvailableMilliunits": null,
+          "transferId": null,
+          "transferAccountId": null,
+          "transferAccountName": null,
+          "transferPeerTransactionId": null,
+          "transferLeg": null,
+          "transferPeerClearedStatus": null,
+          "transferPeerIsSplit": false,
+          "splitLines": [
+            {
+              "id": "line-0-9cbad751d104444b2fd8667c2c540301",
+              "memo": "",
+              "categoryKind": "category",
+              "categoryId": "api-groceries",
+              "categoryName": "Groceries",
+              "transferId": null,
+              "transferAccountId": null,
+              "transferAccountName": null,
+              "transferPeerTransactionId": null,
+              "transferLeg": null,
+              "transferPeerClearedStatus": null,
+              "amountMilliunits": -45000
+            },
+            {
+              "id": "line-1-82bd10059a1e86b358a0f193da33a75c",
+              "memo": "",
+              "categoryKind": "category",
+              "categoryId": "api-rent",
+              "categoryName": "Rent",
+              "transferId": null,
+              "transferAccountId": null,
+              "transferAccountName": null,
+              "transferPeerTransactionId": null,
+              "transferLeg": null,
+              "transferPeerClearedStatus": null,
+              "amountMilliunits": -15000
+            }
+          ],
+          "balanceAfterMilliunits": 940000,
+          "revision": 7
+        },
+        {
+          "id": "opening-checking",
+          "accountId": "checking",
+          "date": "2026-12-10",
+          "payee": "Starting balance",
+          "memo": "",
+          "categoryKind": "ready-to-assign",
+          "categoryId": null,
+          "categoryName": "Ready to Assign",
+          "amountMilliunits": 1000000,
+          "clearedStatus": "cleared",
+          "approved": true,
+          "flag": null,
+          "categoryAvailableMilliunits": null,
+          "transferId": null,
+          "transferAccountId": null,
+          "transferAccountName": null,
+          "transferPeerTransactionId": null,
+          "transferLeg": null,
+          "transferPeerClearedStatus": null,
+          "transferPeerIsSplit": false,
+          "splitLines": [],
+          "balanceAfterMilliunits": 1000000,
+          "revision": 1
+        }
+      ],
+      "clearedBalanceMilliunits": 940000,
+      "unclearedBalanceMilliunits": 0,
+      "matchingTransactionCount": 2,
+      "needsApprovalCount": 0,
+      "payeeStats": [
+        {
+          "payee": "Corner Market",
+          "transactionCount": 1,
+          "averageOutflowMilliunits": 60000,
+          "firstSeenDate": "2026-12-10",
+          "usualCategoryName": null,
+          "recentOutflowMilliunits": [60000]
+        },
+        {
+          "payee": "Starting balance",
+          "transactionCount": 1,
+          "averageOutflowMilliunits": 0,
+          "firstSeenDate": "2026-12-10",
+          "usualCategoryName": null,
+          "recentOutflowMilliunits": []
+        }
+      ],
+      "query": {
+        "search": "",
+        "cleared": "all",
+        "cashFlow": "all",
+        "category": "all",
+        "approval": "all",
+        "flag": "all",
+        "fromDate": null,
+        "throughDate": null,
+        "sort": "newest",
+        "page": 1,
+        "pageSize": 5
+      },
+      "hasPreviousPage": false,
+      "hasNextPage": false,
+      "scheduledTransactions": []
+    }
+  }
+}

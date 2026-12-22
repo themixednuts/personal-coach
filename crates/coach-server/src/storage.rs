@@ -1,0 +1,280 @@
+//! The SQLite database: one connection behind a mutex, migrated at open from the migrations
+//! `build.rs` generates from `schema.rs`. Modules run their queries with `read` (a deferred
+//! transaction) or `write` (an immediate one), using the typed query builder.
+
+use std::{error::Error, fs, path::Path, sync::Arc, time::Duration};
+
+use coach_core::goals::Goal;
+use coach_core::nutrition::FoodEntry;
+use drizzle::{
+    core::{
+        desc,
+        expr::{Nullability, eq},
+        types::DataType,
+    },
+    error::DrizzleError,
+    migrations::{Migration, Tracking},
+    sqlite::{
+        TransactionConfig,
+        pragma::Pragma,
+        prelude::{SQLiteInsertValue, SQLiteUpdateValue, SQLiteValue},
+        rusqlite::{Drizzle, Transaction},
+    },
+};
+use rusqlite::Connection;
+use tokio::{sync::Mutex, task::spawn_blocking};
+
+pub use crate::schema::*;
+
+pub type StorageError = Box<dyn Error + Send + Sync>;
+pub type Tx<'a> = Transaction<'a, Schema>;
+pub type DbResult<T> = Result<T, DrizzleError>;
+
+/// The migrations `build.rs` generated into `drizzle/`, oldest first.
+pub fn migrations() -> Vec<Migration> {
+    drizzle::include_migrations!("./drizzle").to_vec()
+}
+
+/// The current time as stored in `*_at` columns.
+pub fn now() -> String {
+    time_text(jiff::Timestamp::now())
+}
+
+/// A time as stored in `*_at` columns: `YYYY-MM-DDTHH:MM:SS.sssZ`, UTC, so times compare as
+/// text.
+pub fn time_text(time: jiff::Timestamp) -> String {
+    time.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+}
+
+/// A value for a nullable column in an insert: `None` inserts NULL.
+pub fn nullable<'a, T, U>(value: Option<T>) -> SQLiteInsertValue<'a, SQLiteValue<'a>, U>
+where
+    T: Into<SQLiteInsertValue<'a, SQLiteValue<'a>, U>>,
+{
+    value.map_or(SQLiteInsertValue::Null, Into::into)
+}
+
+/// A value for a nullable column in an update: `None` sets NULL.
+pub fn set_nullable<'a, T, U, Target, N>(
+    value: Option<T>,
+) -> SQLiteUpdateValue<'a, SQLiteValue<'a>, U, Target, N>
+where
+    T: Into<SQLiteUpdateValue<'a, SQLiteValue<'a>, U, Target, N>>,
+    Target: DataType,
+    N: Nullability,
+{
+    value.map_or(SQLiteUpdateValue::Null, Into::into)
+}
+
+/// An error for a row that should exist inside the current transaction but doesn't.
+pub fn vanished(what: &str) -> DrizzleError {
+    DrizzleError::Other(format!("{what} vanished").into())
+}
+
+#[derive(Clone)]
+pub struct CoachDb {
+    db: Arc<Mutex<Drizzle<Schema>>>,
+}
+
+impl CoachDb {
+    pub fn open(path: &Path) -> Result<Self, StorageError> {
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            fs::create_dir_all(parent)?;
+        }
+        let (db, _) = Drizzle::<Schema>::new(Connection::open(path)?);
+        db.execute(Pragma::foreign_keys(true))?;
+        db.migrate(&migrations(), Tracking::SQLITE)?;
+        db.conn().busy_timeout(Duration::from_secs(2))?;
+        Ok(Self {
+            db: Arc::new(Mutex::new(db)),
+        })
+    }
+
+    async fn run<T: Send + 'static>(
+        &self,
+        mode: TransactionConfig,
+        work: impl FnOnce(&Tx<'_>, Schema) -> DbResult<T> + Send + 'static,
+    ) -> Result<T, StorageError> {
+        let mut db = self.db.clone().lock_owned().await;
+        Ok(spawn_blocking(move || db.transaction(mode, |tx| work(tx, *tx.schema()))).await??)
+    }
+
+    /// Runs `work` in a deferred transaction, for reads.
+    pub async fn read<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Tx<'_>, Schema) -> DbResult<T> + Send + 'static,
+    ) -> Result<T, StorageError> {
+        self.run(TransactionConfig::Deferred, work).await
+    }
+
+    /// Runs `work` in an immediate transaction: it commits when `work` returns `Ok`.
+    pub async fn write<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Tx<'_>, Schema) -> DbResult<T> + Send + 'static,
+    ) -> Result<T, StorageError> {
+        self.run(TransactionConfig::Immediate, work).await
+    }
+
+    /// Runs an immediate transaction synchronously during startup/setup before the database is
+    /// shared across concurrent tasks.
+    pub fn write_sync<T>(
+        &self,
+        work: impl FnOnce(&Tx<'_>, Schema) -> DbResult<T>,
+    ) -> Result<T, StorageError> {
+        let mut db = self
+            .db
+            .try_lock()
+            .map_err(|_| StorageError::from("database busy during synchronous initialization"))?;
+        Ok(db.transaction(TransactionConfig::Immediate, |tx| work(tx, *tx.schema()))?)
+    }
+
+    pub async fn read_goal(&self) -> Result<(u32, Goal), StorageError> {
+        self.read(|tx, s| {
+            let row: Option<SelectPersonalGoal> = tx
+                .select(())
+                .from(s.personal_goal)
+                .r#where(eq(s.personal_goal.id, 1))
+                .get()?;
+            Ok(row.map_or_else(|| (0, Goal::default()), |row| (row.version, row.payload)))
+        })
+        .await
+    }
+
+    /// Saves when `version` is current. A save that doesn't apply still succeeds when the
+    /// stored goal already equals `goal` (a retry of a save that landed).
+    pub async fn save_goal(&self, version: u32, goal: Goal) -> Result<bool, StorageError> {
+        self.write(move |tx, s| {
+            let goals = s.personal_goal;
+            let row: Option<SelectPersonalGoal> =
+                tx.select(()).from(goals).r#where(eq(goals.id, 1)).get()?;
+            match row {
+                None if version == 0 => {
+                    tx.insert(goals)
+                        .values([InsertPersonalGoal::new(1u32, goal).with_id(1)])
+                        .execute()?;
+                    Ok(true)
+                }
+                Some(row) if row.version == version => {
+                    tx.update(goals)
+                        .set(
+                            UpdatePersonalGoal::default()
+                                .with_version(version + 1)
+                                .with_payload(goal),
+                        )
+                        .r#where(eq(goals.id, 1))
+                        .execute()?;
+                    Ok(true)
+                }
+                row => Ok(row.is_some_and(|row| row.payload == goal)),
+            }
+        })
+        .await
+    }
+
+    pub async fn food_entries(&self, day: String) -> Result<Vec<FoodEntry>, StorageError> {
+        self.read(move |tx, s| {
+            let entries: Vec<SelectFoodLog> = tx
+                .select(())
+                .from(s.food_log)
+                .r#where(eq(s.food_log.day, day))
+                .order_by(desc(s.food_log.id))
+                .all()?;
+            Ok(entries.into_iter().map(|entry| entry.payload).collect())
+        })
+        .await
+    }
+
+    /// Logs once per `request_id`; a retry with the same day and entry succeeds.
+    pub async fn log_food(
+        &self,
+        request_id: String,
+        day: String,
+        entry: FoodEntry,
+    ) -> Result<bool, StorageError> {
+        self.write(move |tx, s| {
+            let food = s.food_log;
+            let payload = serde_json::to_value(&entry)?;
+            let inserted = tx
+                .insert(food)
+                .values([InsertFoodLog::new(&request_id, &day, entry)])
+                .on_conflict_do_nothing()
+                .execute()?;
+            if inserted == 1 {
+                return Ok(true);
+            }
+            let receipt: Option<SelectFoodLog> = tx
+                .select(())
+                .from(food)
+                .r#where(eq(food.request_id, request_id))
+                .get()?;
+            Ok(receipt.is_some_and(|receipt| {
+                receipt.day == day && serde_json::to_value(&receipt.payload).ok() == Some(payload)
+            }))
+        })
+        .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use drizzle::migrations::MigrateOutcome;
+
+    use super::*;
+
+    #[test]
+    fn a_fresh_database_migrates_from_the_embedded_baseline_and_again_is_a_no_op() {
+        let migrations = migrations();
+        assert_eq!(migrations.len(), 1, "one baseline migration");
+        let (db, _) = Drizzle::<Schema>::new(Connection::open_in_memory().unwrap());
+
+        match db.migrate(&migrations, Tracking::SQLITE).unwrap() {
+            MigrateOutcome::Applied { tags } => assert_eq!(tags, [migrations[0].tag()]),
+            MigrateOutcome::UpToDate => panic!("a fresh database has nothing applied"),
+        }
+        assert!(matches!(
+            db.migrate(&migrations, Tracking::SQLITE).unwrap(),
+            MigrateOutcome::UpToDate
+        ));
+
+        // The migrated database is exactly what `schema.rs` declares.
+        let live = db.introspect().unwrap();
+        let declared = drizzle::migrations::Schema::to_snapshot(&Schema::new());
+        let diff = drizzle::migrations::diff_with(
+            &live,
+            &declared,
+            &drizzle::migrations::DiffOptions::new(),
+        )
+        .unwrap();
+        assert!(diff.statements.is_empty(), "{:#?}", diff.statements);
+    }
+
+    #[tokio::test]
+    async fn goals_save_once_per_version_and_a_retry_succeeds() {
+        let (db, path) = crate::foods::tests::temp_db("goals");
+        assert_eq!(db.read_goal().await.unwrap().0, 0);
+        let goal = Goal {
+            calories: Some(2200),
+            cuisine_preferences: vec!["dominican".into(), "thai".into()],
+            ..Goal::default()
+        };
+        assert!(db.save_goal(0, goal).await.unwrap());
+        let (version, saved) = db.read_goal().await.unwrap();
+        assert_eq!(version, 1);
+        assert_eq!(saved.cuisine_preferences, ["dominican", "thai"]);
+
+        let same = Goal {
+            calories: Some(2200),
+            cuisine_preferences: vec!["dominican".into(), "thai".into()],
+            ..Goal::default()
+        };
+        assert!(db.save_goal(0, same).await.unwrap(), "a retry succeeds");
+        assert!(!db.save_goal(0, Goal::default()).await.unwrap());
+        assert!(db.save_goal(1, Goal::default()).await.unwrap());
+        assert_eq!(db.read_goal().await.unwrap().0, 2);
+        drop(db);
+        let _ = fs::remove_file(path);
+    }
+}

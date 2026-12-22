@@ -1,0 +1,24 @@
+//! Workspace domain types and ports. No web or persistence dependencies.
+
+pub mod actions;
+pub mod barcode;
+pub mod body;
+pub mod calendar;
+pub mod cooking;
+pub mod devices;
+pub mod exercises;
+pub mod fdc;
+pub mod fitness;
+pub mod food;
+pub mod goals;
+pub mod ingredient_line;
+pub mod nutrition;
+pub mod plan;
+pub mod pricing;
+pub mod recipe;
+pub mod recipe_identity;
+pub mod recipe_nutrition;
+pub mod schedule;
+pub mod suggest;
+pub mod training;
+pub mod units;

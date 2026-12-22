@@ -1,0 +1,29 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/budgets/household-budget/bank-items?attention=all"
+  },
+  "response": {
+    "status": 200,
+    "revision": null,
+    "retryAfterPresent": false,
+    "body": {
+      "items": [
+        {
+          "itemId": "bank-item:[\"feed-checking\",\"golden-bank-1\"]",
+          "feedId": "feed-checking",
+          "budgetAccountId": "checking",
+          "state": "posted",
+          "postedAtMillis": 1796925600000,
+          "transactedAtMillis": null,
+          "amountMilliunits": -7500,
+          "description": "Coffee Roasters",
+          "matchKind": "imported",
+          "transactionId": "bank:[\"feed-checking\",\"golden-bank-1\"]",
+          "reviewRequired": false,
+          "matchCandidates": []
+        }
+      ]
+    }
+  }
+}

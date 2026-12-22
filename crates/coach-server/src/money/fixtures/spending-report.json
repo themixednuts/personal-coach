@@ -1,0 +1,31 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/budgets/household-budget/reports/spending?months=2"
+  },
+  "response": {
+    "status": 200,
+    "revision": null,
+    "retryAfterPresent": false,
+    "body": {
+      "month": "2026-12",
+      "monthLabel": "December 2026",
+      "totalSpendingMilliunits": 60000,
+      "categories": [],
+      "trend": [
+        {
+          "month": "2026-11",
+          "monthLabel": "November 2026",
+          "spendingMilliunits": 0,
+          "incomeMilliunits": 0
+        },
+        {
+          "month": "2026-12",
+          "monthLabel": "December 2026",
+          "spendingMilliunits": 60000,
+          "incomeMilliunits": 1000000
+        }
+      ]
+    }
+  }
+}

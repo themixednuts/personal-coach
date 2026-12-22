@@ -1,0 +1,25 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/budgets/household-budget/months/2026-12/assignments"
+  },
+  "response": {
+    "status": 409,
+    "revision": null,
+    "retryAfterPresent": false,
+    "body": {
+      "error": {
+        "code": "revision_conflict",
+        "message": "The budget changed since this was prepared. Refresh and review before trying again.",
+        "retryable": false,
+        "details": {
+          "reason": "revision_changed",
+          "scope": "budget",
+          "id": null,
+          "expectedRevision": 4,
+          "actualRevision": 14
+        }
+      }
+    }
+  }
+}

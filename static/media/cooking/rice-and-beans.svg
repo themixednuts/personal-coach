@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 360" role="img">
+  <title>Make the sides while the chicken simmers</title>
+  <rect width="720" height="360" rx="20" fill="#f3eee5"/>
+  <g transform="translate(180 150)">
+    <path d="M-115 -9 L-102 80 Q-99 103 -72 103 H72 Q99 103 102 80 L115 -9Z" fill="#4a666d"/>
+    <ellipse rx="116" ry="34" fill="#f8edcc" stroke="#4a666d" stroke-width="9"/>
+    <path d="M-57 -2 l10 -5 m13 9 l7 -4 m10 -7 l9 2 m11 9 l10 -4 m35 1 l10 5 m18 -11 l7 4 m-68 -10 l11 6 m-97 1 l6 4" stroke="#b49d65" stroke-width="4" stroke-linecap="round"/>
+    <path d="M-117 17 h-33 m267 0 h33" stroke="#28424a" stroke-width="11" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(540 150)">
+    <path d="M-115 -9 L-102 80 Q-99 103 -72 103 H72 Q99 103 102 80 L115 -9Z" fill="#785946"/>
+    <ellipse rx="116" ry="34" fill="#b3765d" stroke="#785946" stroke-width="9"/>
+    <path d="M-79 0 c0 -10 21 -13 18 -4 s-18 13 -18 4 M-42 4 c0 -9 24 -16 21 -5 s-21 13 -21 5 M-7 -10 c2 -8 23 -8 21 3 s-23 8 -21 -3 M21 9 c0 -11 24 -16 22 -5 s-22 17 -22 5 M61 -2 c0 -8 19 -9 18 1 s-18 10 -18 -1" fill="#733f3a"/>
+    <path d="M-117 17 h-33 m267 0 h33" stroke="#553d32" stroke-width="11" stroke-linecap="round"/>
+  </g>
+  <g fill="#202a30" font-family="system-ui,sans-serif" font-size="23" text-anchor="middle">
+    <text x="180" y="303">Rice: 15 min, then rest 5</text><text x="540" y="303">Cooked beans: warm gently</text>
+  </g>
+</svg>

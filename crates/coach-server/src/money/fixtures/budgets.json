@@ -1,0 +1,26 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/budgets"
+  },
+  "response": {
+    "status": 200,
+    "revision": null,
+    "retryAfterPresent": false,
+    "body": {
+      "budgets": [
+        {
+          "budgetId": "household-budget",
+          "name": "Household Budget",
+          "role": "owner",
+          "currencyCode": "USD",
+          "timeZone": "America/Chicago",
+          "lifecycleStatus": "active",
+          "currentMonth": "2026-12",
+          "revision": 4
+        }
+      ],
+      "scopes": ["budget:read"]
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+	"aliases": [
+		{
+			"exerciseId": "barbell-bench-press-medium-grip",
+			"aliases": ["Bench Press"],
+			"why": "What lifters call the flat barbell bench press; the library names it by grip."
+		},
+		{
+			"exerciseId": "standing-military-press",
+			"aliases": ["Overhead Press"],
+			"why": "The standing barbell press is the lift \"overhead press\" and \"OHP\" refer to."
+		},
+		{
+			"exerciseId": "barbell-deadlift",
+			"aliases": ["Deadlift"],
+			"why": "The conventional barbell deadlift is what an unqualified \"deadlift\" means."
+		}
+	]
+}

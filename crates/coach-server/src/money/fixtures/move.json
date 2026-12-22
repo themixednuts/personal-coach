@@ -1,0 +1,26 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/budgets/household-budget/months/2026-12/moves"
+  },
+  "response": {
+    "status": 200,
+    "revision": "6",
+    "retryAfterPresent": false,
+    "body": {
+      "commandId": "api-a2f03eba0a4cd76f327642b5b87382889c30fa00",
+      "month": "2026-12",
+      "fromCategoryId": "api-groceries",
+      "toCategoryId": "api-rent",
+      "amountMilliunits": 50000,
+      "readyToAssignMilliunits": 700000,
+      "fromCategoryAssignedMilliunits": 250000,
+      "fromCategoryAvailableMilliunits": 250000,
+      "toCategoryAssignedMilliunits": 50000,
+      "toCategoryAvailableMilliunits": 50000,
+      "previousRevision": 5,
+      "revision": 6,
+      "committedAtMillis": 1796925600000
+    }
+  }
+}

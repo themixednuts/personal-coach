@@ -1,0 +1,81 @@
+import { fail } from '@sveltejs/kit';
+import { Effect, Schema } from 'effect';
+import { whenAvailable } from '#lib/server/effect/errors.js';
+import { decodeRequest } from '#lib/server/effect/form.js';
+import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
+import { today } from '#lib/server/nutrition.js';
+import { listPantry } from '#lib/server/pantry.js';
+import { importRecipe, restoreRecipe, suggest } from '#lib/server/recipes.js';
+import { readStaples } from '#lib/server/preferences.js';
+import { meals } from '#lib/recipes.js';
+import type { Actions, PageServerLoad } from './$types.js';
+
+/** What to cook: a short ranked page from `/v1/recipes/suggest`, never the whole library. */
+export const load: PageServerLoad = async (event) => {
+	const { url, depends } = event;
+	depends('coach:kitchen');
+	const meal = meals.find((m) => m === url.searchParams.get('meal')) ?? null;
+	const cookNow = url.searchParams.get('now') === '1';
+	const quick = url.searchParams.get('quick') === '30' ? 30 : null;
+	const offset = Math.max(0, Math.min(500, Number(url.searchParams.get('from')) || 0));
+	// Null renders each part's "unavailable" state; drift still fails loudly.
+	const [suggestions, pantry, staples] = await runLoad(
+		event,
+		Effect.all(
+			[
+				whenAvailable(suggest({ meal, cookNow, maxMinutes: quick, offset, limit: 6 })),
+				whenAvailable(listPantry),
+				whenAvailable(readStaples)
+			],
+			{ concurrency: 'unbounded' }
+		)
+	);
+	return {
+		today: today(),
+		requestId: crypto.randomUUID(),
+		pantryCount: pantry?.length ?? null,
+		staples,
+		suggestions,
+		filters: { meal, cookNow, quick, offset }
+	};
+};
+
+const RestoreForm = Schema.Struct({ id: Schema.NonEmptyString });
+
+export const actions: Actions = {
+	import: async (event) => {
+		const form = await event.request.formData();
+		const link = String(form.get('url') ?? '').trim();
+		if (!/^https?:\/\/\S+$/i.test(link))
+			return fail(422, {
+				import: { url: link, message: 'Paste a web address that starts with https://' }
+			});
+		const requestId = String(form.get('requestId') ?? '') || crypto.randomUUID();
+		return runAction(event, importRecipe({ requestId, url: link }), {
+			redirectTo: (recipe) => `/food/recipes/${encodeURIComponent(recipe.id)}`,
+			redirectEnhanced: true,
+			failure: (problem) => ({
+				import: {
+					url: link,
+					message:
+						problem.status === 422
+							? problem.message || 'No recipe found on that page.'
+							: problem.error._tag === 'CoachHttpError' && problem.error.status === 502
+								? "Couldn't reach that site. Try again."
+								: "Couldn't import the recipe. Try again."
+				}
+			})
+		});
+	},
+
+	restoreRecipe: (event) =>
+		runAction(
+			event,
+			Effect.flatMap(decodeRequest(RestoreForm)(event.request), (form) => restoreRecipe(form.id)),
+			{
+				redirectTo: () => '/food/cook',
+				redirectEnhanced: true,
+				failure: () => ({ message: "Couldn't restore the recipe." })
+			}
+		)
+};

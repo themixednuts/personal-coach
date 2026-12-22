@@ -1,0 +1,59 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/budgets/household-budget/transactions?categoryId=api-groceries"
+  },
+  "response": {
+    "status": 200,
+    "revision": "7",
+    "retryAfterPresent": false,
+    "body": {
+      "revision": 7,
+      "transactions": [
+        {
+          "id": "transaction-42294ed6a9d1e908b1ffdcb72275624a",
+          "accountId": "checking",
+          "accountName": "Everyday Checking",
+          "date": "2026-12-10",
+          "payee": "Corner Market",
+          "memo": "",
+          "categoryKind": "split",
+          "categoryId": null,
+          "categoryName": null,
+          "amountMilliunits": -60000,
+          "categoryAmountMilliunits": -45000,
+          "clearedStatus": "cleared",
+          "approved": true,
+          "flag": null,
+          "transferId": null,
+          "transferAccountId": null,
+          "splitLines": [
+            {
+              "id": "line-0-9cbad751d104444b2fd8667c2c540301",
+              "memo": "",
+              "categoryKind": "category",
+              "categoryId": "api-groceries",
+              "categoryName": "Groceries",
+              "transferAccountId": null,
+              "amountMilliunits": -45000
+            },
+            {
+              "id": "line-1-82bd10059a1e86b358a0f193da33a75c",
+              "memo": "",
+              "categoryKind": "category",
+              "categoryId": "api-rent",
+              "categoryName": "Rent",
+              "transferAccountId": null,
+              "amountMilliunits": -15000
+            }
+          ],
+          "revision": 7
+        }
+      ],
+      "matchingTransactionCount": 1,
+      "page": 1,
+      "pageSize": 50,
+      "hasNextPage": false
+    }
+  }
+}

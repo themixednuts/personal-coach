@@ -1,0 +1,268 @@
+<script lang="ts">
+	/**
+	 * Waiting to sync: changes kept by your coach server, not (yet) in the budget or any balance.
+	 * Cash entries wait for their details; waiting changes send themselves in order once the budget
+	 * answers; refused ones stay on the review list with the budget's reason until discarded.
+	 */
+	import { enhance, type SubmitFunction } from '$app/forms';
+	import { invalidateAll } from '$app/navigation';
+	import { RefreshCw } from '@lucide/svelte';
+	import { cashText } from '#lib/cash.js';
+	import { dayLabel, gateTitle, operationLabel, reasonText } from '#lib/money/labels.js';
+	import { money } from '#lib/money.js';
+	import PageHeader from '#lib/ui/PageHeader.svelte';
+	import { showToast } from '#lib/ui/toast.svelte.js';
+	import type { PageProps } from './$types.js';
+
+	let { data, form }: PageProps = $props();
+	type Item = (typeof data.outbox.items)[number];
+	const live = $derived(data.outbox.items.filter((i) => !i.discardedAt && !i.appliedAt));
+	const details = $derived(live.filter((i) => i.state === 'needsDetails'));
+	const waiting = $derived(live.filter((i) => i.state === 'waiting'));
+	const review = $derived(live.filter((i) => i.state === 'review'));
+	const discarded = $derived(data.outbox.items.filter((i) => i.discardedAt && !i.appliedAt));
+	const failedForm = $derived(form && 'form' in form && 'message' in form && !('ok' in form) ? String(form.form) : null);
+	const failure = $derived(form && 'message' in form ? String(form.message) : null);
+	const canSend = $derived(data.summary.connected && data.summary.canWrite && !!data.accounts);
+
+	let saving = $state(false);
+	const write: SubmitFunction = () => {
+		saving = true;
+		return async ({ result, update }) => {
+			try {
+				if (result.type === 'success' && result.data && 'ok' in result.data) {
+					await invalidateAll();
+					showToast(String(result.data.message));
+				} else await update({ reset: false });
+			} finally {
+				saving = false;
+			}
+		};
+	};
+
+	const body = (item: Item) => (item.body && typeof item.body === 'object' ? (item.body as Record<string, unknown>) : {});
+	/** What the change is, from its own body: an amount, a payee or memo, a date. */
+	function describe(item: Item) {
+		const b = body(item);
+		if (item.operation === 'addTransaction' && item.state === 'needsDetails' && typeof b.amountMilliunits === 'number')
+			return cashText({ amountCents: Math.abs(b.amountMilliunits) / 10, memo: typeof b.memo === 'string' && b.memo ? b.memo : null });
+		const parts = [operationLabel(item.operation)];
+		if (typeof b.payee === 'string' && b.payee) parts.push(b.payee);
+		if (typeof b.amountMilliunits === 'number') parts.push(money(b.amountMilliunits, { signed: b.amountMilliunits > 0 }));
+		else if (typeof b.assignedMilliunits === 'number') parts.push(`Assigned ${money(b.assignedMilliunits)}`);
+		return parts.join(' · ');
+	}
+	const day = (item: Item) => {
+		const b = body(item);
+		return typeof b.date === 'string' ? dayLabel(b.date) : dayLabel(item.createdAt);
+	};
+	const lastError: Record<string, string> = {
+		unreachable: "Your budget couldn't be reached",
+		maintenance: 'Your budget was updating',
+		reauthRequired: 'Your budget connection expired; reconnect in Settings › Budget'
+	};
+	const problemOf = (item: Item) => {
+		const p = item.problem && typeof item.problem === 'object' ? (item.problem as { message?: unknown }) : null;
+		return typeof p?.message === 'string' ? p.message : null;
+	};
+</script>
+
+<svelte:head><title>Waiting to sync · Money</title></svelte:head>
+
+{#snippet discard(item: Item, label = 'Discard')}
+	<form method="POST" action="?/discard" use:enhance={write}>
+		<input type="hidden" name="id" value={item.id} />
+		<button class="pc-btn pc-btn--sm" disabled={saving} aria-label={`${label} ${describe(item)}`}>{label}</button>
+	</form>
+{/snippet}
+
+{#snippet problem(item: Item)}
+	{#if failedForm === `item:${item.id}`}<p class="error" role="alert">{failure}</p>{/if}
+{/snippet}
+
+<div class="page sync">
+	<PageHeader title="Waiting to sync" back={{ href: '/money', label: 'Money' }} />
+	<p class="pc-row__meta intro">Kept on your coach server. None of this is in your budget or any balance until it syncs.</p>
+
+	{#if data.gate}
+		<p class="pc-callout" role="status"><strong>{gateTitle[!data.gate.configured && data.gate.status === 'notConnected' ? 'notConfigured' : data.gate.status]}.</strong> {data.gate.message}</p>
+	{/if}
+
+	<section aria-labelledby="details-h">
+		<div class="pc-sh"><h2 class="pc-sh__title" id="details-h">Cash entries</h2><span class="pc-sh__meta">{details.length}</span></div>
+		<ul class="pc-card is-flush pc-list">
+			{#each details as item (item.id)}
+				<li class="pc-row entry">
+					<span class="pc-row__body">
+						<span class="pc-row__title">{describe(item)}</span>
+						<span class="pc-row__meta">Spent {day(item)} · needs account, payee and category</span>
+					</span>
+					{#if canSend}
+						<details class="complete" open={failedForm === `item:${item.id}`}>
+							<summary class="pc-btn pc-btn--sm pc-btn--primary">Add details</summary>
+							<form class="fields" method="POST" action="?/complete" use:enhance={write}>
+								<input type="hidden" name="id" value={item.id} />
+								<input type="hidden" name="requestId" value={data.requestIds[item.id]} />
+								<label class="pc-field">
+									<span>Account</span>
+									<select name="accountId" required>
+										{#each data.accounts ?? [] as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
+									</select>
+								</label>
+								<label class="pc-field">
+									<span>Payee</span>
+									<input name="payee" required maxlength="120" autocomplete="off" placeholder="Where it was spent" />
+								</label>
+								<label class="pc-field">
+									<span>Category</span>
+									<select name="category" required>
+										<option value="" disabled selected>Choose…</option>
+										<option value="rta">Ready to assign</option>
+										{#each data.groups ?? [] as g (g.name)}<optgroup label={g.name}>{#each g.categories as c (c.id)}<option value={`category:${c.id}`}>{c.name}</option>{/each}</optgroup>{/each}
+									</select>
+								</label>
+								<button class="pc-btn pc-btn--primary" disabled={saving}>Send to budget</button>
+							</form>
+						</details>
+					{:else}
+						<span class="pc-row__meta">Connect your budget to send it.</span>
+					{/if}
+					{@render discard(item)}
+					{@render problem(item)}
+				</li>
+			{:else}
+				<li class="pc-row"><span class="pc-row__meta">No cash entries waiting. Add one from Money.</span></li>
+			{/each}
+		</ul>
+	</section>
+
+	<section aria-labelledby="waiting-h">
+		<div class="pc-sh">
+			<h2 class="pc-sh__title" id="waiting-h">Waiting to sync</h2>
+			<span class="pc-sh__meta">{waiting.length}</span>
+		</div>
+		<ul class="pc-card is-flush pc-list">
+			{#each waiting as item (item.id)}
+				<li class="pc-row entry">
+					<span class="pc-row__body">
+						<span class="pc-row__title">{describe(item)}</span>
+						<span class="pc-row__meta">{day(item)}{item.lastError ? ` · ${lastError[item.lastError] ?? item.lastError}` : ''}{item.attempts ? ` · tried ${item.attempts}×` : ''}</span>
+					</span>
+					{@render discard(item)}
+					{@render problem(item)}
+				</li>
+			{:else}
+				<li class="pc-row"><span class="pc-row__meta">Nothing waiting.</span></li>
+			{/each}
+		</ul>
+		{#if waiting.length}
+			<form class="retry" method="POST" action="?/retry" use:enhance={write}>
+				<button class="pc-btn" disabled={saving}><RefreshCw size={16} aria-hidden="true" />Retry now</button>
+				<span class="pc-row__meta">They also retry on their own every 30 seconds, in order.</span>
+			</form>
+			{#if failedForm === 'retry'}<p class="error" role="alert">{failure}</p>{/if}
+		{/if}
+	</section>
+
+	<section aria-labelledby="review-h">
+		<div class="pc-sh"><h2 class="pc-sh__title" id="review-h">To review</h2><span class="pc-sh__meta">{review.length}</span></div>
+		<ul class="pc-card is-flush pc-list">
+			{#each review as item (item.id)}
+				<li class="pc-row entry" data-review>
+					<span class="pc-row__body">
+						<span class="pc-row__title">{describe(item)}</span>
+						<span class="pc-row__meta">{day(item)} · your budget refused it</span>
+						{#if item.reason && reasonText[item.reason]}<span class="reason">{reasonText[item.reason]}</span>{/if}
+						{#if problemOf(item) && !(item.reason && reasonText[item.reason] && problemOf(item)?.startsWith(reasonText[item.reason].slice(0, -1)))}<span class="reason quiet">{problemOf(item)}</span>{/if}
+						<span class="pc-row__meta">It won't be sent again. Discard it, and make the change again if you still want it.</span>
+					</span>
+					{@render discard(item)}
+					{@render problem(item)}
+				</li>
+			{:else}
+				<li class="pc-row"><span class="pc-row__meta">Nothing to review.</span></li>
+			{/each}
+		</ul>
+	</section>
+
+	{#if discarded.length}
+		<details class="discarded">
+			<summary class="pc-sh__title">Discarded ({discarded.length})</summary>
+			<ul class="pc-card is-flush pc-list">
+				{#each discarded as item (item.id)}
+					<li class="pc-row entry">
+						<span class="pc-row__body"><span class="pc-row__title">{describe(item)}</span><span class="pc-row__meta">{day(item)} · discarded</span></span>
+						<form method="POST" action="?/restore" use:enhance={write}>
+							<input type="hidden" name="id" value={item.id} />
+							<button class="pc-btn pc-btn--sm" disabled={saving} aria-label={`Restore ${describe(item)}`}>Restore</button>
+						</form>
+						{@render problem(item)}
+					</li>
+				{/each}
+			</ul>
+		</details>
+	{/if}
+</div>
+
+<style>
+	.intro {
+		margin-bottom: var(--space-3);
+	}
+	.sync > section {
+		margin-top: var(--space-4);
+	}
+	.entry {
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+	.entry .pc-row__body {
+		flex: 1 1 12rem;
+	}
+	.reason {
+		display: block;
+		margin-top: 2px;
+		font-weight: 600;
+		color: var(--accent);
+	}
+	.reason.quiet {
+		font-weight: 450;
+		color: var(--ink-2);
+	}
+	.complete {
+		flex-basis: 100%;
+		order: 3;
+	}
+	.complete > summary {
+		list-style: none;
+		width: fit-content;
+	}
+	.complete[open] > summary {
+		display: none;
+	}
+	.fields {
+		display: grid;
+		gap: var(--space-2);
+	}
+	.retry {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+		margin-top: var(--space-3);
+	}
+	.discarded {
+		margin-top: var(--space-5);
+	}
+	.discarded > summary {
+		min-height: var(--tap);
+		display: flex;
+		align-items: center;
+		cursor: pointer;
+	}
+	.error {
+		flex-basis: 100%;
+		color: var(--danger);
+		font-size: 13px;
+		font-weight: 600;
+	}
+</style>

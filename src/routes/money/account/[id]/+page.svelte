@@ -1,0 +1,465 @@
+<script lang="ts">
+	/**
+	 * An account's register (v2 Transactions list), live from the budget: newest first with the
+	 * running balance. Add a transaction (one category, a split, or a transfer), edit one (its full
+	 * state), approve imported ones, and reconcile against a statement (preview first).
+	 */
+	import { enhance, type SubmitFunction } from '$app/forms';
+	import { invalidateAll } from '$app/navigation';
+	import { ArrowLeftRight, Check, ChevronLeft, ChevronRight, Plus, Scale } from '@lucide/svelte';
+	import MoneyGate from '#lib/money/MoneyGate.svelte';
+	import { ago, dayLabel } from '#lib/money/labels.js';
+	import { amountInput, money as format } from '#lib/money.js';
+	import PageHeader from '#lib/ui/PageHeader.svelte';
+	import Sheet from '#lib/ui/Sheet.svelte';
+	import { showToast } from '#lib/ui/toast.svelte.js';
+	import type { PageProps } from './$types.js';
+
+	let { data, form }: PageProps = $props();
+	const view = $derived(data.view);
+	const register = $derived(view.data?.register ?? null);
+	const currency = $derived(view.summary.currency);
+	const money = (value: number, signed = false) => format(value, { currency, signed });
+	const canWrite = $derived(view.summary.canWrite);
+	const rows = $derived(register?.transactions ?? []);
+	const otherAccounts = $derived((register?.accounts ?? []).filter((a) => a.id !== register?.selectedAccountId && a.status !== 'closed'));
+	const categoryGroups = $derived.by(() => {
+		const by = new Map<string, { id: string; name: string }[]>();
+		for (const c of register?.categories ?? []) {
+			if (c.hidden) continue;
+			by.set(c.groupName, [...(by.get(c.groupName) ?? []), { id: c.id, name: c.name }]);
+		}
+		return [...by.entries()];
+	});
+	const payees = $derived(view.data?.payees.payees ?? []);
+
+	const failedForm = $derived(form && 'form' in form && 'message' in form ? String(form.form) : null);
+	const failure = $derived(form && 'message' in form ? String(form.message) : null);
+	const reconcile = $derived(form && 'reconcile' in form ? form.reconcile : null);
+	const statementBalance = $derived(form && 'statementBalance' in form ? Number(form.statementBalance) : null);
+
+	let sheet = $state<'add' | 'edit' | 'reconcile' | null>(null);
+	let saving = $state(false);
+	let chosenId = $state<string | null>(null);
+	const editId = $derived(chosenId ?? data.txId ?? (failedForm?.startsWith('edit:') ? failedForm.slice(5) : null));
+	const editing = $derived(rows.find((r) => r.id === editId) ?? null);
+
+	const write =
+		(close = true): SubmitFunction =>
+		() => {
+			saving = true;
+			return async ({ result, update }) => {
+				try {
+					if (result.type === 'success' && result.data && 'ok' in result.data) {
+						if (close) sheet = null;
+						await invalidateAll();
+						showToast(String(result.data.message));
+					} else await update({ reset: false });
+				} finally {
+					saving = false;
+				}
+			};
+		};
+	const keep: SubmitFunction = () => {
+		saving = true;
+		return async ({ update }) => {
+			await update({ reset: false, invalidateAll: false });
+			saving = false;
+		};
+	};
+	const open = (which: NonNullable<typeof sheet>, id: string | null = null) => (event: MouseEvent) => {
+		event.preventDefault();
+		chosenId = id;
+		sheet = which;
+	};
+	const initial = (text: string) => (text.trim()[0] ?? '·').toUpperCase();
+	const where = (row: (typeof rows)[number]) =>
+		row.transferAccountId
+			? `Transfer ${row.amountMilliunits < 0 ? 'to' : 'from'} ${row.transferAccountName ?? 'another account'}`
+			: row.categoryKind === 'split'
+				? `Split · ${row.splitLines.map((l) => l.categoryName ?? (l.categoryKind === 'ready-to-assign' ? 'Ready to assign' : 'Transfer')).join(', ')}`
+				: row.categoryKind === 'ready-to-assign'
+					? 'Ready to assign'
+					: (row.categoryName ?? 'No category');
+	const valueOf = (kind: string, id: string | null) => (kind === 'ready-to-assign' ? 'rta' : id ? `category:${id}` : '');
+	const pageHref = (page: number) => {
+		const q = new URLSearchParams();
+		if (data.filters.search) q.set('q', data.filters.search);
+		if (data.filters.approval !== 'all') q.set('approval', data.filters.approval);
+		if (page > 1) q.set('page', String(page));
+		return `?${q}`;
+	};
+	const splitRows = (row: (typeof rows)[number] | null) => {
+		const lines = row?.splitLines.filter((l) => l.categoryKind !== 'transfer') ?? [];
+		return Array.from({ length: Math.max(4, lines.length + 1) }, (_, i) => lines[i] ?? null).slice(0, 8);
+	};
+</script>
+
+<svelte:head><title>{data.account?.name ?? 'Account'} · Money</title></svelte:head>
+
+{#snippet categorySelect(name: string, value: string, required = true)}
+	<select {name} {required} aria-label="Category">
+		<option value="" disabled selected={!value}>Choose…</option>
+		<option value="rta" selected={value === 'rta'}>Ready to assign (income)</option>
+		{#each categoryGroups as [group, list] (group)}
+			<optgroup label={group}>
+				{#each list as c (c.id)}<option value={`category:${c.id}`} selected={value === `category:${c.id}`}>{c.name}</option>{/each}
+			</optgroup>
+		{/each}
+	</select>
+{/snippet}
+
+{#snippet problem(name: string)}
+	{#if failedForm === name && failure}<p class="error" role="alert">{failure}</p>{/if}
+{/snippet}
+
+{#snippet transactionFields(row: (typeof rows)[number] | null, adding: boolean)}
+	{@const outflow = row ? row.amountMilliunits < 0 : true}
+	{@const split = row?.categoryKind === 'split'}
+	{#if adding}
+		<div class="pc-seg wide" role="radiogroup" aria-label="Kind">
+			<label><input type="radio" name="mode" value="single" checked /> One category</label>
+			<label><input type="radio" name="mode" value="split" /> Split</label>
+			<label><input type="radio" name="mode" value="transfer" /> Transfer</label>
+		</div>
+	{:else}
+		<input type="hidden" name="mode" value={split ? 'split' : 'single'} />
+	{/if}
+	<div class="pc-seg wide" role="radiogroup" aria-label="Direction">
+		<label><input type="radio" name="direction" value="outflow" checked={outflow} /> Outflow</label>
+		<label><input type="radio" name="direction" value="inflow" checked={!outflow} /> Inflow</label>
+	</div>
+	<label class="pc-field">
+		<span>Amount</span>
+		<span class="pc-field__affix" aria-hidden="true">$</span>
+		<input class="pc-num" name="amount" inputmode="decimal" required placeholder="0.00" autocomplete="off" value={row ? amountInput(Math.abs(row.amountMilliunits)) : ''} />
+	</label>
+	<label class="pc-field not-transfer">
+		<span>Payee</span>
+		<input name="payee" maxlength="100" placeholder="Market" autocomplete="off" list="payees" value={row?.payee ?? ''} />
+	</label>
+	{#if adding}
+		<label class="pc-field only-transfer">
+			<span>Other account</span>
+			<select name="transferAccountId">
+				{#each otherAccounts as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
+			</select>
+		</label>
+	{/if}
+	{#if adding || !split}
+		<label class="pc-field only-single">
+			<span>Category</span>
+			{@render categorySelect('category', row ? valueOf(row.categoryKind, row.categoryId) : '', false)}
+		</label>
+	{/if}
+	{#if adding || split}
+		<fieldset class="split only-split">
+			<legend class="pc-caption">Split lines (same direction; they add up to the amount)</legend>
+			{#each splitRows(adding ? null : row) as line, i (i)}
+				<div class="line">
+					{@render categorySelect(`line${i}Category`, line ? valueOf(line.categoryKind, line.categoryId) : '', false)}
+					<input class="pc-num" name={`line${i}Amount`} inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label={`Line ${i + 1} amount`} value={line ? amountInput(Math.abs(line.amountMilliunits)) : ''} />
+				</div>
+			{/each}
+		</fieldset>
+	{/if}
+	<label class="pc-field">
+		<span>Date</span>
+		<input name="date" type="date" required value={row?.date ?? data.today} />
+	</label>
+	<label class="pc-field">
+		<span>Memo</span>
+		<input name="memo" maxlength="500" autocomplete="off" value={row?.memo ?? ''} />
+	</label>
+	<label class="pc-check not-transfer"><input type="checkbox" name="cleared" value="cleared" checked={row ? row.clearedStatus === 'cleared' : false} /> Cleared</label>
+{/snippet}
+
+<div class="page register">
+	<PageHeader title={data.account?.name ?? 'Account'} back={{ href: '/money/accounts', label: 'Accounts' }} />
+
+	{#if view.gate}
+		<MoneyGate gate={view.gate} glance={false} />
+	{:else if view.refused}
+		<p class="pc-callout" role="alert">{view.refused.message}</p>
+	{:else if register && data.account}
+		<section class="pc-card balance-card" aria-label="Balance">
+			<p class="pc-stat__label">Working balance</p>
+			<p class="pc-stat-xl pc-num" class:negative={data.account.balanceMilliunits < 0}>{money(data.account.balanceMilliunits)}</p>
+			<p class="pc-row__meta">{money(register.clearedBalanceMilliunits)} cleared · {money(register.unclearedBalanceMilliunits)} uncleared{view.fetchedAt ? ` · as of ${ago(view.fetchedAt)}` : ''}</p>
+			{#if canWrite}
+				<div class="pc-actions">
+					<a class="pc-btn pc-btn--primary" href="#add-tx" onclick={open('add')}><Plus size={16} aria-hidden="true" />Add</a>
+					<a class="pc-btn" href="#reconcile" onclick={open('reconcile')}><Scale size={16} aria-hidden="true" />Reconcile</a>
+				</div>
+			{/if}
+		</section>
+
+		<form class="filters" method="GET">
+			<label class="pc-field search">
+				<span class="pc-sr">Search</span>
+				<input name="q" type="search" placeholder="Search payee or memo" value={data.filters.search} />
+			</label>
+			<label class="check"><input type="checkbox" name="approval" value="needs-approval" checked={data.filters.approval === 'needs-approval'} /> To approve{register.needsApprovalCount ? ` (${register.needsApprovalCount})` : ''}</label>
+			<button class="pc-btn pc-btn--sm">Show</button>
+		</form>
+
+		<section aria-labelledby="tx-h">
+			<div class="pc-sh"><h2 class="pc-sh__title" id="tx-h">Transactions</h2><span class="pc-sh__meta">{register.matchingTransactionCount}</span></div>
+			<ul class="pc-card is-flush pc-list" aria-label={`${data.account.name} register`}>
+				{#each rows as row (row.id)}
+					<li class="pc-row tx" data-cleared={row.clearedStatus}>
+						<span class="pc-circle avatar" aria-hidden="true">{#if row.transferAccountId}<ArrowLeftRight size={14} />{:else}{initial(row.payee)}{/if}</span>
+						<a class="pc-row__body" href={`?tx=${encodeURIComponent(row.id)}#tx-sheet`} onclick={open('edit', row.id)}>
+							<span class="pc-row__title">{row.payee || where(row)}</span>
+							<span class="pc-row__sub">{where(row)} · {dayLabel(row.date)}{row.clearedStatus === 'reconciled' ? ' · reconciled' : row.clearedStatus === 'cleared' ? ' · cleared' : ''}{row.memo ? ` · ${row.memo}` : ''}</span>
+						</a>
+						<span class="amounts">
+							<span class="pc-num amt" class:in={row.amountMilliunits > 0}>{money(row.amountMilliunits, true)}</span>
+							{#if row.balanceAfterMilliunits !== null}<span class="pc-row__meta pc-num">{money(row.balanceAfterMilliunits)}</span>{/if}
+						</span>
+						{#if !row.approved && canWrite}
+							<form method="POST" action="?/approve" use:enhance={write(false)}>
+								<input type="hidden" name="requestId" value={data.requestIds.approve} />
+								<input type="hidden" name="id" value={row.id} />
+								<input type="hidden" name="revision" value={row.revision} />
+								<input type="hidden" name="flag" value={row.flag ?? ''} />
+								<button class="pc-btn pc-btn--sm" aria-label={`Approve ${row.payee}`} disabled={saving}><Check size={14} aria-hidden="true" />Approve</button>
+							</form>
+						{/if}
+					</li>
+					{#if failedForm === `approve:${row.id}`}<li class="pc-row">{@render problem(`approve:${row.id}`)}</li>{/if}
+				{:else}
+					<li class="pc-row"><span class="pc-row__meta">{data.filters.search || data.filters.approval !== 'all' ? 'Nothing matches.' : 'No transactions yet.'}</span></li>
+				{/each}
+			</ul>
+			{#if register.hasPreviousPage || register.hasNextPage}
+				<nav class="pages" aria-label="Pages">
+					{#if register.hasPreviousPage}<a class="pc-btn pc-btn--sm" href={pageHref(data.filters.page - 1)}><ChevronLeft size={14} aria-hidden="true" />Newer</a>{/if}
+					{#if register.hasNextPage}<a class="pc-btn pc-btn--sm" href={pageHref(data.filters.page + 1)}>Older<ChevronRight size={14} aria-hidden="true" /></a>{/if}
+				</nav>
+			{/if}
+		</section>
+	{/if}
+</div>
+
+<datalist id="payees">{#each payees as p (p.payeeId)}<option value={p.name}></option>{/each}</datalist>
+
+{#if register && canWrite}
+	<Sheet id="add-tx" title="Add transaction" bind:open={() => sheet === 'add', (v) => (sheet = v ? 'add' : null)} initiallyOpen={failedForm === 'add'}>
+		<form class="sheet-form tx-form" method="POST" action="?/add" use:enhance={write()}>
+			<input type="hidden" name="requestId" value={data.requestIds.add} />
+			{@render transactionFields(null, true)}
+			{@render problem('add')}
+			<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>{saving ? 'Adding…' : 'Add'}</button>
+		</form>
+	</Sheet>
+
+	<Sheet id="tx-sheet" title={editing ? editing.payee || 'Transaction' : 'Transaction'} bind:open={() => sheet === 'edit', (v) => (sheet = v ? 'edit' : null)} initiallyOpen={!!editing && (!!data.txId || !!failedForm?.startsWith('edit:'))}>
+		{#if editing}
+			{#if editing.clearedStatus === 'reconciled'}
+				<p class="pc-callout">Reconciled transactions are locked.</p>
+			{:else if editing.transferId}
+				<form class="sheet-form" method="POST" action="?/editTransfer" use:enhance={write()}>
+					<input type="hidden" name="requestId" value={data.requestIds.transfer} />
+					<input type="hidden" name="id" value={editing.id} />
+					<input type="hidden" name="transferId" value={editing.transferId} />
+					<input type="hidden" name="revision" value={editing.revision} />
+					<p class="pc-body">{where(editing)}</p>
+					<label class="pc-field">
+						<span>Amount</span>
+						<span class="pc-field__affix" aria-hidden="true">$</span>
+						<input class="pc-num" name="amount" inputmode="decimal" required value={amountInput(Math.abs(editing.amountMilliunits))} />
+					</label>
+					<label class="pc-field"><span>Date</span><input name="date" type="date" required value={editing.date} /></label>
+					<label class="pc-field"><span>Memo</span><input name="memo" maxlength="500" value={editing.memo ?? ''} /></label>
+					{@render problem(`edit:${editing.id}`)}
+					<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>Save transfer</button>
+				</form>
+				<details class="danger">
+					<summary class="pc-btn pc-btn--plain">Remove transfer…</summary>
+					<form method="POST" action="?/removeTransfer" use:enhance={write()}>
+						<input type="hidden" name="requestId" value={data.requestIds.remove} />
+						<input type="hidden" name="id" value={editing.id} />
+						<input type="hidden" name="transferId" value={editing.transferId} />
+						<input type="hidden" name="revision" value={editing.revision} />
+						<button class="pc-btn pc-btn--accent" disabled={saving}>Remove both sides</button>
+					</form>
+				</details>
+			{:else if editing.splitLines.some((l) => l.categoryKind === 'transfer')}
+				<p class="pc-callout">This split includes a transfer; edit it in your budget.</p>
+			{:else}
+				<form class="sheet-form tx-form" method="POST" action="?/edit" use:enhance={write()}>
+					<input type="hidden" name="requestId" value={data.requestIds.edit} />
+					<input type="hidden" name="id" value={editing.id} />
+					<input type="hidden" name="revision" value={editing.revision} />
+					{@render transactionFields(editing, false)}
+					{@render problem(`edit:${editing.id}`)}
+					<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>Save</button>
+				</form>
+			{/if}
+		{/if}
+	</Sheet>
+
+	<Sheet id="reconcile" title="Reconcile" bind:open={() => sheet === 'reconcile', (v) => (sheet = v ? 'reconcile' : null)} initiallyOpen={failedForm === 'reconcile' || !!reconcile}>
+		<form class="sheet-form" method="POST" action="?/reconcilePreview" use:enhance={keep}>
+			<p class="pc-row__meta">Enter your statement's balance. Nothing changes until you confirm.</p>
+			<label class="pc-field">
+				<span>Statement balance</span>
+				<span class="pc-field__affix" aria-hidden="true">$</span>
+				<input class="pc-num" name="statementBalance" inputmode="decimal" required autocomplete="off" value={statementBalance !== null ? amountInput(statementBalance) : ''} />
+			</label>
+			<label class="pc-field"><span>Statement date</span><input name="asOfDate" type="date" required value={reconcile?.asOfDate ?? data.today} /></label>
+			<button class="pc-btn" disabled={saving}>Check</button>
+		</form>
+		{#if reconcile && statementBalance !== null}
+			<dl class="facts pc-card is-flush">
+				<div><dt>Cleared in your budget</dt><dd class="pc-num">{money(reconcile.computedClearedBalanceMilliunits)}</dd></div>
+				<div><dt>Statement</dt><dd class="pc-num">{money(reconcile.externalBalanceMilliunits)}</dd></div>
+				<div><dt>Difference</dt><dd class="pc-num" class:negative={reconcile.differenceMilliunits !== 0}>{money(reconcile.differenceMilliunits, true)}</dd></div>
+				<div><dt>Transactions to lock</dt><dd>{reconcile.eligibleTransactionCount}</dd></div>
+			</dl>
+			<form class="sheet-form" method="POST" action="?/reconcile" use:enhance={write()}>
+				<input type="hidden" name="requestId" value={data.requestIds.reconcile} />
+				<input type="hidden" name="revision" value={reconcile.revision} />
+				<input type="hidden" name="asOfDate" value={reconcile.asOfDate} />
+				<input type="hidden" name="statementBalanceMilliunits" value={statementBalance} />
+				{#if reconcile.differenceMilliunits !== 0}
+					<label class="check"><input type="checkbox" name="createAdjustment" required /> Add an adjustment of {money(reconcile.differenceMilliunits, true)}</label>
+				{/if}
+				<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>Reconcile</button>
+			</form>
+		{/if}
+		{@render problem('reconcile')}
+	</Sheet>
+{/if}
+
+<style>
+	.balance-card {
+		display: grid;
+		gap: var(--space-1);
+	}
+	.balance-card .negative,
+	.negative {
+		color: var(--danger);
+	}
+	.balance-card .pc-actions {
+		margin-top: var(--space-2);
+	}
+	.filters {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+		margin-top: var(--space-4);
+	}
+	.check {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-height: var(--tap);
+	}
+	.filters .search {
+		flex: 1 1 12rem;
+	}
+	.tx {
+		align-items: center;
+	}
+	.tx .pc-row__body {
+		color: inherit;
+		text-decoration: none;
+		min-width: 0;
+	}
+	.tx .pc-row__sub {
+		overflow-wrap: anywhere;
+	}
+	.amounts {
+		display: grid;
+		justify-items: end;
+		flex: none;
+	}
+	.amt {
+		font-weight: 700;
+	}
+	.amt.in {
+		color: var(--done);
+	}
+	.tx[data-cleared='uncleared'] .amt {
+		opacity: 0.8;
+	}
+	.pages {
+		display: flex;
+		justify-content: space-between;
+		margin-top: var(--space-3);
+	}
+	.sheet-form {
+		display: grid;
+		gap: var(--space-3);
+	}
+	.sheet-form + .sheet-form,
+	.facts {
+		margin-top: var(--space-3);
+	}
+	.pc-seg.wide {
+		display: flex;
+	}
+	.pc-seg.wide > label {
+		flex: 1;
+	}
+	.split {
+		display: grid;
+		gap: var(--space-2);
+		margin: 0;
+		padding: 0;
+		border: 0;
+	}
+	.line {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) 7rem;
+		gap: var(--space-2);
+	}
+	.line select,
+	.line input {
+		min-height: var(--tap);
+		min-width: 0;
+	}
+	/* Only the fields the chosen kind uses; CSS reads the choice, so it works without JavaScript. */
+	.tx-form .only-split,
+	.tx-form .only-transfer {
+		display: none;
+	}
+	.tx-form:has(input[name='mode'][value='split']:checked) .only-split,
+	.tx-form:has(input[name='mode'][value='split'][type='hidden']) .only-split,
+	.tx-form:has(input[name='mode'][value='transfer']:checked) .only-transfer {
+		display: grid;
+	}
+	.tx-form:has(input[name='mode'][value='split']:checked) .only-single,
+	.tx-form:has(input[name='mode'][value='transfer']:checked) .only-single,
+	.tx-form:has(input[name='mode'][value='transfer']:checked) .not-transfer {
+		display: none;
+	}
+	.facts div {
+		display: flex;
+		justify-content: space-between;
+		gap: var(--space-3);
+		padding: var(--space-3) var(--space-4);
+	}
+	.facts dt {
+		color: var(--ink-2);
+	}
+	.facts dd {
+		margin: 0;
+		font-weight: 700;
+	}
+	.danger {
+		margin-top: var(--space-4);
+	}
+	.danger > summary {
+		list-style: none;
+		width: fit-content;
+	}
+	.error {
+		color: var(--danger);
+		font-size: 13px;
+		font-weight: 600;
+	}
+</style>

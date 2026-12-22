@@ -1,0 +1,142 @@
+{
+	"linked": [
+		{
+			"exerciseId": "barbell-squat",
+			"alias": "Barbell back squat",
+			"video": {
+				"title": "Barbell back squat demonstration",
+				"url": "/media/fitness/barbell-back-squat.mp4",
+				"posterUrl": "/media/fitness/barbell-back-squat.jpg",
+				"cues": [
+					{ "atMs": 330, "label": "Set", "cue": "Rest bar on upper back; stand tall." },
+					{ "atMs": 2650, "label": "Lower", "cue": "Bend knees and sit hips back." },
+					{ "atMs": 5960, "label": "Bottom", "cue": "Keep heels down." },
+					{ "atMs": 7620, "label": "Stand", "cue": "Drive through feet back to standing." }
+				],
+				"credit": "GymPlan exercise library",
+				"sourceUrl": "https://github.com/namnq/workout-free-videos/blob/v2.0.0/media/video/barbell-back-squat.mp4",
+				"license": "CC0 1.0",
+				"licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
+			}
+		},
+		{
+			"exerciseId": "dumbbell-bench-press",
+			"video": {
+				"title": "Dumbbell bench press demonstration",
+				"url": "/media/fitness/dumbbell-bench-press.mp4",
+				"posterUrl": "/media/fitness/dumbbell-bench-press.jpg",
+				"cues": [
+					{ "atMs": 320, "label": "Set", "cue": "Plant feet; hold weights beside chest." },
+					{ "atMs": 1940, "label": "Press", "cue": "Press dumbbells straight up over chest." },
+					{ "atMs": 5510, "label": "Lower", "cue": "Bend elbows; lower weights beside chest." }
+				],
+				"credit": "GymPlan exercise library",
+				"sourceUrl": "https://github.com/namnq/workout-free-videos/blob/v2.0.0/media/video/dumbbell-bench-press.mp4",
+				"license": "CC0 1.0",
+				"licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
+			}
+		},
+		{
+			"exerciseId": "seated-cable-rows",
+			"alias": "Seated cable row",
+			"video": {
+				"title": "Seated cable row demonstration",
+				"url": "/media/fitness/seated-cable-row.mp4",
+				"posterUrl": "/media/fitness/seated-cable-row.jpg",
+				"cues": [
+					{ "atMs": 2980, "label": "Set", "cue": "Sit tall; extend arms to handle." },
+					{ "atMs": 4970, "label": "Pull", "cue": "Pull handle to torso; drive elbows back." },
+					{ "atMs": 6950, "label": "Return", "cue": "Extend arms forward; keep torso tall." }
+				],
+				"credit": "GymPlan exercise library",
+				"sourceUrl": "https://github.com/namnq/workout-free-videos/blob/v2.0.0/media/video/seated-cable-row.mp4",
+				"license": "CC0 1.0",
+				"licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
+			}
+		},
+		{
+			"exerciseId": "pushups",
+			"alias": "Push-up",
+			"video": {
+				"title": "Push-up, 3D demonstration",
+				"url": "/media/fitness/push-up-3d.mp4",
+				"posterUrl": "/media/fitness/push-up-3d.jpg",
+				"cues": [
+					{ "atMs": 0, "label": "Set", "cue": "Hold high plank; hands under shoulders." },
+					{ "atMs": 1320, "label": "Bottom", "cue": "Lower chest near floor; keep hips level." },
+					{ "atMs": 1980, "label": "Press", "cue": "Push floor away; keep body straight." }
+				],
+				"credit": "Rendered from OpenGym3D (MIT); MakeHuman character and Mesh2Motion/Quaternius motion (CC0)",
+				"sourceUrl": "https://github.com/AssiamahS/opengym3d",
+				"license": "CC0 1.0 / MIT",
+				"licenseUrl": "https://github.com/AssiamahS/opengym3d/blob/main/LICENSE"
+			}
+		},
+		{
+			"exerciseId": "superman",
+			"video": {
+				"title": "Superman, 3D demonstration",
+				"url": "/media/fitness/superman.mp4",
+				"posterUrl": "/media/fitness/superman.jpg",
+				"cues": [
+					{ "atMs": 330, "label": "Set", "cue": "Lie face down; place hands near head." },
+					{ "atMs": 1660, "label": "Lift", "cue": "Lift chest and legs together." },
+					{ "atMs": 3310, "label": "Lower", "cue": "Lower chest and legs back to mat." }
+				],
+				"credit": "GymPlan exercise library",
+				"sourceUrl": "https://github.com/namnq/workout-free-videos/blob/v2.0.0/media/video/superman.mp4",
+				"license": "CC0 1.0",
+				"licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
+			}
+		},
+		{
+			"exerciseId": "hip-circles-prone",
+			"alias": "Fire hydrant circles",
+			"video": {
+				"title": "Fire hydrant circles, 3D demonstration",
+				"url": "/media/fitness/fire-hydrant-circles.mp4",
+				"posterUrl": "/media/fitness/fire-hydrant-circles.jpg",
+				"cues": [
+					{ "atMs": 320, "label": "Set", "cue": "Start on hands and knees; flatten back." },
+					{ "atMs": 2260, "label": "Raise", "cue": "Lift one bent knee; keep torso steady." },
+					{ "atMs": 3550, "label": "Return", "cue": "Bring knee back down to start." }
+				],
+				"credit": "GymPlan exercise library",
+				"sourceUrl": "https://github.com/namnq/workout-free-videos/blob/v2.0.0/media/video/fire-hydrant-circles.mp4",
+				"license": "CC0 1.0",
+				"licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
+			}
+		}
+	],
+	"own": [
+		{
+			"id": "alternating-lateral-lunge-with-overhead-reach",
+			"name": "Lateral lunge with overhead reach",
+			"category": "strength",
+			"level": "beginner",
+			"equipment": ["bodyOnly"],
+			"primaryMuscles": ["Quadriceps", "Glutes", "Adductors"],
+			"secondaryMuscles": ["Shoulders", "Core", "Hamstrings"],
+			"primaryAreas": ["quadriceps", "gluteal", "adductor"],
+			"secondaryAreas": ["front-deltoids", "abs", "hamstring"],
+			"instructions": [
+				"Stand tall with feet together. Step wide, sit your hips back while keeping the other leg straight, reach both arms overhead, then return and alternate. Keep your bent knee aligned over your toes."
+			],
+			"video": {
+				"title": "Lateral lunge with overhead reach, 3D demonstration",
+				"url": "/media/fitness/alternating-lateral-lunge-with-overhead-reach.mp4",
+				"posterUrl": "/media/fitness/alternating-lateral-lunge-with-overhead-reach.jpg",
+				"cues": [
+					{ "atMs": 330, "label": "Set", "cue": "Stand tall; rest arms at sides." },
+					{ "atMs": 1990, "label": "Lunge", "cue": "Step wide; sit hips over bent leg." },
+					{ "atMs": 3640, "label": "Reach", "cue": "Hold low; reach both arms overhead." },
+					{ "atMs": 5630, "label": "Return", "cue": "Push back to standing." }
+				],
+				"credit": "GymPlan exercise library",
+				"sourceUrl": "https://github.com/namnq/workout-free-videos/blob/v2.0.0/media/video/alternating-lateral-lunge-with-overhead-reach.mp4",
+				"license": "CC0 1.0",
+				"licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
+			}
+		}
+	]
+}

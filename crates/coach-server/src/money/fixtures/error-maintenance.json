@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/budgets/household-budget/months/2026-12/assignments"
+  },
+  "response": {
+    "status": 503,
+    "revision": null,
+    "retryAfterPresent": true,
+    "body": {
+      "error": {
+        "code": "maintenance",
+        "message": "Your budget is updating. Try again shortly.",
+        "retryable": true,
+        "details": {
+          "retryAtMillis": 1796925660000
+        }
+      }
+    }
+  }
+}

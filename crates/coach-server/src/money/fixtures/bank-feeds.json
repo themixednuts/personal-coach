@@ -1,0 +1,36 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/budgets/household-budget/bank-feeds"
+  },
+  "response": {
+    "status": 200,
+    "revision": null,
+    "retryAfterPresent": false,
+    "body": {
+      "manageUrl": "https://budget.example.test/connections",
+      "feeds": [
+        {
+          "feedId": "feed-checking",
+          "budgetAccountId": "checking",
+          "accountName": "Everyday Checking ·4821",
+          "provider": "simplefin",
+          "currency": "USD",
+          "lifecycle": "active",
+          "lastAttemptedAtMillis": 1796925600000,
+          "lastSuccessfulAtMillis": 1796925600000,
+          "dataAsOfMillis": 1796925600000,
+          "balanceMilliunits": 987660,
+          "availableBalanceMilliunits": 980000,
+          "attention": {
+            "lastSyncFailed": false,
+            "paused": false,
+            "unlinked": false,
+            "reviewCount": 0
+          },
+          "needsAttention": false
+        }
+      ]
+    }
+  }
+}

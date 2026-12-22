@@ -1,0 +1,44 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/budgets/household-budget/scheduled-transactions?throughDate=2027-01-31"
+  },
+  "response": {
+    "status": 200,
+    "revision": "8",
+    "retryAfterPresent": false,
+    "body": {
+      "revision": 8,
+      "today": "2026-12-10",
+      "throughDate": "2027-01-31",
+      "scheduledTransactions": [
+        {
+          "id": "schedule-2c2d0583e9e2177e54cf292f8b800bd8",
+          "accountId": "checking",
+          "payee": "Landlord",
+          "memo": "",
+          "categoryKind": "category",
+          "categoryId": "api-rent",
+          "categoryName": "Rent",
+          "transferAccountId": null,
+          "transferAccountName": null,
+          "amountMilliunits": -900000,
+          "clearedStatus": "uncleared",
+          "transferPeerClearedStatus": null,
+          "frequency": "monthly",
+          "interval": 1,
+          "anchorDay": 1,
+          "anchorMonth": 1,
+          "anchorLastDay": false,
+          "status": "active",
+          "nextOccurrenceDate": "2027-01-01",
+          "dueOccurrenceDates": ["2027-01-01"],
+          "hasMoreDueOccurrences": false,
+          "splitLineCount": 0,
+          "splitLines": [],
+          "revision": 8
+        }
+      ]
+    }
+  }
+}

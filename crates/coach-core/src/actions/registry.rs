@@ -1,0 +1,718 @@
+//! The action registry: every action the app performs for the owner, defined once (owner,
+//! Dec 10: one action layer). Forms, "What happened?", "Tell the coach" (typed or spoken),
+//! WebMCP tools and server-side agents all reach these actions with the same input, tier and
+//! `requestId` rules.
+//!
+//! This is the source of truth. `cargo run -p coach-core --bin emit-actions` writes it to
+//! `contracts/actions.schema.json`; a test fails when that file is stale, and the web's Effect
+//! Schemas are tested against the file.
+//!
+//! Tiers (tech-design-platform §5.2): 1 `read` runs at once with bounded output; 2 `log` is a
+//! reversible personal write (refresh + Undo); 3 `confirm` is multi-entity, financial or
+//! destructive and runs only after the owner confirms in the app; 4 `draft` never commits.
+//! Budget actions (`add_transaction`, `assign_money`, `move_money`, `get_budget_month`…) are
+//! next: they will call the ynab-rs proxy (`/v1/money/budget/*`).
+
+use std::sync::OnceLock;
+
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use super::schema::{
+    Field, Ty, any_number, array, day, int, int_at_least, max_text, nullable, number, object, opt,
+    pattern, positive_number, req, string, text, uuid,
+};
+
+pub const PANTRY_LOCATIONS: &[&str] = &["fridge", "freezer", "pantry"];
+pub const CAREER_STAGES: &[&str] = &[
+    "sourced",
+    "applied",
+    "screen",
+    "interview",
+    "offer",
+    "closed",
+];
+pub const FOOD_SOURCES: &[&str] = &["packageLabel", "foodDatabase", "estimate"];
+pub const MEALS_OR_ANY: &[&str] = &["breakfast", "lunch", "dinner", "snack", "any"];
+pub const CATEGORY_KINDS: &[&str] = &["category", "ready-to-assign"];
+pub const USDA_SOURCES: &[&str] = &["fdcFoundation", "fdcSrLegacy"];
+pub const BLOCK_STATES: &[&str] = &["past", "now", "next", "later", "due"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Tier {
+    Read,
+    Log,
+    Confirm,
+    Draft,
+}
+
+impl Tier {
+    pub fn number(self) -> u8 {
+        match self {
+            Self::Read => 1,
+            Self::Log => 2,
+            Self::Confirm => 3,
+            Self::Draft => 4,
+        }
+    }
+}
+
+/// `agents`: offered to WebMCP, voice and agents. `owner`: the app's own forms only, never
+/// offered to an agent (same schema, tier and requestId rules).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Exposure {
+    Agents,
+    Owner,
+}
+
+/// One coach-server call the action makes, in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Call {
+    pub method: &'static str,
+    pub path: &'static str,
+}
+
+const fn call(method: &'static str, path: &'static str) -> Call {
+    Call { method, path }
+}
+
+#[derive(Clone, Debug)]
+pub struct ActionSpec {
+    pub name: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+    pub tier: Tier,
+    pub exposure: Exposure,
+    /// Text the owner didn't write (imported pages, leads) may appear in the output.
+    pub untrusted: bool,
+    /// `None`: every screen; otherwise only while the path matches this pattern.
+    pub route: Option<&'static str>,
+    pub calls: Vec<Call>,
+    pub input: Ty,
+    pub output: Ty,
+}
+
+impl ActionSpec {
+    pub fn writes(&self) -> bool {
+        self.tier != Tier::Read
+    }
+
+    fn to_json(&self) -> Value {
+        json!({
+            "name": self.name,
+            "title": self.title,
+            "description": self.description,
+            "tier": self.tier.number(),
+            "tierName": self.tier,
+            "exposure": self.exposure,
+            "route": self.route,
+            "annotations": {
+                "readOnlyHint": !self.writes(),
+                "consequentialHint": self.writes(),
+                "untrustedContentHint": self.untrusted,
+            },
+            "requestId": if self.writes() { "optional" } else { "none" },
+            "calls": self.calls,
+            "inputSchema": self.input.to_json(),
+            "outputSchema": self.output.to_json(),
+        })
+    }
+}
+
+fn request_id() -> Field {
+    opt("requestId", uuid()).describe(
+        "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+    )
+}
+
+fn id() -> Ty {
+    text(1, 120)
+}
+
+fn id_field(name: &'static str, description: &'static str) -> Field {
+    req(name, id()).describe(description)
+}
+
+/// Every write answers with this; `ok: false` carries a message the caller can show.
+fn write_result() -> Ty {
+    object(vec![
+        req("ok", Ty::Boolean),
+        req("message", string()),
+        opt("id", string()),
+    ])
+}
+
+fn amount() -> Ty {
+    number(0.0, 100_000.0)
+}
+
+/// A price paid: `cents` for `amount` `unit` (the whole package when they are left out).
+fn price_fields() -> Vec<Field> {
+    vec![
+        req("cents", int(1, 10_000_000)).describe("Price paid in cents."),
+        opt("amount", positive_number(10_000.0)).describe("Package size, e.g. 500."),
+        opt("unit", text(1, 20)).describe("e.g. g, ml, each."),
+    ]
+}
+
+fn price() -> Ty {
+    object(price_fields())
+}
+
+fn fdc_id() -> Field {
+    req("fdcId", int_at_least(1)).describe("A FoodData Central food id.")
+}
+
+fn agenda_output() -> Ty {
+    object(vec![
+        req("ok", Ty::True),
+        req("clock", string()),
+        req("nextActionId", nullable(string())),
+        req(
+            "blocks",
+            array(
+                object(vec![
+                    req("id", string()),
+                    req("area", string()),
+                    req("title", string()),
+                    req("start", string()),
+                    req("state", Ty::Enum(BLOCK_STATES)),
+                    req("done", Ty::Boolean),
+                    req("reason", nullable(string())),
+                    req("sample", Ty::Boolean),
+                ]),
+                Some(20),
+            ),
+        ),
+        req("failedSources", array(string(), None)),
+    ])
+}
+
+fn suggest_output() -> Ty {
+    object(vec![
+        req("ok", Ty::True),
+        req("total", any_number()),
+        req(
+            "items",
+            array(
+                object(vec![
+                    req("id", string()),
+                    req("name", string()),
+                    req("dishName", string()),
+                    req("totalMinutes", nullable(any_number())),
+                    req("haveCount", any_number()),
+                    req("needCount", any_number()),
+                    req("reasons", array(string(), Some(6))),
+                    req("href", string()),
+                ]),
+                Some(10),
+            ),
+        ),
+    ])
+}
+
+fn build() -> Vec<ActionSpec> {
+    use Exposure::{Agents, Owner};
+    use Tier::{Confirm, Log, Read};
+    let spec = |name, title, description, tier, exposure, calls: &[Call], input: Ty| ActionSpec {
+        name,
+        title,
+        description,
+        tier,
+        exposure,
+        untrusted: false,
+        route: None,
+        calls: calls.to_vec(),
+        input,
+        output: write_result(),
+    };
+    vec![
+        ActionSpec {
+            untrusted: true,
+            output: agenda_output(),
+            ..spec(
+                "get_today_agenda",
+                "Today's schedule",
+                "Reads today's schedule: each block's id, area, title, start, state (past, now, next, later, due) and whether it is done. Use a block id with mark_schedule_block_done.",
+                Read,
+                Agents,
+                &[call("GET", "/v1/schedule/day")],
+                object(vec![]),
+            )
+        },
+        ActionSpec {
+            untrusted: true,
+            output: suggest_output(),
+            ..spec(
+                "suggest_recipes",
+                "Suggest recipes",
+                "Ranks dishes for a meal by what is in the pantry, cost, calorie fit, cuisine preference and time. Returns at most 10, each with the facts behind its rank. Nothing is estimated.",
+                Read,
+                Agents,
+                &[call("GET", "/v1/recipes/suggest")],
+                object(vec![
+                    opt("meal", Ty::Enum(MEALS_OR_ANY)),
+                    opt("cookNow", Ty::Boolean)
+                        .describe("Only dishes cookable from the pantry now."),
+                    opt("maxMinutes", int(5, 600)),
+                    opt("q", max_text(80)),
+                    opt("limit", int(1, 10)),
+                ]),
+            )
+        },
+        spec(
+            "mark_schedule_block_done",
+            "Mark a block done",
+            "Checks a block on today's schedule off (done: true) or clears the check (done: false). Get ids from get_today_agenda.",
+            Log,
+            Agents,
+            &[
+                call("PUT", "/v1/schedule/blocks/{id}/done"),
+                call("DELETE", "/v1/schedule/blocks/{id}/done"),
+            ],
+            object(vec![
+                id_field("id", "A block id from get_today_agenda."),
+                req("done", Ty::Boolean),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "log_training_set",
+            "Log a set",
+            "Logs one set: reps for a dynamic exercise or durationSec for a hold, and the load in pounds when there is one. Pass workoutSessionId to log against the workout in progress.",
+            Log,
+            Agents,
+            &[call("POST", "/v1/fitness/plan/sets")],
+            object(vec![
+                id_field("exerciseId", "An exercise id, e.g. barbell-squat."),
+                opt("reps", int(0, 500)),
+                opt("durationSec", int(1, 3600)),
+                opt("loadLb", amount()).describe("Load in pounds; leave out for bodyweight."),
+                opt("workoutSessionId", uuid()),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "log_body_weight",
+            "Log body weight",
+            "Logs a body weight reading in pounds, measured now. The owner can undo it from the toast.",
+            Log,
+            Agents,
+            &[call("POST", "/v1/body/weight")],
+            object(vec![
+                req("weightLb", number(1.0, 1500.0)).describe("Pounds, one decimal."),
+                opt("note", max_text(200)),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "log_food",
+            "Log food",
+            "Adds a food to the diary. Give only amounts you know: leave a nutrient out when unknown, never guess 0. source says where the numbers came from.",
+            Log,
+            Agents,
+            &[call("POST", "/v1/nutrition/diary/{day}")],
+            object(vec![
+                opt("day", day()).describe("A date, YYYY-MM-DD."),
+                req("name", text(1, 120)).describe("What was eaten."),
+                req("portion", text(1, 80)).describe("How much, e.g. \"1 cup\" or \"150 g\"."),
+                req("source", Ty::Enum(FOOD_SOURCES)).describe(
+                    "packageLabel, foodDatabase, or estimate (a guess the owner should check).",
+                ),
+                opt("calories", amount()).describe("kcal for the portion."),
+                opt("proteinG", amount()).describe("Grams of protein."),
+                opt("carbsG", amount()).describe("Grams of carbohydrate."),
+                opt("fatG", amount()).describe("Grams of fat."),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "add_pantry_item",
+            "Add to pantry",
+            "Adds an item to the fridge, freezer or pantry, by name or barcode. The owner can undo it from the toast.",
+            Log,
+            Agents,
+            &[call("POST", "/v1/pantry")],
+            object(vec![
+                opt("name", text(1, 80)).describe("Item name. Give a name or a barcode."),
+                opt("barcode", pattern(r"^\d{6,14}$")),
+                req("quantity", positive_number(10_000.0)),
+                opt("unit", text(1, 20)).describe("e.g. each, g, ml, can."),
+                req("location", Ty::Enum(PANTRY_LOCATIONS)),
+                opt("expiresOn", day()).describe("A date, YYYY-MM-DD."),
+                opt("price", price()).describe("What was paid, when known."),
+                request_id(),
+            ]),
+        ),
+        ActionSpec {
+            route: Some("^/career$"),
+            ..spec(
+                "add_career_log",
+                "Log career activity",
+                "Appends an activity line to a job lead. On a lead, leadId defaults to the one open.",
+                Log,
+                Agents,
+                &[call("POST", "/v1/career/{leadId}/log")],
+                object(vec![
+                    opt("leadId", id()).describe("The lead, from the Career screen."),
+                    req("text", text(1, 500)).describe("What happened."),
+                    request_id(),
+                ]),
+            )
+        },
+        ActionSpec {
+            route: Some("^/food/recipes/[^/]+(/cook)?$"),
+            ..spec(
+                "complete_recipe_cook",
+                "I cooked this",
+                "Records cooking the open recipe: logs the servings eaten when its nutrition is known and, if deductPantry, takes its ingredients out of the pantry. The owner confirms in the app first.",
+                Confirm,
+                Agents,
+                &[call("POST", "/v1/cooking/recipes/{recipeId}/complete")],
+                object(vec![
+                    opt("recipeId", id()).describe("Defaults to the recipe on screen."),
+                    req("servingsEaten", number(0.05, 50.0)),
+                    req("deductPantry", Ty::Boolean),
+                    request_id(),
+                ]),
+            )
+        },
+        // ---- Owner-only: the app's forms ----
+        spec(
+            "remove_body_weight",
+            "Remove a weight reading",
+            "Removes a body weight reading. It can be restored.",
+            Log,
+            Owner,
+            &[call("DELETE", "/v1/body/weight/{id}")],
+            object(vec![id_field("id", "The reading."), request_id()]),
+        ),
+        spec(
+            "restore_body_weight",
+            "Restore a weight reading",
+            "Brings back a removed body weight reading.",
+            Log,
+            Owner,
+            &[call("POST", "/v1/body/weight/{id}/restore")],
+            object(vec![id_field("id", "The reading."), request_id()]),
+        ),
+        spec(
+            "set_pantry_quantity",
+            "Change a pantry count",
+            "Sets how many of a pantry item are left; 0 removes it (it can be restored).",
+            Log,
+            Owner,
+            &[
+                call("PATCH", "/v1/pantry/{id}"),
+                call("DELETE", "/v1/pantry/{id}"),
+            ],
+            object(vec![
+                id_field("id", "The pantry item."),
+                req("version", int_at_least(0)),
+                req("quantity", number(0.0, 10_000.0)),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "remove_pantry_item",
+            "Remove a pantry item",
+            "Removes a pantry item. It can be restored.",
+            Log,
+            Owner,
+            &[call("DELETE", "/v1/pantry/{id}")],
+            object(vec![id_field("id", "The pantry item."), request_id()]),
+        ),
+        spec(
+            "restore_pantry_item",
+            "Restore a pantry item",
+            "Brings back a removed pantry item.",
+            Log,
+            Owner,
+            &[call("POST", "/v1/pantry/{id}/restore")],
+            object(vec![id_field("id", "The pantry item."), request_id()]),
+        ),
+        spec(
+            "set_pantry_price",
+            "Record a price paid",
+            "Records what a pantry item cost, for the whole package or for the amount and unit given.",
+            Log,
+            Owner,
+            &[call("POST", "/v1/pantry/{id}/price")],
+            object(
+                [id_field("id", "The pantry item.")]
+                    .into_iter()
+                    .chain(price_fields())
+                    .chain([request_id()])
+                    .collect(),
+            ),
+        ),
+        spec(
+            "link_ingredient_food",
+            "Link an ingredient to a food",
+            "Links an ingredient to a FoodData Central food for its nutrition. It replaces any automatic match.",
+            Log,
+            Owner,
+            &[call("PUT", "/v1/ingredients/{id}/fdc")],
+            object(vec![
+                id_field("ingredientId", "The ingredient."),
+                fdc_id(),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "reject_ingredient_food",
+            "Reject a food match",
+            "Marks a FoodData Central food as wrong for an ingredient: it is never linked automatically or offered again.",
+            Log,
+            Owner,
+            &[call("PUT", "/v1/ingredients/{id}/fdc/rejections/{fdcId}")],
+            object(vec![
+                id_field("ingredientId", "The ingredient."),
+                fdc_id(),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "load_usda_source",
+            "Load USDA food data",
+            "Turns on a FoodData Central release and downloads it. The owner confirms the download first.",
+            Confirm,
+            Owner,
+            &[
+                call("PATCH", "/v1/library/sources/{source}"),
+                call("POST", "/v1/library/refresh"),
+            ],
+            object(vec![
+                req("source", Ty::Enum(USDA_SOURCES)),
+                req("version", int_at_least(0)).describe("The source version shown."),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "add_career_lead",
+            "Add a lead",
+            "Adds a job lead at the sourced stage, with an optional next step.",
+            Log,
+            Owner,
+            &[call("POST", "/v1/career")],
+            object(vec![
+                req("company", text(1, 120)).describe("The company."),
+                req("role", text(1, 120)).describe("The role."),
+                opt("next", text(1, 500)).describe("The next step."),
+                opt("dueOn", day()).describe("A date, YYYY-MM-DD."),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "set_career_stage",
+            "Move a lead's stage",
+            "Moves a lead to another stage, against the version shown.",
+            Log,
+            Owner,
+            &[call("PATCH", "/v1/career/{leadId}")],
+            object(vec![
+                id_field("leadId", "The lead."),
+                req("version", int_at_least(0)),
+                req("stage", Ty::Enum(CAREER_STAGES)),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "set_career_next_step",
+            "Set a lead's next step",
+            "Sets or clears (no text) a lead's next step, against the version shown.",
+            Log,
+            Owner,
+            &[call("PATCH", "/v1/career/{leadId}")],
+            object(vec![
+                id_field("leadId", "The lead."),
+                req("version", int_at_least(0)),
+                opt("text", text(1, 500)).describe("The step; leave out to clear."),
+                opt("dueOn", day()).describe("A date, YYYY-MM-DD."),
+                opt("time", pattern(r"^\d{2}:\d{2}$")),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "complete_career_step",
+            "Tick off a next step",
+            "Logs a lead's next step as done, then clears it.",
+            Log,
+            Owner,
+            &[
+                call("POST", "/v1/career/{leadId}/log"),
+                call("PATCH", "/v1/career/{leadId}"),
+            ],
+            object(vec![
+                id_field("leadId", "The lead."),
+                req("text", text(1, 500)).describe("The step that was done."),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "delete_career_lead",
+            "Delete a lead",
+            "Deletes a lead. It can be restored.",
+            Log,
+            Owner,
+            &[call("DELETE", "/v1/career/{leadId}")],
+            object(vec![id_field("leadId", "The lead."), request_id()]),
+        ),
+        spec(
+            "restore_career_lead",
+            "Restore a lead",
+            "Brings back a deleted lead.",
+            Log,
+            Owner,
+            &[call("POST", "/v1/career/{leadId}/restore")],
+            object(vec![id_field("leadId", "The lead."), request_id()]),
+        ),
+        spec(
+            "clear_sample_leads",
+            "Clear the sample leads",
+            "Removes every sample lead.",
+            Confirm,
+            Owner,
+            &[call("POST", "/v1/career/sample/clear")],
+            object(vec![request_id()]),
+        ),
+        spec(
+            "add_cash_entry",
+            "Add a cash entry",
+            "Keeps a cash expense (\"$6.40 coffee\") waiting to sync with the budget until the owner picks its account, payee and category. Until then it is in no figure.",
+            Log,
+            Owner,
+            &[call("POST", "/v1/money/cash")],
+            object(vec![
+                req("amountCents", int(1, 1_000_000_000)),
+                opt("memo", max_text(120)),
+                opt("spentOn", day()).describe("A date, YYYY-MM-DD; today when left out."),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "complete_cash_entry",
+            "Send a cash entry to the budget",
+            "Gives a waiting cash entry its account, payee and category (or Ready to Assign), then sends it to the budget, or keeps it waiting to sync if the budget can't be reached.",
+            Log,
+            Owner,
+            &[call("PUT", "/v1/money/outbox/{id}/details")],
+            object(vec![
+                id_field("id", "The cash entry."),
+                req("accountId", text(1, 200)),
+                req("payee", text(1, 120)),
+                req("categoryKind", Ty::Enum(CATEGORY_KINDS)),
+                opt("categoryId", text(1, 200)).describe("Required when categoryKind is category."),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "discard_money_change",
+            "Discard a waiting change",
+            "Discards a budget change that is waiting to sync or on the review list. It can be restored.",
+            Log,
+            Owner,
+            &[call("DELETE", "/v1/money/outbox/{id}")],
+            object(vec![id_field("id", "The waiting change."), request_id()]),
+        ),
+        spec(
+            "restore_money_change",
+            "Restore a discarded change",
+            "Brings back a discarded budget change; it waits to sync again.",
+            Log,
+            Owner,
+            &[call("POST", "/v1/money/outbox/{id}/restore")],
+            object(vec![id_field("id", "The waiting change."), request_id()]),
+        ),
+    ]
+}
+
+/// Every action, in catalog order.
+pub fn registry() -> &'static [ActionSpec] {
+    static REGISTRY: OnceLock<Vec<ActionSpec>> = OnceLock::new();
+    REGISTRY.get_or_init(build)
+}
+
+pub fn spec(name: &str) -> Option<&'static ActionSpec> {
+    registry().iter().find(|spec| spec.name == name)
+}
+
+/// The checked-in contract (`contracts/actions.schema.json`).
+pub fn export() -> Value {
+    json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Personal Coach actions",
+        "description": "Generated by `cargo run -p coach-core --bin emit-actions` from coach_core::actions::registry. Do not edit by hand.",
+        "actions": registry().iter().map(ActionSpec::to_json).collect::<Vec<_>>(),
+    })
+}
+
+pub fn export_pretty() -> String {
+    let mut text = serde_json::to_string_pretty(&export()).unwrap_or_default();
+    text.push('\n');
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    const CHECKED_IN: &str = include_str!("../../../../contracts/actions.schema.json");
+
+    #[test]
+    fn the_checked_in_contract_is_fresh() {
+        assert!(
+            CHECKED_IN.replace("\r\n", "\n") == export_pretty(),
+            "contracts/actions.schema.json is stale: run `cargo run -p coach-core --bin emit-actions`"
+        );
+    }
+
+    #[test]
+    fn every_action_is_named_once_tiered_and_writes_take_a_request_id() {
+        let mut names = HashSet::new();
+        for spec in registry() {
+            assert!(names.insert(spec.name), "{} twice", spec.name);
+            assert!(
+                spec.name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c == '_'),
+                "{} is not snake_case",
+                spec.name
+            );
+            assert!(!spec.calls.is_empty() && !spec.description.is_empty());
+            let Ty::Object(fields) = &spec.input else {
+                panic!("{} input must be an object", spec.name);
+            };
+            let request_id = fields.iter().find(|f| f.name == "requestId");
+            if spec.writes() {
+                assert!(
+                    request_id.is_some_and(|f| !f.required && f.ty == uuid()),
+                    "{} writes and must take an optional UUID requestId",
+                    spec.name
+                );
+            } else {
+                assert!(
+                    request_id.is_none(),
+                    "{} reads and takes no requestId",
+                    spec.name
+                );
+            }
+            assert_eq!(spec.input.to_json()["additionalProperties"], false);
+        }
+        let exported = export();
+        let first = &exported["actions"][2];
+        assert_eq!(first["name"], "mark_schedule_block_done");
+        assert_eq!(
+            (
+                &first["tier"],
+                &first["tierName"],
+                &first["annotations"]["consequentialHint"]
+            ),
+            (&json!(2), &json!("log"), &json!(true))
+        );
+    }
+}

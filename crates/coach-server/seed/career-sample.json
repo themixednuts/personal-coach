@@ -1,0 +1,154 @@
+[
+	{
+		"id": "northwind",
+		"company": "Northwind Freight",
+		"role": "Junior software developer · Warehouse tools",
+		"stage": "applied",
+		"comp": "Pay unconfirmed",
+		"location": "Remote (US)",
+		"contact": { "name": "Lena Ortiz", "title": "Technical recruiter" },
+		"nextStep": {
+			"text": "Link the prep-inventory app and its test results in a short follow-up",
+			"dayOffset": 0,
+			"time": "10:30"
+		},
+		"fit": "Stock counts and handoffs are useful context for warehouse software. Demonstrate the code separately.",
+		"evidence": [
+			{
+				"need": "SQL and record validation",
+				"proof": "Build a prep-inventory app with stock adjustments and tests for duplicate submissions.",
+				"strength": "gap",
+				"guideUrl": "https://sqlite.org/lang_createtable.html"
+			},
+			{
+				"need": "Debugging and documentation",
+				"proof": "Add one bug report, the smallest failing test, and the fix to the repository.",
+				"strength": "gap",
+				"guideUrl": "https://doc.rust-lang.org/book/ch11-00-testing.html"
+			},
+			{
+				"need": "Working with frontline users",
+				"proof": "Use a real shift handoff you can describe. Remove names and employer details.",
+				"strength": "partial"
+			}
+		],
+		"log": [
+			{ "dayOffset": -6, "text": "Applied with software-trainee-resume.pdf" },
+			{ "dayOffset": -2, "text": "Asked to send a repository link" }
+		]
+	},
+	{
+		"id": "halden",
+		"company": "Halden Health",
+		"role": "Controls technician trainee · Packaging",
+		"stage": "screen",
+		"comp": "Pay unconfirmed",
+		"location": "On site",
+		"contact": { "name": "Priya Nair", "title": "Technical screener" },
+		"nextStep": {
+			"text": "Explain a simulated start/stop circuit and how you tested fault recovery",
+			"dayOffset": 0,
+			"time": "14:00"
+		},
+		"fit": "Use kitchen troubleshooting to show how you isolate a problem; use a simulator to demonstrate PLC logic.",
+		"evidence": [
+			{
+				"need": "Ladder logic",
+				"proof": "Export a simulated start/stop ladder program and a table of expected and observed outputs.",
+				"strength": "gap",
+				"guideUrl": "https://edge.autonomylogic.com/docs/openplc-editor/examples/start-stop-seal-in/"
+			},
+			{
+				"need": "Repeatable troubleshooting",
+				"proof": "Write up a real equipment fault you helped diagnose, with the checks in order.",
+				"strength": "partial"
+			},
+			{
+				"need": "Electrical safety awareness",
+				"proof": "Ask what training and supervision the site provides. Simulation is not equipment certification.",
+				"strength": "gap"
+			}
+		],
+		"log": [
+			{ "dayOffset": -9, "text": "Applied with controls-trainee-resume.pdf" },
+			{ "dayOffset": -3, "text": "Scheduled a screening call" }
+		]
+	},
+	{
+		"id": "arcway",
+		"company": "Arcway",
+		"role": "Firmware technician · Sensor products",
+		"stage": "interview",
+		"comp": "Pay unconfirmed",
+		"location": "Lab based",
+		"contact": { "name": "Marcus Bell", "title": "Firmware lead" },
+		"nextStep": {
+			"text": "Prepare a five-minute demo: polling, disconnect detection, recovery",
+			"dayOffset": 6,
+			"time": "11:00"
+		},
+		"fit": "A small, reproducible project can show testing and debugging without claiming prior firmware employment.",
+		"evidence": [
+			{
+				"need": "Read a sensor over I²C",
+				"proof": "Publish the wiring diagram, driver code, and a capture with the device address annotated.",
+				"strength": "gap",
+				"guideUrl": "https://docs.embassy.dev/"
+			},
+			{
+				"need": "Test fault handling",
+				"proof": "Record the serial output when the sensor is disconnected and reconnected.",
+				"strength": "gap"
+			}
+		],
+		"log": [
+			{ "dayOffset": -14, "text": "Shared firmware-technician-resume.pdf" },
+			{ "dayOffset": -5, "text": "Asked for a fault-recovery walkthrough" }
+		]
+	},
+	{
+		"id": "tern",
+		"company": "Tern Energy",
+		"role": "CNC operator apprentice",
+		"stage": "applied",
+		"comp": "Pay unconfirmed",
+		"location": "On site",
+		"contact": { "name": "No contact yet", "title": "Applied cold" },
+		"nextStep": {
+			"text": "Ask about supervised machine time and read a simple part drawing",
+			"dayOffset": 7
+		},
+		"fit": "Prep checklists show process discipline. Reading tolerances and verifying dimensions require separate practice.",
+		"evidence": [
+			{
+				"need": "Read a drawing and verify a part",
+				"proof": "Mark datums and tolerances on a practice drawing; record a simulated or supervised inspection.",
+				"strength": "gap"
+			}
+		],
+		"log": [{ "dayOffset": -4, "text": "Applied on careers page" }]
+	},
+	{
+		"id": "moss",
+		"company": "Moss & Co",
+		"role": "Robotics integration trainee",
+		"stage": "sourced",
+		"comp": "Pay unlisted",
+		"location": "Lab and customer sites",
+		"contact": { "name": "Dana Ruiz", "title": "Team contact" },
+		"nextStep": {
+			"text": "Check travel requirements and ask what simulation tools the team uses",
+			"dayOffset": 2
+		},
+		"fit": "Build a small simulation and document what actually ran before approaching an integration team.",
+		"evidence": [
+			{
+				"need": "ROS 2 topics and debugging",
+				"proof": "Run a simulated publisher and subscriber, then save the commands and observed output.",
+				"strength": "gap",
+				"guideUrl": "https://docs.ros.org/en/rolling/Tutorials.html"
+			}
+		],
+		"log": [{ "dayOffset": -1, "text": "Saved from Dana’s LinkedIn post" }]
+	}
+]

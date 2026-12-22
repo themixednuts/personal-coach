@@ -1,0 +1,34 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/budgets/household-budget/months/2026-12/activity?perCategoryLimit=5"
+  },
+  "response": {
+    "status": 200,
+    "revision": null,
+    "retryAfterPresent": false,
+    "body": {
+      "month": "2026-12",
+      "entries": [
+        {
+          "categoryId": "api-groceries",
+          "transactionId": "transaction-42294ed6a9d1e908b1ffdcb72275624a",
+          "date": "2026-12-10",
+          "payee": "Corner Market",
+          "amountMilliunits": -45000,
+          "clearedStatus": "cleared",
+          "fromSplit": true
+        },
+        {
+          "categoryId": "api-rent",
+          "transactionId": "transaction-42294ed6a9d1e908b1ffdcb72275624a",
+          "date": "2026-12-10",
+          "payee": "Corner Market",
+          "amountMilliunits": -15000,
+          "clearedStatus": "cleared",
+          "fromSplit": true
+        }
+      ]
+    }
+  }
+}

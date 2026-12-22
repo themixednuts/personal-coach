@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/budgets/household-budget/months/2026-12/assignments"
+  },
+  "response": {
+    "status": 409,
+    "revision": null,
+    "retryAfterPresent": false,
+    "body": {
+      "error": {
+        "code": "command_conflict",
+        "message": "This Idempotency-Key was already used for a different request.",
+        "retryable": false,
+        "details": {
+          "reason": "idempotency_key_reused"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,779 @@
+use std::{collections::HashSet, future::Future, pin::Pin, sync::Arc, time::Duration};
+
+use axum::{
+    Json, Router,
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    routing::{get, put},
+};
+use coach_core::schedule::{
+    Agenda, AgendaBlock, ScheduleDay, ScheduleItem, ScheduleSource, project,
+};
+use drizzle::core::expr::eq;
+use futures_util::future::join_all;
+use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
+use serde::{Deserialize, Serialize};
+
+use crate::storage::{
+    CoachDb, InsertScheduleBlockDone, SelectScheduleBlockDone, StorageError, vanished,
+};
+
+pub mod expected;
+mod sample;
+
+type ReadFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<ScheduleItem>, ()>> + Send + 'a>>;
+type ReadDay = Box<dyn for<'a> Fn(&'a ScheduleDay) -> ReadFuture<'a> + Send + Sync>;
+
+struct Source {
+    id: &'static str,
+    read: ReadDay,
+}
+
+/// Explicit startup registration. Type erasure is local to HTTP composition;
+/// sources don't need shared errors, a catch-all workspace trait, or UI code.
+#[derive(Default)]
+pub struct ScheduleSources {
+    sources: Vec<Source>,
+    db: Option<CoachDb>,
+}
+
+impl ScheduleSources {
+    pub fn with_db(db: CoachDb) -> Self {
+        Self {
+            sources: Vec::new(),
+            db: Some(db),
+        }
+    }
+
+    pub fn add(&mut self, source: impl ScheduleSource) {
+        let id = source.id();
+        assert!(
+            !self.sources.iter().any(|source| source.id == id),
+            "duplicate schedule source {id}"
+        );
+        let source = Arc::new(source);
+        self.sources.push(Source {
+            id,
+            read: Box::new(move |day| {
+                let source = source.clone();
+                Box::pin(async move { source.read(day).await.map_err(|_| ()) })
+            }),
+        });
+    }
+}
+
+pub fn routes(sources: Arc<ScheduleSources>) -> Router {
+    Router::new()
+        .route("/day", get(agenda))
+        .route("/week", get(week))
+        .route("/expected", get(expected::expected_items))
+        .route("/blocks/{id}/done", put(mark_done).delete(clear_done))
+        .with_state(sources)
+}
+
+#[cfg(test)]
+pub fn preview_sources() -> ScheduleSources {
+    sample::sources()
+}
+
+/// The preview blocks (with factual reasons from stored state), the plan's workout days and each
+/// career lead's next step.
+pub fn sources(db: CoachDb, money: crate::money::Money) -> ScheduleSources {
+    let mut sources = sample::sources_with_db(db.clone(), money);
+    sources.add(crate::plan::PlannedSessions(db.clone()));
+    sources.add(crate::career::NextSteps(db));
+    sources
+}
+
+#[derive(Deserialize)]
+struct AgendaQuery {
+    zone: Option<String>,
+    day: Option<Date>,
+}
+
+fn zone(name: Option<String>) -> Result<TimeZone, StatusCode> {
+    match name {
+        Some(zone) => TimeZone::get(&zone).map_err(|_| StatusCode::BAD_REQUEST),
+        None => Ok(TimeZone::system()),
+    }
+}
+
+fn no_store() -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("private, no-store"),
+    );
+    headers
+}
+
+fn valid_block_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.trim() == id
+        && id.chars().count() <= 200
+        && !id.chars().any(char::is_control)
+}
+
+async fn load_done_blocks(db: Option<&CoachDb>) -> HashSet<String> {
+    let Some(db) = db else {
+        return HashSet::new();
+    };
+    match db
+        .read(|tx, s| {
+            let rows: Vec<SelectScheduleBlockDone> =
+                tx.select(()).from(s.schedule_block_done).all()?;
+            Ok(rows
+                .into_iter()
+                .map(|row| row.block_id)
+                .collect::<HashSet<_>>())
+        })
+        .await
+    {
+        Ok(ids) => ids,
+        Err(error) => {
+            eprintln!("Schedule done-state read unavailable: {error}");
+            HashSet::new()
+        }
+    }
+}
+
+async fn project_day(
+    sources: &ScheduleSources,
+    day: &ScheduleDay,
+    now: Timestamp,
+    done_ids: &HashSet<String>,
+) -> Agenda {
+    let reads = sources.sources.iter().map(|source| async {
+        let read = tokio::time::timeout(Duration::from_secs(2), (source.read)(day)).await;
+        (source.id, read)
+    });
+    let mut items = Vec::new();
+    let mut failed = Vec::new();
+    for (id, result) in join_all(reads).await {
+        match result {
+            Ok(Ok(batch)) => items.extend(batch.into_iter().map(|mut item| {
+                let block_id = format!("{id}:{}", item.id);
+                if done_ids.contains(&block_id) {
+                    item.done = true;
+                }
+                (id, item)
+            })),
+            _ => failed.push(id),
+        }
+    }
+    project(day, now, items, failed)
+}
+
+async fn agenda(
+    State(sources): State<Arc<ScheduleSources>>,
+    Query(query): Query<AgendaQuery>,
+) -> Result<(HeaderMap, Json<Agenda>), StatusCode> {
+    let now = Timestamp::now();
+    let zone = zone(query.zone)?;
+    let date = query
+        .day
+        .unwrap_or_else(|| now.to_zoned_datetime(zone.clone()).date());
+    let day = ScheduleDay::new(date, zone).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let done_ids = load_done_blocks(sources.db.as_ref()).await;
+    Ok((
+        no_store(),
+        Json(project_day(&sources, &day, now, &done_ids).await),
+    ))
+}
+
+#[derive(Deserialize)]
+struct WeekQuery {
+    zone: Option<String>,
+    /// First day shown; defaults to this week's Monday.
+    start: Option<Date>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Week {
+    start: Date,
+    end: Date,
+    today: Date,
+    days: Vec<WeekDay>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WeekDay {
+    date: Date,
+    is_today: bool,
+    blocks: Vec<AgendaBlock>,
+    remaining: usize,
+    failed_sources: Vec<&'static str>,
+}
+
+/// Seven days, each projected exactly as `/day` projects it.
+async fn week(
+    State(sources): State<Arc<ScheduleSources>>,
+    Query(query): Query<WeekQuery>,
+) -> Result<(HeaderMap, Json<Week>), StatusCode> {
+    let now = Timestamp::now();
+    let zone = zone(query.zone)?;
+    let today = now.to_zoned_datetime(zone.clone()).date();
+    let start = match query.start {
+        Some(start) => start,
+        None => today
+            .checked_sub(i64::from(today.weekday().to_monday_zero_offset()).days())
+            .map_err(|_| StatusCode::BAD_REQUEST)?,
+    };
+    let days = (0..7)
+        .map(|offset| {
+            let date = start.checked_add(offset.days())?;
+            ScheduleDay::new(date, zone.clone())
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
+    let done_ids = load_done_blocks(sources.db.as_ref()).await;
+    let agendas = join_all(
+        days.iter()
+            .map(|day| project_day(&sources, day, now, &done_ids)),
+    )
+    .await;
+    let days: Vec<WeekDay> = days
+        .iter()
+        .zip(agendas)
+        .map(|(day, agenda)| WeekDay {
+            date: day.date,
+            is_today: day.date == today,
+            blocks: agenda.blocks,
+            remaining: agenda.remaining,
+            failed_sources: agenda.failed_sources,
+        })
+        .collect();
+    Ok((
+        no_store(),
+        Json(Week {
+            start,
+            end: days.last().map_or(start, |day| day.date),
+            today,
+            days,
+        }),
+    ))
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BlockDoneView {
+    id: String,
+    done: bool,
+    done_at: String,
+}
+
+fn done_unavailable(error: StorageError) -> (StatusCode, String) {
+    eprintln!("Schedule done storage unavailable: {error}");
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        "Couldn't update that schedule block. Try again.".into(),
+    )
+}
+
+async fn mark_done(
+    State(sources): State<Arc<ScheduleSources>>,
+    Path(id): Path<String>,
+) -> Result<(HeaderMap, Json<BlockDoneView>), (StatusCode, String)> {
+    if !valid_block_id(&id) {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Choose a valid schedule block id.".into(),
+        ));
+    }
+    let Some(db) = sources.db.as_ref() else {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Schedule check-offs are unavailable.".into(),
+        ));
+    };
+    let block_id = id.clone();
+    let row = db
+        .write(move |tx, s| {
+            let table = s.schedule_block_done;
+            tx.insert(table)
+                .values([InsertScheduleBlockDone::new(&block_id)])
+                .on_conflict_do_nothing()
+                .execute()?;
+            let row: Option<SelectScheduleBlockDone> = tx
+                .select(())
+                .from(table)
+                .r#where(eq(table.block_id, &block_id))
+                .get()?;
+            row.ok_or_else(|| vanished("the schedule block check-off"))
+        })
+        .await
+        .map_err(done_unavailable)?;
+    Ok((
+        no_store(),
+        Json(BlockDoneView {
+            id: row.block_id,
+            done: true,
+            done_at: row.done_at,
+        }),
+    ))
+}
+
+async fn clear_done(
+    State(sources): State<Arc<ScheduleSources>>,
+    Path(id): Path<String>,
+) -> Result<(HeaderMap, StatusCode), (StatusCode, String)> {
+    if !valid_block_id(&id) {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Choose a valid schedule block id.".into(),
+        ));
+    }
+    let Some(db) = sources.db.as_ref() else {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Schedule check-offs are unavailable.".into(),
+        ));
+    };
+    db.write(move |tx, s| {
+        let table = s.schedule_block_done;
+        tx.delete(table)
+            .r#where(eq(table.block_id, &id))
+            .execute()?;
+        Ok(())
+    })
+    .await
+    .map_err(done_unavailable)?;
+    Ok((no_store(), StatusCode::NO_CONTENT))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use coach_core::calendar::{
+        CalendarReader, CalendarSource, DeviceEvent, NativeAccess, NativeReadError,
+    };
+
+    struct WriteOnlyCalendar;
+    impl CalendarReader for WriteOnlyCalendar {
+        type Error = std::convert::Infallible;
+
+        fn calendar_access(&self) -> NativeAccess {
+            NativeAccess::WriteOnly
+        }
+
+        async fn events(&self, _day: &ScheduleDay) -> Result<Vec<DeviceEvent>, Self::Error> {
+            panic!("write-only access must never call the native reader")
+        }
+    }
+
+    #[tokio::test]
+    async fn write_only_calendar_is_not_read() {
+        let day = ScheduleDay::new(jiff::civil::date(2026, 12, 2), TimeZone::UTC).unwrap();
+        assert!(matches!(
+            CalendarSource(WriteOnlyCalendar).read(&day).await,
+            Err(NativeReadError::Access(NativeAccess::WriteOnly))
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_unavailable_device_does_not_remove_the_workspaces_schedule() {
+        let mut sources = preview_sources();
+        sources.add(CalendarSource(WriteOnlyCalendar));
+        let (_, Json(agenda)) = super::agenda(
+            State(Arc::new(sources)),
+            Query(AgendaQuery {
+                zone: Some("UTC".to_owned()),
+                day: Some(jiff::civil::date(2026, 12, 2)),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(agenda.failed_sources, vec!["device-calendar"]);
+        let areas: Vec<_> = agenda
+            .blocks
+            .iter()
+            .map(|block| block.area.as_str())
+            .collect();
+        assert_eq!(areas, ["nutrition", "cooking", "finance"]);
+        assert!(agenda.blocks.iter().all(|block| block.sample));
+    }
+
+    fn json<T: Serialize>(value: &T) -> serde_json::Value {
+        serde_json::to_value(value).unwrap()
+    }
+
+    #[tokio::test]
+    async fn career_next_steps_show_on_their_day_and_in_the_week() {
+        let (db, path) = crate::foods::tests::temp_db("schedule-career");
+        let seeded = jiff::civil::date(2026, 12, 2);
+        assert_eq!(crate::career::seed_samples(&db, seeded).await.unwrap(), 5);
+        let state = || {
+            State(Arc::new(sources(
+                db.clone(),
+                crate::money::Money::offline(db.clone()),
+            )))
+        };
+
+        let (_, Json(agenda)) = super::agenda(
+            state(),
+            Query(AgendaQuery {
+                zone: Some("UTC".to_owned()),
+                day: Some(seeded),
+            }),
+        )
+        .await
+        .unwrap();
+        let career: Vec<_> = agenda
+            .blocks
+            .iter()
+            .filter(|block| block.area == "career")
+            .map(json)
+            .collect();
+        assert_eq!(
+            career.len(),
+            2,
+            "Northwind and Halden are due on the seed day"
+        );
+        assert_eq!(career[0]["id"], "career:northwind");
+        assert_eq!(career[0]["start"], "10:30");
+        assert_eq!(career[0]["sample"], true);
+        assert_eq!(career[0]["action"]["href"], "/career?lead=northwind");
+        assert!(
+            career[0]["title"]
+                .as_str()
+                .unwrap()
+                .starts_with("Northwind Freight: ")
+        );
+        assert_eq!(career[1]["id"], "career:halden");
+        assert_eq!(career[1]["start"], "14:00");
+
+        // Mon 30 Nov – Sun 6 Dec: Moss is due Fri 4 (all day); Arcway Tue 8 and Tern Wed 9 fall outside.
+        let (_, Json(week)) = super::week(
+            state(),
+            Query(WeekQuery {
+                zone: Some("UTC".to_owned()),
+                start: Some(jiff::civil::date(2026, 11, 30)),
+            }),
+        )
+        .await
+        .unwrap();
+        let week = json(&week);
+        assert_eq!(week["start"], "2026-11-30");
+        assert_eq!(week["end"], "2026-12-06");
+        let days = week["days"].as_array().unwrap();
+        assert_eq!(days.len(), 7);
+        let career_on = |index: usize| -> Vec<String> {
+            days[index]["blocks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|block| block["area"] == "career")
+                .map(|block| block["id"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(days[2]["date"], "2026-12-02");
+        assert_eq!(career_on(2), ["career:northwind", "career:halden"]);
+        assert_eq!(career_on(4), ["career:moss"]);
+        let moss = days[4]["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|block| block["id"] == "career:moss")
+            .unwrap();
+        assert_eq!(moss["start"], "All day");
+        for index in [0, 1, 3, 5, 6] {
+            assert!(career_on(index).is_empty(), "day {index}");
+        }
+        assert!(
+            days.iter().all(|day| day["blocks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|block| block["area"] == "cooking")),
+            "every day comes from the same projection as /day"
+        );
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn the_plan_puts_a_workout_on_each_preferred_day() {
+        let (db, path) = crate::foods::tests::temp_db("schedule-fitness");
+        let state = || {
+            State(Arc::new(sources(
+                db.clone(),
+                crate::money::Money::offline(db.clone()),
+            )))
+        };
+        let fitness_on = |week: &Week| -> Vec<(String, String)> {
+            week.days
+                .iter()
+                .flat_map(|day| &day.blocks)
+                .filter(|block| block.area == "fitness")
+                .map(|block| (block.id.clone(), block.title.clone()))
+                .collect()
+        };
+        let query = || {
+            Query(WeekQuery {
+                zone: Some("UTC".to_owned()),
+                start: Some(jiff::civil::date(2026, 11, 30)),
+            })
+        };
+        let (_, Json(week)) = super::week(state(), query()).await.unwrap();
+        assert!(fitness_on(&week).is_empty(), "no plan, no workouts");
+
+        let plan: coach_core::plan::PlanVersion = serde_json::from_value(serde_json::json!({
+            "version": 0,
+            "daysPerWeek": 2,
+            "preferredDays": ["mon", "thu"],
+            "sessionMinutes": 30,
+            "locations": [{ "id": "home", "name": "Home", "isDefault": true }]
+        }))
+        .unwrap();
+        db.write(move |tx, s| {
+            tx.insert(s.training_plan)
+                .values([crate::storage::InsertTrainingPlan::new(1u32, plan.plan).with_id(1)])
+                .execute()
+        })
+        .await
+        .unwrap();
+        let (_, Json(week)) = super::week(state(), query()).await.unwrap();
+        let title = "Workout · Home · 30 min".to_owned();
+        assert_eq!(
+            fitness_on(&week),
+            [
+                ("fitness:2026-11-30:workout".to_owned(), title.clone()),
+                ("fitness:2026-12-03:workout".to_owned(), title)
+            ]
+        );
+        let monday = &week.days[0].blocks;
+        let workout = monday.iter().find(|block| block.area == "fitness").unwrap();
+        assert!(!workout.sample);
+        assert_eq!(json(workout)["action"]["href"], "/fitness");
+        assert_eq!(workout.reason.as_deref(), Some("General fitness"));
+        assert!(!workout.done);
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn schedule_emits_factual_reasons_automatic_done_and_explicit_checkoffs() {
+        let (db, path) = crate::foods::tests::temp_db("schedule-reasons-done");
+        let day = jiff::civil::date(2026, 12, 3); // Thursday
+        assert_eq!(crate::career::seed_samples(&db, day).await.unwrap(), 5);
+
+        // Save a goal (2000 kcal), log 500 kcal on `day`, add 2 pantry items, and set a Thursday workout plan.
+        db.save_goal(
+            0,
+            coach_core::goals::Goal {
+                calories: Some(2000),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        db.log_food(
+            "sched-food-1".into(),
+            day.to_string(),
+            coach_core::nutrition::FoodEntry {
+                name: "Oats".into(),
+                portion: "1 bowl".into(),
+                source: coach_core::nutrition::FoodSource::Estimate,
+                calories: Some(500),
+                protein_g: Some(20),
+                carbs_g: Some(60),
+                fat_g: Some(10),
+            },
+        )
+        .await
+        .unwrap();
+        let plan: coach_core::plan::PlanVersion = serde_json::from_value(serde_json::json!({
+            "version": 0,
+            "goal": "strength",
+            "focus": "upper",
+            "daysPerWeek": 1,
+            "preferredDays": ["thu"],
+            "sessionMinutes": 40,
+            "locations": [{ "id": "home", "name": "Home", "isDefault": true }]
+        }))
+        .unwrap();
+        db.write(move |tx, s| {
+            tx.insert(s.training_plan)
+                .values([crate::storage::InsertTrainingPlan::new(1u32, plan.plan).with_id(1)])
+                .execute()?;
+            tx.insert(s.pantry_item)
+                .values([
+                    crate::storage::InsertPantryItem::new(
+                        "p1", "p-req-1", "{}", "Rice", 500_000, "g", "pantry",
+                    ),
+                    crate::storage::InsertPantryItem::new(
+                        "p2", "p-req-2", "{}", "Beans", 240_000, "g", "pantry",
+                    ),
+                ])
+                .execute()?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        let state = Arc::new(sources(
+            db.clone(),
+            crate::money::Money::offline(db.clone()),
+        ));
+        let (_, Json(initial)) = super::agenda(
+            State(state.clone()),
+            Query(AgendaQuery {
+                zone: Some("UTC".to_owned()),
+                day: Some(day),
+            }),
+        )
+        .await
+        .unwrap();
+
+        let by_id =
+            |agenda: &Agenda, id: &str| agenda.blocks.iter().find(|block| block.id == id).cloned();
+        let lunch = by_id(&initial, "nutrition-preview:2026-12-03:lunch").unwrap();
+        assert_eq!(lunch.reason.as_deref(), Some("1500 kcal remaining"));
+        assert!(!lunch.done);
+
+        let dinner = by_id(&initial, "cooking-preview:2026-12-03:dinner").unwrap();
+        assert_eq!(dinner.reason.as_deref(), Some("2 items in pantry"));
+
+        let groceries = by_id(&initial, "finance-preview:2026-12-03:groceries").unwrap();
+        assert_eq!(groceries.reason, None, "no Groceries budget category yet");
+
+        let workout = by_id(&initial, "fitness:2026-12-03:workout").unwrap();
+        assert_eq!(workout.reason.as_deref(), Some("Strength · Upper"));
+        assert!(!workout.done);
+
+        let career = by_id(&initial, "career:northwind").unwrap();
+        assert_eq!(
+            career.reason.as_deref(),
+            Some("Junior software developer · Warehouse tools · Applied")
+        );
+        assert!(!career.done);
+
+        // Explicit check-off via PUT /blocks/{id}/done (idempotent) updates /day and /week.
+        let (_, Json(done_view)) = mark_done(
+            State(state.clone()),
+            Path("cooking-preview:2026-12-03:dinner".to_owned()),
+        )
+        .await
+        .unwrap();
+        assert!(done_view.done);
+        let (_, Json(done_repeat)) = mark_done(
+            State(state.clone()),
+            Path("cooking-preview:2026-12-03:dinner".to_owned()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(done_repeat.done_at, done_view.done_at);
+
+        // Finish a workout session with 2 logged sets on `day` AND log activity for northwind on `day`.
+        db.write(move |tx, s| {
+            let ctx = coach_core::training::SessionContext {
+                goal: coach_core::plan::PlanGoal::Strength,
+                experience: coach_core::plan::Experience::Beginner,
+                default_rest_sec: Some(90),
+                volume: coach_core::training::VOLUME_TABLE[0],
+                limitations: vec![],
+                equipment: std::collections::BTreeSet::new(),
+            };
+            tx.insert(s.workout_session)
+                .values([crate::storage::InsertWorkoutSession::new(
+                    "sess-1",
+                    "sess-req-1",
+                    "{}",
+                    "Upper",
+                    serde_json::json!({}),
+                    ctx,
+                )
+                .with_started_at("2026-12-03T15:00:00.000Z")
+                .with_finished_at("2026-12-03T15:35:00.000Z")])
+                .execute()?;
+            tx.insert(s.training_set)
+                .values([
+                    crate::storage::InsertTrainingSet::new("set-req-1", "push-up")
+                        .with_reps(10u16)
+                        .with_workout_session_id("sess-1"),
+                    crate::storage::InsertTrainingSet::new("set-req-2", "push-up")
+                        .with_reps(10u16)
+                        .with_workout_session_id("sess-1"),
+                ])
+                .execute()?;
+            tx.insert(s.career_log)
+                .values([crate::storage::InsertCareerLog::new(
+                    "northwind",
+                    "2026-12-03T16:00:00.000Z",
+                    "Sent follow-up email",
+                )
+                .with_request_id("career-log-req-1")])
+                .execute()?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        let (_, Json(updated)) = super::agenda(
+            State(state.clone()),
+            Query(AgendaQuery {
+                zone: Some("UTC".to_owned()),
+                day: Some(day),
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(
+            by_id(&updated, "cooking-preview:2026-12-03:dinner")
+                .unwrap()
+                .done
+        );
+        let finished_workout = by_id(&updated, "fitness:2026-12-03:workout").unwrap();
+        assert!(finished_workout.done);
+        assert_eq!(
+            finished_workout.reason.as_deref(),
+            Some("Finished · 2 sets")
+        );
+        assert!(by_id(&updated, "career:northwind").unwrap().done);
+
+        // DELETE /blocks/{id}/done clears explicit check-off idempotently.
+        let (_, status) = clear_done(
+            State(state.clone()),
+            Path("cooking-preview:2026-12-03:dinner".to_owned()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, status_again) = clear_done(
+            State(state.clone()),
+            Path("cooking-preview:2026-12-03:dinner".to_owned()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(status_again, StatusCode::NO_CONTENT);
+
+        let (_, Json(after_clear)) = super::agenda(
+            State(state.clone()),
+            Query(AgendaQuery {
+                zone: Some("UTC".to_owned()),
+                day: Some(day),
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(
+            !by_id(&after_clear, "cooking-preview:2026-12-03:dinner")
+                .unwrap()
+                .done
+        );
+
+        // Invalid block ID gets 422.
+        assert_eq!(
+            mark_done(State(state), Path(" ".to_owned()))
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+}

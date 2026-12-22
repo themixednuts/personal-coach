@@ -1,0 +1,532 @@
+//! A fake ynab-rs for the tests, answering with the golden fixtures from
+//! `ynab-rs/conformance/api-v1` (copied into `fixtures/` at ynab-rs `0af82f7`). It covers
+//! OAuth (dynamic registration, PKCE `S256`, refresh rotation where the previous refresh token
+//! stays valid until its successor is first used), ETags, Idempotency-Key replay, 409 reasons,
+//! maintenance, and being unreachable (every connection is dropped).
+
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use axum::{
+    Form, Json, Router,
+    body::Bytes,
+    extract::{Query, State},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
+    response::{IntoResponse, Response},
+    routing::{any, get, post},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::net::{TcpListener, TcpStream};
+
+use super::vault::pkce_challenge;
+
+pub const BUDGET: &str = "household-budget";
+
+pub fn fixture(name: &str) -> Value {
+    let text = match name {
+        "accounts" => include_str!("fixtures/accounts.json"),
+        "assignment" => include_str!("fixtures/assignment.json"),
+        "bank-feeds" => include_str!("fixtures/bank-feeds.json"),
+        "bank-item-unmatched" => include_str!("fixtures/bank-item-unmatched.json"),
+        "bank-items" => include_str!("fixtures/bank-items.json"),
+        "budgets" => include_str!("fixtures/budgets.json"),
+        "error-command-conflict" => include_str!("fixtures/error-command-conflict.json"),
+        "error-idempotency-key-required" => {
+            include_str!("fixtures/error-idempotency-key-required.json")
+        }
+        "error-insufficient-scope" => include_str!("fixtures/error-insufficient-scope.json"),
+        "error-maintenance" => include_str!("fixtures/error-maintenance.json"),
+        "error-not-found" => include_str!("fixtures/error-not-found.json"),
+        "error-reconciled-locked" => include_str!("fixtures/error-reconciled-locked.json"),
+        "error-revision-conflict" => include_str!("fixtures/error-revision-conflict.json"),
+        "error-unauthenticated" => include_str!("fixtures/error-unauthenticated.json"),
+        "error-validation" => include_str!("fixtures/error-validation.json"),
+        "month-activity" => include_str!("fixtures/month-activity.json"),
+        "month" => include_str!("fixtures/month.json"),
+        "move" => include_str!("fixtures/move.json"),
+        "reconciliation" => include_str!("fixtures/reconciliation.json"),
+        "register" => include_str!("fixtures/register.json"),
+        "scheduled-transaction-created" => {
+            include_str!("fixtures/scheduled-transaction-created.json")
+        }
+        "scheduled-transactions" => include_str!("fixtures/scheduled-transactions.json"),
+        "spending-report" => include_str!("fixtures/spending-report.json"),
+        "transaction-created" => include_str!("fixtures/transaction-created.json"),
+        "transactions-by-category" => include_str!("fixtures/transactions-by-category.json"),
+        "transfer-created" => include_str!("fixtures/transfer-created.json"),
+        other => panic!("no fixture {other}"),
+    };
+    serde_json::from_str(text).unwrap()
+}
+
+pub const FIXTURES: &[&str] = &[
+    "accounts",
+    "assignment",
+    "bank-feeds",
+    "bank-item-unmatched",
+    "bank-items",
+    "budgets",
+    "error-command-conflict",
+    "error-idempotency-key-required",
+    "error-insufficient-scope",
+    "error-maintenance",
+    "error-not-found",
+    "error-reconciled-locked",
+    "error-revision-conflict",
+    "error-unauthenticated",
+    "error-validation",
+    "month-activity",
+    "month",
+    "move",
+    "reconciliation",
+    "register",
+    "scheduled-transaction-created",
+    "scheduled-transactions",
+    "spending-report",
+    "transaction-created",
+    "transactions-by-category",
+    "transfer-created",
+];
+
+/// The recorded response of a fixture: (status, body).
+pub fn response(name: &str) -> (u16, Value) {
+    let fixture = fixture(name);
+    let status = fixture["response"]["status"].as_u64().unwrap() as u16;
+    (status, fixture["response"]["body"].clone())
+}
+
+/// A 409 for each `details.reason` ynab-rs documents. Three are recorded fixtures; the rest
+/// follow the documented code for the reason (docs/budget-api.md, "Errors").
+pub fn conflict(reason: &str) -> Value {
+    match reason {
+        "revision_changed" => response("error-revision-conflict").1,
+        "reconciled" => response("error-reconciled-locked").1,
+        "idempotency_key_reused" => response("error-command-conflict").1,
+        other => {
+            let code = match other {
+                "bank_import_matched" => "revision_conflict",
+                "occurrence_changed" => "occurrence_conflict",
+                "lifecycle" => "lifecycle_conflict",
+                "balance_mismatch" => "reconciliation_mismatch",
+                "bank_feed_changed" => "bank_feed_conflict",
+                _ => panic!("unknown reason {other}"),
+            };
+            json!({"error": {"code": code, "message": format!("Refused: {other}."), "retryable": false, "details": {"reason": other, "scope": "budget", "id": null}}})
+        }
+    }
+}
+
+pub const REASONS: &[&str] = &[
+    "revision_changed",
+    "bank_import_matched",
+    "reconciled",
+    "occurrence_changed",
+    "idempotency_key_reused",
+    "lifecycle",
+    "balance_mismatch",
+    "bank_feed_changed",
+];
+
+#[derive(Default)]
+pub struct FakeState {
+    pub base: String,
+    pub maintenance: bool,
+    /// Refresh tokens are refused (the grant was revoked).
+    pub revoked: bool,
+    pub refresh_calls: usize,
+    pub registrations: usize,
+    codes: HashMap<String, (String, String, String, String)>,
+    access: HashMap<String, bool>,
+    /// The refresh tokens that work now: the last one used and its successor.
+    refresh_valid: Vec<String>,
+    pub refresh_seen: Vec<String>,
+    issued: usize,
+    pub revision: i64,
+    /// Answers for the next writes, in order: `409 <reason>`, `403`, `422`.
+    pub next_write: VecDeque<&'static str>,
+    receipts: HashMap<String, (String, u16, Value)>,
+    /// Writes applied, in order: (method, path, Idempotency-Key, If-Match).
+    pub applied: Vec<(String, String, String, Option<String>)>,
+    /// Every API request: (method, path and query, If-None-Match).
+    pub requests: Vec<(String, String, Option<String>)>,
+    pub authorization_headers: Vec<String>,
+}
+
+#[derive(Clone)]
+pub struct Fake {
+    pub base: String,
+    pub state: Arc<Mutex<FakeState>>,
+    down: Arc<AtomicBool>,
+}
+
+struct Dropping {
+    inner: TcpListener,
+    down: Arc<AtomicBool>,
+}
+
+impl axum::serve::Listener for Dropping {
+    type Io = TcpStream;
+    type Addr = std::net::SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            if let Ok((stream, addr)) = self.inner.accept().await {
+                if self.down.load(Ordering::SeqCst) {
+                    drop(stream);
+                    continue;
+                }
+                return (stream, addr);
+            }
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        self.inner.local_addr()
+    }
+}
+
+impl Fake {
+    pub async fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let state = Arc::new(Mutex::new(FakeState {
+            base: base.clone(),
+            revision: 7,
+            ..FakeState::default()
+        }));
+        let down = Arc::new(AtomicBool::new(false));
+        let app = Router::new()
+            .route(
+                "/.well-known/oauth-authorization-server",
+                get(server_metadata),
+            )
+            .route(
+                "/.well-known/oauth-protected-resource/api/v1",
+                get(resource_metadata),
+            )
+            .route("/oauth/register", post(register))
+            .route("/oauth/token", post(token))
+            .route("/api/v1/{*rest}", any(api))
+            .layer(axum::middleware::map_response(
+                |mut response: Response| async move {
+                    // No pooled connections: "down" must reach every request.
+                    response
+                        .headers_mut()
+                        .insert(header::CONNECTION, HeaderValue::from_static("close"));
+                    response
+                },
+            ))
+            .with_state(state.clone());
+        let listener = Dropping {
+            inner: listener,
+            down: down.clone(),
+        };
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        Self { base, state, down }
+    }
+
+    pub fn set_down(&self, down: bool) {
+        self.down.store(down, Ordering::SeqCst);
+    }
+
+    pub fn state(&self) -> std::sync::MutexGuard<'_, FakeState> {
+        self.state.lock().unwrap()
+    }
+
+    /// What `/authorize` does once the owner approves: checks the request and returns the code
+    /// sent back to the redirect URI.
+    pub fn approve(&self, authorize_url: &str) -> (String, String) {
+        let (path, query) = authorize_url.split_once('?').unwrap();
+        assert_eq!(path, format!("{}/authorize", self.base));
+        let params: HashMap<String, String> = query
+            .split('&')
+            .map(|pair| {
+                let (k, v) = pair.split_once('=').unwrap();
+                (k.to_owned(), percent_decode(v))
+            })
+            .collect();
+        assert_eq!(params["response_type"], "code");
+        assert_eq!(params["code_challenge_method"], "S256");
+        let mut state = self.state();
+        state.issued += 1;
+        let code = format!("code-{}", state.issued);
+        state.codes.insert(
+            code.clone(),
+            (
+                params["client_id"].clone(),
+                params["redirect_uri"].clone(),
+                params["code_challenge"].clone(),
+                params["scope"].clone(),
+            ),
+        );
+        (code, params["state"].clone())
+    }
+
+    /// Every access token stops working (as after an hour).
+    pub fn expire_access_tokens(&self) {
+        for valid in self.state().access.values_mut() {
+            *valid = false;
+        }
+    }
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            out.push(u8::from_str_radix(&text[i + 1..i + 3], 16).unwrap());
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap()
+}
+
+type Shared = State<Arc<Mutex<FakeState>>>;
+
+async fn server_metadata(State(state): Shared) -> Json<Value> {
+    let base = state.lock().unwrap().base.clone();
+    Json(json!({
+        "issuer": base,
+        "authorization_endpoint": format!("{base}/authorize"),
+        "token_endpoint": format!("{base}/oauth/token"),
+        "registration_endpoint": format!("{base}/oauth/register"),
+        "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "code_challenge_methods_supported": ["S256"],
+        "token_endpoint_auth_methods_supported": ["none"],
+        "scopes_supported": ["budget:read", "budget:write"],
+    }))
+}
+
+async fn resource_metadata(State(state): Shared) -> Json<Value> {
+    let base = state.lock().unwrap().base.clone();
+    Json(json!({
+        "resource": format!("{base}/api/v1"),
+        "authorization_servers": [base],
+        "scopes_supported": ["budget:read", "budget:write"],
+        "bearer_methods_supported": ["header"],
+        "resource_name": "Budget API",
+    }))
+}
+
+async fn register(State(state): Shared, Json(body): Json<Value>) -> Response {
+    assert_eq!(body["token_endpoint_auth_method"], "none");
+    assert_eq!(body["client_name"], "Personal Coach");
+    let mut state = state.lock().unwrap();
+    state.registrations += 1;
+    (
+        StatusCode::CREATED,
+        Json(json!({"client_id": format!("client-{}", state.registrations), "redirect_uris": body["redirect_uris"]})),
+    )
+        .into_response()
+}
+
+#[derive(Deserialize)]
+struct TokenForm {
+    grant_type: String,
+    client_id: String,
+    redirect_uri: Option<String>,
+    code: Option<String>,
+    code_verifier: Option<String>,
+    refresh_token: Option<String>,
+}
+
+fn invalid_grant() -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({"error": "invalid_grant"})),
+    )
+        .into_response()
+}
+
+fn issue(state: &mut FakeState, scope: &str) -> Response {
+    state.issued += 1;
+    let access = format!("access-{}", state.issued);
+    let refresh = format!("refresh-{}", state.issued);
+    state.access.insert(access.clone(), true);
+    state.refresh_valid.push(refresh.clone());
+    Json(json!({
+        "token_type": "Bearer",
+        "access_token": access,
+        "refresh_token": refresh,
+        "expires_in": 3600,
+        "scope": scope,
+    }))
+    .into_response()
+}
+
+async fn token(State(state): Shared, Form(form): Form<TokenForm>) -> Response {
+    let mut state = state.lock().unwrap();
+    match form.grant_type.as_str() {
+        "authorization_code" => {
+            let Some((client, redirect, challenge, scope)) =
+                form.code.as_ref().and_then(|code| state.codes.remove(code))
+            else {
+                return invalid_grant();
+            };
+            let verifier = form.code_verifier.unwrap_or_default();
+            if client != form.client_id
+                || Some(redirect) != form.redirect_uri
+                || pkce_challenge(&verifier) != challenge
+            {
+                return invalid_grant();
+            }
+            issue(&mut state, &scope)
+        }
+        "refresh_token" => {
+            state.refresh_calls += 1;
+            let used = form.refresh_token.unwrap_or_default();
+            state.refresh_seen.push(used.clone());
+            if state.revoked || !state.refresh_valid.contains(&used) {
+                return invalid_grant();
+            }
+            // Using a token retires the one before it; it and its successor stay valid.
+            state.refresh_valid = vec![used];
+            issue(&mut state, "budget:read budget:write")
+        }
+        _ => invalid_grant(),
+    }
+}
+
+fn api_reply(status: u16, body: Value, revision: Option<i64>) -> Response {
+    let mut response = (StatusCode::from_u16(status).unwrap(), Json(body)).into_response();
+    if let Some(revision) = revision {
+        let headers = response.headers_mut();
+        headers.insert(
+            "x-budget-revision",
+            HeaderValue::from_str(&revision.to_string()).unwrap(),
+        );
+        headers.insert(
+            header::ETAG,
+            HeaderValue::from_str(&format!("\"rev-{revision}\"")).unwrap(),
+        );
+    }
+    response
+}
+
+async fn api(
+    State(state): Shared,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    Query(_query): Query<HashMap<String, String>>,
+    body: Bytes,
+) -> Response {
+    let mut state = state.lock().unwrap();
+    let path = uri.path().trim_start_matches("/api/v1/").to_owned();
+    let path_and_query = uri
+        .path_and_query()
+        .map(|p| p.to_string())
+        .unwrap_or_default();
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+    };
+    state.requests.push((
+        method.to_string(),
+        path_and_query.clone(),
+        header("if-none-match"),
+    ));
+    let auth = header("authorization").unwrap_or_default();
+    state.authorization_headers.push(auth.clone());
+    let token = auth.strip_prefix("Bearer ").unwrap_or("");
+    if state.access.get(token) != Some(&true) {
+        let (status, body) = response("error-unauthenticated");
+        return api_reply(status, body, None);
+    }
+    if state.maintenance {
+        let (status, body) = response("error-maintenance");
+        let mut response = api_reply(status, body, None);
+        response
+            .headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+        return response;
+    }
+    let revision = state.revision;
+    let scoped = path.strip_prefix(&format!("budgets/{BUDGET}/"));
+    if method == Method::GET {
+        let name = match (path.as_str(), scoped) {
+            ("budgets", _) => "budgets",
+            (_, Some(rest)) if rest.starts_with("months/") && rest.ends_with("/activity") => {
+                "month-activity"
+            }
+            (_, Some(rest)) if rest.starts_with("months/") => "month",
+            (_, Some("accounts")) => "accounts",
+            (_, Some("transactions")) => "transactions-by-category",
+            (_, Some("scheduled-transactions")) => "scheduled-transactions",
+            (_, Some("bank-feeds")) => "bank-feeds",
+            (_, Some("bank-items")) => "bank-items",
+            (_, Some("reports/spending")) => "spending-report",
+            (_, Some(rest)) if rest.ends_with("/register") => "register",
+            _ => "error-not-found",
+        };
+        if name != "budgets" && name != "error-not-found" {
+            if header("if-none-match").as_deref() == Some(format!("\"rev-{revision}\"").as_str()) {
+                return api_reply(304, Value::Null, Some(revision));
+            }
+            let (status, mut body) = response(name);
+            if let Some(object) = body.as_object_mut().filter(|o| o.contains_key("revision")) {
+                object.insert("revision".into(), json!(revision));
+            }
+            return api_reply(status, body, Some(revision));
+        }
+        let (status, body) = response(name);
+        return api_reply(status, body, None);
+    }
+    // Writes.
+    let Some(key) = header("idempotency-key") else {
+        let (status, body) = response("error-idempotency-key-required");
+        return api_reply(status, body, None);
+    };
+    let request = format!("{method} {path} {}", String::from_utf8_lossy(&body));
+    if let Some((earlier, status, body)) = state.receipts.get(&key).cloned() {
+        return if earlier == request {
+            api_reply(status, body, Some(revision))
+        } else {
+            api_reply(409, conflict("idempotency_key_reused"), None)
+        };
+    }
+    let (status, body) = match state.next_write.pop_front() {
+        Some("403") => response("error-insufficient-scope"),
+        Some("422") => response("error-validation"),
+        Some(reason) => (409, conflict(reason.trim_start_matches("409 "))),
+        None => {
+            state.revision += 1;
+            state.applied.push((
+                method.to_string(),
+                path.clone(),
+                key.clone(),
+                header("if-match"),
+            ));
+            let name = match scoped.unwrap_or("") {
+                "transactions" => "transaction-created",
+                "transfers" => "transfer-created",
+                rest if rest.ends_with("/assignments") => "assignment",
+                rest if rest.ends_with("/moves") => "move",
+                _ => "assignment",
+            };
+            let (status, mut body) = response(name);
+            body["revision"] = json!(state.revision);
+            (status, body)
+        }
+    };
+    // Only outcomes are remembered under the key: a refusal stays refused on replay.
+    state.receipts.insert(key, (request, status, body.clone()));
+    let revision = state.revision;
+    api_reply(status, body, Some(revision))
+}

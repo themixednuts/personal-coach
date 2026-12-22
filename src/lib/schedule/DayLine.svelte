@@ -1,0 +1,331 @@
+<script lang="ts" module>
+	import type { Agenda } from '#lib/server/agenda.js';
+
+	export type LineBlock = Agenda['blocks'][number];
+
+	/**
+	 * TODO(server): schedule blocks carry one `title` ("Company: step"). Separate title and detail
+	 * fields would replace this split; until then Career's "Company: step" splits on the first ": ".
+	 */
+	export function splitTitle(title: string, area: string) {
+		if (area !== 'career') return { title, detail: null as string | null };
+		const at = title.indexOf(': ');
+		return at > 0
+			? { title: title.slice(at + 2), detail: title.slice(0, at) }
+			: { title, detail: null as string | null };
+	}
+
+	/** A block's one inline action. `/#dinner` predates Kitchen suggestions; it opens Cook. */
+	export const actionHref = (href: string) =>
+		href.startsWith('/#dinner')
+			? '/food/cook'
+			: href.replace(/^\/fitness(?=[/?#]|$)/, '/train').replace(/^\/cooking(?=[/?#]|$)/, '/food/cook');
+
+	/** "in 42 min", "now", "done", "due today" or nothing, from the server's states. */
+	export function dueText(block: LineBlock, agenda: Pick<Agenda, 'nextActionId' | 'nextActionWhen'>) {
+		if (block.done) return 'done';
+		if (block.state === 'past') return '';
+		if (block.state === 'now') return 'now';
+		if (block.id === agenda.nextActionId && agenda.nextActionWhen) return agenda.nextActionWhen;
+		if (block.state === 'due') return 'due today';
+		return '';
+	}
+</script>
+
+<script lang="ts">
+	import { enhance } from '$app/forms';
+	import { invalidate } from '$app/navigation';
+	import { Check } from '@lucide/svelte';
+	import { postAction } from '#lib/ui/action.js';
+	import { showToast } from '#lib/ui/toast.svelte.js';
+	import { areaMeta } from '#lib/workspaces.js';
+
+	/**
+	 * The day's schedule (v2 agenda): one row per block with the Now rule where the server's
+	 * states put it. Past/now/next and done come from the server; this never compares clocks.
+	 * Done blocks fold to one line; planned blocks can be checked off (`/?/done`).
+	 */
+	let {
+		agenda,
+		selected = null,
+		label = 'Schedule',
+		hrefFor = (block) => `/?item=${encodeURIComponent(block.id)}`
+	}: {
+		agenda: Pick<Agenda, 'blocks' | 'clock' | 'hasCurrent' | 'nextActionId' | 'nextActionWhen'>;
+		selected?: string | null;
+		label?: string;
+		hrefFor?: (block: LineBlock) => string;
+	} = $props();
+
+	const blocks = $derived(agenda.blocks);
+	const nowIndex = $derived.by(() => {
+		if (agenda.hasCurrent) return -1;
+		const at = blocks.findIndex((b) => b.state === 'next' || b.state === 'later' || b.state === 'now');
+		return at < 0 ? blocks.length : at;
+	});
+	const tone = (block: LineBlock) =>
+		block.done ? 'is-done' : block.state === 'past' ? 'is-past' : block.state === 'now' || block.state === 'next' ? 'is-soon' : '';
+	const check =
+		(block: LineBlock, done: boolean) =>
+		() =>
+			async ({ result }: { result: { type: string } }) => {
+				if (result.type !== 'success') return showToast(done ? "Couldn't mark it done." : "Couldn't undo that.");
+				await invalidate('coach:agenda');
+				if (done)
+					showToast(`Done · ${splitTitle(block.title, block.area).title}`, {
+						label: 'Undo',
+						run: async () => {
+							await postAction('/?/done', { id: block.id, done: '0' });
+							await invalidate('coach:agenda');
+						}
+					});
+			};
+</script>
+
+{#snippet nowRule()}
+	<li class="pc-now" aria-label="Now, {agenda.clock}">
+		<span class="pc-now__time">{agenda.clock}</span><span class="pc-now__dot"></span><span class="pc-now__rule"></span>
+	</li>
+{/snippet}
+
+<ol class="pc-agenda" aria-label={label}>
+	{#each blocks as block, index (block.id)}
+		{#if index === nowIndex}{@render nowRule()}{/if}
+		{@const meta = areaMeta(block.area)}
+		{@const text = splitTitle(block.title, block.area)}
+		{@const when = dueText(block, agenda)}
+		{@const sub = [text.detail, block.minutes !== null ? `${block.minutes} min` : null].filter(Boolean).join(' · ')}
+		{#if block.done}
+			<li class="pc-ag is-done folded">
+				<span class="pc-ag__time" class:all-day={!/^\d/.test(block.start)}>{block.start}</span>
+				<span class="pc-ag__dot" aria-hidden="true"></span>
+				<div class="fold">
+					<a class="pc-ag__hit" href={hrefFor(block)}><span class="pc-ag__title">{text.title}</span></a>
+					<span class="pc-pill pc-pill--done">Done</span>
+					{#if block.kind === 'block'}
+						<form method="POST" action="/?/done" use:enhance={check(block, false)}>
+							<input type="hidden" name="id" value={block.id} />
+							<input type="hidden" name="done" value="0" />
+							<button class="pc-btn pc-btn--sm pc-btn--plain" aria-label="Mark {text.title} not done">Not done</button>
+						</form>
+					{/if}
+				</div>
+			</li>
+		{:else}
+		<li class="pc-ag {tone(block)}" class:is-sel={selected === block.id} aria-current={block.state === 'now' ? 'time' : undefined}>
+			<span class="pc-ag__time" class:all-day={!/^\d/.test(block.start)}>{block.start}</span>
+			<span class="pc-ag__dot" aria-hidden="true"></span>
+			<div>
+				<a class="pc-ag__hit" href={hrefFor(block)} aria-current={selected === block.id ? 'true' : undefined}>
+					<span class="pc-caption">{meta.label}</span>
+					<span class="pc-ag__title">{text.title}</span>
+					{#if sub}<span class="pc-ag__sub">{sub}</span>{/if}
+					{#if block.reason}<span class="pc-ag__reason">{block.reason}</span>{/if}
+					{#if block.kind !== 'block'}<span class="pc-ag__sub">{block.kind === 'reminder' ? 'Reminder' : 'Calendar'} · read-only</span>{/if}
+				</a>
+				{#if when || block.kind === 'block' || (block.action && block.state !== 'past')}
+					<div class="pc-ag__meta">
+						{#if when}<span class="pc-pill pc-pill--soon">{when}</span>{/if}
+						{#if block.action && block.state !== 'past'}
+							<a
+								class="pc-btn pc-btn--sm"
+								class:pc-btn--accent={block.state === 'now' || block.state === 'next'}
+								href={actionHref(block.action.href)}>{block.action.label}</a
+							>
+						{/if}
+						{#if block.kind === 'block'}
+							<form class="tick" method="POST" action="/?/done" use:enhance={check(block, true)}>
+								<input type="hidden" name="id" value={block.id} />
+								<input type="hidden" name="done" value="1" />
+								<button class="pc-tick" aria-label="Mark {text.title} done"><Check size={16} strokeWidth={3} aria-hidden="true" /></button>
+							</form>
+						{/if}
+					</div>
+				{/if}
+			</div>
+		</li>
+		{/if}
+	{/each}
+	{#if nowIndex === blocks.length && blocks.length}{@render nowRule()}{/if}
+</ol>
+
+<style>
+	.pc-agenda {
+		position: relative;
+		padding: var(--space-1) 0;
+	}
+	.pc-agenda::before {
+		content: '';
+		position: absolute;
+		top: 28px;
+		bottom: 28px;
+		left: 79px;
+		width: 2px;
+		border-radius: 1px;
+		background: var(--hairline);
+	}
+	.pc-ag,
+	.pc-now {
+		position: relative;
+		display: grid;
+		grid-template-columns: 48px 14px minmax(0, 1fr);
+		column-gap: var(--space-3);
+	}
+	.pc-ag {
+		padding: var(--space-3) var(--space-4);
+	}
+	.pc-ag__time {
+		color: var(--ink-2);
+		font-size: 14px;
+		line-height: 22px;
+		font-weight: 700;
+		text-align: right;
+		font-variant-numeric: tabular-nums;
+	}
+	.pc-ag__time.all-day {
+		font-size: 12px;
+	}
+	.pc-ag__dot {
+		position: relative;
+		z-index: 1;
+		width: 12px;
+		height: 12px;
+		margin: 5px auto 0;
+		border-radius: var(--radius-full);
+		background: var(--surface);
+		box-shadow: inset 0 0 0 2.5px var(--line);
+	}
+	.pc-ag__hit {
+		display: block;
+		margin: 0 calc(var(--space-2) * -1);
+		padding: 0 var(--space-2);
+		border-radius: var(--radius-sm);
+		color: var(--ink);
+		text-decoration: none;
+	}
+	.pc-ag__hit:hover {
+		background: var(--surface-2);
+	}
+	.pc-ag__title {
+		display: block;
+		font-size: 16px;
+		line-height: 22px;
+		font-weight: 600;
+		overflow-wrap: anywhere;
+	}
+	.pc-ag__sub {
+		display: block;
+		margin-top: 1px;
+		color: var(--ink-2);
+		font-size: 14px;
+		line-height: 20px;
+	}
+	.pc-ag__meta {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		margin-top: 6px;
+	}
+	/* Server-written action labels can be long: let them wrap instead of overflowing. */
+	.pc-ag__meta .pc-btn {
+		max-width: 100%;
+		height: auto;
+		min-height: var(--control);
+		padding-block: var(--space-2);
+		white-space: normal;
+		text-align: left;
+	}
+	.pc-ag__reason {
+		display: block;
+		margin-top: 2px;
+		color: var(--ink-3);
+		font-size: 12px;
+		line-height: 16px;
+		font-weight: 500;
+	}
+	.tick {
+		margin-left: auto;
+	}
+	.tick .pc-tick {
+		position: relative;
+		border-radius: var(--radius-full);
+	}
+	.tick .pc-tick::after {
+		content: '';
+		position: absolute;
+		inset: -8px;
+	}
+	.tick .pc-tick:hover {
+		box-shadow: inset 0 0 0 2px var(--done);
+		color: var(--done);
+	}
+	.folded {
+		padding-block: var(--space-2);
+	}
+	.fold {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 4px var(--space-2);
+	}
+	.fold .pc-ag__hit {
+		flex: 1 1 8rem;
+		min-width: 0;
+	}
+	.fold .pc-ag__title {
+		overflow: hidden;
+		color: var(--ink-3);
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+	.fold .pc-btn {
+		margin: -6px 0;
+	}
+	.pc-ag.is-past .pc-ag__title,
+	.pc-ag.is-past .pc-ag__time {
+		color: var(--ink-2);
+	}
+	.pc-ag.is-done .pc-ag__dot {
+		background: var(--done);
+		box-shadow: none;
+	}
+	.pc-ag.is-done :is(.pc-ag__title, .pc-ag__time) {
+		color: var(--ink-3);
+	}
+	.pc-ag.is-soon .pc-ag__dot {
+		background: var(--accent);
+		box-shadow: 0 0 0 4px var(--accent-tint);
+	}
+	.pc-ag.is-soon .pc-ag__time {
+		color: var(--accent);
+	}
+	.pc-ag.is-sel {
+		background: var(--surface-2);
+	}
+	.pc-now {
+		align-items: center;
+		padding: 2px var(--space-4);
+	}
+	.pc-now__time {
+		color: var(--accent);
+		font-size: 12px;
+		font-weight: 800;
+		text-align: right;
+		font-variant-numeric: tabular-nums;
+	}
+	.pc-now__dot {
+		position: relative;
+		z-index: 1;
+		width: 8px;
+		height: 8px;
+		margin: 0 auto;
+		border-radius: var(--radius-full);
+		background: var(--accent);
+	}
+	.pc-now__rule {
+		height: 2px;
+		border-radius: 1px;
+		background: var(--accent);
+	}
+</style>

@@ -1,0 +1,215 @@
+[
+	{
+		"id": "pollo-guisado",
+		"name": "Pollo guisado with habichuelas and rice",
+		"servings": 4,
+		"minutes": 45,
+		"ingredients": [
+			{
+				"id": "chicken",
+				"name": "Bone-in chicken thighs",
+				"unit": "thighs",
+				"needed": 4,
+				"inPantry": 4
+			},
+			{
+				"id": "rice",
+				"name": "Long-grain white rice",
+				"unit": "g",
+				"needed": 190,
+				"inPantry": 400
+			},
+			{
+				"id": "beans",
+				"name": "Red kidney beans, drained",
+				"unit": "g",
+				"needed": 240,
+				"inPantry": 240
+			},
+			{ "id": "onion", "name": "Yellow onion", "unit": "whole", "needed": 1, "inPantry": 2 },
+			{
+				"id": "pepper",
+				"name": "Cubanelle pepper",
+				"unit": "whole",
+				"needed": 1,
+				"inPantry": 0,
+				"package": { "quantity": 1, "priceCents": 149 }
+			},
+			{ "id": "garlic", "name": "Garlic", "unit": "cloves", "needed": 3, "inPantry": 5 },
+			{ "id": "lime", "name": "Lime", "unit": "whole", "needed": 1, "inPantry": 1 },
+			{ "id": "oregano", "name": "Dried oregano", "unit": "tsp", "needed": 1, "inPantry": 6 },
+			{ "id": "paste", "name": "Tomato paste", "unit": "tbsp", "needed": 2, "inPantry": 3 },
+			{ "id": "oil", "name": "Neutral oil", "unit": "tbsp", "needed": 1, "inPantry": 8 },
+			{ "id": "salt", "name": "Kosher salt", "unit": "tsp", "needed": 1, "inPantry": 8 }
+		],
+		"steps": [
+			{
+				"phase": "Prep",
+				"text": "Dice the onion and slice the pepper. Coat four thighs with lime juice, three minced garlic cloves, 1 tsp oregano and ¾ tsp salt.",
+				"cue": "Cut the vegetables first, before handling raw chicken.",
+				"clipId": "dice",
+				"guide": {
+					"title": "Season the chicken",
+					"checkpoint": "The thighs are evenly coated, and the onion and pepper are ready.",
+					"ingredientIds": ["chicken", "onion", "pepper", "lime", "garlic", "oregano", "salt"]
+				}
+			},
+			{
+				"phase": "Cook",
+				"text": "Heat 1 tbsp oil over medium-high in a wide pot. Let excess marinade drip off, then brown the thighs for about 4 minutes a side. Transfer to a plate; they're still raw inside.",
+				"minutes": 8,
+				"clipId": "sear",
+				"guide": {
+					"title": "Brown the thighs",
+					"checkpoint": "Look for golden spots on the chicken and browned bits in the pot.",
+					"ingredientIds": ["chicken", "oil"],
+					"visual": {
+						"src": "/media/cooking/brown-thighs.svg",
+						"alt": "Diagram comparing a pale thigh and browned chicken with fond in the pan."
+					}
+				}
+			},
+			{
+				"phase": "Cook",
+				"text": "Soften onion and pepper over medium for 4 minutes. Stir in 2 tbsp tomato paste for 30 seconds. Add ¾ cup water, scrape up the browned bits, and return the thighs and juices. Cover and simmer gently for about 25 minutes.",
+				"cue": "Start the sides as soon as the pot is covered.",
+				"minutes": 29,
+				"guide": {
+					"title": "Make the sauce and braise",
+					"checkpoint": "The paste darkens, the browned bits release, and the sauce bubbles gently.",
+					"ingredientIds": ["onion", "pepper", "paste"],
+					"parallelStep": 4
+				}
+			},
+			{
+				"phase": "Sides",
+				"text": "Rinse 190 g rice. Bring it to a boil with 1½ cups water and the remaining salt. Cover and simmer on low for 15 minutes, then rest covered for 5. Warm 240 g drained cooked beans separately with a splash of water.",
+				"cue": "Keep the rice covered until you're ready to fluff it.",
+				"guide": {
+					"title": "Cook the rice and warm the beans",
+					"checkpoint": "The rice fluffs with a fork. The beans are warm and intact.",
+					"ingredientIds": ["rice", "beans", "salt"],
+					"visual": {
+						"src": "/media/cooking/rice-and-beans.svg",
+						"alt": "Two pans side by side: rice simmers then rests covered while cooked beans warm separately."
+					}
+				}
+			},
+			{
+				"phase": "Finish",
+				"text": "Check each thigh with a thermometer in the thickest part, away from bone. If it reads below 165 °F / 74 °C, keep simmering and recheck. Serve the chicken and sauce with rice and beans.",
+				"clipId": "temperature",
+				"guide": {
+					"title": "Check the temperature and serve",
+					"checkpoint": "Every thigh reaches at least 165 °F / 74 °C.",
+					"ingredientIds": [],
+					"visual": {
+						"src": "/media/cooking/probe-thigh.svg",
+						"alt": "Diagram of a thermometer tip in thick thigh meat without touching the bone."
+					}
+				}
+			}
+		]
+	},
+	{
+		"id": "chicken-rice-skillet",
+		"name": "Chicken and rice skillet",
+		"servings": 4,
+		"minutes": 45,
+		"ingredients": [
+			{ "name": "Bone-in, skin-on chicken thighs", "unit": "thighs", "needed": 4, "inPantry": 4 },
+			{ "name": "Long-grain white rice", "unit": "g", "needed": 190, "inPantry": 400 },
+			{ "name": "Yellow onion", "unit": "whole", "needed": 1, "inPantry": 2 },
+			{ "name": "Garlic", "unit": "cloves", "needed": 2, "inPantry": 5 },
+			{
+				"name": "Chicken stock",
+				"unit": "mL",
+				"needed": 415,
+				"inPantry": 0,
+				"package": { "quantity": 946, "priceCents": 249 }
+			},
+			{ "name": "Neutral oil", "unit": "tbsp", "needed": 1, "inPantry": 8 },
+			{ "name": "Paprika", "unit": "tsp", "needed": 1, "inPantry": 6 },
+			{ "name": "Kosher salt", "unit": "tsp", "needed": 1, "inPantry": 8 }
+		],
+		"steps": [
+			{
+				"phase": "Prep",
+				"text": "Rinse 190 g long-grain rice until the water runs mostly clear. Drain. Dice one onion and mince two garlic cloves; keep them separate.",
+				"cue": "Add the garlic after the onion so it doesn’t burn.",
+				"clipId": "dice"
+			},
+			{
+				"phase": "Prep",
+				"text": "Pat four chicken thighs dry. Sprinkle both sides with 1 tsp paprika and 1 tsp kosher salt in total.",
+				"cue": "Dry skin browns more readily."
+			},
+			{
+				"phase": "Cook",
+				"text": "Heat 1 tbsp oil in a skillet over medium-high. Lay the thighs skin-side down. When golden and no longer sticking, about 6 minutes, flip for another 2 minutes. Move to a plate; they’re still raw inside.",
+				"minutes": 8,
+				"clipId": "sear"
+			},
+			{
+				"phase": "Cook",
+				"text": "Lower heat to medium. Soften the onion for 4 minutes; stir in the garlic for 30 seconds. Stir in the rice for 1 minute. Add 415 mL (1¾ cups) stock and bring to a simmer.",
+				"minutes": 6
+			},
+			{
+				"phase": "Cook",
+				"text": "Nestle the thighs into the rice skin-side up. Cover and simmer on low for about 18 minutes until the rice is tender.",
+				"minutes": 18
+			},
+			{
+				"phase": "Finish",
+				"text": "Check each thigh reaches 165 °F / 74 °C at the thickest part away from bone. Keep cooking and recheck if needed. Rest off the heat for 5 minutes, then fluff the rice.",
+				"minutes": 5,
+				"clipId": "temperature"
+			}
+		]
+	},
+	{
+		"id": "chickpea-shakshuka",
+		"name": "Chickpea shakshuka with eggs",
+		"servings": 4,
+		"minutes": 35,
+		"ingredients": [
+			{
+				"name": "Eggs",
+				"unit": "whole",
+				"needed": 4,
+				"inPantry": 2,
+				"package": { "quantity": 12, "priceCents": 459 }
+			},
+			{ "name": "Chickpeas, drained", "unit": "g", "needed": 240, "inPantry": 240 },
+			{ "name": "Crushed tomatoes", "unit": "g", "needed": 400, "inPantry": 400 },
+			{ "name": "Yellow onion", "unit": "whole", "needed": 1, "inPantry": 2 },
+			{ "name": "Garlic", "unit": "cloves", "needed": 2, "inPantry": 5 },
+			{ "name": "Feta", "unit": "g", "needed": 60, "inPantry": 0 },
+			{ "name": "Neutral oil", "unit": "tbsp", "needed": 1, "inPantry": 8 },
+			{ "name": "Ground cumin", "unit": "tsp", "needed": 1, "inPantry": 4 },
+			{ "name": "Kosher salt", "unit": "tsp", "needed": 1, "inPantry": 8 }
+		],
+		"steps": [
+			{
+				"phase": "Prep",
+				"text": "Dice one onion, mince two garlic cloves and drain 240 g cooked chickpeas.",
+				"clipId": "dice"
+			},
+			{
+				"phase": "Cook",
+				"text": "Soften onion in 1 tbsp oil for 5 minutes. Add garlic and 1 tsp cumin for 30 seconds. Add 400 g crushed tomatoes, chickpeas and half the salt. Simmer uncovered until thick enough to hold a well, about 15 minutes.",
+				"minutes": 20
+			},
+			{
+				"phase": "Cook",
+				"text": "Make four wells in the sauce and crack one egg into each. Cover and cook until the whites and yolks are firm. Start checking after 8 minutes.",
+				"minutes": 8
+			},
+			{
+				"phase": "Finish",
+				"text": "Crumble 60 g feta over the pan. Taste the sauce and add the remaining salt if needed. Serve immediately."
+			}
+		]
+	}
+]

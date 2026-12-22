@@ -1,0 +1,30 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/api/v1/budgets/household-budget/accounts"
+  },
+  "response": {
+    "status": 200,
+    "revision": "7",
+    "retryAfterPresent": false,
+    "body": {
+      "accounts": [
+        {
+          "id": "checking",
+          "name": "Everyday Checking",
+          "kind": "cash",
+          "status": "active",
+          "balanceMilliunits": 940000,
+          "paymentCategoryId": null,
+          "replacedByAccountId": null,
+          "workingBalanceMilliunits": 940000,
+          "clearedBalanceMilliunits": 940000,
+          "unclearedBalanceMilliunits": 0,
+          "needsApprovalCount": 0,
+          "bankFeed": null
+        }
+      ],
+      "revision": 7
+    }
+  }
+}

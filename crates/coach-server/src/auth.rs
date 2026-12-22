@@ -1,0 +1,246 @@
+//! Who is calling. Every request is one of:
+//!
+//! - **a device**: `Authorization: Bearer <token>`, checked against `device_token` on every
+//!   request, so revoking takes effect on the next one. A request that carries `Authorization`
+//!   is only ever a device: a bad token is refused even when other credentials are present.
+//! - **the owner**: the web app's server, on this machine. With `COACH_INTERNAL_TOKEN` set it
+//!   proves itself with `X-Coach-Internal-Token`. Without it, only a direct loopback request
+//!   counts: one addressed to this machine by a loopback name and not passed on by a proxy
+//!   (`tailscale serve` keeps the tailnet name in `Host` and adds `X-Forwarded-*`).
+//!
+//! Devices reach the whole personal API. Pairing codes and the device list are the owner's
+//! (`owner_only`). `POST /v1/devices/pair` is the one route that needs no credential: the
+//! pairing code is the credential.
+
+use axum::{
+    Json,
+    extract::{Request, State},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    middleware::Next,
+    response::{IntoResponse, Response},
+};
+use coach_core::devices::UNAUTHORIZED;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+
+use crate::{devices, storage::CoachDb};
+
+pub const INTERNAL_TOKEN_HEADER: &str = "x-coach-internal-token";
+pub const PAIR_PATH: &str = "/v1/devices/pair";
+
+/// Set by whatever passed the request on, so it didn't come straight from this machine.
+const PROXY_HEADERS: [&str; 6] = [
+    "forwarded",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-real-ip",
+    "tailscale-user-login",
+];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Caller {
+    Owner,
+    /// The device's id.
+    Device(String),
+}
+
+#[derive(Clone)]
+pub struct Access {
+    db: CoachDb,
+    /// SHA-256 of `COACH_INTERNAL_TOKEN`: comparing digests leaks nothing about the token
+    /// through timing.
+    internal: Option<[u8; 32]>,
+}
+
+impl Access {
+    /// A blank token counts as unset.
+    pub fn new(db: CoachDb, internal_token: Option<&str>) -> Self {
+        Self {
+            db,
+            internal: internal_token
+                .map(str::trim)
+                .filter(|token| !token.is_empty())
+                .map(digest),
+        }
+    }
+
+    pub fn has_internal_token(&self) -> bool {
+        self.internal.is_some()
+    }
+
+    fn is_owner(&self, headers: &HeaderMap) -> bool {
+        match &self.internal {
+            Some(expected) => sole(headers, INTERNAL_TOKEN_HEADER)
+                .is_some_and(|token| digest(token.trim()) == *expected),
+            None => is_direct_loopback(headers),
+        }
+    }
+}
+
+fn digest(text: &str) -> [u8; 32] {
+    Sha256::digest(text.as_bytes()).into()
+}
+
+/// The header's value when it is sent exactly once.
+fn sole<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let mut values = headers.get_all(name).iter();
+    let value = values.next()?;
+    values.next().is_none().then(|| value.to_str().ok())?
+}
+
+fn is_direct_loopback(headers: &HeaderMap) -> bool {
+    let Some(host) = sole(headers, "host") else {
+        return false;
+    };
+    let name = match host.strip_prefix("[::1]") {
+        Some(rest) if rest.is_empty() || rest.starts_with(':') => "::1",
+        Some(_) => return false,
+        None => host.split(':').next().unwrap_or_default(),
+    };
+    (name == "127.0.0.1" || name == "::1" || name.eq_ignore_ascii_case("localhost"))
+        && !PROXY_HEADERS
+            .iter()
+            .any(|header| headers.contains_key(*header))
+}
+
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    let (scheme, token) = sole(headers, "authorization")?.split_once(' ')?;
+    let token = token.trim();
+    (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then_some(token)
+}
+
+fn refused(status: StatusCode, code: &str, message: &str) -> Response {
+    let mut response = (status, Json(json!({ "code": code, "message": message }))).into_response();
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    response
+}
+
+fn unauthorized() -> Response {
+    let mut response = refused(
+        StatusCode::UNAUTHORIZED,
+        UNAUTHORIZED,
+        "Pair this device in Settings > Devices.",
+    );
+    response
+        .headers_mut()
+        .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+    response
+}
+
+/// Identifies the caller, or answers 401 before any route runs. Later code reads the `Caller`
+/// extension.
+pub async fn authenticate(
+    State(access): State<Access>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    if request.method() == Method::POST && request.uri().path() == PAIR_PATH {
+        return next.run(request).await;
+    }
+    let caller = if request.headers().contains_key(header::AUTHORIZATION) {
+        let Some(token) = bearer(request.headers()) else {
+            return unauthorized();
+        };
+        match devices::authenticate(&access.db, token).await {
+            Ok(Some(device_id)) => Caller::Device(device_id),
+            Ok(None) => return unauthorized(),
+            Err(_) => {
+                eprintln!("Device sign-in unavailable: the database didn't answer.");
+                return refused(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "unavailable",
+                    "Couldn't check this device. Try again.",
+                );
+            }
+        }
+    } else if access.is_owner(request.headers()) {
+        Caller::Owner
+    } else {
+        return unauthorized();
+    };
+    request.extensions_mut().insert(caller);
+    next.run(request).await
+}
+
+/// Refuses everyone but the owner. A missing `Caller` is refused too.
+pub async fn owner_only(request: Request, next: Next) -> Response {
+    if request.extensions().get::<Caller>() == Some(&Caller::Owner) {
+        return next.run(request).await;
+    }
+    refused(
+        StatusCode::FORBIDDEN,
+        "ownerOnly",
+        "Manage devices in Settings on the web app.",
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        for (name, value) in pairs {
+            headers.append(*name, HeaderValue::from_static(value));
+        }
+        headers
+    }
+
+    #[test]
+    fn only_direct_loopback_requests_are_local() {
+        for host in [
+            "127.0.0.1",
+            "127.0.0.1:4330",
+            "localhost:4330",
+            "[::1]:4330",
+        ] {
+            assert!(is_direct_loopback(&headers(&[("host", host)])), "{host}");
+        }
+        for host in [
+            "coach.tail1234.ts.net",
+            "127.0.0.1.evil.example",
+            "localhost.evil.example:4330",
+            "[::1].evil.example",
+            "",
+        ] {
+            assert!(!is_direct_loopback(&headers(&[("host", host)])), "{host}");
+        }
+        assert!(!is_direct_loopback(&headers(&[])));
+        assert!(!is_direct_loopback(&headers(&[
+            ("host", "localhost"),
+            ("host", "coach.tail1234.ts.net"),
+        ])));
+        for proxy in PROXY_HEADERS {
+            assert!(
+                !is_direct_loopback(&headers(&[("host", "127.0.0.1"), (proxy, "x")])),
+                "{proxy}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bearer_token_needs_its_scheme_and_a_single_header() {
+        assert_eq!(
+            bearer(&headers(&[("authorization", "Bearer abc")])),
+            Some("abc")
+        );
+        assert_eq!(
+            bearer(&headers(&[("authorization", "bearer abc")])),
+            Some("abc")
+        );
+        for bad in ["abc", "Basic abc", "Bearer ", "Bearer"] {
+            assert_eq!(bearer(&headers(&[("authorization", bad)])), None, "{bad}");
+        }
+        assert_eq!(
+            bearer(&headers(&[
+                ("authorization", "Bearer a"),
+                ("authorization", "Bearer b")
+            ])),
+            None
+        );
+    }
+}

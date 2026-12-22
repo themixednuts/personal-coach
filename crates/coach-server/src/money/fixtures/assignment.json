@@ -1,0 +1,22 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/budgets/household-budget/months/2026-12/assignments"
+  },
+  "response": {
+    "status": 200,
+    "revision": "5",
+    "retryAfterPresent": false,
+    "body": {
+      "commandId": "api-c0118f46ae2f7d6ca7c58878a3ac5449b4ca8e35",
+      "categoryId": "api-groceries",
+      "month": "2026-12",
+      "amountMilliunits": 300000,
+      "readyToAssignMilliunits": 700000,
+      "categoryAssignedMilliunits": 300000,
+      "categoryAvailableMilliunits": 300000,
+      "revision": 5,
+      "committedAtMillis": 1796925600000
+    }
+  }
+}

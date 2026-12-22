@@ -1,0 +1,18 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/budgets/household-budget/transactions"
+  },
+  "response": {
+    "status": 422,
+    "revision": null,
+    "retryAfterPresent": false,
+    "body": {
+      "error": {
+        "code": "validation_error",
+        "message": "Missing key\n  at [\"accountId\"]",
+        "retryable": false
+      }
+    }
+  }
+}

@@ -1,0 +1,210 @@
+<script lang="ts">
+	/**
+	 * Money › Accounts: open accounts by kind with working balances (cleared and uncleared under
+	 * them), approvals waiting, and each bank feed's health. Net worth is the sum the budget
+	 * reports per account, never a guess. Closed accounts fold away.
+	 */
+	import { enhance, type SubmitFunction } from '$app/forms';
+	import { invalidateAll } from '$app/navigation';
+	import { ChevronRight, CreditCard, Landmark, LineChart, Plus } from '@lucide/svelte';
+	import MoneyGate from '#lib/money/MoneyGate.svelte';
+	import SyncStrip from '#lib/money/SyncStrip.svelte';
+	import { accountKindText, ago, dayLabel } from '#lib/money/labels.js';
+	import { money as format } from '#lib/money.js';
+	import PageHeader from '#lib/ui/PageHeader.svelte';
+	import Sheet from '#lib/ui/Sheet.svelte';
+	import { showToast } from '#lib/ui/toast.svelte.js';
+	import type { PageProps } from './$types.js';
+
+	let { data, form }: PageProps = $props();
+	const view = $derived(data.view);
+	const currency = $derived(view.summary.currency);
+	const money = (value: number) => format(value, { currency });
+	const all = $derived(view.data?.accounts.accounts ?? []);
+	const open = $derived(all.filter((a) => a.status !== 'closed'));
+	const closed = $derived(all.filter((a) => a.status === 'closed'));
+	const netWorth = $derived(open.reduce((sum, a) => sum + a.workingBalanceMilliunits, 0));
+	const icon = { cash: Landmark, credit: CreditCard, tracking: LineChart } as const;
+	const transactions = $derived(view.data?.transactions ?? null);
+	const failure = $derived(form && 'form' in form && form.form === 'account' && 'message' in form ? String(form.message) : null);
+
+	let sheet = $state(false);
+	let saving = $state(false);
+	const write: SubmitFunction = () => {
+		saving = true;
+		return async ({ result, update }) => {
+			try {
+				if (result.type === 'success' && result.data && 'ok' in result.data) {
+					sheet = false;
+					await invalidateAll();
+					showToast(String(result.data.message));
+				} else await update({ reset: false });
+			} finally {
+				saving = false;
+			}
+		};
+	};
+	const feedText = (feed: NonNullable<(typeof all)[number]['bankFeed']>) =>
+		feed.lifecycle === 'active'
+			? `Bank feed · ${feed.lastSuccessfulAtMillis ? `synced ${ago(new Date(feed.lastSuccessfulAtMillis).toISOString())}` : 'not synced yet'}`
+			: `Bank feed ${feed.lifecycle}`;
+</script>
+
+<svelte:head><title>{data.category ? `${data.category.name ?? 'Category'} · Money` : 'Accounts · Money'}</title></svelte:head>
+
+{#snippet accountRow(account: (typeof all)[number])}
+	{@const Icon = icon[account.kind]}
+	<li>
+		<a class="pc-row" href={`/money/account/${encodeURIComponent(account.id)}`}>
+			<span class="pc-thumb is-sm"><Icon size={20} aria-hidden="true" /></span>
+			<span class="pc-row__body">
+				<span class="pc-row__title">{account.name}</span>
+				<span class="pc-row__meta"
+					>{accountKindText[account.kind]}{account.unclearedBalanceMilliunits ? ` · ${money(account.clearedBalanceMilliunits)} cleared` : ''}{account.needsApprovalCount ? ` · ${account.needsApprovalCount} to approve` : ''}{account.bankFeed ? ` · ${feedText(account.bankFeed)}` : ''}</span
+				>
+			</span>
+			<span class="pc-row__trail balance pc-num" class:negative={account.workingBalanceMilliunits < 0}>{money(account.workingBalanceMilliunits)}</span>
+			<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
+		</a>
+	</li>
+{/snippet}
+
+<div class="page accounts">
+	{#if data.category}<PageHeader title={data.category.name ?? 'Category'} back={{ href: '/money', label: 'Plan' }} />{/if}
+	{#if view.gate}
+		<MoneyGate gate={view.gate} glance={false} />
+	{:else if view.refused}
+		<p class="pc-callout" role="alert">{view.refused.message}</p>
+	{:else if data.category && transactions}
+		<section aria-labelledby="tx-h">
+			<div class="pc-sh"><h2 class="pc-sh__title" id="tx-h">Transactions</h2><span class="pc-sh__meta">{transactions.matchingTransactionCount}</span></div>
+			<ul class="pc-card is-flush pc-list">
+				{#each transactions.transactions as tx (tx.id)}
+					<li>
+						<a class="pc-row" href={`/money/account/${encodeURIComponent(tx.accountId)}?tx=${encodeURIComponent(tx.id)}#tx-sheet`}>
+							<span class="pc-row__body">
+								<span class="pc-row__title">{tx.payee || 'No payee'}</span>
+								<span class="pc-row__meta">{dayLabel(tx.date)} · {tx.accountName}{tx.splitLines.length ? ` · split, ${money(tx.amountMilliunits)} in all` : ''}</span>
+							</span>
+							<span class="pc-row__trail pc-num">{money(tx.categoryAmountMilliunits ?? tx.amountMilliunits)}</span>
+						</a>
+					</li>
+				{:else}
+					<li class="pc-row"><span class="pc-row__meta">No transactions in this category.</span></li>
+				{/each}
+			</ul>
+			{#if transactions.hasNextPage}<p class="pc-row__meta">Showing the newest 50.</p>{/if}
+		</section>
+	{:else if view.data}
+		<section class="pc-card net" aria-labelledby="net-h">
+			<h2 class="pc-stat__label" id="net-h">Net worth</h2>
+			<p class="pc-stat-xl pc-num" class:negative={netWorth < 0}>{money(netWorth)}</p>
+			<p class="pc-row__meta">Working balances of {open.length} open {open.length === 1 ? 'account' : 'accounts'}{view.fetchedAt ? ` · as of ${ago(view.fetchedAt)}` : ''}</p>
+		</section>
+		<SyncStrip counts={view.summary.outbox} />
+
+		{#each ['cash', 'credit', 'tracking'] as const as kind (kind)}
+			{@const list = open.filter((a) => a.kind === kind)}
+			{#if list.length}
+				<section aria-label={accountKindText[kind]}>
+					<div class="pc-sh"><h2 class="pc-sh__title">{kind === 'cash' ? 'Cash' : kind === 'credit' ? 'Credit cards' : 'Tracking'}</h2><span class="pc-sh__meta pc-num">{money(list.reduce((s, a) => s + a.workingBalanceMilliunits, 0))}</span></div>
+					<ul class="pc-card is-flush pc-list">{#each list as account (account.id)}{@render accountRow(account)}{/each}</ul>
+				</section>
+			{/if}
+		{:else}{/each}
+		{#if !open.length}<p class="pc-section-note">No open accounts yet.</p>{/if}
+
+		{#if view.summary.canWrite}
+			<div class="pc-actions add">
+				<a class="pc-btn" href="#add-account" onclick={(e) => { e.preventDefault(); sheet = true; }}><Plus size={16} aria-hidden="true" />Add account</a>
+			</div>
+		{/if}
+
+		{#if closed.length}
+			<details class="closed">
+				<summary class="pc-sh__title">Closed accounts ({closed.length})</summary>
+				<ul class="pc-card is-flush pc-list">{#each closed as account (account.id)}{@render accountRow(account)}{/each}</ul>
+			</details>
+		{/if}
+	{/if}
+</div>
+
+{#if view.data && view.summary.canWrite}
+	<Sheet id="add-account" title="Add account" bind:open={sheet} initiallyOpen={!!failure}>
+		<form class="sheet-form" method="POST" action="?/addAccount" use:enhance={write}>
+			<input type="hidden" name="requestId" value={data.requestIds.account} />
+			<label class="pc-field">
+				<span>Name</span>
+				<input name="name" required maxlength="80" placeholder="Checking" autocomplete="off" />
+			</label>
+			<div class="pc-seg wide" role="radiogroup" aria-label="Account type">
+				<label><input type="radio" name="kind" value="cash" checked /> Cash</label>
+				<label><input type="radio" name="kind" value="credit" /> Credit</label>
+				<label><input type="radio" name="kind" value="tracking" /> Tracking</label>
+			</div>
+			<label class="pc-field">
+				<span>Balance</span>
+				<span class="pc-field__affix" aria-hidden="true">$</span>
+				<input class="pc-num" name="openingBalance" inputmode="decimal" placeholder="0.00" autocomplete="off" />
+			</label>
+			<label class="pc-field">
+				<span>As of</span>
+				<input name="date" type="date" value={data.today} required />
+			</label>
+			<p class="pc-section-note credit-hint">Use a minus for card debt (e.g. −420.00).</p>
+			{#if failure}<p class="error" role="alert">{failure}</p>{/if}
+			<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>{saving ? 'Adding…' : 'Add account'}</button>
+		</form>
+	</Sheet>
+{/if}
+
+<style>
+	.accounts > section {
+		margin-top: var(--space-4);
+	}
+	.accounts > section:first-child {
+		margin-top: 0;
+	}
+	.net .negative,
+	.balance.negative {
+		color: var(--danger);
+	}
+	.balance {
+		color: var(--ink);
+		font-size: 16px;
+		font-weight: 700;
+	}
+	.add {
+		margin-top: var(--space-3);
+	}
+	.closed {
+		margin-top: var(--space-5);
+	}
+	.closed > summary {
+		min-height: var(--tap);
+		display: flex;
+		align-items: center;
+		cursor: pointer;
+	}
+	.sheet-form {
+		display: grid;
+		gap: var(--space-3);
+	}
+	.pc-seg.wide {
+		display: flex;
+	}
+	.pc-seg.wide > label {
+		flex: 1;
+	}
+	.credit-hint {
+		display: none;
+	}
+	.sheet-form:has(input[name='kind'][value='credit']:checked) .credit-hint {
+		display: block;
+	}
+	.error {
+		color: var(--danger);
+		font-size: 13px;
+		font-weight: 600;
+	}
+</style>

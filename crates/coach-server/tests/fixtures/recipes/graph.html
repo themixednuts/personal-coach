@@ -1,0 +1,23 @@
+<!doctype html>
+<html><head>
+<meta property="og:site_name" content="Example Pantry">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[
+  {"@type":"WebSite","@id":"https://pantry.example/#site","name":"Example Pantry"},
+  {"@type":"Organization","@id":"https://pantry.example/#org","name":"Example Pantry"},
+  {"@type":"WebPage","@id":"https://pantry.example/chickpeas","mainEntity":{"@id":"https://pantry.example/chickpeas#recipe"}},
+  {"@type":["Recipe"],"@id":"https://pantry.example/chickpeas#recipe",
+   "name":"Sheet-Pan Chickpeas",
+   "publisher":{"@id":"https://pantry.example/#org"},
+   "image":[{"@type":"ImageObject","url":"https://cdn.example.org/chickpeas-16x9.webp","width":1600},
+            {"@type":"ImageObject","url":"https://cdn.example.org/chickpeas-1x1.webp"}],
+   "recipeYield":2,
+   "prepTime":"PT0M",
+   "totalTime":"PT1H30M",
+   "recipeIngredient":["2 cans chickpeas, drained","1 tbsp oil","1 tsp smoked paprika"],
+   "recipeInstructions":[
+     {"@type":"HowToStep","text":"Heat the oven to 220 &deg;C."},
+     {"@type":"HowToStep","name":"Toss the chickpeas with oil &amp; spices.","timeRequired":"PT5M"},
+     {"@type":"HowToStep","text":"Roast, shaking the pan once.","performTime":"PT25M"}
+   ]}
+]}</script>
+</head><body></body></html>

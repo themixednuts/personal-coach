@@ -1,0 +1,133 @@
+# Staple exercises for the `training-context` policy (`coach_core::training::staples`).
+#
+# Why a curated list: library metadata (muscles, mechanic, force, equipment, level) can't tell
+# a staple from a niche variant of the same movement. "Bench Dips" and "Dips - Triceps Version"
+# share every field, as do "Bent-Arm Barbell Pullover" and "Wide-Grip Lat Pulldown". Naming the
+# staples is shorter and easier to review than listing everything that isn't one, and a newly
+# imported exercise stays a fallback until someone reviews it.
+#
+# Format: `pattern | exercise id | why`. The pattern must match what `classify_pattern` derives
+# from the library (checked by a server test against the real library). Within a slot, earlier
+# lines win: loaded, bilateral, low-skill versions first, then lighter or bodyweight versions
+# for places without that equipment. Experience, equipment, limitation and exclusion filters run
+# before ranking, so a line only competes where it's allowed.
+#
+# Carry: the library's carries (Farmer's Walk, Yoke Walk) are Strongman entries that need
+# specialty implements, so none are eligible and no slot asks for one.
+
+squat | barbell-squat | Back squat: the reference loaded squat; has our 3D clip.
+squat | front-barbell-squat | Front-loaded barbell squat for advanced lifters.
+squat | leg-press | Machine squat pattern with no balance or bar-path skill needed.
+squat | hack-squat | Machine squat; a fixed path for gyms without a free rack.
+squat | dumbbell-squat | Loaded squat for places with dumbbells but no barbell.
+squat | goblet-squat | Front-loaded kettlebell squat; teaches an upright torso.
+squat | squats-with-bands | Band-resisted squat for band-only places.
+squat | bodyweight-squat | Unloaded squat for places with no equipment.
+
+hinge | romanian-deadlift | Hamstring-dominant hinge that pairs with squatting on the same day.
+hinge | barbell-deadlift | Conventional deadlift: the reference loaded hinge.
+hinge | stiff-legged-dumbbell-deadlift | Dumbbell hinge; the beginner-level loaded option.
+hinge | barbell-hip-thrust | Glute-dominant loaded hip extension.
+hinge | pull-through | Cable hinge with low spinal load.
+hinge | one-arm-kettlebell-swings | Kettlebell hinge where no barbell or cable is available.
+hinge | hyperextensions-back-extensions | Back-extension bench hinge.
+hinge | band-good-morning | Band-resisted hinge for band-only places.
+hinge | butt-lift-bridge | Glute bridge: the unloaded hinge.
+
+lunge | dumbbell-lunges | Loaded single-leg squat pattern.
+lunge | split-squat-with-dumbbells | Stationary split squat; easier to balance than a lunge.
+lunge | barbell-lunge | Barbell lunge for higher loads.
+lunge | dumbbell-step-ups | Step-up: single-leg pattern with a short range.
+lunge | barbell-walking-lunge | Walking lunge with a barbell.
+lunge | dumbbell-rear-lunge | Reverse lunge; less knee shear than a forward lunge.
+lunge | bodyweight-walking-lunge | Unloaded lunge for places with no equipment.
+
+horizontalPush | dumbbell-bench-press | Bench press that's safe to train alone; has our 3D clip.
+horizontalPush | barbell-bench-press-medium-grip | Barbell bench press: the reference horizontal press.
+horizontalPush | incline-dumbbell-press | Incline press with dumbbells.
+horizontalPush | barbell-incline-bench-press-medium-grip | Incline barbell press.
+horizontalPush | machine-bench-press | Machine press: fixed path, easy to load.
+horizontalPush | cable-chest-press | Cable press for cable-only setups.
+horizontalPush | pushups | Push-up: the unloaded horizontal press.
+horizontalPush | decline-push-up | Harder push-up (feet raised) once push-ups are easy.
+horizontalPush | incline-push-up | Easier push-up (hands raised) for beginners.
+
+verticalPush | standing-military-press | Standing barbell overhead press.
+verticalPush | dumbbell-shoulder-press | Dumbbell overhead press.
+verticalPush | seated-dumbbell-press | Seated dumbbell press; the beginner-level option.
+verticalPush | barbell-shoulder-press | Seated barbell overhead press.
+verticalPush | machine-shoulder-military-press | Machine overhead press.
+verticalPush | two-arm-kettlebell-military-press | Kettlebell overhead press.
+verticalPush | shoulder-press-with-bands | Band-resisted overhead press for band-only places.
+verticalPush | handstand-push-ups | Unloaded overhead press for advanced lifters.
+
+horizontalPull | seated-cable-rows | Seated cable row; has our 3D clip.
+horizontalPull | bent-over-barbell-row | Barbell row: the reference free-weight row.
+horizontalPull | one-arm-dumbbell-row | Supported dumbbell row; spares the lower back.
+horizontalPull | dumbbell-incline-row | Chest-supported dumbbell row.
+horizontalPull | t-bar-row-with-handle | T-bar row.
+horizontalPull | bent-over-two-dumbbell-row | Two-dumbbell bent-over row.
+horizontalPull | two-arm-kettlebell-row | Kettlebell row.
+horizontalPull | inverted-row | Unloaded row under a bar or table.
+
+verticalPull | wide-grip-lat-pulldown | Lat pulldown: load can be set below body weight.
+verticalPull | close-grip-front-lat-pulldown | Close-grip pulldown.
+verticalPull | pullups | Pull-up: the unloaded vertical pull.
+verticalPull | chin-up | Underhand pull-up.
+verticalPull | underhand-cable-pulldowns | Underhand pulldown.
+verticalPull | band-assisted-pull-up | Assisted pull-up while building to full pull-ups.
+
+core | cable-crunch | Loaded trunk flexion that progresses by adding weight.
+core | pallof-press | Loaded anti-rotation hold-and-press.
+core | barbell-ab-rollout | Anti-extension rollout that progresses by range.
+core | hanging-leg-raise | Hanging hip and trunk flexion for advanced lifters.
+core | weighted-crunches | Medicine-ball crunch.
+core | standing-cable-wood-chop | Loaded rotation.
+core | dead-bug | Unloaded anti-extension with limb movement; counted in reps.
+core | plank | Unloaded anti-extension hold.
+core | side-bridge | Unloaded lateral hold.
+core | reverse-crunch | Unloaded hip and trunk flexion.
+core | crunches | Unloaded trunk flexion.
+
+accessory | triceps-pushdown | Cable elbow extension.
+accessory | ez-bar-skullcrusher | Lying elbow extension with an EZ bar.
+accessory | lying-dumbbell-tricep-extension | Lying elbow extension with dumbbells.
+accessory | seated-triceps-press | Overhead dumbbell elbow extension.
+accessory | dips-triceps-version | Parallel-bar dip.
+accessory | close-grip-barbell-bench-press | Close-grip press for the triceps.
+accessory | tricep-dumbbell-kickback | Light dumbbell elbow extension.
+accessory | push-ups-close-triceps-position | Close-grip push-up: unloaded elbow extension.
+accessory | barbell-curl | Barbell elbow flexion.
+accessory | dumbbell-bicep-curl | Dumbbell elbow flexion.
+accessory | hammer-curls | Neutral-grip curl (biceps and forearm).
+accessory | ez-bar-curl | EZ-bar curl.
+accessory | standing-biceps-cable-curl | Cable curl.
+accessory | incline-dumbbell-curl | Curl from a lengthened position.
+accessory | face-pull | Cable rear-delt and upper-back pull.
+accessory | reverse-flyes | Dumbbell rear-delt fly.
+accessory | cable-rear-delt-fly | Cable rear-delt fly.
+accessory | reverse-machine-flyes | Machine rear-delt fly.
+accessory | band-pull-apart | Band rear-delt pull.
+accessory | side-lateral-raise | Dumbbell lateral raise.
+accessory | cable-seated-lateral-raise | Cable lateral raise.
+accessory | lateral-raise-with-bands | Band lateral raise.
+accessory | dumbbell-flyes | Dumbbell chest fly.
+accessory | cable-crossover | Cable chest fly.
+accessory | butterfly | Machine chest fly.
+accessory | standing-calf-raises | Machine standing calf raise.
+accessory | seated-calf-raise | Machine seated calf raise.
+accessory | standing-dumbbell-calf-raise | Dumbbell calf raise.
+accessory | calf-raises-with-bands | Band calf raise.
+accessory | single-leg-glute-bridge | Unloaded single-leg hip extension; the bodyweight glute accessory.
+accessory | lying-leg-curls | Machine knee flexion.
+accessory | seated-leg-curl | Seated machine knee flexion.
+accessory | ball-leg-curl | Stability-ball knee flexion.
+accessory | leg-extensions | Machine knee extension.
+accessory | thigh-adductor | Machine hip adduction.
+accessory | thigh-abductor | Machine hip abduction.
+accessory | band-hip-adductions | Band hip adduction.
+accessory | monster-walk | Band hip abduction.
+accessory | barbell-shrug | Barbell shrug.
+accessory | dumbbell-shrug | Dumbbell shrug.
+accessory | seated-dumbbell-palms-up-wrist-curl | Dumbbell wrist flexion.
+accessory | cable-wrist-curl | Cable wrist flexion.

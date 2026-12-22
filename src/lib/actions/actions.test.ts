@@ -1,0 +1,585 @@
+/**
+ * The action layer's contract and safety tests (tech design §5.4; tech-design-voice §7):
+ * - every action has a strict Draft 2020-12 JSON Schema with a description inside its budget;
+ * - its literal sets match the API contracts, and a sample input becomes the same `/v1` call the
+ *   forms make; read actions' outputs decode from the API's own payloads;
+ * - writes always carry a `requestId`; `confirm` actions never run without the owner, on the
+ *   server (`invokeAction`) or in the page (`ActionExecutor`: one dialog at a time, trusted
+ *   Confirm only, abort and queue timeout).
+ */
+import { assert, describe, it } from '@effect/vitest';
+import { Effect, Schema } from 'effect';
+import { meals as recipeMeals } from '#lib/recipes.js';
+import { stages as apiStages } from '#lib/server/contracts/career.js';
+import {
+	foodSources as apiFoodSources,
+	pantryLocations as apiPantryLocations
+} from '#lib/server/contracts/food.js';
+import { Agenda, blockStates as apiBlockStates } from '#lib/server/contracts/today.js';
+import { fakeCoachApi, json, type Seen } from '#lib/server/effect/testing.js';
+import {
+	actionNames,
+	actions,
+	AgendaOutput,
+	agentActions,
+	blockStates,
+	careerStages,
+	decodeInput,
+	foodSources,
+	jsonSchema,
+	meals,
+	pantryLocations,
+	type ActionName
+} from './catalog.js';
+import { createExecutor, type ActionReply, type ExecutorDeps } from './executor.js';
+import { invokeAction } from './handlers.server.js';
+
+const uuid = '6f2b7d4e-1c2a-4b8e-9f00-aa11bb22cc33';
+
+/** A valid input per action, and the `/v1` call it must make. */
+const samples: Record<
+	ActionName,
+	{ input: Record<string, unknown>; method: string; path: RegExp; body?: string[] }
+> = {
+	get_today_agenda: { input: {}, method: 'GET', path: /^\/v1\/schedule\/day$/ },
+	suggest_recipes: {
+		input: { meal: 'dinner', limit: 3 },
+		method: 'GET',
+		path: /^\/v1\/recipes\/suggest\?meal=dinner&limit=3$/
+	},
+	mark_schedule_block_done: {
+		input: { id: 'fitness:2026-12-10:workout', done: true },
+		method: 'PUT',
+		path: /^\/v1\/schedule\/blocks\/fitness%3A2026-12-10%3Aworkout\/done$/
+	},
+	log_training_set: {
+		input: { exerciseId: 'barbell-squat', reps: 8, loadLb: 135 },
+		method: 'POST',
+		path: /^\/v1\/fitness\/plan\/sets$/,
+		body: ['requestId', 'exerciseId', 'reps', 'loadLb']
+	},
+	log_body_weight: {
+		input: { weightLb: 181.44 },
+		method: 'POST',
+		path: /^\/v1\/body\/weight$/,
+		body: ['requestId', 'weightLb', 'source']
+	},
+	log_food: {
+		input: {
+			day: '2026-12-10',
+			name: 'Apple',
+			portion: '1 medium',
+			source: 'estimate',
+			calories: 95
+		},
+		method: 'POST',
+		path: /^\/v1\/nutrition\/diary\/2026-12-10$/,
+		body: ['requestId', 'name', 'portion', 'source', 'calories', 'proteinG', 'carbsG', 'fatG']
+	},
+	add_pantry_item: {
+		input: { name: 'Eggs', quantity: 12, unit: 'each', location: 'fridge' },
+		method: 'POST',
+		path: /^\/v1\/pantry$/,
+		body: ['requestId', 'location', 'quantity', 'name', 'unit']
+	},
+	add_career_log: {
+		input: { leadId: 'northwind', text: 'Sent the follow-up' },
+		method: 'POST',
+		path: /^\/v1\/career\/northwind\/log$/,
+		body: ['requestId', 'text']
+	},
+	complete_recipe_cook: {
+		input: { recipeId: 'pollo-guisado', servingsEaten: 1, deductPantry: false },
+		method: 'POST',
+		path: /^\/v1\/cooking\/recipes\/pollo-guisado\/complete$/,
+		body: ['requestId', 'servingsEaten', 'deductPantry']
+	},
+	remove_body_weight: { input: { id: 'w1' }, method: 'DELETE', path: /^\/v1\/body\/weight\/w1$/ },
+	restore_body_weight: {
+		input: { id: 'w1' },
+		method: 'POST',
+		path: /^\/v1\/body\/weight\/w1\/restore$/
+	},
+	set_pantry_quantity: {
+		input: { id: 'p1', version: 2, quantity: 3 },
+		method: 'PATCH',
+		path: /^\/v1\/pantry\/p1$/,
+		body: ['version', 'quantity']
+	},
+	remove_pantry_item: { input: { id: 'p1' }, method: 'DELETE', path: /^\/v1\/pantry\/p1$/ },
+	restore_pantry_item: { input: { id: 'p1' }, method: 'POST', path: /^\/v1\/pantry\/p1\/restore$/ },
+	add_career_lead: {
+		input: { company: 'Northwind', role: 'Developer', next: 'Apply' },
+		method: 'POST',
+		path: /^\/v1\/career$/,
+		body: ['requestId', 'company', 'role', 'stage', 'nextStep']
+	},
+	set_career_stage: {
+		input: { leadId: 'northwind', version: 3, stage: 'screen' },
+		method: 'PATCH',
+		path: /^\/v1\/career\/northwind$/,
+		body: ['version', 'stage']
+	},
+	set_career_next_step: {
+		input: { leadId: 'northwind', version: 3, text: 'Call', dueOn: '2026-12-11' },
+		method: 'PATCH',
+		path: /^\/v1\/career\/northwind$/,
+		body: ['version', 'nextStep']
+	},
+	complete_career_step: {
+		input: { leadId: 'northwind', text: 'Call' },
+		method: 'PATCH',
+		path: /^\/v1\/career\/northwind$/,
+		body: ['version', 'nextStep']
+	},
+	delete_career_lead: {
+		input: { leadId: 'northwind' },
+		method: 'DELETE',
+		path: /^\/v1\/career\/northwind$/
+	},
+	restore_career_lead: {
+		input: { leadId: 'northwind' },
+		method: 'POST',
+		path: /^\/v1\/career\/northwind\/restore$/
+	},
+	clear_sample_leads: { input: {}, method: 'POST', path: /^\/v1\/career\/sample\/clear$/ },
+	discard_money_change: {
+		input: { id: 'c1' },
+		method: 'DELETE',
+		path: /^\/v1\/money\/outbox\/c1$/
+	},
+	restore_money_change: {
+		input: { id: 'c1' },
+		method: 'POST',
+		path: /^\/v1\/money\/outbox\/c1\/restore$/
+	},
+	add_cash_entry: {
+		input: { amountCents: 640, memo: 'coffee', spentOn: '2026-12-09' },
+		method: 'POST',
+		path: /^\/v1\/money\/cash$/,
+		body: ['requestId', 'amountCents', 'memo', 'spentOn']
+	},
+	complete_cash_entry: {
+		input: { id: 'c1', accountId: 'checking', payee: 'Cafe', categoryKind: 'ready-to-assign' },
+		method: 'PUT',
+		path: /^\/v1\/money\/outbox\/c1\/details$/,
+		body: ['accountId', 'payee', 'categoryKind']
+	},
+	set_pantry_price: {
+		input: { id: 'p1', cents: 129, amount: 6, unit: 'oz' },
+		method: 'POST',
+		path: /^\/v1\/pantry\/p1\/price$/,
+		body: ['requestId', 'cents', 'amount', 'unit']
+	},
+	link_ingredient_food: {
+		input: { ingredientId: 'garlic', fdcId: 1104647 },
+		method: 'PUT',
+		path: /^\/v1\/ingredients\/garlic\/fdc$/,
+		body: ['fdcId']
+	},
+	reject_ingredient_food: {
+		input: { ingredientId: 'garlic', fdcId: 1104647 },
+		method: 'PUT',
+		path: /^\/v1\/ingredients\/garlic\/fdc\/rejections\/1104647$/
+	},
+	load_usda_source: {
+		input: { source: 'fdcSrLegacy', version: 1 },
+		method: 'POST',
+		path: /^\/v1\/library\/refresh$/,
+		body: ['requestId', 'sources']
+	}
+};
+
+const agenda = {
+	clock: '09:15',
+	greeting: 'Good morning',
+	blocks: [
+		{
+			id: 'fitness:2026-12-10:workout',
+			source: 'fitness',
+			area: 'fitness',
+			title: 'Workout · Home · 45 min',
+			reason: 'Muscle growth',
+			done: false,
+			kind: 'block',
+			sample: false,
+			start: 'All day',
+			minutes: null,
+			state: 'due',
+			action: { label: "Open today's workout", href: '/train' }
+		}
+	],
+	nextActionId: 'fitness:2026-12-10:workout',
+	nextActionWhen: 'now',
+	remaining: 1,
+	hasCurrent: false,
+	failedSources: []
+};
+
+const lead = { id: 'northwind', version: 4 };
+/** An outbox item, as `/v1/money/cash` and the details call answer with it. */
+const change = {
+	id: 'c1',
+	operation: 'addTransaction',
+	state: 'needsDetails',
+	method: 'POST',
+	path: 'transactions',
+	body: { date: '2026-12-09', amountMilliunits: -6400, memo: 'coffee' },
+	ifMatch: null,
+	attempts: 0,
+	lastAttemptAt: null,
+	lastError: null,
+	reason: null,
+	problem: null,
+	createdAt: '2026-12-10T10:00:00Z',
+	appliedAt: null,
+	discardedAt: null
+};
+const item = {
+	id: 'p1',
+	gtin: null,
+	name: 'Eggs',
+	quantity: 12,
+	unit: 'each',
+	location: 'fridge',
+	expiresOn: null,
+	version: 1
+};
+
+/** Fake API answers good enough for each action to succeed. */
+const answer = (seen: Seen) => {
+	const path = new URL(seen.url).pathname;
+	if (path === '/v1/schedule/day') return json(agenda);
+	if (path === '/v1/recipes/suggest')
+		return json({
+			day: '2026-12-10',
+			meal: 'dinner',
+			total: 0,
+			limit: 3,
+			offset: 0,
+			nextOffset: null,
+			remaining: { kcal: null, proteinG: null },
+			items: []
+		});
+	if (path === '/v1/body/weight') return json({ id: 'w1', weightLb: 181.4 }, 201);
+	if (path === '/v1/pantry' || (path.startsWith('/v1/pantry/') && seen.method === 'PATCH'))
+		return json(item, 201);
+	if (path === '/v1/money/cash') return json({ outcome: 'needsDetails', change }, 201);
+	if (path.endsWith('/details'))
+		return json(
+			{
+				status: 'connected',
+				outcome: 'applied',
+				data: { transactionId: 't1' },
+				change: { ...change, state: 'applied' }
+			},
+			201
+		);
+	if (path.endsWith('/price'))
+		return json(
+			{
+				...item,
+				price: {
+					id: 'pr1',
+					ingredientId: 'egg',
+					cents: 129,
+					amount: 6,
+					unit: 'oz',
+					observedOn: '2026-12-10'
+				}
+			},
+			201
+		);
+	if (path.startsWith('/v1/ingredients/'))
+		return json({
+			id: 'garlic',
+			name: 'garlic',
+			recipeCount: 3,
+			link: {
+				origin: 'owner',
+				decidedAt: null,
+				food: {
+					fdcId: 1104647,
+					description: 'Garlic, raw',
+					sourceId: 'fdcSrLegacy',
+					category: null,
+					retired: false
+				}
+			},
+			rejectedCount: 0,
+			candidates: [],
+			rejected: []
+		});
+	if (
+		path.startsWith('/v1/career') &&
+		(seen.method === 'PATCH' || path.endsWith('/log') || path === '/v1/career')
+	)
+		return json(lead);
+	if (path.endsWith('/complete'))
+		return json({
+			recipeName: 'Pollo guisado',
+			servingsEaten: 1,
+			foodLogged: false,
+			foodSkippedReason: 'noNutrition',
+			deductPantry: false,
+			pantryDeducted: [],
+			pantrySkipped: []
+		});
+	return new Response(null, { status: 204 });
+};
+
+describe('action JSON Schemas', () => {
+	for (const name of actionNames)
+		it(`${name}: strict object schema, described, within budget`, () => {
+			const spec = actions[name];
+			assert.match(name, /^[a-z]+(_[a-z]+)+$/);
+			assert.isAbove(spec.title.length, 0);
+			assert.isAbove(spec.description.length, 20);
+			assert.isAtMost(spec.description.length, 300);
+			for (const schema of [jsonSchema(spec.input), jsonSchema(spec.output)]) {
+				assert.strictEqual(schema.type, 'object');
+				assert.strictEqual(schema.additionalProperties, false);
+			}
+			if (spec.tier !== 'read')
+				assert.property((jsonSchema(spec.input) as { properties: object }).properties, 'requestId');
+		});
+
+	it('rejects keys the schema does not list', () => {
+		assert.strictEqual(decodeInput('log_body_weight', { weightLb: 180, extra: 1 })._tag, 'Failure');
+		assert.strictEqual(decodeInput('log_body_weight', { weightLb: 'heavy' })._tag, 'Failure');
+	});
+
+	it("the agent catalog is the design's list (platform §5.2), less Money and drafts", () => {
+		assert.deepStrictEqual([...agentActions].sort(), [
+			'add_career_log',
+			'add_pantry_item',
+			'complete_recipe_cook',
+			'get_today_agenda',
+			'log_body_weight',
+			'log_food',
+			'log_training_set',
+			'mark_schedule_block_done',
+			'suggest_recipes'
+		]);
+	});
+});
+
+describe('actions match the API contracts', () => {
+	it('literal sets are the API contracts’ sets', () => {
+		assert.deepStrictEqual([...pantryLocations], [...apiPantryLocations]);
+		assert.deepStrictEqual([...foodSources], [...apiFoodSources]);
+		assert.deepStrictEqual([...meals], [...recipeMeals]);
+		assert.deepStrictEqual([...blockStates], [...apiBlockStates]);
+		assert.deepStrictEqual([...careerStages], [...apiStages]);
+	});
+
+	for (const name of actionNames)
+		it.effect(`${name}: sample input decodes and makes the forms' /v1 call`, () =>
+			Effect.gen(function* () {
+				const sample = samples[name];
+				assert.strictEqual(decodeInput(name, sample.input)._tag, 'Success');
+				const api = fakeCoachApi(answer);
+				const input =
+					actions[name].tier === 'read' ? sample.input : { ...sample.input, requestId: uuid };
+				const result = yield* Effect.provide(
+					invokeAction(name, input, { confirmed: true }),
+					api.layer
+				);
+				assert.isTrue(result.ok);
+				const call = api.seen.at(-1)!;
+				assert.strictEqual(call.method, sample.method);
+				const url = new URL(call.url);
+				assert.match(url.pathname + url.search, sample.path);
+				if (sample.body) {
+					assert.deepStrictEqual(Object.keys(call.body as object).sort(), [...sample.body].sort());
+					if (sample.body.includes('requestId'))
+						assert.strictEqual((call.body as { requestId: string }).requestId, uuid);
+				}
+				const decoded = Schema.decodeUnknownExit(actions[name].output)(result, {
+					onExcessProperty: 'ignore'
+				});
+				assert.strictEqual(decoded._tag, 'Success');
+			})
+		);
+
+	it.effect("get_today_agenda's output is a projection of the API's Agenda", () =>
+		Effect.gen(function* () {
+			const source = Schema.decodeUnknownSync(Agenda)(agenda);
+			const api = fakeCoachApi(() => json(source));
+			const result = yield* Effect.provide(invokeAction('get_today_agenda', {}), api.layer);
+			const out = Schema.decodeUnknownSync(AgendaOutput)(result);
+			assert.strictEqual(out.blocks[0].id, source.blocks[0].id);
+		})
+	);
+
+	it.effect('an invalid input is a 422 with field errors, and nothing is sent', () =>
+		Effect.gen(function* () {
+			const api = fakeCoachApi(answer);
+			const error = yield* Effect.flip(
+				Effect.provide(invokeAction('log_body_weight', { weightLb: 0 }), api.layer)
+			);
+			assert.strictEqual(error._tag, 'CoachValidationError');
+			if (error._tag === 'CoachValidationError') assert.property(error.fields, 'weightLb');
+			assert.strictEqual(api.seen.length, 0);
+		})
+	);
+});
+
+describe('the server applies the tier', () => {
+	for (const name of ['complete_recipe_cook', 'clear_sample_leads', 'load_usda_source'] as const)
+		it.effect(`${name} without the owner confirming changes nothing`, () =>
+			Effect.gen(function* () {
+				const api = fakeCoachApi(answer);
+				const error = yield* Effect.flip(
+					Effect.provide(invokeAction(name, samples[name].input), api.layer)
+				);
+				assert.strictEqual(
+					error._tag === 'CoachValidationError' ? error.code : null,
+					'confirmation_required'
+				);
+				assert.strictEqual(api.seen.length, 0);
+			})
+		);
+
+	it.effect('a write without a requestId gets one', () =>
+		Effect.gen(function* () {
+			const api = fakeCoachApi(answer);
+			yield* Effect.provide(invokeAction('add_cash_entry', { amountCents: 640 }), api.layer);
+			assert.match((api.seen[0].body as { requestId: string }).requestId, /^[0-9a-f-]{36}$/);
+		})
+	);
+
+	it.effect('an unknown action is refused', () =>
+		Effect.gen(function* () {
+			const error = yield* Effect.flip(invokeAction('drop_tables', {}));
+			assert.strictEqual(error._tag, 'CoachValidationError');
+		}).pipe(Effect.provide(fakeCoachApi(answer).layer))
+	);
+});
+
+describe('ActionExecutor safety', () => {
+	const fake = (confirmAnswer: boolean | 'hang' = true, queueTimeoutMs?: number) => {
+		const calls: { name: string; body: { input: Record<string, unknown>; confirmed?: boolean } }[] =
+			[];
+		const asked: { origin: string }[] = [];
+		const done: ActionReply[] = [];
+		const deps: ExecutorDeps = {
+			call: async (name, body) => {
+				calls.push({ name, body: body as (typeof calls)[number]['body'] });
+				return name === 'preview_recipe_cook'
+					? {
+							ok: true,
+							name: 'Pollo guisado',
+							canLogFood: false,
+							pantry: [{ line: '1 onion', status: 'have' }]
+						}
+					: { ok: true, message: 'Done.', undo: { tool: 'x', input: {}, label: 'Undo' } };
+			},
+			confirm: (request, signal) => {
+				asked.push(request);
+				return confirmAnswer === 'hang'
+					? new Promise((_, reject) =>
+							signal?.addEventListener('abort', () => reject(new Error('aborted')))
+						)
+					: Promise.resolve(confirmAnswer);
+			},
+			done: (reply) => done.push(reply),
+			newId: () => uuid,
+			queueTimeoutMs
+		};
+		return { calls, asked, done, executor: createExecutor(deps) };
+	};
+	const cook = { servingsEaten: 1, deductPantry: true };
+	const context = { recipeId: 'pollo-guisado' };
+
+	it('writes get a requestId when the caller leaves it out, then refresh + toast', async () => {
+		const { executor, calls, done } = fake();
+		await executor.run('log_body_weight', { weightLb: 180 }, { origin: 'webmcp' });
+		assert.strictEqual(calls[0].body.input.requestId, uuid);
+		assert.strictEqual(done.length, 1);
+	});
+
+	it('reads send no requestId and show no toast', async () => {
+		const { executor, calls, done } = fake();
+		await executor.run('get_today_agenda', {}, { origin: 'webmcp' });
+		assert.notProperty(calls[0].body.input, 'requestId');
+		assert.strictEqual(done.length, 0);
+	});
+
+	it('a bad input never leaves the page', async () => {
+		const { executor, calls } = fake();
+		const reply = await executor.run(
+			'log_body_weight',
+			{ weightLb: 'heavy' },
+			{ origin: 'webmcp' }
+		);
+		assert.strictEqual(reply.code, 'validation_error');
+		assert.strictEqual(calls.length, 0);
+	});
+
+	it('a confirm action shows the preview and who asked; Cancel sends nothing', async () => {
+		const { executor, calls, asked } = fake(false);
+		const reply = await executor.run('complete_recipe_cook', cook, { origin: 'webmcp', context });
+		assert.strictEqual(reply.code, 'cancelled');
+		assert.strictEqual(asked[0].origin, 'Requested by a browser agent');
+		assert.deepStrictEqual(
+			calls.map((c) => c.name),
+			['preview_recipe_cook']
+		);
+	});
+
+	it('Confirm sends the write once, marked confirmed', async () => {
+		const { executor, calls } = fake(true);
+		await executor.run('complete_recipe_cook', cook, { origin: 'voice', context });
+		assert.deepStrictEqual(
+			calls.map((c) => c.name),
+			['preview_recipe_cook', 'complete_recipe_cook']
+		);
+		assert.isTrue(calls[1].body.confirmed);
+	});
+
+	it('one confirm dialog at a time: a second call waits, then times out with confirmation_busy', async () => {
+		const { executor, asked } = fake('hang', 20);
+		const controller = new AbortController();
+		const first = executor
+			.run('complete_recipe_cook', cook, { origin: 'voice', context, signal: controller.signal })
+			.catch(() => null);
+		await new Promise((r) => setTimeout(r, 0));
+		const second = await executor.run('complete_recipe_cook', cook, { origin: 'webmcp', context });
+		assert.strictEqual(second.code, 'confirmation_busy');
+		assert.strictEqual(asked.length, 1);
+		controller.abort();
+		await first;
+	});
+
+	it('aborting while the owner decides stops the call', async () => {
+		const { executor, calls } = fake('hang');
+		const controller = new AbortController();
+		const pending = executor.run('complete_recipe_cook', cook, {
+			origin: 'webmcp',
+			context,
+			signal: controller.signal
+		});
+		await new Promise((r) => setTimeout(r, 0));
+		controller.abort();
+		let rejected = false;
+		await pending.catch(() => (rejected = true));
+		assert.isTrue(rejected);
+		assert.deepStrictEqual(
+			calls.map((c) => c.name),
+			['preview_recipe_cook']
+		);
+	});
+
+	it('an already-aborted call does nothing', async () => {
+		const { executor, calls } = fake();
+		const controller = new AbortController();
+		controller.abort();
+		let rejected = false;
+		await executor
+			.run('log_body_weight', { weightLb: 180 }, { origin: 'webmcp', signal: controller.signal })
+			.catch(() => (rejected = true));
+		assert.isTrue(rejected);
+		assert.strictEqual(calls.length, 0);
+	});
+});

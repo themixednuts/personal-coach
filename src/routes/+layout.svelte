@@ -1,0 +1,373 @@
+<script lang="ts">
+	import '../app.css';
+	import dmSansLatin from '@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2?url';
+	import { invalidate } from '$app/navigation';
+	import { page } from '$app/state';
+	import { Check, Moon, Play, Plus, SlidersHorizontal, Sun } from '@lucide/svelte';
+	import Customize from '#lib/shell/Customize.svelte';
+	import WhatHappened from '#lib/shell/WhatHappened.svelte';
+	import Toaster from '#lib/ui/Toaster.svelte';
+	import { globalToolNames, useWebMcp } from '#lib/webmcp/use.svelte.js';
+	import { lensFor, subTabs, tabById } from '#lib/workspaces.js';
+	import type { LayoutProps } from './$types.js';
+
+	let { children, data }: LayoutProps = $props();
+
+	// WebMCP: the app's actions as tools for an in-browser assistant, only where the browser has one.
+	useWebMcp(() => globalToolNames);
+
+	const path = $derived(page.url.pathname);
+	// Full-screen modes (a workout, cook mode) hide the shell entirely.
+	const immersive = $derived(path === '/train/workout' || /^\/food\/recipes\/[^/]+\/cook$/.test(path));
+	const lens = $derived(lensFor(path));
+	const subs = $derived(subTabs[lens] ?? []);
+	// Tab roots get the large title (and sub-tabs); deeper screens bring their own navbar.
+	const root = $derived(path === '/' || path === tabById(lens)?.href || subs.some((s) => s.href === path));
+	let happenedOpen = $state(false);
+
+	/**
+	 * Each area's primary button is its own action (owner, Dec 10): Today asks "What happened?",
+	 * Train starts or continues the workout, Food logs food, Money adds a cash entry (bank review
+	 * comes with the budget), Career marks the next step done.
+	 */
+	const primary = $derived.by(() => {
+		if (lens === 'train')
+			return data.primary.workout
+				? { kind: 'link' as const, href: '/train/workout', label: 'Continue workout', icon: Play }
+				: { kind: 'form' as const, action: '/train?/start', label: 'Start workout', icon: Play, fields: {} };
+		if (lens === 'food') return { kind: 'link' as const, href: '/food#log-food', label: 'Log food', icon: Plus };
+		if (lens === 'money') return { kind: 'link' as const, href: '/money#add-h', label: 'Add a cash entry', icon: Plus };
+		if (lens === 'career')
+			return data.primary.careerStep
+				? {
+						kind: 'form' as const,
+						action: '/career?/done',
+						label: `Done: ${data.primary.careerStep.text}`,
+						icon: Check,
+						fields: { id: data.primary.careerStep.leadId, text: data.primary.careerStep.text }
+					}
+				: { kind: 'link' as const, href: '/career#add-lead', label: 'Add a lead', icon: Plus };
+		return { kind: 'link' as const, href: '#what-happened', label: 'What happened?', icon: Plus };
+	});
+
+	// Theme: the cookie when set, else the system's. JavaScript switches without a reload.
+	let systemDark = $state(false);
+	let appearance = $state<'system' | 'light' | 'dark'>('system');
+	$effect.pre(() => {
+		appearance = data.appearance;
+	});
+	$effect(() => {
+		const query = matchMedia('(prefers-color-scheme: dark)');
+		systemDark = query.matches;
+		const change = () => (systemDark = query.matches);
+		query.addEventListener('change', change);
+		return () => query.removeEventListener('change', change);
+	});
+	const dark = $derived(appearance === 'dark' || (appearance === 'system' && systemDark));
+	const nextTheme = $derived(dark ? 'light' : 'dark');
+
+	async function switchTheme(event: SubmitEvent) {
+		event.preventDefault();
+		const next = nextTheme;
+		appearance = next;
+		document.documentElement.dataset.appearance = next;
+		document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', next);
+		const body = new FormData();
+		body.set('appearance', next);
+		await fetch('/more/appearance', { method: 'POST', body, headers: { accept: 'application/json' } });
+	}
+
+	// Keep Today and the tab statuses current: every minute and when the tab returns.
+	$effect(() => {
+		const refresh = () => {
+			if (document.visibilityState === 'visible') invalidate('coach:agenda');
+		};
+		const id = setInterval(refresh, 60_000);
+		document.addEventListener('visibilitychange', refresh);
+		return () => {
+			clearInterval(id);
+			document.removeEventListener('visibilitychange', refresh);
+		};
+	});
+</script>
+
+<svelte:head>
+	<link rel="preload" href={dmSansLatin} as="font" type="font/woff2" crossorigin="anonymous" />
+</svelte:head>
+
+<a class="skip-link" href="#main">Skip to content</a>
+
+{#snippet tools()}
+	<div class="pc-top__end">
+		<form method="POST" action="/more/appearance" onsubmit={switchTheme}>
+			<input type="hidden" name="appearance" value={nextTheme} />
+			<input type="hidden" name="to" value={path + page.url.search} />
+			<button class="pc-iconbtn is-filled" aria-label="Switch to {nextTheme}">
+				{#if dark}<Sun size={20} aria-hidden="true" />{:else}<Moon size={20} aria-hidden="true" />{/if}
+			</button>
+		</form>
+		<a class="pc-iconbtn is-filled" href="#customize" aria-label="Tab order"><SlidersHorizontal size={20} aria-hidden="true" /></a>
+	</div>
+{/snippet}
+
+{#if immersive}
+	<main id="main" tabindex="-1">{@render children()}</main>
+{:else}
+	<div class="app" class:root>
+		<!-- Desktop: the five areas down the side, Capture at the bottom. -->
+		<nav class="side" aria-label="Areas">
+			<a class="brand" href="/"><span class="mark" aria-hidden="true">PC</span>Personal Coach</a>
+			{#each data.tabs as id (id)}
+				{@const tab = tabById(id)}
+				{@const status = data.status[id]}
+				{#if tab}
+					<a class="item" href={tab.href} aria-current={lens === id ? 'page' : undefined}>
+						<tab.icon size={20} aria-hidden="true" />
+						{tab.label}
+						{#if status}<span class="meta" class:is-soon={status.hot}>{status.text}</span>{/if}
+					</a>
+				{/if}
+			{/each}
+			<a class="pc-btn pc-btn--lg pc-btn--primary capture" href="#what-happened"><Plus size={18} aria-hidden="true" />What happened?</a>
+		</nav>
+
+		<div class="main">
+			{#if root}
+				<!-- On phones an open Today item (`?item=`) or lead (`?lead=`) is its own screen with a back link. -->
+				<header
+					class="pc-top"
+					class:item-open={(path === '/' && page.url.searchParams.has('item')) || (path === '/career' && page.url.searchParams.has('lead'))}
+				>
+					<div class="pc-top__row">
+						<p class="pc-top__date">{data.clock.date}</p>
+						<!-- Sample schedule data is Today's; it is labelled once, there. -->
+						{#if data.sample && lens === 'today'}<span class="pc-tag sample">Sample day</span>{/if}
+						{@render tools()}
+					</div>
+					<h1 class="pc-large-title">{tabById(lens)?.label}</h1>
+				</header>
+				{#if subs.length}
+					<nav class="pc-toptabs" aria-label="{tabById(lens)?.label} sections">
+						{#each subs as sub (sub.href)}
+							{@const count = (page.data.subCounts as Record<string, number> | null | undefined)?.[sub.href]}
+							<a href={sub.href} aria-current={path === sub.href ? 'page' : undefined}
+								>{sub.label}{#if count !== undefined}<span class="pc-num" aria-hidden="true">{count}</span><span class="pc-sr">, {count} items</span>{/if}</a
+							>
+						{/each}
+					</nav>
+				{/if}
+			{/if}
+			<main id="main" tabindex="-1">{@render children()}</main>
+		</div>
+
+		<!-- Phones: five tabs and the floating +. -->
+		<nav class="pc-tabbar" aria-label="Tabs">
+			{#each data.tabs as id (id)}
+				{@const tab = tabById(id)}
+				{@const status = data.status[id]}
+				{#if tab}
+					<a class="pc-tab" href={tab.href} aria-current={lens === id ? 'page' : undefined}>
+						<tab.icon size={22} strokeWidth={lens === id ? 2.4 : 1.9} aria-hidden="true" />
+						{tab.label}
+						{#if status?.badge}<span class="pc-tab__badge" aria-label="{status.badge} due">{status.badge}</span>{/if}
+					</a>
+				{/if}
+			{/each}
+		</nav>
+		{#if primary.kind === 'form'}
+			<form class="fab-form" method="POST" action={primary.action}>
+				{#each Object.entries(primary.fields) as [name, value] (name)}<input type="hidden" {name} {value} />{/each}
+				<input type="hidden" name="requestId" value={crypto.randomUUID()} />
+				<button class="pc-fab" aria-label={primary.label}><primary.icon size={26} strokeWidth={2.2} aria-hidden="true" /></button>
+			</form>
+		{:else}
+			<a class="pc-fab" href={primary.href} aria-label={primary.label}><primary.icon size={26} strokeWidth={2.2} aria-hidden="true" /></a>
+		{/if}
+	</div>
+	<WhatHappened expected={data.expected} bind:open={happenedOpen} />
+	<Customize tabs={data.tabs} />
+{/if}
+
+<Toaster />
+
+<style>
+	main:focus {
+		outline: none;
+	}
+	main {
+		min-width: 0;
+		/* Room for the tab bar and the floating + under the last row. */
+		padding-bottom: calc(var(--tabbar) + 72px);
+	}
+	.sample {
+		height: 24px;
+	}
+	.pc-large-title {
+		margin: var(--space-1) 0 var(--space-2);
+	}
+	.root .pc-top + :not(.pc-toptabs) + main,
+	.root .pc-toptabs + main {
+		padding-top: var(--space-4);
+	}
+	.root main {
+		padding-top: var(--space-2);
+	}
+	.side {
+		display: none;
+	}
+	@media not (min-width: 60rem) {
+		.pc-top.item-open {
+			display: none;
+		}
+	}
+	.pc-tabbar {
+		position: fixed;
+		right: 0;
+		bottom: 0;
+		left: 0;
+		z-index: 20;
+		display: grid;
+		grid-template-columns: repeat(5, minmax(0, 1fr));
+		height: calc(var(--tabbar) - 26px + max(env(safe-area-inset-bottom, 0px), var(--space-3)));
+		padding: 6px var(--space-2) max(env(safe-area-inset-bottom, 0px), var(--space-3));
+		background: var(--surface);
+		box-shadow: var(--shadow-bar);
+	}
+	.pc-tab {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 3px;
+		min-height: var(--tap);
+		color: var(--ink-3);
+		font-size: 11px;
+		line-height: 14px;
+		font-weight: 600;
+		text-align: center;
+		text-decoration: none;
+	}
+	.pc-tab[aria-current='page'] {
+		color: var(--ink);
+	}
+	.pc-tab__badge {
+		position: absolute;
+		top: 0;
+		left: calc(50% + 6px);
+		min-width: 18px;
+		height: 18px;
+		padding: 0 5px;
+		border-radius: var(--radius-full);
+		background: var(--accent);
+		color: var(--on-accent);
+		font-size: 11px;
+		line-height: 18px;
+		font-weight: 700;
+		font-variant-numeric: tabular-nums;
+	}
+	.pc-fab {
+		position: fixed;
+		right: var(--space-4);
+		bottom: calc(var(--tabbar) + var(--space-4));
+		z-index: 21;
+		display: grid;
+		place-items: center;
+		width: 56px;
+		height: 56px;
+		border-radius: var(--radius-full);
+		background: var(--ink);
+		box-shadow: var(--shadow-float);
+		color: var(--surface);
+	}
+	.pc-fab:hover {
+		opacity: 0.92;
+	}
+
+	/* ---------- Desktop: the side bar replaces the tab bar and the + ---------- */
+	@media (min-width: 60rem) {
+		.app {
+			display: grid;
+			grid-template-columns: var(--side-w) minmax(0, 1fr);
+			min-height: 100dvh;
+		}
+		.pc-tabbar,
+		.pc-fab {
+			display: none;
+		}
+		main {
+			padding-bottom: var(--space-10);
+		}
+		.side {
+			position: sticky;
+			top: 0;
+			display: flex;
+			flex-direction: column;
+			gap: 2px;
+			height: 100dvh;
+			padding: var(--space-5) var(--space-3);
+			background: var(--surface);
+			box-shadow: 1px 0 0 var(--hairline);
+		}
+		.brand {
+			display: flex;
+			align-items: center;
+			gap: var(--space-2);
+			padding: 0 var(--space-3) var(--space-5);
+			color: var(--ink);
+			font-size: 16px;
+			font-weight: 700;
+			text-decoration: none;
+		}
+		.mark {
+			display: grid;
+			place-items: center;
+			width: 28px;
+			height: 28px;
+			border-radius: var(--radius-full);
+			background: var(--ink);
+			color: var(--surface);
+			font-size: 12px;
+			font-weight: 700;
+		}
+		.item {
+			display: flex;
+			align-items: center;
+			gap: var(--space-3);
+			height: var(--tap);
+			padding: 0 var(--space-3);
+			border-radius: var(--radius-sm);
+			color: var(--ink-2);
+			font-size: 15px;
+			font-weight: 600;
+			text-decoration: none;
+		}
+		.item:hover,
+		.item[aria-current='page'] {
+			background: var(--surface-2);
+			color: var(--ink);
+		}
+		.meta {
+			margin-left: auto;
+			color: var(--ink-3);
+			font-size: 12px;
+			font-weight: 700;
+			font-variant-numeric: tabular-nums;
+		}
+		.meta.is-soon {
+			color: var(--accent);
+		}
+		.capture {
+			margin-top: auto;
+		}
+		.pc-top {
+			padding: var(--space-4) var(--space-8) var(--space-2);
+		}
+		.pc-toptabs {
+			padding: 0 var(--space-8);
+		}
+		.root main {
+			padding-top: var(--space-6);
+		}
+	}
+</style>

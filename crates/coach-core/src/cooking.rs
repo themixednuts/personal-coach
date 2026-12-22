@@ -1,0 +1,306 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Recipe {
+    pub id: String,
+    pub name: String,
+    pub servings: u8,
+    pub minutes: u8,
+    pub ingredients: Vec<Ingredient>,
+    pub steps: Vec<Step>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Ingredient {
+    pub id: Option<String>,
+    pub name: String,
+    pub unit: String,
+    pub needed: u32,
+    pub in_pantry: u32,
+    pub package: Option<Package>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Package {
+    pub quantity: u32,
+    pub price_cents: u32,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Step {
+    pub phase: String,
+    pub text: String,
+    pub cue: Option<String>,
+    pub minutes: Option<u8>,
+    pub clip_id: Option<String>,
+    pub guide: Option<StepGuide>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepGuide {
+    pub title: String,
+    pub checkpoint: String,
+    pub ingredient_ids: Vec<String>,
+    pub visual: Option<GuideImage>,
+    pub parallel_step: Option<usize>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct GuideImage {
+    pub src: String,
+    pub alt: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IngredientNeed<'a> {
+    pub name: &'a str,
+    pub unit: &'a str,
+    pub needed: u32,
+    pub in_pantry: u32,
+    pub short: u32,
+    pub package_count: Option<u32>,
+    pub price_cents: Option<u64>,
+}
+
+impl Ingredient {
+    pub fn grocery_need(&self) -> IngredientNeed<'_> {
+        let short = self.needed.saturating_sub(self.in_pantry);
+        let (package_count, price_cents) = match &self.package {
+            _ if short == 0 => (None, Some(0)),
+            Some(package) if package.quantity > 0 => {
+                let packages = short.div_ceil(package.quantity);
+                (
+                    Some(packages),
+                    Some(u64::from(packages) * u64::from(package.price_cents)),
+                )
+            }
+            _ => (None, None),
+        };
+        IngredientNeed {
+            name: &self.name,
+            unit: &self.unit,
+            needed: self.needed,
+            in_pantry: self.in_pantry,
+            short,
+            package_count,
+            price_cents,
+        }
+    }
+}
+
+use crate::{
+    food::Nutrients,
+    nutrition::{FoodEntry, FoodSource},
+    suggest::NutritionBasis,
+    units::Quantity,
+};
+
+/// One pantry item decremented during `POST /v1/cooking/recipes/{id}/complete`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PantryDeduction {
+    pub position: u16,
+    pub line: String,
+    pub item_id: String,
+    pub item_name: String,
+    pub deducted: Quantity,
+    pub unit: String,
+    pub remaining: Quantity,
+}
+
+/// Why an ingredient line was not deducted from the pantry on cook completion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PantrySkipReason {
+    Optional,
+    Garnish,
+    ToTaste,
+    Staple,
+    NoQuantity,
+    NoMatchKey,
+    NotInPantry,
+    UnitMismatch,
+}
+
+/// One ingredient line skipped during cook-completion pantry deduction, with its factual reason.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PantrySkip {
+    pub position: u16,
+    pub line: String,
+    pub reason: PantrySkipReason,
+}
+
+/// Idempotent receipt stored and returned by `POST /v1/cooking/recipes/{id}/complete`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CookCompleteReceipt {
+    pub recipe_id: String,
+    pub recipe_name: String,
+    pub day: String,
+    pub servings_eaten: f64,
+    pub food_logged: bool,
+    pub food_log_entry: Option<FoodEntry>,
+    pub food_skipped_reason: Option<String>,
+    pub deduct_pantry: bool,
+    pub pantry_deducted: Vec<PantryDeduction>,
+    pub pantry_skipped: Vec<PantrySkip>,
+}
+
+fn clip_utf16(text: &str, max_units: usize) -> String {
+    let mut out = String::new();
+    let mut units = 0usize;
+    for ch in text.trim().chars() {
+        let len = ch.len_utf16();
+        if units + len > max_units {
+            break;
+        }
+        out.push(ch);
+        units += len;
+    }
+    out.trim_end().to_owned()
+}
+
+fn format_servings_label(servings_eaten: f64, serving_size: Option<&str>) -> String {
+    let scaled = (servings_eaten * 100.0).round() / 100.0;
+    let base = if (scaled - 1.0).abs() < 1e-6 {
+        "1 serving".to_owned()
+    } else if (scaled.fract()).abs() < 1e-6 {
+        format!("{} servings", scaled as u32)
+    } else {
+        let mut s = format!("{scaled:.2}");
+        while s.ends_with('0') {
+            s.pop();
+        }
+        if s.ends_with('.') {
+            s.pop();
+        }
+        format!("{s} servings")
+    };
+    if let Some(size) = serving_size.map(str::trim).filter(|s| !s.is_empty()) {
+        let combined = format!("{base} ({size})");
+        if combined.encode_utf16().count() <= 120 {
+            return combined;
+        }
+    }
+    clip_utf16(&base, 120)
+}
+
+fn scale_nutrient(value: Option<f64>, servings_eaten: f64) -> Option<u16> {
+    let v = value.filter(|v| v.is_finite() && *v >= 0.0)?;
+    let scaled = (v * servings_eaten).round();
+    if !scaled.is_finite() || scaled < 0.0 {
+        return None;
+    }
+    Some(scaled.min(f64::from(u16::MAX)) as u16)
+}
+
+/// Builds a `FoodEntry` from a recipe's effective per-serving nutrition
+/// (`recipe_nutrition::effective`) scaled by `servings_eaten`. USDA-computed and MyPlate
+/// values are logged as food-database values; a recipe page's as an estimate. Returns `None`
+/// when none of calories, protein, carbs, or fat are known (never invents zero).
+pub fn food_entry(
+    recipe_name: &str,
+    basis: NutritionBasis,
+    per_serving: &Nutrients,
+    serving_size: Option<&str>,
+    servings_eaten: f64,
+) -> Option<FoodEntry> {
+    if !servings_eaten.is_finite() || servings_eaten <= 0.0 {
+        return None;
+    }
+    let calories = scale_nutrient(per_serving.kcal, servings_eaten);
+    let protein_g = scale_nutrient(per_serving.protein_g, servings_eaten);
+    let carbs_g = scale_nutrient(per_serving.carbs_g, servings_eaten);
+    let fat_g = scale_nutrient(per_serving.fat_g, servings_eaten);
+    if calories.is_none() && protein_g.is_none() && carbs_g.is_none() && fat_g.is_none() {
+        return None;
+    }
+    let name = clip_utf16(recipe_name, 120);
+    if name.is_empty() {
+        return None;
+    }
+    let source = match basis {
+        NutritionBasis::Computed | NutritionBasis::MyPlate => FoodSource::FoodDatabase,
+        NutritionBasis::Page => FoodSource::Estimate,
+    };
+    Some(FoodEntry {
+        name,
+        portion: format_servings_label(servings_eaten, serving_size),
+        source,
+        calories,
+        protein_g,
+        carbs_g,
+        fat_g,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn estimate_buys_whole_packages_only_for_the_amount_missing() {
+        let mut eggs = Ingredient {
+            id: None,
+            name: "Eggs".to_owned(),
+            unit: "whole".to_owned(),
+            needed: 4,
+            in_pantry: 2,
+            package: Some(Package {
+                quantity: 12,
+                price_cents: 459,
+            }),
+        };
+        let need = eggs.grocery_need();
+        assert_eq!(
+            (need.short, need.package_count, need.price_cents),
+            (2, Some(1), Some(459))
+        );
+
+        eggs.package = None;
+        assert_eq!(eggs.grocery_need().price_cents, None);
+        eggs.in_pantry = 6;
+        assert_eq!(eggs.grocery_need().price_cents, Some(0));
+    }
+
+    #[test]
+    fn food_entries_scale_known_values_and_leave_unknown_as_none() {
+        let empty = Nutrients::default();
+        assert!(food_entry("Mystery Stew", NutritionBasis::Page, &empty, None, 1.0).is_none());
+
+        let partial = Nutrients {
+            kcal: Some(320.0),
+            protein_g: Some(24.4),
+            carbs_g: None,
+            fat_g: Some(8.2),
+            ..Nutrients::default()
+        };
+        let entry = food_entry(
+            "Black Bean Soup",
+            NutritionBasis::MyPlate,
+            &partial,
+            Some("1 cup"),
+            1.5,
+        )
+        .unwrap();
+        assert_eq!(entry.name, "Black Bean Soup");
+        assert_eq!(entry.portion, "1.5 servings (1 cup)");
+        assert!(matches!(entry.source, FoodSource::FoodDatabase));
+        assert_eq!(entry.calories, Some(480));
+        assert_eq!(entry.protein_g, Some(37));
+        assert_eq!(entry.carbs_g, None);
+        assert_eq!(entry.fat_g, Some(12));
+
+        let computed = food_entry("Rice", NutritionBasis::Computed, &partial, None, 1.0).unwrap();
+        assert!(matches!(computed.source, FoodSource::FoodDatabase));
+        let page = food_entry("Rice", NutritionBasis::Page, &partial, None, 1.0).unwrap();
+        assert!(matches!(page.source, FoodSource::Estimate));
+    }
+}

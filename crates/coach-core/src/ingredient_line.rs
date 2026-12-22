@@ -1,0 +1,575 @@
+//! A small, deterministic ingredient-line parser. It reads a leading amount (integers,
+//! decimals, `1/2`, `1 1/2`, `½`, `1½`, ranges such as `2-3` or `2 to 3`), an optional size in
+//! parentheses, a unit it knows exactly (the mass and volume units in `coach_core::units`, plus
+//! clove, can and pinch), then the item and a note after the first comma. A line that doesn't
+//! start with an amount keeps only `line`; a word that isn't a known unit stays in the item.
+
+use serde::{Deserialize, Serialize};
+
+use crate::units::{Quantity, base_factor, canonical_unit};
+
+/// Larger amounts are almost certainly not quantities (years, product codes …).
+const MAX_AMOUNT: f64 = 100_000.0;
+
+/// One ingredient line as written, plus what the parser could read from it exactly.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Ingredient {
+    pub line: String,
+    #[serde(default)]
+    pub quantity: Option<Quantity>,
+    /// The upper end of a range such as "2-3".
+    #[serde(default)]
+    pub quantity_max: Option<Quantity>,
+    #[serde(default)]
+    pub unit: Option<String>,
+    #[serde(default)]
+    pub item: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// Whether an ingredient line is required or intentionally unmeasured for nutrition exclusion.
+/// `"for frying"` and `"to serve"` stay `Needed` (counted as missing when unmeasured).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IngredientUsage {
+    Needed,
+    ToTaste,
+    Optional,
+    Garnish,
+}
+
+impl IngredientUsage {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Needed => "needed",
+            Self::ToTaste => "toTaste",
+            Self::Optional => "optional",
+            Self::Garnish => "garnish",
+        }
+    }
+
+    /// The stored form back to a usage; `None` for anything else.
+    pub fn parse(value: &str) -> Option<Self> {
+        [Self::Needed, Self::ToTaste, Self::Optional, Self::Garnish]
+            .into_iter()
+            .find(|usage| usage.as_str() == value)
+    }
+
+    /// Infers usage from the ingredient line and optional note.
+    pub fn infer(line: &str, note: Option<&str>) -> Self {
+        let combined = match note {
+            Some(note) => format!("{} {}", line.to_lowercase(), note.to_lowercase()),
+            None => line.to_lowercase(),
+        };
+        if combined.contains("to taste") || combined.contains("as needed") {
+            Self::ToTaste
+        } else if combined.contains("optional") {
+            Self::Optional
+        } else if combined.contains("garnish") {
+            Self::Garnish
+        } else {
+            Self::Needed
+        }
+    }
+}
+
+pub fn parse(line: &str) -> Ingredient {
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let ingredient = Ingredient {
+        line: line.clone(),
+        quantity: None,
+        quantity_max: None,
+        unit: None,
+        item: None,
+        note: None,
+    };
+    let start = line
+        .trim_start_matches(['-', '•', '*', '·', '▢', '□'])
+        .trim_start();
+    let Some((low, rest)) = amount(start) else {
+        return ingredient;
+    };
+    let rest = rest.trim_start();
+    if let Some((separator, after)) = range_separator(rest)
+        && let Some((value, after)) = amount(after.trim_start())
+    {
+        if value > low {
+            return finish(ingredient, low, Some(value), after.trim_start());
+        }
+        if separator == '-' && low.fract() == 0.0 && value < 1.0 {
+            // "1-1/2 cups" is one and a half, not a range.
+            return finish(ingredient, low + value, None, after.trim_start());
+        }
+    }
+    finish(ingredient, low, None, rest)
+}
+
+/// Parses a split measure + item pair (as returned by TheMealDB), keeping the item verbatim
+/// when the measure starts with a quantity and leaving non-quantity measures unparsed.
+pub fn parse_parts(measure: &str, item: &str) -> Ingredient {
+    let measure = measure.split_whitespace().collect::<Vec<_>>().join(" ");
+    let item = item.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = if measure.is_empty() {
+        item.clone()
+    } else if item.is_empty() {
+        measure.clone()
+    } else {
+        format!("{measure} {item}")
+    };
+    if measure.is_empty() {
+        return Ingredient {
+            line,
+            quantity: None,
+            quantity_max: None,
+            unit: None,
+            item: (!item.is_empty()).then_some(item),
+            note: None,
+        };
+    }
+    let parsed_measure = parse(&measure);
+    if parsed_measure.quantity.is_none() {
+        return Ingredient {
+            line,
+            quantity: None,
+            quantity_max: None,
+            unit: None,
+            item: (!item.is_empty()).then_some(item),
+            note: Some(measure),
+        };
+    }
+    let mut notes = Vec::new();
+    if let Some(extra) = parsed_measure.item {
+        notes.push(extra);
+    }
+    if let Some(note) = parsed_measure.note {
+        notes.push(note);
+    }
+    Ingredient {
+        line,
+        quantity: parsed_measure.quantity,
+        quantity_max: parsed_measure.quantity_max,
+        unit: parsed_measure.unit,
+        item: (!item.is_empty()).then_some(item),
+        note: (!notes.is_empty()).then(|| notes.join("; ")),
+    }
+}
+
+fn bounded(value: f64) -> Option<Quantity> {
+    Quantity::from_f64(value).filter(|_| value <= MAX_AMOUNT)
+}
+
+fn starts_with_word<'a>(s: &'a str, word: &str) -> Option<&'a str> {
+    let head = s.get(..word.len())?;
+    head.eq_ignore_ascii_case(word).then(|| &s[word.len()..])
+}
+
+fn finish(mut ingredient: Ingredient, low: f64, high: Option<f64>, rest: &str) -> Ingredient {
+    let Some(quantity) = bounded(low) else {
+        return ingredient;
+    };
+    let high = match high.map(bounded) {
+        Some(None) => return ingredient,
+        Some(high) => high,
+        None => None,
+    };
+    let mut notes: Vec<String> = Vec::new();
+    let mut rest = rest;
+    if let Some((inside, after)) = parenthetical(rest) {
+        notes.push(inside.to_owned());
+        rest = after;
+    }
+    let unit = unit_prefix(rest).map(|(unit, after)| {
+        rest = after;
+        unit
+    });
+    if unit.is_some() {
+        // A second measure for the same amount: "200 g (7 oz)" or "200 g / 7 oz".
+        if let Some((inside, after)) = parenthetical(rest) {
+            notes.push(inside.to_owned());
+            rest = after;
+        } else if let Some(after_slash) = rest.strip_prefix('/')
+            && let Some((_, after_amount)) = amount(after_slash.trim_start())
+            && let Some((_, after_unit)) = unit_prefix(after_amount.trim_start())
+        {
+            let consumed = &after_slash[..after_slash.len() - after_unit.len()];
+            notes.push(consumed.trim().to_owned());
+            rest = after_unit.trim_start();
+        }
+    }
+    if let Some(after) = starts_with_word(rest, "of ") {
+        rest = after;
+    }
+    let (item_str, comment) = crate::recipe_identity::split_item_and_note(rest);
+    let mut item = item_str.to_owned();
+    if item.ends_with(')')
+        && let Some(open) = item.rfind('(')
+    {
+        notes.push(item[open + 1..item.len() - 1].trim().to_owned());
+        item = item[..open].trim().to_owned();
+    }
+    notes.extend(comment.map(str::to_owned));
+    notes.retain(|note| !note.is_empty());
+    ingredient.quantity = Some(quantity);
+    ingredient.quantity_max = high;
+    ingredient.unit = unit;
+    ingredient.item = (!item.is_empty()).then_some(item);
+    ingredient.note = (!notes.is_empty()).then(|| notes.join("; "));
+    ingredient
+}
+
+fn vulgar(c: char) -> Option<f64> {
+    Some(match c {
+        '½' => 0.5,
+        '⅓' => 1.0 / 3.0,
+        '⅔' => 2.0 / 3.0,
+        '¼' => 0.25,
+        '¾' => 0.75,
+        '⅕' => 0.2,
+        '⅖' => 0.4,
+        '⅗' => 0.6,
+        '⅘' => 0.8,
+        '⅙' => 1.0 / 6.0,
+        '⅚' => 5.0 / 6.0,
+        '⅛' => 0.125,
+        '⅜' => 0.375,
+        '⅝' => 0.625,
+        '⅞' => 0.875,
+        _ => return None,
+    })
+}
+
+fn digits(s: &str) -> (&str, &str) {
+    let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+    s.split_at(end)
+}
+
+/// A fraction on its own: `½` or `1/2` (with `⁄` too).
+fn fraction(s: &str) -> Option<(f64, &str)> {
+    if let Some(c) = s.chars().next()
+        && let Some(value) = vulgar(c)
+    {
+        return Some((value, &s[c.len_utf8()..]));
+    }
+    let (top, rest) = digits(s);
+    let rest = rest.strip_prefix(['/', '⁄'])?;
+    let (bottom, rest) = digits(rest);
+    let (top, bottom): (f64, f64) = (top.parse().ok()?, bottom.parse().ok()?);
+    (bottom > 0.0).then_some((top / bottom, rest))
+}
+
+/// A leading amount, without a range.
+fn amount(s: &str) -> Option<(f64, &str)> {
+    if let Some((value, rest)) = fraction(s) {
+        return Some((value, rest));
+    }
+    let (whole, rest) = digits(s);
+    if whole.is_empty() {
+        return None;
+    }
+    let mut value: f64 = whole.parse().ok()?;
+    // Decimals: "1.5" and "1,5"; "1,000" is a thousands separator.
+    for mark in ['.', ','] {
+        if let Some(after) = rest.strip_prefix(mark) {
+            let (decimals, after_decimals) = digits(after);
+            let joined = match (mark, decimals.len()) {
+                (_, 0) => continue,
+                (',', 3) => format!("{whole}{decimals}"),
+                (',', 4..) => continue,
+                _ => format!("{whole}.{decimals}"),
+            };
+            return Some((joined.parse().ok()?, after_decimals));
+        }
+    }
+    // Mixed numbers: "1½", "1 ½", "1 1/2".
+    let spaced = rest.strip_prefix(' ').unwrap_or(rest);
+    if let Some((part, after)) = fraction(spaced).filter(|(part, _)| *part < 1.0) {
+        value += part;
+        return Some((value, after));
+    }
+    Some((value, rest))
+}
+
+fn range_separator(s: &str) -> Option<(char, &str)> {
+    let mut chars = s.chars();
+    match chars.next()? {
+        c @ ('-' | '–' | '—') => Some((c, chars.as_str())),
+        _ => starts_with_word(s, "to ").map(|after| ('t', after)),
+    }
+}
+
+fn parenthetical(s: &str) -> Option<(&str, &str)> {
+    let inside = s.strip_prefix('(')?;
+    let close = inside.find(')')?;
+    Some((inside[..close].trim(), inside[close + 1..].trim_start()))
+}
+
+/// The unit a word names, when it names one exactly.
+fn known_unit(word: &str) -> Option<String> {
+    let word = word.trim_end_matches('.');
+    match word.to_lowercase().as_str() {
+        "clove" | "cloves" => return Some("clove".to_owned()),
+        "can" | "cans" => return Some("can".to_owned()),
+        "pinch" | "pinches" => return Some("pinch".to_owned()),
+        "tblsp" | "tblsps" => return Some("tbsp".to_owned()),
+        _ => {}
+    }
+    canonical_unit(word).filter(|unit| base_factor(unit).is_some())
+}
+
+fn word_end(s: &str) -> usize {
+    s.find(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '(' | ')' | '/'))
+        .unwrap_or(s.len())
+}
+
+/// A unit at the start of `s` ("tbsp", "Tbsp.", "fl oz", "g" in "200g"), and what follows.
+fn unit_prefix(s: &str) -> Option<(String, &str)> {
+    let first = word_end(s);
+    if first == 0 {
+        return None;
+    }
+    let after_first = &s[first..];
+    if let Some(gap) = after_first.strip_prefix(' ') {
+        let second = word_end(gap);
+        if second > 0 {
+            let two = &s[..first + 1 + second];
+            if let Some(unit) = known_unit(two).filter(|unit| unit.contains(' ')) {
+                return Some((unit, s[two.len()..].trim_start()));
+            }
+        }
+    }
+    known_unit(&s[..first]).map(|unit| (unit, after_first.trim_start()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn q(value: f64) -> Option<Quantity> {
+        Quantity::from_f64(value)
+    }
+
+    type Parts = (
+        Option<Quantity>,
+        Option<Quantity>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+
+    fn parts(line: &str) -> Parts {
+        let parsed = parse(line);
+        assert_eq!(
+            parsed.line,
+            line.split_whitespace().collect::<Vec<_>>().join(" ")
+        );
+        (
+            parsed.quantity,
+            parsed.quantity_max,
+            parsed.unit,
+            parsed.item,
+            parsed.note,
+        )
+    }
+
+    fn s(value: &str) -> Option<String> {
+        Some(value.to_owned())
+    }
+
+    #[test]
+    fn amounts_units_items_and_notes() {
+        assert_eq!(
+            parts("2 cups flour"),
+            (q(2.0), None, s("cup"), s("flour"), None)
+        );
+        assert_eq!(
+            parts("1 1/2 Tbsp. olive oil, divided"),
+            (q(1.5), None, s("tbsp"), s("olive oil"), s("divided"))
+        );
+        assert_eq!(
+            parts("½ tsp salt"),
+            (q(0.5), None, s("tsp"), s("salt"), None)
+        );
+        assert_eq!(
+            parts("1½ cups water"),
+            (q(1.5), None, s("cup"), s("water"), None)
+        );
+        assert_eq!(
+            parts("1 ½ cups water"),
+            (q(1.5), None, s("cup"), s("water"), None)
+        );
+        assert_eq!(
+            parts("¾ cup of milk"),
+            (q(0.75), None, s("cup"), s("milk"), None)
+        );
+        assert_eq!(
+            parts("200g plain flour"),
+            (q(200.0), None, s("g"), s("plain flour"), None)
+        );
+        assert_eq!(
+            parts("1.5 kg potatoes"),
+            (q(1.5), None, s("kg"), s("potatoes"), None)
+        );
+        assert_eq!(
+            parts("0,5 l stock"),
+            (q(0.5), None, s("l"), s("stock"), None)
+        );
+        assert_eq!(
+            parts("1/3 cup sugar"),
+            (q(1.0 / 3.0), None, s("cup"), s("sugar"), None)
+        );
+        assert_eq!(
+            parts("8 oz cream cheese"),
+            (q(8.0), None, s("oz"), s("cream cheese"), None)
+        );
+        assert_eq!(
+            parts("1 lb ground beef"),
+            (q(1.0), None, s("lb"), s("ground beef"), None)
+        );
+        assert_eq!(
+            parts("250 ml milk"),
+            (q(250.0), None, s("ml"), s("milk"), None)
+        );
+        assert_eq!(
+            parts("4 fl oz cream"),
+            (q(4.0), None, s("fl oz"), s("cream"), None)
+        );
+        assert_eq!(
+            parts("3 cloves garlic, minced"),
+            (q(3.0), None, s("clove"), s("garlic"), s("minced"))
+        );
+        assert_eq!(
+            parts("1 pinch salt"),
+            (q(1.0), None, s("pinch"), s("salt"), None)
+        );
+        assert_eq!(
+            parts("2 (15 oz) cans black beans, drained and rinsed"),
+            (
+                q(2.0),
+                None,
+                s("can"),
+                s("black beans"),
+                s("15 oz; drained and rinsed")
+            )
+        );
+        assert_eq!(
+            parts("200 g (7 oz) dark chocolate"),
+            (q(200.0), None, s("g"), s("dark chocolate"), s("7 oz"))
+        );
+        assert_eq!(
+            parts("200 g / 7 oz dark chocolate"),
+            (q(200.0), None, s("g"), s("dark chocolate"), s("7 oz"))
+        );
+        assert_eq!(
+            parts("1 cup walnuts (optional)"),
+            (q(1.0), None, s("cup"), s("walnuts"), s("optional"))
+        );
+        assert_eq!(
+            parts("2 lb bone-in, skin-on chicken thighs, patted dry"),
+            (
+                q(2.0),
+                None,
+                s("lb"),
+                s("bone-in, skin-on chicken thighs"),
+                s("patted dry")
+            )
+        );
+        assert_eq!(
+            parts("4 bone-in, skin-on chicken thighs"),
+            (
+                q(4.0),
+                None,
+                None,
+                s("bone-in, skin-on chicken thighs"),
+                None
+            )
+        );
+        assert_eq!(parts("2 tbsp"), (q(2.0), None, s("tbsp"), None, None));
+    }
+
+    #[test]
+    fn ranges() {
+        assert_eq!(
+            parts("2-3 tbsp lemon juice"),
+            (q(2.0), q(3.0), s("tbsp"), s("lemon juice"), None)
+        );
+        assert_eq!(
+            parts("2 – 3 cups stock"),
+            (q(2.0), q(3.0), s("cup"), s("stock"), None)
+        );
+        assert_eq!(
+            parts("1 to 2 tsp chili flakes"),
+            (q(1.0), q(2.0), s("tsp"), s("chili flakes"), None)
+        );
+        assert_eq!(
+            parts("½-¾ cup water"),
+            (q(0.5), q(0.75), s("cup"), s("water"), None)
+        );
+        assert_eq!(
+            parts("1-1/2 cups rice"),
+            (q(1.5), None, s("cup"), s("rice"), None),
+            "a hyphenated mixed number, not a range"
+        );
+    }
+
+    #[test]
+    fn unknown_units_stay_in_the_item_and_lines_without_amounts_stay_whole() {
+        assert_eq!(
+            parts("2 large eggs"),
+            (q(2.0), None, None, s("large eggs"), None)
+        );
+        assert_eq!(
+            parts("3 sprigs thyme"),
+            (q(3.0), None, None, s("sprigs thyme"), None)
+        );
+        // "T" and "c" are ambiguous abbreviations; they are not read as units.
+        assert_eq!(
+            parts("1 T butter"),
+            (q(1.0), None, None, s("T butter"), None)
+        );
+        for whole in [
+            "Salt and pepper, to taste",
+            "A pinch of salt",
+            "Juice of one lemon",
+            "Fresh basil",
+            "",
+        ] {
+            assert_eq!(parts(whole), (None, None, None, None, None), "{whole}");
+        }
+        assert_eq!(parse("  2   cups \t flour ").line, "2 cups flour");
+        assert_eq!(parts("1000000 g sugar"), (None, None, None, None, None));
+    }
+
+    #[test]
+    fn split_parts_and_usage_classification() {
+        let beef = parse_parts("1kg", "Beef");
+        assert_eq!(beef.quantity, q(1.0));
+        assert_eq!(beef.unit.as_deref(), Some("kg"));
+        assert_eq!(beef.item.as_deref(), Some("Beef"));
+
+        let sauce = parse_parts("5 tblsp", "Soy Sauce");
+        assert_eq!(sauce.quantity, q(5.0));
+        assert_eq!(sauce.unit.as_deref(), Some("tbsp"));
+        assert_eq!(sauce.item.as_deref(), Some("Soy Sauce"));
+
+        let taste = parse_parts("To taste", "Salt");
+        assert_eq!(taste.quantity, None);
+        assert_eq!(
+            IngredientUsage::infer(&taste.line, taste.note.as_deref()),
+            IngredientUsage::ToTaste
+        );
+        assert_eq!(
+            IngredientUsage::infer("Oil, for frying", Some("for frying")),
+            IngredientUsage::Needed
+        );
+        assert_eq!(
+            IngredientUsage::infer("Fresh parsley, for garnish", None),
+            IngredientUsage::Garnish
+        );
+        assert_eq!(
+            IngredientUsage::infer("1 cup walnuts (optional)", Some("optional")),
+            IngredientUsage::Optional
+        );
+    }
+}

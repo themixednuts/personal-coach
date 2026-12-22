@@ -1,0 +1,1236 @@
+//! Every table the server stores, declared once. `build.rs` diffs this file against the last
+//! snapshot in `drizzle/` and writes a new migration when it changes; `storage::CoachDb::open`
+//! applies them. Timestamps are UTC text: `YYYY-MM-DDTHH:MM:SS.sssZ` unless noted.
+
+use coach_core::{
+    body::{HealthReadPrefs, HealthRecordsPrefs, HealthWritePrefs},
+    cooking::CookCompleteReceipt,
+    food::ProductData,
+    goals::Goal,
+    nutrition::FoodEntry,
+    recipe::DeclaredNutrition,
+};
+use drizzle::sqlite::prelude::*;
+
+use crate::career::{Contact, Evidence};
+use crate::preferences::{Tab, VoicePrefs};
+
+// ---- Fitness ----
+
+/// The training plan (`coach_core::plan`), one versioned document.
+#[SQLiteTable(check(name = "training_plan_singleton", expr = "id = 1"))]
+pub struct TrainingPlan {
+    #[column(primary)]
+    pub id: i64,
+    #[column(check = "version > 0")]
+    pub version: u32,
+    #[column(json, check = "json_valid(payload)")]
+    pub payload: coach_core::plan::TrainingPlan,
+}
+
+/// A pinned workout: the session `coach_core::training::generate` produced when it was
+/// started (`workout`, the generated JSON), edited in place, with the context needed to plan
+/// swapped-in exercises. At most one is unfinished at a time. A row is deleted only when it's
+/// discarded with no sets logged.
+#[SQLiteTable]
+pub struct WorkoutSession {
+    #[column(primary)]
+    pub id: String,
+    #[column(unique)]
+    pub request_id: String,
+    pub request_body: String,
+    #[column(default = 1, check = "version >= 1")]
+    pub version: u32,
+    #[column(check = "length(title) BETWEEN 1 AND 200")]
+    pub title: String,
+    #[column(json, check = "json_valid(workout)")]
+    pub workout: serde_json::Value,
+    #[column(json, check = "json_valid(context)")]
+    pub context: coach_core::training::SessionContext,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub started_at: String,
+    pub finished_at: Option<String>,
+}
+
+#[SQLiteIndex(name = "workout_session_finished")]
+pub struct WorkoutSessionFinished(WorkoutSession::finished_at, WorkoutSession::started_at);
+
+/// One logged set of a library exercise. Rows are never changed; the row is the receipt for
+/// its `request_id`. `recorded_at` and `performed_at` use SQLite's `YYYY-MM-DD HH:MM:SS`.
+#[SQLiteTable(check(
+    name = "training_set_effort",
+    expr = "(reps IS NULL) <> (duration_sec IS NULL)"
+))]
+pub struct TrainingSet {
+    #[column(primary, autoincrement)]
+    pub id: i64,
+    #[column(unique)]
+    pub request_id: String,
+    pub exercise_id: String,
+    #[column(check = "reps BETWEEN 1 AND 1000")]
+    pub reps: Option<u16>,
+    #[column(check = "duration_sec BETWEEN 1 AND 3600")]
+    pub duration_sec: Option<u16>,
+    #[column(check = "load_tenths_lb BETWEEN 0 AND 15000")]
+    pub load_tenths_lb: Option<u16>,
+    #[column(default = CURRENT_TIMESTAMP)]
+    pub recorded_at: String,
+    pub performed_at: Option<String>,
+    #[column(references = WorkoutSession::id)]
+    pub workout_session_id: Option<String>,
+}
+
+#[SQLiteIndex(name = "training_set_exercise")]
+pub struct TrainingSetExercise(TrainingSet::exercise_id, TrainingSet::id);
+
+#[SQLiteIndex(name = "training_set_session")]
+pub struct TrainingSetSession(TrainingSet::workout_session_id, TrainingSet::id);
+
+// ---- Goals and food diary ----
+
+#[SQLiteTable(check(name = "personal_goal_singleton", expr = "id = 1"))]
+pub struct PersonalGoal {
+    #[column(primary)]
+    pub id: i64,
+    pub version: u32,
+    #[column(json)]
+    pub payload: Goal,
+}
+
+#[SQLiteTable]
+pub struct FoodLog {
+    #[column(primary, autoincrement)]
+    pub id: i64,
+    #[column(unique)]
+    pub request_id: String,
+    pub day: String,
+    #[column(json)]
+    pub payload: FoodEntry,
+}
+
+#[SQLiteIndex(name = "food_log_diary")]
+pub struct FoodLogDiary(FoodLog::day, FoodLog::id);
+
+// ---- Budget (ynab-rs) ----
+//
+// The budget itself lives in ynab-rs; nothing here mirrors its ledger (owner, 20:50). These
+// tables hold the connection, writes waiting to sync, and grocery review decisions.
+
+/// The one budget connection. Tokens are sealed with XChaCha20-Poly1305 under the owner's key
+/// (`money::vault`) and never leave the server.
+#[SQLiteTable(check(name = "budget_connection_singleton", expr = "id = 1"))]
+pub struct BudgetConnection {
+    #[column(primary)]
+    pub id: i64,
+    #[column(check = "length(base_url) BETWEEN 8 AND 300")]
+    pub base_url: String,
+    #[column(check = "length(token_endpoint) BETWEEN 8 AND 400")]
+    pub token_endpoint: String,
+    #[column(check = "length(client_id) BETWEEN 1 AND 200")]
+    pub client_id: String,
+    pub scope: String,
+    pub access_token_sealed: String,
+    pub refresh_token_sealed: String,
+    pub access_expires_at: String,
+    /// Bumped by every refresh, so concurrent callers refresh once.
+    #[column(default = 0)]
+    pub token_generation: i64,
+    /// ynab-rs refused the refresh token, or the key no longer opens the tokens.
+    #[column(default = false)]
+    pub reauth_required: bool,
+    #[column(check = "length(budget_id) BETWEEN 1 AND 200")]
+    pub budget_id: Option<String>,
+    /// The owner's grocery categories, for "Log grocery prices".
+    #[column(json, check = "json_valid(grocery_category_ids)")]
+    pub grocery_category_ids: Vec<String>,
+    pub connected_at: String,
+    pub updated_at: String,
+}
+
+/// A client registered with ynab-rs (dynamic registration), reused for later connects.
+#[SQLiteTable(without_rowid)]
+pub struct BudgetOauthClient {
+    #[column(primary)]
+    pub base_url: String,
+    #[column(primary)]
+    pub redirect_uri: String,
+    #[column(check = "length(client_id) BETWEEN 1 AND 200")]
+    pub client_id: String,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub created_at: String,
+}
+
+/// An authorization in progress (PKCE `S256`), valid for 10 minutes.
+#[SQLiteTable(without_rowid)]
+pub struct BudgetAuthRequest {
+    #[column(primary, check = "length(state) BETWEEN 32 AND 64")]
+    pub state: String,
+    pub verifier_sealed: String,
+    pub base_url: String,
+    pub token_endpoint: String,
+    pub client_id: String,
+    pub redirect_uri: String,
+    pub scope: String,
+    pub expires_at: String,
+}
+
+/// Budget writes, in order (owner, 21:15: queue and replay). Each keeps the `Idempotency-Key`
+/// and `If-Match` it was prepared with; a replay never refreshes them.
+/// `needsDetails`: a cash expense still missing account, payee or category (never guessed).
+/// `waiting`: not in the budget yet. `applied`: ynab-rs accepted it (`receipt`).
+/// `review`: ynab-rs refused it on replay (`problem`), for the owner. `rejected`: refused while
+/// the owner was submitting it, so the form showed the reason. Rows are only soft-deleted.
+#[SQLiteTable]
+pub struct BudgetOutbox {
+    #[column(primary, autoincrement)]
+    pub seq: i64,
+    #[column(unique, check = "length(id) BETWEEN 1 AND 64")]
+    pub id: String,
+    #[column(unique, check = "length(idempotency_key) BETWEEN 8 AND 200")]
+    pub idempotency_key: String,
+    /// sha256 of method, path, If-Match and body: the same key with another request is refused.
+    pub request_hash: String,
+    #[column(check = "method IN ('POST', 'PUT', 'PATCH', 'DELETE')")]
+    pub method: String,
+    /// Below `/api/v1/budgets/{budgetId}/`, still percent-encoded.
+    #[column(check = "length(path) BETWEEN 1 AND 600")]
+    pub path: String,
+    #[column(check = "length(budget_id) BETWEEN 1 AND 200")]
+    pub budget_id: Option<String>,
+    pub if_match: Option<String>,
+    /// The JSON body, or `null` when the write has none.
+    #[column(json)]
+    pub body: serde_json::Value,
+    #[column(check = "state IN ('needsDetails', 'waiting', 'applied', 'review', 'rejected')")]
+    pub state: String,
+    #[column(default = 0)]
+    pub attempts: i64,
+    pub last_attempt_at: Option<String>,
+    /// Why the last attempt didn't reach ynab-rs: `unreachable`, `maintenance`, `reauthRequired`.
+    pub last_error: Option<String>,
+    pub status_code: Option<i64>,
+    /// ynab-rs's error (`{code, message, retryable, details}`) for `review` and `rejected`.
+    #[column(json)]
+    pub problem: Option<serde_json::Value>,
+    #[column(json)]
+    pub receipt: Option<serde_json::Value>,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub created_at: String,
+    pub applied_at: Option<String>,
+    pub deleted_at: Option<String>,
+}
+
+#[SQLiteIndex(name = "budget_outbox_state")]
+pub struct BudgetOutboxState(BudgetOutbox::state, BudgetOutbox::seq);
+
+/// A grocery outflow the owner chose not to itemise. Itemised ones are the price observations
+/// that name the transaction; the rest come live from ynab-rs.
+#[SQLiteTable(without_rowid)]
+pub struct GrocerySkip {
+    #[column(primary, check = "length(transaction_id) BETWEEN 1 AND 200")]
+    pub transaction_id: String,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub skipped_at: String,
+}
+
+// ---- Progress media ----
+
+/// Files live under the media directory at `<first 2 hex>/<sha256>.<ext>`; rows are only
+/// ever soft-deleted.
+#[SQLiteTable]
+pub struct ProgressMedia {
+    #[column(primary)]
+    pub id: String,
+    #[column(unique)]
+    pub request_id: String,
+    #[column(check = "kind IN ('photo', 'clip')")]
+    pub kind: String,
+    #[column(check = "length(sha256) = 64")]
+    pub sha256: String,
+    pub mime: String,
+    #[column(check = "bytes > 0")]
+    pub bytes: i64,
+    #[column(check = "taken_on GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'")]
+    pub taken_on: Option<String>,
+    #[column(check = "length(label) BETWEEN 1 AND 120")]
+    pub label: Option<String>,
+    #[column(check = "duration_ms >= 0")]
+    pub duration_ms: Option<i64>,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub created_at: String,
+    pub deleted_at: Option<String>,
+}
+
+#[SQLiteIndex(name = "progress_media_list")]
+pub struct ProgressMediaList(ProgressMedia::kind, ProgressMedia::created_at);
+
+#[SQLiteIndex(name = "progress_media_content")]
+pub struct ProgressMediaContent(ProgressMedia::sha256);
+
+// ---- Foods and pantry ----
+
+/// Packaged food products: the barcode lookup cache (USDA FoodData Central, Open Food Facts)
+/// and products the owner entered. Open Food Facts rows are ODbL data: keep them in this
+/// database, not in the repository.
+#[SQLiteTable(check(
+    name = "food_product_owner_request",
+    expr = "(source = 'user') = (request_id IS NOT NULL)"
+))]
+pub struct FoodProduct {
+    #[column(primary)]
+    pub id: String,
+    #[column(unique, check = "length(gtin) = 14 AND gtin NOT GLOB '*[^0-9]*'")]
+    pub gtin: Option<String>,
+    #[column(unique)]
+    pub request_id: Option<String>,
+    #[column(check = "source IN ('usda', 'openFoodFacts', 'user')")]
+    pub source: String,
+    pub name: Option<String>,
+    #[column(json)]
+    pub payload: ProductData,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub fetched_at: String,
+}
+
+/// Barcodes no upstream source knew. Rechecked once `checked_at` is a week old.
+#[SQLiteTable(without_rowid)]
+pub struct FoodBarcodeMiss {
+    #[column(primary, check = "length(gtin) = 14 AND gtin NOT GLOB '*[^0-9]*'")]
+    pub gtin: String,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub checked_at: String,
+}
+
+/// Pantry inventory. Quantities are thousandths of `unit`. Rows are only soft-deleted.
+#[SQLiteTable]
+pub struct PantryItem {
+    #[column(primary)]
+    pub id: String,
+    #[column(unique)]
+    pub request_id: String,
+    pub request_body: String,
+    #[column(references = FoodProduct::id)]
+    pub product_id: Option<String>,
+    #[column(check = "length(gtin) = 14 AND gtin NOT GLOB '*[^0-9]*'")]
+    pub gtin: Option<String>,
+    #[column(check = "length(name) BETWEEN 1 AND 120")]
+    pub name: String,
+    #[column(check = "quantity_milli >= 0")]
+    pub quantity_milli: i64,
+    #[column(check = "length(unit) BETWEEN 1 AND 24")]
+    pub unit: String,
+    #[column(check = "location IN ('pantry', 'fridge', 'freezer')")]
+    pub location: String,
+    #[column(check = "expires_on GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'")]
+    pub expires_on: Option<String>,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub added_at: String,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub updated_at: String,
+    pub deleted_at: Option<String>,
+    #[column(default = 1, check = "version >= 1")]
+    pub version: u32,
+}
+
+#[SQLiteIndex(name = "pantry_item_list")]
+pub struct PantryItemList(PantryItem::location, PantryItem::expires_on);
+
+#[SQLiteIndex(name = "pantry_item_gtin")]
+pub struct PantryItemGtin(PantryItem::gtin);
+
+/// One row per "used some" action; `request_id` makes retries safe.
+#[SQLiteTable(without_rowid)]
+pub struct PantryConsumption {
+    #[column(primary)]
+    pub request_id: String,
+    #[column(references = PantryItem::id)]
+    pub item_id: String,
+    #[column(check = "amount_milli > 0")]
+    pub amount_milli: i64,
+    pub unit: String,
+    #[column(check = "item_unit_milli >= 0")]
+    pub item_unit_milli: i64,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub created_at: String,
+}
+
+// ---- Career and preferences ----
+
+/// Job leads. The next step is split into columns so the schedule and summary can filter on
+/// its due date. Sample leads carry no request.
+#[SQLiteTable(
+    check(
+        name = "career_lead_next_step",
+        expr = "(next_text IS NULL) = (next_due_on IS NULL)"
+    ),
+    check(
+        name = "career_lead_next_time",
+        expr = "next_time IS NULL OR next_due_on IS NOT NULL"
+    ),
+    check(
+        name = "career_lead_request",
+        expr = "(request_id IS NULL) = (request_body IS NULL) AND (request_id IS NOT NULL OR sample = 1)"
+    )
+)]
+pub struct CareerLead {
+    #[column(primary)]
+    pub id: String,
+    #[column(unique)]
+    pub request_id: Option<String>,
+    pub request_body: Option<String>,
+    #[column(check = "length(company) BETWEEN 1 AND 120")]
+    pub company: String,
+    #[column(check = "length(role) BETWEEN 1 AND 160")]
+    pub role: String,
+    #[column(default = "", check = "length(location) <= 120")]
+    pub location: String,
+    #[column(check = "length(comp) BETWEEN 1 AND 120")]
+    pub comp: Option<String>,
+    #[column(check = "stage IN ('sourced', 'applied', 'screen', 'interview', 'offer', 'closed')")]
+    pub stage: String,
+    #[column(json)]
+    pub contact: Option<Contact>,
+    #[column(check = "length(fit) BETWEEN 1 AND 2000")]
+    pub fit: Option<String>,
+    #[column(json)]
+    pub evidence: Vec<Evidence>,
+    #[column(check = "length(next_text) BETWEEN 1 AND 300")]
+    pub next_text: Option<String>,
+    #[column(check = "next_due_on GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'")]
+    pub next_due_on: Option<String>,
+    #[column(check = "next_time GLOB '[0-2][0-9]:[0-5][0-9]'")]
+    pub next_time: Option<String>,
+    #[column(default = false)]
+    pub sample: bool,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub created_at: String,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub updated_at: String,
+    pub deleted_at: Option<String>,
+    #[column(default = 1, check = "version >= 1")]
+    pub version: u32,
+}
+
+#[SQLiteIndex(name = "career_lead_due")]
+pub struct CareerLeadDue(CareerLead::next_due_on);
+
+/// A lead's activity log. Append-only; `request_id` makes retries safe.
+#[SQLiteTable]
+pub struct CareerLog {
+    #[column(primary, autoincrement)]
+    pub id: i64,
+    #[column(references = CareerLead::id)]
+    pub lead_id: String,
+    #[column(unique)]
+    pub request_id: Option<String>,
+    pub at: String,
+    #[column(check = "length(text) BETWEEN 1 AND 1000")]
+    pub text: String,
+}
+
+#[SQLiteIndex(name = "career_log_lead")]
+pub struct CareerLogLead(CareerLog::lead_id, CareerLog::at);
+
+/// The owner's app preferences, as one versioned row.
+#[SQLiteTable(check(name = "app_preferences_singleton", expr = "id = 1"))]
+pub struct AppPreferences {
+    #[column(primary)]
+    pub id: i64,
+    #[column(check = "version >= 1")]
+    pub version: u32,
+    #[column(json)]
+    pub tab_order: Vec<Tab>,
+    #[column(json)]
+    pub pantry_staples: Vec<String>,
+    #[column(json)]
+    pub voice: VoicePrefs,
+}
+
+// ---- Ingredients, USDA FoodData Central and prices paid ----
+
+/// The coach's ingredient vocabulary, shared by recipe lines and price observations: one row
+/// per space-folded match key (`coach_core::suggest::match_key`), so "Egg Plants" and
+/// "eggplant" are one ingredient and "yellow onion" and "onion" are two.
+#[SQLiteTable]
+pub struct CanonicalIngredient {
+    /// `name_key` with spaces as hyphens ("chicken-thigh").
+    #[column(
+        primary,
+        check = "length(id) BETWEEN 1 AND 200 AND id NOT GLOB '*[^a-z0-9-]*'"
+    )]
+    pub id: String,
+    /// The match key as first seen ("chicken thigh"), shown as the name.
+    #[column(check = "length(name_key) BETWEEN 1 AND 200")]
+    pub name_key: String,
+    #[column(unique, check = "length(compact_key) BETWEEN 1 AND 200")]
+    pub compact_key: String,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub created_at: String,
+}
+
+/// USDA FoodData Central foods (Foundation Foods and SR Legacy, CC0 1.0), loaded at runtime
+/// by `library::fdc`. Values are per 100 g of the food as described.
+#[SQLiteTable]
+pub struct FdcFood {
+    #[column(primary)]
+    pub fdc_id: i64,
+    #[column(
+        references = DataSource::id,
+        check = "source_id IN ('fdcFoundation', 'fdcSrLegacy')"
+    )]
+    pub source_id: String,
+    #[column(check = "length(description) BETWEEN 1 AND 400")]
+    pub description: String,
+    #[column(check = "length(category) BETWEEN 1 AND 200")]
+    pub category: Option<String>,
+    /// `coach_core::fdc::description_keys`: the whole description and its first segment.
+    pub name_key: String,
+    pub head_key: String,
+    #[column(json)]
+    pub qualifiers: Vec<String>,
+    /// No longer in the loaded release, but still linked or rejected by the owner.
+    #[column(default = false)]
+    pub retired: bool,
+}
+
+#[SQLiteIndex(name = "fdc_food_description")]
+pub struct FdcFoodDescription(FdcFood::description);
+
+/// The space-folded keys each food answers to (`DescriptionKeys::match_keys`), derived at
+/// load so ingredient matching is an indexed lookup.
+#[SQLiteTable(without_rowid)]
+pub struct FdcFoodKey {
+    #[column(primary, check = "length(key) BETWEEN 1 AND 400")]
+    pub key: String,
+    #[column(primary, references = FdcFood::fdc_id, on_delete = CASCADE)]
+    pub fdc_id: i64,
+}
+
+#[SQLiteIndex(name = "fdc_food_key_food")]
+pub struct FdcFoodKeyFood(FdcFoodKey::fdc_id);
+
+/// Only the nutrients the coach reads (`coach_core::fdc::NUTRIENT_IDS`), per 100 g, in the
+/// nutrient's own unit.
+#[SQLiteTable(without_rowid)]
+pub struct FdcNutrient {
+    #[column(primary, references = FdcFood::fdc_id, on_delete = CASCADE)]
+    pub fdc_id: i64,
+    #[column(
+        primary,
+        check = "nutrient_id IN (1003, 1004, 1005, 1008, 1050, 1063, 1079, 1093, 1258, 2000, 2033, 2047, 2048)"
+    )]
+    pub nutrient_id: u16,
+    #[column(check = "amount >= 0")]
+    pub amount: f64,
+}
+
+/// Household measures with gram weights. `unit`, `descriptor` and `kind` are read at load by
+/// `coach_core::fdc::portion_measure`.
+#[SQLiteTable]
+pub struct FdcPortion {
+    /// FDC's own portion id.
+    #[column(primary)]
+    pub id: i64,
+    #[column(references = FdcFood::fdc_id, on_delete = CASCADE)]
+    pub fdc_id: i64,
+    #[column(default = 0)]
+    pub sequence: i64,
+    #[column(check = "amount > 0")]
+    pub amount: f64,
+    /// FDC `measureUnit.name` ("undetermined" on every SR Legacy row).
+    pub measure_unit: String,
+    pub modifier: Option<String>,
+    #[column(check = "gram_weight > 0")]
+    pub gram_weight: f64,
+    pub unit: Option<String>,
+    pub descriptor: Option<String>,
+    #[column(check = "kind IN ('mass', 'volume', 'count', 'reference')")]
+    pub kind: String,
+}
+
+#[SQLiteIndex(name = "fdc_portion_food")]
+pub struct FdcPortionFood(FdcPortion::fdc_id);
+
+/// The FDC food that gives an ingredient its nutrients. `auto` rows come from the matching
+/// rule (exactly one qualifying food) and are recomputed after every FDC load; `owner` rows
+/// are the owner's choice and are never recomputed. No row: the ingredient is unlinked.
+#[SQLiteTable(without_rowid)]
+pub struct IngredientFdcMap {
+    #[column(
+        primary,
+        references = CanonicalIngredient::id,
+        on_delete = CASCADE
+    )]
+    pub canonical_ingredient_id: String,
+    #[column(references = FdcFood::fdc_id)]
+    pub fdc_id: i64,
+    #[column(check = "origin IN ('auto', 'owner')")]
+    pub origin: String,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub decided_at: String,
+}
+
+#[SQLiteIndex(name = "ingredient_fdc_map_food")]
+pub struct IngredientFdcMapFood(IngredientFdcMap::fdc_id);
+
+/// "This USDA food is not this ingredient": the food is never linked automatically again
+/// and isn't offered as a candidate.
+#[SQLiteTable(without_rowid)]
+pub struct IngredientFdcRejection {
+    #[column(
+        primary,
+        references = CanonicalIngredient::id,
+        on_delete = CASCADE
+    )]
+    pub canonical_ingredient_id: String,
+    #[column(primary, references = FdcFood::fdc_id)]
+    pub fdc_id: i64,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub decided_at: String,
+}
+
+#[SQLiteIndex(name = "ingredient_fdc_rejection_food")]
+pub struct IngredientFdcRejectionFood(IngredientFdcRejection::fdc_id);
+
+/// A price the owner actually paid; never derived or estimated. `pantryAdd` came with a
+/// pantry add, `pantryItem` was added to an item afterwards, and `groceryTransaction` comes
+/// from a budget grocery outflow the owner itemised in "Log grocery prices" (package sizes
+/// entered by the owner). Rows are only soft-deleted; deleting the pantry item keeps them.
+#[SQLiteTable(check(
+    name = "price_observation_origin",
+    expr = "(origin = 'groceryTransaction') = (source_transaction_id IS NOT NULL) AND (origin = 'groceryTransaction') = (pantry_item_id IS NULL)"
+))]
+pub struct PriceObservation {
+    #[column(primary, check = "length(id) BETWEEN 1 AND 64")]
+    pub id: String,
+    #[column(unique, check = "length(request_id) BETWEEN 8 AND 64")]
+    pub request_id: String,
+    pub request_body: String,
+    /// One price per pantry add.
+    #[column(unique, references = PantryItem::id)]
+    pub pantry_item_id: Option<String>,
+    /// The budget (ynab-rs) transaction the price was itemised from.
+    #[column(check = "length(source_transaction_id) BETWEEN 1 AND 200")]
+    pub source_transaction_id: Option<String>,
+    /// Follows the item when its name (and so its ingredient) changes.
+    #[column(references = CanonicalIngredient::id)]
+    pub canonical_ingredient_id: String,
+    #[column(check = "observed_on GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'")]
+    pub observed_on: String,
+    #[column(check = "price_cents BETWEEN 1 AND 10000000")]
+    pub price_cents: i64,
+    /// What the price bought: 2 lb, 946 ml, 12 each (thousandths of `package_unit`).
+    #[column(check = "package_milli > 0")]
+    pub package_milli: i64,
+    #[column(check = "length(package_unit) BETWEEN 1 AND 24")]
+    pub package_unit: String,
+    #[column(check = "origin IN ('pantryAdd', 'pantryItem', 'groceryTransaction')")]
+    pub origin: String,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub created_at: String,
+    pub deleted_at: Option<String>,
+}
+
+#[SQLiteIndex(name = "price_observation_ingredient")]
+pub struct PriceObservationIngredient(
+    PriceObservation::canonical_ingredient_id,
+    PriceObservation::observed_on,
+);
+
+// ---- Recipes: normalized Dish -> Variations (Recipe) -> Sources & Ingredients/Steps ----
+
+/// The grouped dish concept (e.g. "Pollo guisado"). Holds one or more concrete variations in
+/// `recipe`. Unique on `(name_key, disambiguator)` so genuinely distinct or provisional dishes
+/// awaiting owner merge review never silently collide.
+#[SQLiteTable]
+pub struct Dish {
+    #[column(primary, check = "length(id) BETWEEN 1 AND 120")]
+    pub id: String,
+    #[column(check = "length(name) BETWEEN 1 AND 200")]
+    pub name: String,
+    #[column(check = "length(name_key) BETWEEN 1 AND 200")]
+    pub name_key: String,
+    /// Empty string for the primary dish with this `name_key`; deterministic disambiguator
+    /// (typically the dish id) when two distinct or provisional dishes share `name_key`.
+    #[column(default = "", check = "length(disambiguator) <= 80")]
+    pub disambiguator: String,
+    #[column(
+        check = "cuisine IN ('dominican', 'mexican', 'italian', 'chinese', 'japanese', 'korean', 'indian', 'thai', 'vietnamese', 'mediterranean', 'middleEastern', 'american', 'french', 'caribbean')"
+    )]
+    pub cuisine: Option<String>,
+    #[column(
+        check = "primary_course IN ('main', 'side', 'dessert', 'breakfast', 'snack', 'drink', 'other')"
+    )]
+    pub primary_course: Option<String>,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub created_at: String,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub updated_at: String,
+    pub deleted_at: Option<String>,
+    #[column(default = 1, check = "version >= 1")]
+    pub version: u32,
+}
+
+#[SQLiteIndex(unique, name = "dish_name_key_unique")]
+pub struct DishNameKeyUnique(Dish::name_key, Dish::disambiguator);
+
+#[SQLiteIndex(name = "dish_browse")]
+pub struct DishBrowse(Dish::deleted_at, Dish::primary_course, Dish::cuisine);
+
+/// Alternate normalized dish names that resolve to a canonical `Dish` (populated on owner
+/// merge accept or explicit alias).
+#[SQLiteTable(name = "dish_alias", without_rowid)]
+pub struct DishNameAlias {
+    #[column(primary, check = "length(key) BETWEEN 1 AND 200")]
+    pub key: String,
+    #[column(references = Dish::id, on_delete = CASCADE)]
+    pub dish_id: String,
+    #[column(check = "origin IN ('merge', 'owner')")]
+    pub origin: String,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub created_at: String,
+}
+
+#[SQLiteIndex(name = "dish_alias_dish")]
+pub struct DishAliasDish(DishNameAlias::dish_id);
+
+/// Uncertain dish-grouping candidates recorded for owner review instead of silent merging.
+/// Enforces canonical pair ordering (`dish_a_id < dish_b_id`) and uniqueness per pair so a
+/// rejected merge is remembered permanently and never re-suggested.
+#[SQLiteTable(
+    check(name = "dish_merge_order", expr = "dish_a_id < dish_b_id"),
+    check(
+        name = "dish_merge_decided",
+        expr = "(status = 'pending') = (decided_at IS NULL)"
+    )
+)]
+pub struct DishMergeDecision {
+    #[column(primary, check = "length(id) BETWEEN 1 AND 120")]
+    pub id: String,
+    #[column(references = Dish::id, on_delete = CASCADE)]
+    pub dish_a_id: String,
+    #[column(references = Dish::id, on_delete = CASCADE)]
+    pub dish_b_id: String,
+    #[column(
+        default = "pending",
+        check = "status IN ('pending', 'accepted', 'rejected')"
+    )]
+    pub status: String,
+    #[column(check = "length(reason) BETWEEN 1 AND 300")]
+    pub reason: String,
+    #[column(check = "shared_core_count >= 0")]
+    pub shared_core_count: i64,
+    #[column(check = "total_core_count >= 0")]
+    pub total_core_count: i64,
+    #[column(default = false)]
+    pub name_match: bool,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub created_at: String,
+    pub decided_at: Option<String>,
+    #[column(default = 1, check = "version >= 1")]
+    pub version: u32,
+}
+
+#[SQLiteIndex(unique, name = "dish_merge_pair")]
+pub struct DishMergePair(DishMergeDecision::dish_a_id, DishMergeDecision::dish_b_id);
+
+#[SQLiteIndex(name = "dish_merge_status")]
+pub struct DishMergeStatus(DishMergeDecision::status, DishMergeDecision::created_at);
+
+/// One concrete recipe variation belonging to a `Dish`.
+/// `content_fingerprint` is UNIQUE: exact cross-source duplicates reuse this row and add a
+/// new `recipe_source` link rather than copying recipe data. Variations with different
+/// ingredient amounts, units, preparation notes, yield, or ordered steps always get distinct
+/// rows (often grouped under the same `dish_id`). Rows are only soft-deleted.
+#[SQLiteTable]
+pub struct Recipe {
+    #[column(primary, check = "length(id) BETWEEN 1 AND 120")]
+    pub id: String,
+    #[column(references = Dish::id)]
+    pub dish_id: String,
+    /// Set for owner-created variations forked from an existing variation.
+    #[column(references = Recipe::id)]
+    pub derived_from_recipe_id: Option<String>,
+    /// Short variation label shown in the switcher (e.g. "Serious Eats", "My way", "Spicier").
+    #[column(check = "length(label) BETWEEN 1 AND 120")]
+    pub label: Option<String>,
+    #[column(check = "length(name) BETWEEN 1 AND 200")]
+    pub name: String,
+    #[column(check = "length(description) BETWEEN 1 AND 2000")]
+    pub description: Option<String>,
+    pub image_source_url: Option<String>,
+    /// A file name inside `<media dir>/recipe-images/`.
+    #[column(check = "image_path NOT LIKE '%/%' AND image_path NOT LIKE '%\\%'")]
+    pub image_path: Option<String>,
+    pub video_url: Option<String>,
+    /// Servings stated by the source.
+    #[column(check = "servings BETWEEN 1 AND 1000")]
+    pub servings: Option<u32>,
+    /// Servings set by the owner (wins over `servings`; survives refreshes).
+    #[column(check = "servings_owner BETWEEN 1 AND 1000")]
+    pub servings_owner: Option<u32>,
+    #[column(check = "length(yield_text) BETWEEN 1 AND 120")]
+    pub yield_text: Option<String>,
+    #[column(check = "length(serving_size) BETWEEN 1 AND 120")]
+    pub serving_size: Option<String>,
+    #[column(check = "total_minutes >= 0")]
+    pub total_minutes: Option<u32>,
+    #[column(check = "prep_minutes >= 0")]
+    pub prep_minutes: Option<u32>,
+    #[column(check = "cook_minutes >= 0")]
+    pub cook_minutes: Option<u32>,
+    #[column(check = "length(category) BETWEEN 1 AND 60")]
+    pub category: Option<String>,
+    #[column(
+        check = "course IN ('main', 'side', 'dessert', 'breakfast', 'snack', 'drink', 'other')"
+    )]
+    pub course: Option<String>,
+    /// Country or free-text cuisine as the source wrote it ("Poland", "Cajun").
+    #[column(check = "length(area) BETWEEN 1 AND 60")]
+    pub area: Option<String>,
+    /// One of `coach_core::goals::CUISINES`, or null.
+    #[column(
+        check = "cuisine IN ('dominican', 'mexican', 'italian', 'chinese', 'japanese', 'korean', 'indian', 'thai', 'vietnamese', 'mediterranean', 'middleEastern', 'american', 'french', 'caribbean')"
+    )]
+    pub cuisine: Option<String>,
+    #[column(json)]
+    pub tags: Vec<String>,
+    /// Declared by the page or USDA MyPlate, per serving; never computed here.
+    #[column(json)]
+    pub declared_nutrition: Option<DeclaredNutrition>,
+    /// Folded name, label, area, category and tags, space-joined, for search.
+    pub search_text: String,
+    /// SHA-256 hex over normalized ingredients (amount, unit, item, preparation note, usage),
+    /// yield/servings, and ordered steps. Enforces exact-content deduplication.
+    #[column(unique, check = "length(content_fingerprint) = 64")]
+    pub content_fingerprint: String,
+    #[column(default = false)]
+    pub private: bool,
+    #[column(default = false)]
+    pub sample: bool,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub created_at: String,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub updated_at: String,
+    pub deleted_at: Option<String>,
+    #[column(default = 1, check = "version >= 1")]
+    pub version: u32,
+}
+
+#[SQLiteIndex(name = "recipe_list")]
+pub struct RecipeList(Recipe::deleted_at, Recipe::created_at);
+
+#[SQLiteIndex(name = "recipe_dish")]
+pub struct RecipeDish(Recipe::dish_id, Recipe::deleted_at);
+
+#[SQLiteIndex(name = "recipe_browse")]
+pub struct RecipeBrowse(Recipe::deleted_at, Recipe::course, Recipe::cuisine);
+
+/// Provenance linking a source record (catalog item, imported URL, library item, or owner
+/// tweak) to one concrete variation (`recipe`). Multiple origins publishing the exact same
+/// recipe point to the same `recipe_id` without copying ingredients or steps.
+#[SQLiteTable]
+pub struct RecipeSource {
+    #[column(primary, check = "length(id) BETWEEN 1 AND 120")]
+    pub id: String,
+    #[column(references = Recipe::id, on_delete = CASCADE)]
+    pub recipe_id: String,
+    #[column(check = "source_id IN ('coach', 'import', 'owner', 'themealdb', 'myplate')")]
+    pub source_id: String,
+    #[column(check = "length(source_key) BETWEEN 1 AND 200")]
+    pub source_key: String,
+    #[column(unique)]
+    pub canonical_url: Option<String>,
+    pub raw_url: Option<String>,
+    #[column(check = "length(source_name) BETWEEN 1 AND 200")]
+    pub source_name: Option<String>,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub created_at: String,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub updated_at: String,
+}
+
+#[SQLiteIndex(unique, name = "recipe_source_key")]
+pub struct RecipeSourceKey(RecipeSource::source_id, RecipeSource::source_key);
+
+#[SQLiteIndex(name = "recipe_source_recipe")]
+pub struct RecipeSourceRecipe(RecipeSource::recipe_id, RecipeSource::created_at);
+
+/// Idempotency receipts for `POST /v1/recipes/import` and `POST /v1/recipes/{id}/variations`.
+/// Stored separately from `recipe` (3NF) because repeat URLs and cross-source exact matches
+/// legitimately resolve to an existing variation.
+#[SQLiteTable(without_rowid)]
+pub struct RecipeImportReceipt {
+    #[column(primary, check = "length(request_id) BETWEEN 8 AND 64")]
+    pub request_id: String,
+    pub request_body: String,
+    #[column(references = Recipe::id, on_delete = CASCADE)]
+    pub recipe_id: String,
+    #[column(check = "outcome IN ('created', 'existingSource', 'matchedContent')")]
+    pub outcome: String,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub created_at: String,
+}
+
+/// One ingredient line of a variation as written plus its parsed structure.
+#[SQLiteTable(check(
+    name = "recipe_ingredient_range",
+    expr = "quantity_max_milli IS NULL OR (quantity_milli IS NOT NULL AND quantity_max_milli > quantity_milli)"
+))]
+pub struct RecipeIngredient {
+    #[column(primary, autoincrement)]
+    pub id: i64,
+    #[column(references = Recipe::id, on_delete = CASCADE)]
+    pub recipe_id: String,
+    #[column(check = "position BETWEEN 0 AND 199")]
+    pub position: u16,
+    #[column(check = "length(section) BETWEEN 1 AND 120")]
+    pub section: Option<String>,
+    #[column(check = "length(line) BETWEEN 1 AND 500")]
+    pub line: String,
+    #[column(check = "quantity_milli >= 0")]
+    pub quantity_milli: Option<i64>,
+    pub quantity_max_milli: Option<i64>,
+    #[column(check = "length(unit) BETWEEN 1 AND 24")]
+    pub unit: Option<String>,
+    #[column(check = "length(item) BETWEEN 1 AND 200")]
+    pub item: Option<String>,
+    #[column(check = "length(note) BETWEEN 1 AND 300")]
+    pub note: Option<String>,
+    #[column(
+        default = "needed",
+        check = "usage IN ('needed', 'toTaste', 'optional', 'garnish')"
+    )]
+    pub usage: String,
+    pub name_key: Option<String>,
+    pub guide_key: Option<String>,
+    /// The line's ingredient, by its match key (`suggest::match_key`); null when the line
+    /// has no key.
+    #[column(references = CanonicalIngredient::id)]
+    pub canonical_ingredient_id: Option<String>,
+}
+
+#[SQLiteIndex(name = "recipe_ingredient_canonical")]
+pub struct RecipeIngredientCanonical(RecipeIngredient::canonical_ingredient_id);
+
+#[SQLiteIndex(unique, name = "recipe_ingredient_position")]
+pub struct RecipeIngredientPosition(RecipeIngredient::recipe_id, RecipeIngredient::position);
+
+#[SQLiteIndex(name = "recipe_ingredient_key")]
+pub struct RecipeIngredientKey(RecipeIngredient::name_key);
+
+/// Ordered steps of a variation.
+#[SQLiteTable(without_rowid)]
+pub struct RecipeStep {
+    #[column(primary, references = Recipe::id, on_delete = CASCADE)]
+    pub recipe_id: String,
+    #[column(primary, check = "position BETWEEN 0 AND 199")]
+    pub position: u16,
+    #[column(check = "length(text) BETWEEN 1 AND 4000")]
+    pub text: String,
+    #[column(check = "length(section) BETWEEN 1 AND 120")]
+    pub section: Option<String>,
+    #[column(check = "minutes BETWEEN 1 AND 86400")]
+    pub minutes: Option<u32>,
+    #[column(check = "length(cue) BETWEEN 1 AND 500")]
+    pub cue: Option<String>,
+}
+
+/// Library source catalog and refresh progress. Persisted so status survives restarts.
+#[SQLiteTable(check(
+    name = "data_source_progress",
+    expr = "done >= 0 AND (total IS NULL OR total >= 0)"
+))]
+pub struct DataSource {
+    #[column(
+        primary,
+        check = "id IN ('coach', 'import', 'owner', 'themealdb', 'myplate', 'fdcFoundation', 'fdcSrLegacy')"
+    )]
+    pub id: String,
+    #[column(check = "kind IN ('recipes', 'foods')")]
+    pub kind: String,
+    #[column(check = "length(name) BETWEEN 1 AND 80")]
+    pub name: String,
+    #[column(check = "length(credit) BETWEEN 1 AND 300")]
+    pub credit: String,
+    pub credit_url: Option<String>,
+    #[column(check = "length(license) BETWEEN 1 AND 120")]
+    pub license: String,
+    pub enabled: bool,
+    /// FDC sources: SHA-256 of the loaded zip. Recipe sources: null.
+    pub release: Option<String>,
+    #[column(
+        default = "never",
+        check = "status IN ('never', 'running', 'succeeded', 'failed', 'interrupted')"
+    )]
+    pub status: String,
+    #[column(check = "phase IN ('download', 'recipes', 'images', 'foods', 'match', 'nutrition')")]
+    pub phase: Option<String>,
+    #[column(default = 0)]
+    pub done: i64,
+    pub total: Option<i64>,
+    #[column(check = "length(error) BETWEEN 1 AND 500")]
+    pub error: Option<String>,
+    pub started_at: Option<String>,
+    pub finished_at: Option<String>,
+    pub last_success_at: Option<String>,
+    #[column(default = 0, check = "item_count >= 0")]
+    pub item_count: i64,
+    #[column(default = 1, check = "version >= 1")]
+    pub version: u32,
+}
+
+/// Discovery prefixes (e.g. Wayback CDX URL prefixes) already enumerated for a library
+/// source so restarts and retries resume without re-running discovery queries.
+#[SQLiteTable(without_rowid)]
+pub struct LibrarySyncPrefix {
+    #[column(primary, references = DataSource::id, on_delete = CASCADE)]
+    pub source_id: String,
+    #[column(primary, check = "length(prefix) BETWEEN 1 AND 300")]
+    pub prefix: String,
+    #[column(check = "discovered_count >= 0")]
+    pub discovered_count: i64,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub completed_at: String,
+}
+
+/// Persisted URL queue and per-item checkpoint cursor for resumable background library syncs
+/// (such as archived public-domain USDA MyPlate Kitchen captures on web.archive.org).
+#[SQLiteTable]
+pub struct LibrarySyncItem {
+    #[column(primary, autoincrement)]
+    pub seq: i64,
+    #[column(references = DataSource::id, on_delete = CASCADE)]
+    pub source_id: String,
+    /// Canonical original URL (`https://myplate.gov/recipes/...`) for deduplication across prefixes.
+    #[column(check = "length(canonical_url) BETWEEN 1 AND 1000")]
+    pub canonical_url: String,
+    /// Original URL as returned by Wayback CDX.
+    #[column(check = "length(original_url) BETWEEN 1 AND 1000")]
+    pub original_url: String,
+    /// Wayback capture timestamp (`YYYYMMDDhhmmss`).
+    #[column(check = "length(capture_timestamp) BETWEEN 8 AND 20")]
+    pub capture_timestamp: String,
+    /// `'pending' | 'ingested' | 'skipped' | 'failed'`
+    #[column(
+        default = "pending",
+        check = "status IN ('pending', 'ingested', 'skipped', 'failed')"
+    )]
+    pub status: String,
+    /// Ingested recipe variation id when `status = 'ingested'`.
+    #[column(references = Recipe::id)]
+    pub recipe_id: Option<String>,
+    #[column(default = 0, check = "attempts >= 0")]
+    pub attempts: u32,
+    #[column(check = "length(last_error) BETWEEN 1 AND 500")]
+    pub last_error: Option<String>,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub updated_at: String,
+}
+
+#[SQLiteIndex(unique, name = "library_sync_item_url")]
+pub struct LibrarySyncItemUrl(LibrarySyncItem::source_id, LibrarySyncItem::canonical_url);
+
+#[SQLiteIndex(name = "library_sync_item_cursor")]
+pub struct LibrarySyncItemCursor(
+    LibrarySyncItem::source_id,
+    LibrarySyncItem::status,
+    LibrarySyncItem::seq,
+);
+
+// ---- Body weight, Apple Health status, schedule completion & cook receipts ----
+
+/// Body weight readings in integer tenths of a pound. Rows are only ever soft-deleted.
+#[SQLiteTable(check(
+    name = "body_weight_request",
+    expr = "(request_id IS NULL) = (request_body IS NULL)"
+))]
+pub struct BodyWeight {
+    #[column(primary, check = "length(id) BETWEEN 1 AND 64")]
+    pub id: String,
+    #[column(unique)]
+    pub request_id: Option<String>,
+    pub request_body: Option<String>,
+    #[column(check = "weight_tenths_lb BETWEEN 10 AND 15000")]
+    pub weight_tenths_lb: u32,
+    pub measured_at: String,
+    #[column(check = "source IN ('manual', 'appleHealth')")]
+    pub source: String,
+    #[column(unique, check = "length(external_id) BETWEEN 1 AND 128")]
+    pub external_id: Option<String>,
+    #[column(check = "length(device_name) BETWEEN 1 AND 120")]
+    pub device_name: Option<String>,
+    #[column(check = "length(note) BETWEEN 1 AND 500")]
+    pub note: Option<String>,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub created_at: String,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub updated_at: String,
+    pub deleted_at: Option<String>,
+    #[column(default = 1, check = "version >= 1")]
+    pub version: u32,
+}
+
+#[SQLiteIndex(name = "body_weight_measured")]
+pub struct BodyWeightMeasured(BodyWeight::deleted_at, BodyWeight::measured_at);
+
+/// Per-device Apple Health link state and permission toggles (including read-only clinical
+/// health records).
+#[SQLiteTable]
+pub struct HealthDeviceStatus {
+    #[column(primary, check = "length(device_id) BETWEEN 1 AND 120")]
+    pub device_id: String,
+    #[column(check = "length(device_name) BETWEEN 1 AND 120")]
+    pub device_name: String,
+    #[column(default = false)]
+    pub linked: bool,
+    #[column(json)]
+    pub read_prefs: HealthReadPrefs,
+    #[column(json)]
+    pub write_prefs: HealthWritePrefs,
+    #[column(json)]
+    pub records_prefs: HealthRecordsPrefs,
+    pub last_synced_at: Option<String>,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub updated_at: String,
+    #[column(default = 1, check = "version >= 1")]
+    pub version: u32,
+}
+
+/// Explicit owner check-off for a schedule block (`PUT/DELETE /v1/schedule/blocks/{id}/done`).
+#[SQLiteTable(without_rowid)]
+pub struct ScheduleBlockDone {
+    #[column(primary, check = "length(block_id) BETWEEN 1 AND 200")]
+    pub block_id: String,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub done_at: String,
+}
+
+/// Idempotency receipt for `POST /v1/cooking/recipes/{id}/complete`.
+#[SQLiteTable(without_rowid)]
+pub struct CookCompletion {
+    #[column(primary, check = "length(request_id) BETWEEN 8 AND 64")]
+    pub request_id: String,
+    pub request_body: String,
+    #[column(references = Recipe::id)]
+    pub recipe_id: String,
+    #[column(check = "day GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'")]
+    pub day: String,
+    #[column(json)]
+    pub response: CookCompleteReceipt,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub created_at: String,
+}
+
+// ---- Paired devices ----
+
+/// The one open pairing code. Used, replaced and cancelled codes are deleted.
+#[SQLiteTable(check(name = "pairing_code_singleton", expr = "id = 1"))]
+pub struct PairingCode {
+    #[column(primary)]
+    pub id: i64,
+    /// SHA-256 hex of the code; the code itself is shown once and never stored.
+    #[column(check = "length(code_hash) = 64")]
+    pub code_hash: String,
+    #[column(default = 0, check = "failed_attempts >= 0")]
+    pub failed_attempts: u32,
+    pub created_at: String,
+    pub expires_at: String,
+}
+
+/// A paired device and its bearer token. Revoking deletes the row.
+#[SQLiteTable]
+pub struct DeviceToken {
+    #[column(primary, check = "length(id) BETWEEN 1 AND 64")]
+    pub id: String,
+    #[column(check = "length(name) BETWEEN 1 AND 80")]
+    pub name: String,
+    #[column(check = "platform IN ('iphone', 'watch', 'windows')")]
+    pub platform: String,
+    /// SHA-256 hex of the token; the token itself is sent once and never stored.
+    #[column(unique, check = "length(token_hash) = 64")]
+    pub token_hash: String,
+    pub paired_at: String,
+    /// To the minute.
+    pub last_used_at: Option<String>,
+}
+
+#[derive(SQLiteSchema)]
+pub struct Schema {
+    pub training_plan: TrainingPlan,
+    pub workout_session: WorkoutSession,
+    pub workout_session_finished: WorkoutSessionFinished,
+    pub training_set: TrainingSet,
+    pub training_set_exercise: TrainingSetExercise,
+    pub training_set_session: TrainingSetSession,
+    pub personal_goal: PersonalGoal,
+    pub food_log: FoodLog,
+    pub food_log_diary: FoodLogDiary,
+    pub budget_connection: BudgetConnection,
+    pub budget_oauth_client: BudgetOauthClient,
+    pub budget_auth_request: BudgetAuthRequest,
+    pub budget_outbox: BudgetOutbox,
+    pub budget_outbox_state: BudgetOutboxState,
+    pub grocery_skip: GrocerySkip,
+    pub progress_media: ProgressMedia,
+    pub progress_media_list: ProgressMediaList,
+    pub progress_media_content: ProgressMediaContent,
+    pub food_product: FoodProduct,
+    pub food_barcode_miss: FoodBarcodeMiss,
+    pub pantry_item: PantryItem,
+    pub pantry_item_list: PantryItemList,
+    pub pantry_item_gtin: PantryItemGtin,
+    pub pantry_consumption: PantryConsumption,
+    pub career_lead: CareerLead,
+    pub career_lead_due: CareerLeadDue,
+    pub career_log: CareerLog,
+    pub career_log_lead: CareerLogLead,
+    pub app_preferences: AppPreferences,
+    pub canonical_ingredient: CanonicalIngredient,
+    pub fdc_food: FdcFood,
+    pub fdc_food_description: FdcFoodDescription,
+    pub fdc_food_key: FdcFoodKey,
+    pub fdc_food_key_food: FdcFoodKeyFood,
+    pub fdc_nutrient: FdcNutrient,
+    pub fdc_portion: FdcPortion,
+    pub fdc_portion_food: FdcPortionFood,
+    pub ingredient_fdc_map: IngredientFdcMap,
+    pub ingredient_fdc_map_food: IngredientFdcMapFood,
+    pub ingredient_fdc_rejection: IngredientFdcRejection,
+    pub ingredient_fdc_rejection_food: IngredientFdcRejectionFood,
+    pub price_observation: PriceObservation,
+    pub price_observation_ingredient: PriceObservationIngredient,
+    pub dish: Dish,
+    pub dish_name_key_unique: DishNameKeyUnique,
+    pub dish_browse: DishBrowse,
+    pub dish_alias: DishNameAlias,
+    pub dish_alias_dish: DishAliasDish,
+    pub dish_merge_decision: DishMergeDecision,
+    pub dish_merge_pair: DishMergePair,
+    pub dish_merge_status: DishMergeStatus,
+    pub recipe: Recipe,
+    pub recipe_list: RecipeList,
+    pub recipe_dish: RecipeDish,
+    pub recipe_browse: RecipeBrowse,
+    pub recipe_source: RecipeSource,
+    pub recipe_source_key: RecipeSourceKey,
+    pub recipe_source_recipe: RecipeSourceRecipe,
+    pub recipe_import_receipt: RecipeImportReceipt,
+    pub recipe_ingredient: RecipeIngredient,
+    pub recipe_ingredient_canonical: RecipeIngredientCanonical,
+    pub recipe_ingredient_position: RecipeIngredientPosition,
+    pub recipe_ingredient_key: RecipeIngredientKey,
+    pub recipe_step: RecipeStep,
+    pub data_source: DataSource,
+    pub library_sync_prefix: LibrarySyncPrefix,
+    pub library_sync_item: LibrarySyncItem,
+    pub library_sync_item_url: LibrarySyncItemUrl,
+    pub library_sync_item_cursor: LibrarySyncItemCursor,
+    pub body_weight: BodyWeight,
+    pub body_weight_measured: BodyWeightMeasured,
+    pub health_device_status: HealthDeviceStatus,
+    pub schedule_block_done: ScheduleBlockDone,
+    pub cook_completion: CookCompletion,
+    pub pairing_code: PairingCode,
+    pub device_token: DeviceToken,
+}

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 360" role="img">
+  <title>Thermometer in the thickest thigh meat, clear of bone</title>
+  <rect width="720" height="360" rx="20" fill="#f3eee5"/>
+  <path d="M171 177 C194 101 280 85 383 110 C471 134 472 188 449 230 C416 288 298 270 219 256 C170 245 148 223 171 177Z" fill="#b87338" stroke="#83441f" stroke-width="5"/>
+  <path d="M190 194 C210 133 286 114 365 135 C429 153 442 191 418 222 C385 266 299 246 228 233 C198 226 177 217 190 194Z" fill="#df9960"/>
+  <path d="M251 220 Q304 238 366 224" fill="none" stroke="#f3d6a4" stroke-width="16" stroke-linecap="round"/>
+  <path d="M548 70 L318 168" fill="none" stroke="#28424a" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="318" cy="168" r="10" fill="#28424a" stroke="#f3eee5" stroke-width="3"/>
+  <rect x="491" y="35" width="174" height="64" rx="12" fill="#28424a"/>
+  <text x="578" y="75" text-anchor="middle" fill="#fff5e8" font-family="system-ui,sans-serif" font-size="23">165°F / 74°C</text>
+  <path d="M361 224 L454 296 H563" fill="none" stroke="#543c29" stroke-width="2"/>
+  <text x="570" y="305" fill="#543c29" font-family="system-ui,sans-serif" font-size="21">Bone</text>
+  <text x="63" y="321" fill="#202a30" font-family="system-ui,sans-serif" font-size="23">Tip in thickest meat, away from bone</text>
+</svg>

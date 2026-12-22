@@ -1,0 +1,25 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/budgets/household-budget/transactions"
+  },
+  "response": {
+    "status": 201,
+    "revision": "7",
+    "retryAfterPresent": false,
+    "body": {
+      "commandId": "api-4a20f7e2845d77f4d767aae714d44fd7cdef2e87",
+      "transactionId": "transaction-42294ed6a9d1e908b1ffdcb72275624a",
+      "accountId": "checking",
+      "categoryId": null,
+      "month": "2026-12",
+      "amountMilliunits": -60000,
+      "accountBalanceMilliunits": 940000,
+      "readyToAssignMilliunits": 700000,
+      "categoryActivityMilliunits": null,
+      "categoryAvailableMilliunits": null,
+      "revision": 7,
+      "committedAtMillis": 1796925600000
+    }
+  }
+}

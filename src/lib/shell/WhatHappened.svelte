@@ -1,0 +1,106 @@
+<script lang="ts">
+	/**
+	 * "What happened?" (owner, Dec 10: context first). The + on Today (and the desktop sidebar)
+	 * opens it. The server lists today's items expected by now that aren't done
+	 * (`/v1/schedule/expected`): happening now, due or overdue, earlier, all day.
+	 * - An item whose details are all stored has a ready action (today: a career next step): one tap.
+	 * - Otherwise the coach doesn't know the details (which sets, what was eaten), says why, and
+	 *   links the item's own screen; "Check off" only marks it done.
+	 * Each tap runs through the action layer as a plain form, so it works without JavaScript.
+	 * Below, "Tell the coach".
+	 */
+	import { enhance } from '$app/forms';
+	import { invalidateAll } from '$app/navigation';
+	import { page } from '$app/state';
+	import { Check } from '@lucide/svelte';
+	import type { Expected } from '#lib/server/agenda.js';
+	import { postAction } from '#lib/ui/action.js';
+	import Sheet from '#lib/ui/Sheet.svelte';
+	import { showToast } from '#lib/ui/toast.svelte.js';
+	import TellField from './TellField.svelte';
+
+	let { expected, open = $bindable(false) }: { expected: Expected | null; open?: boolean } = $props();
+
+	const here = $derived(page.url.pathname + page.url.search);
+	const when = (state: string, start: string) =>
+		state === 'now' ? 'Now' : state === 'due' ? (/^\d/.test(start) ? `Due ${start}` : 'Due today') : `Was ${start}`;
+	const requestIds = $derived(Object.fromEntries((expected?.items ?? []).map((i) => [i.blockId, crypto.randomUUID()])));
+
+	/** After a tap: refresh, and offer Undo for a plain check-off. */
+	const ran =
+		(item: Expected['items'][number], tool: string) =>
+		() =>
+		async ({ result }: { result: { type: string; data?: Record<string, unknown> } }) => {
+			if (result.type !== 'success') return showToast(String(result.data?.message ?? "Couldn't save that."));
+			await invalidateAll();
+			showToast(
+				String(result.data?.message ?? 'Done.'),
+				tool === 'mark_schedule_block_done'
+					? { label: 'Undo', run: () => void postAction('/?/done', { id: item.blockId, done: '0' }).then(() => invalidateAll()) }
+					: undefined
+			);
+		};
+</script>
+
+<Sheet id="what-happened" title="What happened?" bind:open closeLabel="Close">
+	<section aria-labelledby="expected-h">
+		<h3 class="pc-caption label" id="expected-h">{expected ? `Around now · ${expected.around}` : 'Around now'}</h3>
+		{#if !expected}
+			<p class="pc-section-note">Today's schedule is unavailable, so there's nothing to confirm here.</p>
+		{:else if !expected.items.length}
+			<p class="pc-section-note">Nothing expected right now.</p>
+		{:else}
+			<ul class="pc-card is-flush pc-list">
+				{#each expected.items as item (item.blockId)}
+					{@const call = item.action ?? item.checkOff}
+					<li class="pc-row item">
+						<span class="pc-row__body">
+							<span class="pc-row__title">{item.title}</span>
+							<span class="pc-row__meta">{when(item.state, item.start)}{item.reason ? ` · ${item.reason}` : ''}</span>
+							{#if !item.detailsKnown && item.why}<span class="pc-row__meta">{item.why}</span>{/if}
+						</span>
+						<div class="buttons">
+							{#if item.screen}<a class="pc-btn pc-btn--sm" href={item.screen.href}>{item.screen.label}</a>{/if}
+							<form method="POST" action="/?/happened" use:enhance={ran(item, call.tool)}>
+								<input type="hidden" name="tool" value={call.tool} />
+								<input type="hidden" name="input" value={JSON.stringify(call.input)} />
+								<input type="hidden" name="requestId" value={requestIds[item.blockId]} />
+								<input type="hidden" name="from" value={here} />
+								<button class="pc-btn pc-btn--sm pc-btn--primary" aria-label={call.line}
+									><Check size={16} aria-hidden="true" />{item.action ? 'Done' : 'Check off'}</button
+								>
+							</form>
+						</div>
+					</li>
+				{/each}
+			</ul>
+			{#if expected.failedSources.length}<p class="pc-section-note">Couldn't load: {expected.failedSources.join(', ')}.</p>{/if}
+		{/if}
+	</section>
+
+	<section class="tell">
+		<TellField id="what-happened-text" />
+	</section>
+</Sheet>
+
+<style>
+	.label {
+		margin: var(--space-2) var(--space-1) var(--space-2);
+	}
+	.item {
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+	.item .pc-row__body {
+		flex: 1 1 12rem;
+		min-width: 0;
+	}
+	.buttons {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+	.tell {
+		margin-top: var(--space-5);
+	}
+</style>

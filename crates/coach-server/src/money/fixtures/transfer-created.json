@@ -1,0 +1,25 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/budgets/household-budget/transfers"
+  },
+  "response": {
+    "status": 201,
+    "revision": "10",
+    "retryAfterPresent": false,
+    "body": {
+      "commandId": "api-c2a52b638209be8ba6171fbf3abd129b3b2d24c8",
+      "transferId": "transfer-2faff1f63af1d85c8650c38348f01151",
+      "sourceTransactionId": "transfer-from-d2809eabd9d694818d0c41c0d5b0085a",
+      "targetTransactionId": "transfer-to-c9ea26834b638f2bf95d7367e643337c",
+      "sourceAccountId": "checking",
+      "targetAccountId": "account-fc4b7dcac53ec252e8ee0eb4f5008bb9",
+      "month": "2026-12",
+      "amountMilliunits": 25000,
+      "sourceAccountBalanceMilliunits": 915000,
+      "targetAccountBalanceMilliunits": 25000,
+      "revision": 10,
+      "committedAtMillis": 1796925600000
+    }
+  }
+}

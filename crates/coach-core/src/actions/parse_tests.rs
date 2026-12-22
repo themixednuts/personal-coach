@@ -1,0 +1,613 @@
+//! Golden cases for every rule and the ambiguity policy, plus the invariants: no proposal holds
+//! a number that isn't in the text (or an exact conversion of one, the labelled food default,
+//! or stored data); every proposal validates against its registry schema; parsing never panics
+//! and ignores case and spacing.
+
+use serde_json::{Value, json};
+
+use super::parse::*;
+use super::registry::spec;
+
+fn exercise(id: &str, name: &str, aliases: &[&str], hold: bool) -> ExerciseRef {
+    ExerciseRef {
+        id: id.into(),
+        name: name.into(),
+        aliases: aliases.iter().map(|a| (*a).to_owned()).collect(),
+        hold,
+    }
+}
+
+fn library() -> Vec<ExerciseRef> {
+    vec![
+        exercise("pushups", "Push-Up", &["press up"], false),
+        exercise("goblet-squat", "Goblet Squat", &[], false),
+        exercise("barbell-squat", "Barbell Squat", &["back squat"], false),
+        exercise("dumbbell-curl", "Dumbbell Curl", &[], false),
+        exercise("barbell-curl", "Barbell Curl", &[], false),
+        exercise("plank", "Plank", &[], true),
+        exercise("dead-hang", "Dead Hang", &[], true),
+    ]
+}
+
+/// Invented foods with fixed per-unit values (test data, not nutrition facts): an egg is 50 g
+/// and 72 kcal; a cup of oats is 80 g. Bananas are unknown (no single portion).
+struct Foods;
+
+impl FoodResolver for Foods {
+    fn food(&self, query: &FoodQuery<'_>) -> Option<FoodMatch> {
+        match (query.name, query.unit) {
+            ("egg" | "eggs", None) => Some(FoodMatch {
+                source: "Egg, whole, raw".into(),
+                grams: 50.0 * query.quantity,
+                kcal: Some(72.0 * query.quantity),
+                protein_g: Some(6.3 * query.quantity),
+                carbs_g: Some(0.4 * query.quantity),
+                fat_g: Some(4.8 * query.quantity),
+            }),
+            ("oats", Some("cup")) => Some(FoodMatch {
+                source: "Oats".into(),
+                grams: 80.0 * query.quantity,
+                kcal: Some(304.0 * query.quantity),
+                protein_g: None,
+                carbs_g: None,
+                fat_g: None,
+            }),
+            _ => None,
+        }
+    }
+}
+
+fn blocks() -> Vec<BlockRef> {
+    vec![
+        BlockRef {
+            id: "fitness:2026-12-10:workout".into(),
+            title: "Workout · Home · 30 min".into(),
+            area: "fitness".into(),
+            start: "All day".into(),
+            known: None,
+            screen: Some(Screen {
+                label: "Today's workout".into(),
+                href: "/train".into(),
+            }),
+        },
+        BlockRef {
+            id: "career:northwind".into(),
+            title: "Northwind Freight: Send 2 samples".into(),
+            area: "career".into(),
+            start: "10:30".into(),
+            known: Some(KnownAction {
+                tool: "complete_career_step",
+                input: json!({"leadId": "northwind", "text": "Send 2 samples"}),
+                line: "Tick off: Send 2 samples (Northwind Freight)".into(),
+            }),
+            screen: None,
+        },
+        BlockRef {
+            id: "nutrition-preview:2026-12-10:lunch".into(),
+            title: "Lunch: leftover lentil bowl".into(),
+            area: "nutrition".into(),
+            start: "12:30".into(),
+            known: None,
+            screen: Some(Screen {
+                label: "Log food".into(),
+                href: "/food#log-food".into(),
+            }),
+        },
+    ]
+}
+
+struct World {
+    exercises: Vec<ExerciseRef>,
+    blocks: Vec<BlockRef>,
+    session: Option<SessionRef>,
+}
+
+impl World {
+    fn new() -> Self {
+        Self {
+            exercises: library(),
+            blocks: blocks(),
+            session: None,
+        }
+    }
+
+    fn parse_with(
+        &self,
+        text: &str,
+        current: Option<&str>,
+        choice: Option<&str>,
+        units: WeightUnit,
+    ) -> ParseOutcome {
+        let ctx = ParseContext {
+            exercises: &self.exercises,
+            session: self.session.as_ref(),
+            current_exercise: current,
+            units,
+            blocks: &self.blocks,
+            foods: &Foods,
+            choice,
+        };
+        let out = parse(text, &ctx);
+        check_invariants(&out);
+        out
+    }
+
+    fn parse(&self, text: &str) -> ParseOutcome {
+        self.parse_with(text, None, None, WeightUnit::Lb)
+    }
+}
+
+fn check_invariants(out: &ParseOutcome) {
+    assert_eq!(
+        unsourced_numbers(out),
+        Vec::<String>::new(),
+        "{}",
+        out.transcript
+    );
+    for p in &out.proposals {
+        let spec = spec(p.tool).unwrap_or_else(|| panic!("{} isn't in the registry", p.tool));
+        assert_eq!(
+            spec.input.validate(&p.input),
+            Vec::<String>::new(),
+            "{}: {}",
+            out.transcript,
+            p.input
+        );
+        assert_eq!(p.tier, spec.tier.number());
+        assert!(!p.reason.is_empty() && !p.line.is_empty());
+    }
+    if out.status == Status::Match {
+        assert!(!out.proposals.is_empty(), "{}", out.transcript);
+    }
+}
+
+fn one(out: &ParseOutcome) -> (&str, &Value) {
+    assert_eq!(out.status, Status::Match, "{out:#?}");
+    assert_eq!(out.proposals.len(), 1, "{out:#?}");
+    (out.proposals[0].tool, &out.proposals[0].input)
+}
+
+#[test]
+fn sets_reps_loads_holds_and_sets_by_reps() {
+    let w = World::new();
+    for text in [
+        "push-up 10",
+        "ten pushups",
+        "Push ups ten",
+        "log 10 push-ups",
+        "I did 10 press ups",
+    ] {
+        let out = w.parse(text);
+        assert_eq!(
+            one(&out),
+            (
+                "log_training_set",
+                &json!({"exerciseId": "pushups", "reps": 10})
+            ),
+            "{text}"
+        );
+        assert_eq!(out.rule, Some("S1"));
+    }
+
+    let out = w.parse("goblet squat 12 at 25");
+    assert_eq!(
+        one(&out).1,
+        &json!({"exerciseId": "goblet-squat", "reps": 12, "loadLb": 25.0})
+    );
+    assert_eq!(out.proposals[0].assumptions, ["In lb (your unit setting)."]);
+    assert_eq!(
+        out.proposals[0].line,
+        "Log a set: Goblet Squat, 12 reps at 25 lb"
+    );
+
+    let out = w.parse("20 kg for 8 goblet squat");
+    assert_eq!(
+        one(&out).1,
+        &json!({"exerciseId": "goblet-squat", "reps": 8, "loadLb": 44.1})
+    );
+    assert_eq!(out.proposals[0].assumptions, ["20 kg is 44.1 lb"]);
+
+    let in_kg = w.parse_with("back squat 5 at 100", None, None, WeightUnit::Kg);
+    assert_eq!(one(&in_kg).1["loadLb"], 220.5);
+    assert!(
+        in_kg.proposals[0]
+            .assumptions
+            .contains(&"In kg (your unit setting).".to_owned())
+    );
+
+    let out = w.parse("barbell squat 3 sets of 8 at 95 lb");
+    assert_eq!((out.rule, out.proposals.len()), (Some("S3"), 3));
+    assert!(
+        out.proposals
+            .iter()
+            .all(|p| p.input == json!({"exerciseId": "barbell-squat", "reps": 8, "loadLb": 95.0}))
+    );
+    assert_eq!(
+        out.proposals[2].line,
+        "Log set 3 of 3: Barbell Squat, 8 reps at 95 lb"
+    );
+
+    assert_eq!(
+        one(&w.parse("plank 45 seconds")).1,
+        &json!({"exerciseId": "plank", "durationSec": 45})
+    );
+    let out = w.parse("dead hang one minute");
+    assert_eq!(
+        one(&out).1,
+        &json!({"exerciseId": "dead-hang", "durationSec": 60})
+    );
+    assert_eq!(out.proposals[0].assumptions, ["1 min is 60 s"]);
+}
+
+#[test]
+fn numbers_are_never_guessed_and_ambiguity_is_never_resolved_silently() {
+    let mut w = World::new();
+    let hold = w.parse("plank 10");
+    assert_eq!(
+        (hold.status, hold.missing.as_slice()),
+        (Status::Incomplete, &["durationSec"][..])
+    );
+    assert_eq!(hold.reason, "Plank is a hold: say how many seconds.");
+    assert!(hold.proposals.is_empty());
+    assert_eq!(w.parse("push-up 30 seconds").missing, ["reps"]);
+
+    let curl = w.parse("curl 10");
+    assert_eq!(curl.status, Status::Ambiguous);
+    assert!(curl.proposals.is_empty(), "none picked outside a workout");
+    assert_eq!(
+        curl.choices
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect::<Vec<_>>(),
+        ["barbell-curl", "dumbbell-curl"]
+    );
+    let picked = w.parse_with("curl 10", None, Some("barbell-curl"), WeightUnit::Lb);
+    assert_eq!(one(&picked).1["exerciseId"], "barbell-curl");
+
+    w.session = Some(SessionRef {
+        id: "8d0c1f9e-2b55-4c1a-9d43-1e2f3a4b5c6d".into(),
+        exercise_ids: vec!["dumbbell-curl".into(), "goblet-squat".into()],
+    });
+    let in_session = w.parse("curl 10");
+    assert_eq!(
+        one(&in_session).1,
+        &json!({"exerciseId": "dumbbell-curl", "reps": 10,
+            "workoutSessionId": "8d0c1f9e-2b55-4c1a-9d43-1e2f3a4b5c6d"})
+    );
+    assert_eq!(
+        in_session.proposals[0].assumptions[0],
+        "Picked Dumbbell Curl: it's in your workout."
+    );
+
+    // S5: a bare number only means something with an exercise on screen.
+    let bare = w.parse_with("12 at 25", Some("goblet-squat"), None, WeightUnit::Lb);
+    assert_eq!(bare.rule, Some("S5"));
+    assert_eq!(one(&bare).1["reps"], 12);
+    assert_eq!(w.parse("12").status, Status::NoMatch);
+
+    let weighed = w.parse("weighed in");
+    assert_eq!(
+        (weighed.status, weighed.missing.as_slice()),
+        (Status::Incomplete, &["weightLb"][..])
+    );
+    assert_eq!(weighed.screen.unwrap().href, "/train/body#weigh");
+}
+
+#[test]
+fn weight_money_and_pantry() {
+    let w = World::new();
+    assert_eq!(
+        one(&w.parse("weighed 182.4")),
+        ("log_body_weight", &json!({"weightLb": 182.4}))
+    );
+    let kg = w.parse("my weight is 80 kg");
+    assert_eq!(one(&kg).1, &json!({"weightLb": 176.4}));
+    assert_eq!(kg.proposals[0].assumptions, ["80 kg is 176.4 lb"]);
+
+    for (text, cents, memo) in [
+        ("$6.40 coffee", 640, Some("coffee")),
+        ("spent six forty on coffee", 640, Some("coffee")),
+        ("I paid $12 at the market", 1200, Some("the market")),
+        ("20 bucks for lunch", 2000, Some("lunch")),
+        ("six dollars forty", 640, None),
+    ] {
+        let out = w.parse(text);
+        let mut expected = json!({"amountCents": cents});
+        if let Some(memo) = memo {
+            expected["memo"] = json!(memo);
+        }
+        assert_eq!(one(&out), ("add_cash_entry", &expected), "{text}");
+        assert_eq!(out.rule, Some("M1"));
+    }
+    assert_eq!(
+        w.parse("$6.405 coffee").status,
+        Status::NoMatch,
+        "no fractions of a cent"
+    );
+
+    let lime = w.parse("+1 lime");
+    assert_eq!(
+        one(&lime).1,
+        &json!({"name": "lime", "quantity": 1.0, "unit": "each", "location": "pantry"})
+    );
+    assert_eq!(lime.proposals[0].assumptions.len(), 2);
+    assert_eq!(
+        one(&w.parse("bought 2 cans of beans to the fridge")).1,
+        &json!({"name": "beans", "quantity": 2.0, "unit": "can", "location": "fridge"})
+    );
+}
+
+#[test]
+fn schedule_confirmations_use_known_details_or_only_check_off() {
+    let w = World::new();
+    let workout = w.parse("did the workout");
+    assert_eq!(
+        one(&workout),
+        (
+            "mark_schedule_block_done",
+            &json!({"id": "fitness:2026-12-10:workout", "done": true})
+        )
+    );
+    assert_eq!(workout.rule, Some("D1"));
+    assert_eq!(
+        workout.proposals[0].assumptions,
+        ["Only checks it off; to log the details, open Today's workout."]
+    );
+    assert_eq!(workout.screen.as_ref().unwrap().href, "/train");
+
+    let step = w.parse("done with Northwind");
+    assert_eq!(
+        one(&step),
+        (
+            "complete_career_step",
+            &json!({"leadId": "northwind", "text": "Send 2 samples"})
+        )
+    );
+    assert_eq!(
+        step.proposals[0].numbers[0].source,
+        Provenance::Stored,
+        "the 2 is the stored step's"
+    );
+    assert_eq!(
+        one(&w.parse("finished the 10:30")).0,
+        "complete_career_step"
+    );
+
+    let which = w.parse("done");
+    assert_eq!((which.status, which.choices.len()), (Status::Ambiguous, 3));
+    let chosen = w.parse_with(
+        "done",
+        None,
+        Some("nutrition-preview:2026-12-10:lunch"),
+        WeightUnit::Lb,
+    );
+    assert_eq!(one(&chosen).1["id"], "nutrition-preview:2026-12-10:lunch");
+    assert_eq!(
+        w.parse("did 10 pushups").rule,
+        Some("S1"),
+        "no block fits: it's a set"
+    );
+}
+
+#[test]
+fn food_needs_known_nutrition_and_is_never_zero() {
+    let w = World::new();
+    let eggs = w.parse("2 eggs");
+    assert_eq!(
+        one(&eggs),
+        (
+            "log_food",
+            &json!({"name": "eggs", "portion": "2 eggs", "source": "foodDatabase",
+            "calories": 144.0, "proteinG": 13.0, "carbsG": 1.0, "fatG": 10.0})
+        )
+    );
+    assert!(
+        eggs.proposals[0]
+            .numbers
+            .iter()
+            .any(|n| n.source == Provenance::Stored)
+    );
+
+    let oats = w.parse("breakfast: 1 cup oats");
+    assert_eq!(
+        one(&oats).1,
+        &json!({"name": "oats", "portion": "1 cup", "source": "foodDatabase", "calories": 304.0})
+    );
+    assert!(oats.proposals[0].assumptions[0].contains("breakfast"));
+
+    let egg = w.parse("ate an egg");
+    assert_eq!(one(&egg).1["calories"], 72.0);
+
+    let lunch = w.parse("lunch: 2 eggs and a banana");
+    assert_eq!(lunch.status, Status::Incomplete);
+    assert_eq!(
+        lunch.proposals.len(),
+        1,
+        "the eggs are known; the banana isn't"
+    );
+    assert_eq!(lunch.missing, ["nutrition"]);
+    assert_eq!(lunch.screen.as_ref().unwrap().href, "/food#log-food");
+    assert!(lunch.reason.contains("banana"));
+
+    let assumed = w.parse("had eggs");
+    assert!(assumed.proposals[0].assumptions[0].starts_with("1 eggs — assumed"));
+    assert_eq!(
+        w.parse("banana").status,
+        Status::NoMatch,
+        "uncued unknown food isn't food"
+    );
+}
+
+#[test]
+fn mixed_kinds_split_only_when_every_part_matches() {
+    let w = World::new();
+    let both = w.parse("push-up 10 and weighed 182");
+    assert_eq!((both.status, both.rule), (Status::Match, Some("SPLIT")));
+    assert_eq!(
+        both.proposals.iter().map(|p| p.tool).collect::<Vec<_>>(),
+        ["log_training_set", "log_body_weight"]
+    );
+    let partly = w.parse("push-up 10 and sing a song");
+    assert_eq!(partly.status, Status::NoMatch);
+    assert!(partly.proposals.is_empty());
+    assert_eq!(
+        partly.reason,
+        "Couldn't split this: \"sing a song\" didn't match a rule."
+    );
+}
+
+#[test]
+fn no_match_names_a_screen_only_when_the_words_do() {
+    let w = World::new();
+    // The words name a screen or area.
+    for (text, href) in [
+        ("open pantry", "/food/pantry"),
+        ("my workout", "/train/workout"),
+        ("show my budget", "/money"),
+        ("go to career", "/career"),
+        ("open food", "/food"),
+        ("open training", "/train"),
+        ("what's on the schedule", "/"),
+    ] {
+        let out = w.parse(text);
+        assert_eq!(
+            (out.status, out.reason.as_str()),
+            (Status::NoMatch, "No rule matched."),
+            "{text}"
+        );
+        assert_eq!(out.screen.map(|s| s.href), Some(href.into()), "{text}");
+    }
+    // Weak cues (activities, not names) pick no screen.
+    for text in [
+        "call mom",
+        "email Lena about the job",
+        "went to the gym",
+        "what a day",
+        "cash for the cab",
+        "talk to the recruiter",
+        "food for thought",
+        "today was long",
+    ] {
+        let out = w.parse(text);
+        assert_eq!(
+            (out.status, &out.screen),
+            (Status::NoMatch, &None),
+            "{text}"
+        );
+    }
+    let partly = w.parse("push-up 10 and call mom");
+    assert_eq!((partly.status, &partly.screen), (Status::NoMatch, &None));
+    assert_eq!(w.parse("   ").reason, "Nothing to read.");
+}
+
+#[test]
+fn case_and_spacing_dont_change_the_result() {
+    let w = World::new();
+    for (a, b) in [
+        ("push-up 10", "  PUSH-UP    10 "),
+        ("$6.40 Coffee", "$6.40 coffee"),
+        ("Did the Workout", "did the workout"),
+    ] {
+        let (x, y) = (w.parse(a), w.parse(b));
+        assert_eq!(
+            (x.status, &x.proposals),
+            (y.status, &y.proposals),
+            "{a} / {b}"
+        );
+    }
+}
+
+#[test]
+fn the_provenance_check_catches_an_invented_number() {
+    let w = World::new();
+    let mut out = w.parse("push-up 10");
+    out.proposals[0].input["loadLb"] = json!(25);
+    assert_eq!(
+        unsourced_numbers(&out),
+        ["log_training_set.loadLb = 25 has no source"]
+    );
+    let mut out = w.parse("push-up 10");
+    out.proposals[0].numbers[0].value = "12".into();
+    out.proposals[0].input["reps"] = json!(12);
+    assert_eq!(unsourced_numbers(&out).len(), 1, "12 was never said");
+}
+
+/// Deterministic token soup: parsing never panics, and every outcome keeps the invariants.
+#[test]
+fn no_text_breaks_the_invariants() {
+    const VOCAB: &[&str] = &[
+        "push-up",
+        "10",
+        "ten",
+        "at",
+        "25",
+        "kg",
+        "lb",
+        "$",
+        "6.40",
+        "spent",
+        "on",
+        "coffee",
+        "+",
+        "1",
+        "lime",
+        "to",
+        "the",
+        "fridge",
+        "did",
+        "workout",
+        "done",
+        "plank",
+        "45",
+        "seconds",
+        "2",
+        "eggs",
+        "and",
+        ",",
+        "lunch:",
+        "weighed",
+        "182.4",
+        "sets",
+        "of",
+        "x",
+        "3",
+        "8",
+        "curl",
+        "one",
+        "minute",
+        "half",
+        "a",
+        "banana",
+        "cup",
+        "oats",
+        "northwind",
+        "ñ",
+        "🙂",
+        "\u{0}",
+        "-",
+        "17:30",
+        "dollars",
+        "forty",
+        "six",
+        "for",
+        "bought",
+    ];
+    let w = World::new();
+    let mut seed: u64 = 0x5eed;
+    for _ in 0..3000 {
+        let mut words = Vec::new();
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let len = 1 + (seed >> 59) as usize;
+        for _ in 0..len {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            words.push(VOCAB[(seed >> 33) as usize % VOCAB.len()]);
+        }
+        let text = words.join(" ");
+        let out = w.parse_with(&text, Some("goblet-squat"), None, WeightUnit::Kg);
+        assert_eq!(out.transcript, text.trim());
+    }
+}

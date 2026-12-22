@@ -1,0 +1,513 @@
+<script lang="ts">
+	import { enhance } from '$app/forms';
+	import { goto } from '$app/navigation';
+	import { Apple, ChevronLeft, ChevronRight, CookingPot, ScanBarcode, Search } from '@lucide/svelte';
+	import BarcodeScanner from '#lib/ui/BarcodeScanner.svelte';
+	import Sheet from '#lib/ui/Sheet.svelte';
+	import { showToast } from '#lib/ui/toast.svelte.js';
+	import type { PageProps } from './$types.js';
+
+	/**
+	 * Food · Diary (StNutrition): energy ring and macro bars against the targets, the day's
+	 * foods with their known macros, and Log food (StFoodSheet). Unknown values are never zero.
+	 * TODO(server): entries have no meal or time, so the diary is one list, not Breakfast/Lunch.
+	 */
+	let { data, form }: PageProps = $props();
+	let saving = $state(false);
+	let composing = $state(false);
+	const draft = $derived(form?.input);
+	const sourceLabels = {
+		packageLabel: 'Package label',
+		foodDatabase: 'Database',
+		estimate: 'Estimate'
+	} as const;
+	const fields = [
+		{ id: 'calories', label: 'Energy', unit: 'kcal' },
+		{ id: 'proteinG', label: 'Protein', unit: 'g' },
+		{ id: 'fatG', label: 'Fat', unit: 'g' },
+		{ id: 'carbsG', label: 'Carbs', unit: 'g' }
+	] as const;
+
+	// Day navigation is plain date arithmetic on the URL parameter; the server owns the diary.
+	function shift(day: string, by: number) {
+		const date = new Date(`${day}T00:00:00Z`);
+		date.setUTCDate(date.getUTCDate() + by);
+		return date.toISOString().slice(0, 10);
+	}
+	const utcDay = (day: string) => new Date(`${day}T00:00:00Z`);
+	const dayLabel = $derived(
+		new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(utcDay(data.day))
+	);
+	const isToday = $derived(data.day === data.today);
+	// The week (Mon–Sun) around the chosen day, as a strip of tappable days.
+	const week = $derived.by(() => {
+		const d = utcDay(data.day);
+		const monday = shift(data.day, -((d.getUTCDay() + 6) % 7));
+		return Array.from({ length: 7 }, (_, i) => {
+			const day = shift(monday, i);
+			const date = utcDay(day);
+			return {
+				day,
+				weekday: new Intl.DateTimeFormat('en-US', { weekday: 'narrow', timeZone: 'UTC' }).format(date),
+				name: new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' }).format(date),
+				date: date.getUTCDate()
+			};
+		});
+	});
+
+	// A scanned or typed barcode prefills the sheet; the server looks it up.
+	const prefill = $derived(data.lookup && 'prefill' in data.lookup ? data.lookup.prefill : null);
+	const lookupMessage = $derived(
+		data.lookup && 'notFound' in data.lookup ? data.lookup.notFound : data.lookup && 'failed' in data.lookup ? data.lookup.failed : null
+	);
+	const value = (key: 'name' | 'portion' | 'calories' | 'proteinG' | 'carbsG' | 'fatG') =>
+		draft?.[key] ?? (prefill ? String(prefill[key] ?? '') : '');
+	function scanned(code: string) {
+		void goto(`?day=${data.day}&barcode=${encodeURIComponent(code)}#log-food`, { replaceState: true });
+	}
+	let code = $derived(prefill?.code ?? '');
+	// With JavaScript, Look up sends only the barcode, not the half-filled form.
+	function lookUp(event: MouseEvent) {
+		event.preventDefault();
+		if (code.trim()) scanned(code.trim());
+	}
+
+	const fmt = (n: number, digits = 0) => n.toLocaleString('en-US', { maximumFractionDigits: digits });
+	const find = (label: string) => data.diary.nutrients.find((n) => n.label === label);
+	const energy = $derived(find('Calories'));
+	const macros = $derived(
+		[
+			{ n: find('Protein'), name: 'Protein', tone: 'is-protein' },
+			{ n: find('Fat'), name: 'Fat', tone: 'is-fat' },
+			{ n: find('Carbohydrates'), name: 'Carbs', tone: 'is-carbs' }
+		].filter((m) => !!m.n)
+	);
+	const entries = $derived(data.diary.entries.length);
+	const foods = (n: number) => `${n} ${n === 1 ? 'food' : 'foods'}`;
+	const share = (known: number | null, target: number | null) => (known === null || !target ? 0 : Math.min(1, known / target));
+	// The ring: remaining when the target and every entry's energy are known.
+	const ring = $derived.by(() => {
+		const e = energy;
+		if (!e || e.known === null || (e.known === 0 && e.missing)) return { value: 'Unknown', note: entries ? 'energy not on these foods' : 'nothing logged', fill: 0 };
+		if (e.target !== null && e.remaining !== null && !e.missing)
+			return { value: fmt(e.remaining), note: `kcal left of ${fmt(e.target)}`, fill: share(e.known, e.target) };
+		return {
+			value: `${e.missing ? '≥ ' : ''}${fmt(e.known)}`,
+			note: e.target === null ? 'kcal eaten · no target' : `kcal eaten of ${fmt(e.target)}`,
+			fill: share(e.known, e.target)
+		};
+	});
+	const lacking = $derived(Math.max(0, ...data.diary.nutrients.map((n) => n.missing)));
+	const kcalTotal = $derived(energy?.known ?? null);
+
+	let nameInput = $state<HTMLInputElement>();
+	// The sheet opens on Scan when a barcode was looked up (also on the server, for no-JS).
+	let picked = $state<'scan' | 'hand' | 'dish' | null>(null);
+	const tab = $derived(picked ?? (data.lookup ? 'scan' : 'hand'));
+	function compose(event: MouseEvent, to: 'scan' | 'hand' | 'dish') {
+		event.preventDefault();
+		picked = to;
+		composing = true;
+		if (to === 'hand') requestAnimationFrame(() => nameInput?.focus());
+	}
+	$effect(() => {
+		if (location.hash === '#log-food') composing = true;
+	});
+	const R = 52;
+	const C = 2 * Math.PI * R;
+</script>
+
+<svelte:head><title>Diary · Food</title></svelte:head>
+
+<div class="page diary">
+	<nav class="week" aria-label="Diary date">
+		<a class="pc-iconbtn" href={`?day=${shift(data.day, -7)}`} data-sveltekit-noscroll aria-label="Previous week"><ChevronLeft size={20} aria-hidden="true" /></a>
+		<ol>
+			{#each week as d (d.day)}
+				<li>
+					<a
+						href={`?day=${d.day}`}
+						data-sveltekit-noscroll
+						data-sveltekit-replacestate
+						aria-current={d.day === data.day ? 'date' : undefined}
+						aria-label={d.name}
+						class:today={d.day === data.today}
+					>
+						<span class="wd" aria-hidden="true">{d.weekday}</span>
+						<span class="dn pc-num" aria-hidden="true">{d.date}</span>
+					</a>
+				</li>
+			{/each}
+		</ol>
+		<a class="pc-iconbtn" href={`?day=${shift(data.day, 7)}`} data-sveltekit-noscroll aria-label="Next week"><ChevronRight size={20} aria-hidden="true" /></a>
+	</nav>
+
+	<section class="pc-card summary" aria-label="{isToday ? 'Today' : dayLabel}: energy and macros">
+		<div class="top">
+			<div class="pc-ring" style:width="132px" style:height="132px">
+				<svg viewBox="0 0 120 120" aria-hidden="true">
+					<circle class="pc-ring__track" cx="60" cy="60" r={R} stroke-width="10" />
+					{#if ring.fill > 0}
+						<circle class="pc-ring__fill is-energy" cx="60" cy="60" r={R} stroke-width="10" stroke-dasharray="{ring.fill * C} {C}" />
+					{/if}
+				</svg>
+				<span class="pc-ring__center">
+					<span class="ring-value pc-num" class:is-word={ring.value === 'Unknown'}>{ring.value}</span>
+					<span class="ring-note">{ring.note}</span>
+				</span>
+			</div>
+			<div class="macros">
+				{#each macros as m (m.name)}
+					{@const n = m.n!}
+					{@const unknown = n.known === null || (n.known === 0 && n.missing > 0)}
+					<div class="pc-macro">
+						<span class="pc-macro__name">{m.name}</span>
+						<span class="pc-macro__val">
+							{#if unknown}<span>unknown</span>{:else}{n.missing ? '≥ ' : ''}{fmt(n.known ?? 0, 1)} g{#if n.target !== null}<span> / {fmt(n.target)} g</span>{/if}{/if}
+						</span>
+						<span class="pc-bar" class:is-unknown={unknown}>{#if !unknown && n.target}<i class={m.tone} style:width="{share(n.known, n.target) * 100}%"></i>{/if}</span>
+					</div>
+				{/each}
+			</div>
+		</div>
+		{#if lacking || !data.diary.nutrients.some((n) => n.target !== null)}
+			<div class="pc-tags notes">
+				{#if lacking}<span class="pc-pill">{foods(lacking)} {lacking === 1 ? 'lacks' : 'lack'} data · totals count known values</span>{/if}
+				{#if !data.diary.nutrients.some((n) => n.target !== null)}<a class="pc-pill pc-pill--energy" href="/goals/targets">No targets · set them</a>{/if}
+			</div>
+		{/if}
+	</section>
+
+	<div class="pc-searchrow log-row">
+		<a class="pc-search" href="#log-food" onclick={(e) => compose(e, 'hand')}><Search size={18} aria-hidden="true" /><span>Log a food</span></a>
+		<a class="pc-iconbtn is-filled" href="#log-food" onclick={(e) => compose(e, 'scan')} aria-label="Scan a barcode"><ScanBarcode size={20} aria-hidden="true" /></a>
+		<a class="pc-iconbtn is-filled" href="#log-food" onclick={(e) => compose(e, 'dish')} aria-label="Log a cooked dish"><CookingPot size={20} aria-hidden="true" /></a>
+	</div>
+
+	<section id="diary" aria-labelledby="diary-title">
+		<div class="pc-sh">
+			<h2 class="pc-sh__title" id="diary-title">{isToday ? 'Today' : dayLabel}</h2>
+			<span class="pc-sh__meta">{foods(entries)}{kcalTotal !== null && entries ? ` · ${energy?.missing ? '≥ ' : ''}${fmt(kcalTotal)} kcal` : ''}</span>
+		</div>
+		{#if entries}
+			<ul class="pc-card is-flush pc-list">
+				{#each data.diary.entries as entry, index (index)}
+					{@const none = entry.calories === null && entry.proteinG === null && entry.carbsG === null && entry.fatG === null}
+					<li class="pc-row entry">
+						<span class="pc-thumb"><Apple size={20} aria-hidden="true" /></span>
+						<span class="pc-row__body">
+							<span class="pc-row__title">{entry.name}</span>
+							<span class="pc-row__sub">{entry.portion} · {sourceLabels[entry.source]}</span>
+							<span class="pc-tags">
+								{#if none}
+									<span class="pc-pill">Nutrition unknown</span>
+								{:else}
+									<span class="pc-pill pc-pill--protein">P {entry.proteinG ?? '?'}</span>
+									<span class="pc-pill pc-pill--fat">F {entry.fatG ?? '?'}</span>
+									<span class="pc-pill pc-pill--carbs">C {entry.carbsG ?? '?'}</span>
+								{/if}
+							</span>
+						</span>
+						<span class="pc-row__trail">{entry.calories === null ? '? kcal' : `${fmt(entry.calories)} kcal`}</span>
+					</li>
+				{/each}
+			</ul>
+		{:else}
+			<div class="pc-empty">
+				<span class="pc-empty__icon"><Apple size={24} aria-hidden="true" /></span>
+				<p class="pc-empty__title">Nothing logged{isToday ? ' yet' : ''}</p>
+				<p class="pc-empty__body">Scan a barcode or enter a food by hand. Leave unknown values blank.</p>
+				<div class="pc-actions"><a class="pc-btn pc-btn--primary" href="#log-food" onclick={(e) => compose(e, 'hand')}>Log food</a></div>
+			</div>
+		{/if}
+	</section>
+</div>
+
+<Sheet id="log-food" title="Log food" bind:open={composing} initiallyOpen={!!form?.message || !!data.lookup}>
+<div class="logger">
+	<div class="pc-seg tabs" role="radiogroup" aria-label="How to log">
+		{#each [['scan', 'Scan'], ['hand', 'By hand'], ['dish', 'Cooked dish']] as const as [value, label] (value)}
+			<label><input type="radio" name="log-tab" {value} checked={tab === value} onchange={() => (picked = value)} />{label}</label>
+		{/each}
+	</div>
+
+	<!-- One form. "Look up" is a GET submit of the same form (the server reads `day` and `barcode`), so it works without JavaScript. -->
+	<form
+		class="composer"
+		method="POST"
+		action={`?day=${data.day}`}
+		use:enhance={({ cancel: stop, formData }) => {
+			if (saving) return stop();
+			saving = true;
+			const name = String(formData.get('name') ?? '');
+			return async ({ result, update }) => {
+				try {
+					await update();
+					if (result.type === 'redirect') {
+						composing = false;
+						showToast(`Logged ${name}.`);
+					}
+				} finally {
+					saving = false;
+				}
+			};
+		}}
+	>
+		<div class="panel scan">
+			<BarcodeScanner ondetect={scanned} />
+			<div class="pc-field">
+				<label for="barcode-code">Barcode</label>
+				<input id="barcode-code" name="barcode" inputmode="numeric" autocomplete="off" placeholder="Barcode number" bind:value={code} />
+				<button class="pc-btn pc-btn--sm" formmethod="GET" formaction="#log-food" formnovalidate onclick={lookUp}>Look up</button>
+			</div>
+			{#if lookupMessage}<p class="error" role="alert">{lookupMessage}</p>{/if}
+			{#if prefill}
+				<p class="pc-section-note found" role="status">
+					{prefill.brand ? `${prefill.brand} · ` : ''}{prefill.portion}
+					{#if prefill.attribution}
+						·
+						{#if prefill.attribution.url}<a href={prefill.attribution.url} rel="noreferrer">{prefill.attribution.text}</a>{:else}{prefill.attribution.text}{/if}
+					{/if}
+				</p>
+			{/if}
+		</div>
+		<div class="panel dish">
+			<div class="pc-card note">
+				<span class="pc-thumb is-sm"><CookingPot size={20} aria-hidden="true" /></span>
+				<p class="pc-callout">
+					Cook a dish from <a href="/food/cook">Cook</a> and tap “I cooked this” at the end: it lands here when the recipe states its nutrition. For
+					anything else, enter it by hand below.
+				</p>
+			</div>
+		</div>
+		<p class="pc-section-note search-gap">No food database search yet. Type what you ate; scan a barcode to fill it in.</p>
+
+		<input type="hidden" name="requestId" value={draft?.requestId ?? data.requestId} />
+		<input type="hidden" name="day" value={data.day} />
+		<div class="pc-fields">
+			<label class="pc-field">
+				<span>Food</span>
+				<input bind:this={nameInput} name="name" required maxlength={120} placeholder="Greek yogurt" autocomplete="off" value={value('name')} />
+			</label>
+			<label class="pc-field">
+				<span>Portion</span>
+				<input name="portion" required maxlength={120} placeholder="e.g. 170 g, 1 cup" value={value('portion')} />
+			</label>
+		</div>
+
+		<fieldset class="pc-labelled">
+			<legend>Source</legend>
+			<div class="pc-seg">
+				{#each Object.entries(sourceLabels) as [id, label] (id)}
+					<label>
+						<input type="radio" name="source" value={id} required checked={(draft?.source ?? prefill?.source ?? 'estimate') === id} />
+						{label}
+					</label>
+				{/each}
+			</div>
+		</fieldset>
+
+		<fieldset class="pc-labelled">
+			<legend>Per portion</legend>
+			<div class="pc-fields">
+				{#each fields as field (field.id)}
+					<label class="pc-field">
+						<span>{field.label}</span>
+						<input
+							class="pc-num"
+							name={field.id}
+							type="number"
+							inputmode="numeric"
+							min="0"
+							max="65535"
+							step="1"
+							placeholder="—"
+							value={value(field.id)}
+						/>
+						<span class="pc-field__affix unit" aria-hidden="true">{field.unit}</span>
+					</label>
+				{/each}
+			</div>
+			<p class="pc-section-note">Leave unknown blank. Enter 0 only if stated.</p>
+		</fieldset>
+
+		{#if form?.message}<p class="error" role="alert">{form.message}</p>{/if}
+		<button class="pc-btn pc-btn--lg pc-btn--primary" type="submit" disabled={saving}>{saving ? 'Adding…' : 'Add'}</button>
+	</form>
+</div>
+</Sheet>
+
+<style>
+	/* ---- Week strip ---- */
+	.week {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+		margin: 0 calc(-1 * var(--space-2)) var(--space-3);
+	}
+	.week ol {
+		flex: 1;
+		display: grid;
+		grid-template-columns: repeat(7, minmax(0, 1fr));
+		gap: 2px;
+	}
+	.week ol a {
+		display: grid;
+		justify-items: center;
+		gap: 2px;
+		padding: var(--space-1) 0;
+		border-radius: var(--radius-md);
+		color: var(--ink-2);
+		text-decoration: none;
+	}
+	.wd {
+		color: var(--ink-3);
+		font-size: 11px;
+		font-weight: 700;
+	}
+	.dn {
+		display: grid;
+		place-items: center;
+		width: 36px;
+		height: 36px;
+		border-radius: var(--radius-full);
+		font-weight: 700;
+	}
+	.week a.today .dn {
+		color: var(--accent);
+	}
+	.week a[aria-current='date'] .dn {
+		background: var(--ink);
+		color: var(--surface);
+	}
+
+	/* ---- Summary ---- */
+	.top {
+		display: flex;
+		align-items: center;
+		gap: var(--space-5);
+	}
+	.ring-value {
+		display: block;
+		font-size: 28px;
+		line-height: 32px;
+		font-weight: 700;
+		letter-spacing: -0.03em;
+	}
+	.ring-value.is-word {
+		color: var(--ink-2);
+		font-size: 20px;
+	}
+	.ring-note {
+		display: block;
+		max-width: 96px;
+		margin: 2px auto 0;
+		color: var(--ink-3);
+		font-size: 11px;
+		line-height: 13px;
+		font-weight: 600;
+	}
+	.macros {
+		flex: 1;
+		min-width: 0;
+	}
+	.notes {
+		margin-top: var(--space-4);
+	}
+	.notes a {
+		text-decoration: none;
+	}
+	@media (max-width: 22rem) {
+		.top {
+			flex-direction: column;
+			align-items: stretch;
+		}
+		.pc-ring {
+			align-self: center;
+		}
+	}
+
+	/* ---- Log row and list ---- */
+	.log-row {
+		margin-top: var(--space-4);
+	}
+	.log-row .pc-search {
+		color: var(--ink-2);
+		text-decoration: none;
+		font-size: 16px;
+	}
+	.entry {
+		align-items: flex-start;
+	}
+	.entry .pc-tags {
+		margin-top: 6px;
+	}
+	.entry .pc-row__trail {
+		padding-top: 2px;
+	}
+
+	/* ---- Sheet ---- */
+	.tabs {
+		margin-bottom: var(--space-4);
+	}
+	.panel {
+		display: none;
+		gap: var(--space-3);
+	}
+	.logger:has(input[value='scan']:checked) .panel.scan,
+	.logger:has(input[value='dish']:checked) .panel.dish {
+		display: grid;
+	}
+	.search-gap {
+		display: none;
+		padding-top: 0;
+	}
+	.logger:has(input[value='hand']:checked) .search-gap {
+		display: block;
+	}
+	.note {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+	}
+	.note a {
+		color: var(--done);
+		font-weight: 600;
+	}
+	.composer {
+		display: grid;
+		gap: var(--space-4);
+	}
+	fieldset.pc-labelled {
+		margin: 0;
+		padding: 0;
+		border: 0;
+		min-width: 0;
+	}
+	.pc-labelled .pc-seg {
+		display: flex;
+	}
+	.pc-labelled .pc-seg > label {
+		flex: 1;
+	}
+	.composer input[type='number'] {
+		appearance: textfield;
+		-moz-appearance: textfield;
+	}
+	.composer input[type='number']::-webkit-inner-spin-button,
+	.composer input[type='number']::-webkit-outer-spin-button {
+		appearance: none;
+		margin: 0;
+	}
+	.composer .unit {
+		min-width: 2rem;
+	}
+	.found a {
+		color: inherit;
+	}
+	.error {
+		color: var(--danger);
+		font-size: 13px;
+		font-weight: 600;
+	}
+</style>

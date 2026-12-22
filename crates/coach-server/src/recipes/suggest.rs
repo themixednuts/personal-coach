@@ -1,0 +1,1004 @@
+//! `GET /v1/recipes/suggest`: a short, ranked list of dishes to cook, from the pantry, today's
+//! remaining calories and protein, the owner's cuisine preferences and the recipe facts. The
+//! rules live in `coach_core::suggest`; this module only loads their inputs and pages the
+//! result.
+//!
+//! Cost to buy uses prices the owner paid (`price_observation`, latest within 180 days,
+//! `coach_core::pricing`). Macro fit uses each variation's effective nutrition
+//! (`coach_core::recipe_nutrition::effective`): USDA-computed when every line is counted and
+//! servings are set, else nutrition the page or MyPlate declared.
+
+use std::collections::HashMap;
+
+use axum::{
+    Json,
+    extract::{Query, State},
+};
+use coach_core::{
+    goals::CUISINES,
+    ingredient_line::IngredientUsage,
+    nutrition::totals,
+    recipe_identity::fold_text,
+    suggest::{
+        Breakdown, Candidate, Line, Meal, PackagePrice, Pantry, PerServing, Remaining, Request,
+        Stock, suggest,
+    },
+    units::Quantity,
+};
+use drizzle::core::{
+    asc, desc,
+    expr::{eq, is_null},
+};
+use serde::{Deserialize, Serialize};
+
+use super::{Recipes, Reply, invalid, nutrition, store::image_url, unavailable};
+use crate::storage::{
+    DbResult, Schema, SelectDish, SelectFoodLog, SelectFoodProduct, SelectPantryItem,
+    SelectPersonalGoal, SelectRecipe, SelectRecipeIngredient, SelectRecipeSource, Tx,
+};
+
+const DEFAULT_LIMIT: usize = 6;
+const MAX_LIMIT: usize = 20;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SuggestQuery {
+    meal: Option<String>,
+    day: Option<String>,
+    cuisine: Option<String>,
+    max_minutes: Option<String>,
+    cook_now: Option<String>,
+    q: Option<String>,
+    limit: Option<String>,
+    offset: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RemainingView {
+    kcal: Option<u64>,
+    protein_g: Option<u64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SuggestionView {
+    dish_id: String,
+    dish_name: String,
+    variation_count: usize,
+    id: String,
+    variation_label: Option<String>,
+    name: String,
+    image_url: Option<String>,
+    source_name: Option<String>,
+    course: Option<String>,
+    cuisine: Option<String>,
+    area: Option<String>,
+    servings: Option<u32>,
+    total_minutes: Option<u32>,
+    reasons: Vec<String>,
+    breakdown: Breakdown,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SuggestPage {
+    day: String,
+    /// Null when `meal=any`.
+    meal: Option<Meal>,
+    courses: Vec<&'static str>,
+    remaining: RemainingView,
+    cuisine_preferences: Vec<String>,
+    total: usize,
+    limit: usize,
+    offset: usize,
+    next_offset: Option<usize>,
+    items: Vec<SuggestionView>,
+}
+
+fn text(value: Option<&String>) -> Option<&str> {
+    value
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+}
+
+fn whole(value: Option<&String>, range: std::ops::RangeInclusive<usize>) -> Option<Option<usize>> {
+    match text(value) {
+        None => Some(None),
+        Some(value) => value
+            .parse::<usize>()
+            .ok()
+            .filter(|value| range.contains(value))
+            .map(Some),
+    }
+}
+
+/// The variation facts the rules rank on, keyed for the response.
+struct Loaded {
+    candidates: Vec<Candidate>,
+    rows: HashMap<String, (SelectRecipe, Option<String>)>,
+    dish_names: HashMap<String, String>,
+    pantry: Pantry,
+    prices: Vec<PackagePrice>,
+    remaining: Remaining,
+    preferences: Vec<String>,
+    pantry_staples: Vec<String>,
+}
+
+fn load(tx: &Tx<'_>, s: Schema, day: &str) -> DbResult<Loaded> {
+    let recipes: Vec<SelectRecipe> = tx
+        .select(())
+        .from(s.recipe)
+        .r#where(is_null(s.recipe.deleted_at))
+        .all()?;
+    let dishes: Vec<SelectDish> = tx.select(()).from(s.dish).all()?;
+    let dish_names = dishes
+        .into_iter()
+        .map(|dish| (dish.id, dish.name))
+        .collect();
+
+    let ingredient_rows: Vec<SelectRecipeIngredient> = tx
+        .select(())
+        .from(s.recipe_ingredient)
+        .order_by((
+            asc(s.recipe_ingredient.recipe_id),
+            asc(s.recipe_ingredient.position),
+        ))
+        .all()?;
+    let foods = nutrition::load_foods(tx, s, &nutrition::ingredient_ids(&ingredient_rows))?;
+    let mut lines: HashMap<String, Vec<Line>> = HashMap::new();
+    let mut rows_by_recipe: HashMap<String, Vec<SelectRecipeIngredient>> = HashMap::new();
+    for row in ingredient_rows {
+        lines.entry(row.recipe_id.clone()).or_default().push(Line {
+            position: row.position,
+            line: row.line.clone(),
+            item: row.item.clone(),
+            quantity: row.quantity_milli.and_then(Quantity::from_milli),
+            unit: row.unit.clone(),
+            usage: IngredientUsage::parse(&row.usage).unwrap_or(IngredientUsage::Needed),
+        });
+        rows_by_recipe
+            .entry(row.recipe_id.clone())
+            .or_default()
+            .push(row);
+    }
+
+    let sources: Vec<SelectRecipeSource> = tx
+        .select(())
+        .from(s.recipe_source)
+        .order_by((asc(s.recipe_source.created_at), asc(s.recipe_source.id)))
+        .all()?;
+    let mut source_names: HashMap<String, Option<String>> = HashMap::new();
+    for source in sources {
+        source_names
+            .entry(source.recipe_id)
+            .or_insert(source.source_name);
+    }
+
+    let mut candidates = Vec::with_capacity(recipes.len());
+    let mut rows = HashMap::with_capacity(recipes.len());
+    for row in recipes {
+        let computed = nutrition::compute(
+            rows_by_recipe.get(&row.id).map_or(&[][..], Vec::as_slice),
+            &foods,
+        );
+        let per_serving = nutrition::effective(&computed, &row).and_then(|effective| {
+            effective.per_serving.map(|values| PerServing {
+                kcal: values.kcal,
+                protein_g: values.protein_g,
+                basis: effective.basis,
+            })
+        });
+        candidates.push(Candidate {
+            recipe_id: row.id.clone(),
+            dish_id: row.dish_id.clone(),
+            name: row.name.clone(),
+            course: row.course.clone(),
+            cuisine: row.cuisine.clone(),
+            total_minutes: row.total_minutes,
+            servings: nutrition::servings(&row),
+            per_serving,
+            search_text: row.search_text.clone(),
+            lines: lines.remove(&row.id).unwrap_or_default(),
+        });
+        let source_name = source_names.remove(&row.id).flatten();
+        rows.insert(row.id.clone(), (row, source_name));
+    }
+
+    let pantry_items: Vec<SelectPantryItem> = tx
+        .select(())
+        .from(s.pantry_item)
+        .r#where(is_null(s.pantry_item.deleted_at))
+        .all()?;
+    let products: Vec<SelectFoodProduct> = tx.select(()).from(s.food_product).all()?;
+    let mut brand_by_id: HashMap<String, String> = HashMap::new();
+    let mut brand_by_gtin: HashMap<String, String> = HashMap::new();
+    for product in products {
+        if let Some(brand) = product.payload.brand {
+            brand_by_id.insert(product.id, brand.clone());
+            if let Some(gtin) = product.gtin {
+                brand_by_gtin.insert(gtin, brand);
+            }
+        }
+    }
+    let pantry = Pantry::new(pantry_items.into_iter().filter_map(|row| {
+        let brand = row
+            .product_id
+            .as_deref()
+            .and_then(|id| brand_by_id.get(id))
+            .or_else(|| row.gtin.as_deref().and_then(|gtin| brand_by_gtin.get(gtin)))
+            .map(String::as_str);
+        Stock::new(
+            &row.name,
+            brand,
+            Quantity::from_milli(row.quantity_milli)?,
+            &row.unit,
+        )
+    }));
+
+    let goal: Option<SelectPersonalGoal> = tx
+        .select(())
+        .from(s.personal_goal)
+        .r#where(eq(s.personal_goal.id, 1))
+        .get()?;
+    let goal = goal.map(|row| row.payload).unwrap_or_default();
+    let entries: Vec<SelectFoodLog> = tx
+        .select(())
+        .from(s.food_log)
+        .r#where(eq(s.food_log.day, day))
+        .order_by(desc(s.food_log.id))
+        .all()?;
+    let entries: Vec<_> = entries.into_iter().map(|entry| entry.payload).collect();
+    let [kcal, protein, ..] = totals(&entries, &goal);
+
+    let pantry_staples = crate::preferences::current_pantry_staples(tx, s)?;
+    let prices = crate::prices::usable(tx, s, crate::foods::today())?;
+
+    Ok(Loaded {
+        candidates,
+        rows,
+        dish_names,
+        pantry,
+        prices,
+        remaining: Remaining {
+            kcal: kcal.remaining,
+            protein_g: protein.remaining,
+        },
+        preferences: goal.cuisine_preferences,
+        pantry_staples,
+    })
+}
+
+pub(super) async fn suggest_dishes(
+    State(recipes): State<Recipes>,
+    Query(query): Query<SuggestQuery>,
+) -> Result<Json<SuggestPage>, Reply> {
+    let now = jiff::ZonedDateTime::now();
+    let meal = match text(query.meal.as_ref()) {
+        None => Some(Meal::at_hour(now.hour())),
+        Some("any") => None,
+        Some(meal) => Some(
+            Meal::parse(meal)
+                .ok_or_else(|| invalid("Choose breakfast, lunch, dinner, snack or any."))?,
+        ),
+    };
+    let day = match text(query.day.as_ref()) {
+        None => now.date().to_string(),
+        Some(day) if day.len() == 10 && day.parse::<jiff::civil::Date>().is_ok() => day.to_owned(),
+        Some(_) => return Err(invalid("Choose a valid day (YYYY-MM-DD).")),
+    };
+    let cuisine = text(query.cuisine.as_ref()).map(str::to_owned);
+    if let Some(cuisine) = &cuisine
+        && !CUISINES.contains(&cuisine.as_str())
+    {
+        return Err(invalid("Unknown cuisine filter."));
+    }
+    let max_minutes = whole(query.max_minutes.as_ref(), 1..=1440)
+        .ok_or_else(|| invalid("Enter a time limit from 1 to 1440 minutes."))?;
+    let cook_now = match text(query.cook_now.as_ref()) {
+        None | Some("false" | "0") => false,
+        Some("true" | "1") => true,
+        Some(_) => return Err(invalid("cookNow is true or false.")),
+    };
+    let q = text(query.q.as_ref()).map(fold_text);
+    let limit = whole(query.limit.as_ref(), 1..=MAX_LIMIT)
+        .ok_or_else(|| invalid("Ask for 1 to 20 suggestions."))?
+        .unwrap_or(DEFAULT_LIMIT);
+    let offset = whole(query.offset.as_ref(), 0..=usize::MAX)
+        .ok_or_else(|| invalid("Enter an offset of 0 or more."))?
+        .unwrap_or(0);
+
+    let load_day = day.clone();
+    let loaded = recipes
+        .db
+        .read(move |tx, s| load(tx, s, &load_day))
+        .await
+        .map_err(unavailable)?;
+    let request = Request {
+        meal,
+        cuisine: cuisine.as_deref(),
+        max_minutes: max_minutes.and_then(|minutes| u32::try_from(minutes).ok()),
+        cook_now,
+        q: q.as_deref(),
+        remaining: loaded.remaining,
+        preferences: &loaded.preferences,
+        pantry_staples: &loaded.pantry_staples,
+    };
+    let ranked = suggest(&loaded.candidates, &loaded.pantry, &loaded.prices, &request);
+    let total = ranked.len();
+    let items = ranked
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .map(|suggestion| {
+            let candidate = suggestion.candidate;
+            let (row, source_name) = &loaded.rows[&candidate.recipe_id];
+            SuggestionView {
+                dish_name: loaded
+                    .dish_names
+                    .get(&candidate.dish_id)
+                    .cloned()
+                    .unwrap_or_else(|| candidate.name.clone()),
+                dish_id: candidate.dish_id.clone(),
+                variation_count: suggestion.variation_count,
+                id: candidate.recipe_id.clone(),
+                variation_label: row.label.clone(),
+                name: candidate.name.clone(),
+                image_url: row.image_path.as_ref().map(|_| image_url(&row.id)),
+                source_name: source_name.clone(),
+                course: candidate.course.clone(),
+                cuisine: candidate.cuisine.clone(),
+                area: row.area.clone(),
+                servings: candidate.servings,
+                total_minutes: candidate.total_minutes,
+                reasons: suggestion.reasons,
+                breakdown: suggestion.breakdown,
+            }
+        })
+        .collect::<Vec<_>>();
+    let next_offset = (offset.saturating_add(items.len()) < total).then(|| offset + items.len());
+    Ok(Json(SuggestPage {
+        day,
+        meal,
+        courses: meal.map(|meal| meal.courses().to_vec()).unwrap_or_default(),
+        remaining: RemainingView {
+            kcal: loaded.remaining.kcal,
+            protein_g: loaded.remaining.protein_g,
+        },
+        cuisine_preferences: loaded.preferences,
+        total,
+        limit,
+        offset,
+        next_offset,
+        items,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::{
+        http::StatusCode,
+        response::{IntoResponse, Response},
+    };
+    use coach_core::{
+        food::Nutrients,
+        goals::Goal,
+        ingredient_line,
+        nutrition::{FoodEntry, FoodSource},
+        recipe::{DeclaredNutrition, DeclaredNutritionBasis},
+    };
+    use serde_json::{Value, json};
+
+    use super::super::{
+        HttpFetcher,
+        store::{IngredientDraft, RecipeDraft, StepDraft, ingest_draft},
+    };
+    use super::*;
+    use crate::foods::tests::temp_db;
+    use crate::storage::{CoachDb, InsertPantryItem};
+
+    const DAY: &str = "2026-12-03";
+
+    struct Fixture<'a> {
+        key: &'a str,
+        name: &'a str,
+        course: &'a str,
+        cuisine: Option<&'a str>,
+        minutes: Option<u32>,
+        servings: Option<u32>,
+        nutrition: Option<(f64, f64)>,
+        lines: &'a [&'a str],
+    }
+
+    fn draft(fixture: Fixture<'_>) -> RecipeDraft {
+        RecipeDraft {
+            preferred_id: Some(fixture.key.to_owned()),
+            source_id: "import".into(),
+            source_key: fixture.key.to_owned(),
+            canonical_url: Some(format!("https://example.com/{}", fixture.key)),
+            raw_url: Some(format!("https://example.com/{}", fixture.key)),
+            source_name: Some("Example".into()),
+            label: None,
+            name: fixture.name.to_owned(),
+            description: None,
+            image_source_url: None,
+            image_path: None,
+            video_url: None,
+            servings: fixture.servings,
+            yield_text: None,
+            serving_size: None,
+            total_minutes: fixture.minutes,
+            prep_minutes: None,
+            cook_minutes: None,
+            category: None,
+            course: Some(fixture.course.to_owned()),
+            area: None,
+            cuisine: fixture.cuisine.map(str::to_owned),
+            tags: vec![],
+            declared_nutrition: fixture
+                .nutrition
+                .map(|(kcal, protein_g)| DeclaredNutrition {
+                    basis: DeclaredNutritionBasis::Page,
+                    serving_size: None,
+                    per_serving: Nutrients {
+                        kcal: Some(kcal),
+                        protein_g: Some(protein_g),
+                        ..Nutrients::default()
+                    },
+                }),
+            ingredients: fixture
+                .lines
+                .iter()
+                .map(|line| IngredientDraft {
+                    section: None,
+                    ingredient: ingredient_line::parse(line),
+                    guide_key: None,
+                })
+                .collect(),
+            steps: vec![StepDraft {
+                text: format!("Cook the {}.", fixture.key),
+                section: None,
+                minutes: None,
+                cue: None,
+            }],
+            private: true,
+            sample: false,
+            created_at_override: None,
+        }
+    }
+
+    async fn stock(db: &CoachDb, name: &'static str, quantity: f64, unit: &'static str) {
+        db.write(move |tx, s| {
+            let milli = Quantity::from_f64(quantity).unwrap().milli();
+            tx.insert(s.pantry_item)
+                .values([InsertPantryItem::new(
+                    format!("item-{name}"),
+                    format!("request-{name}"),
+                    "{}",
+                    name,
+                    milli,
+                    unit,
+                    "pantry",
+                )])
+                .execute()?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    async fn get(recipes: &Recipes, query: Value) -> (StatusCode, Value) {
+        let query: SuggestQuery = serde_json::from_value(query).unwrap();
+        let response: Response = match suggest_dishes(State(recipes.clone()), Query(query)).await {
+            Ok(page) => page.into_response(),
+            Err(reply) => reply.into_response(),
+        };
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let value = serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into()));
+        (status, value)
+    }
+
+    fn ids(page: &Value) -> Vec<&str> {
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn suggestions_rank_dishes_from_the_pantry_diary_and_preferences() {
+        let (db, path) = temp_db("recipes-suggest");
+        let images = std::env::temp_dir().join(format!("coach-suggest-{}", std::process::id()));
+        let recipes = Recipes::new(db.clone(), images, HttpFetcher::default()).unwrap();
+
+        let stew = |key, chicken| Fixture {
+            key,
+            name: "Chicken and rice stew",
+            course: "main",
+            cuisine: Some("dominican"),
+            minutes: Some(40),
+            servings: Some(4),
+            nutrition: None,
+            lines: chicken,
+        };
+        let fixtures = [
+            stew(
+                "stew-a",
+                &[
+                    "2 lb chicken thighs",
+                    "1 large onion, diced",
+                    "2 cloves garlic, minced",
+                    "1 cup rice",
+                    "Cilantro, to garnish",
+                ],
+            ),
+            stew(
+                "stew-b",
+                &[
+                    "3 lb chicken thighs",
+                    "1 large onion, diced",
+                    "2 cloves garlic, minced",
+                    "1 cup rice",
+                    "Cilantro, to garnish",
+                ],
+            ),
+            Fixture {
+                key: "tacos",
+                name: "Beef tacos",
+                course: "main",
+                cuisine: Some("mexican"),
+                minutes: Some(20),
+                servings: Some(4),
+                nutrition: Some((600.0, 35.0)),
+                lines: &["1 lb ground beef", "8 corn tortillas"],
+            },
+            Fixture {
+                key: "garlic-rice",
+                name: "Garlic rice",
+                course: "side",
+                cuisine: None,
+                minutes: Some(15),
+                servings: Some(2),
+                nutrition: None,
+                lines: &["1 cup rice", "4 cloves garlic"],
+            },
+            Fixture {
+                key: "omelette",
+                name: "Cheese omelette",
+                course: "breakfast",
+                cuisine: None,
+                minutes: None,
+                servings: None,
+                nutrition: None,
+                lines: &["3 eggs", "30 g cheddar"],
+            },
+        ];
+        db.write(move |tx, s| {
+            for fixture in fixtures {
+                ingest_draft(tx, s, draft(fixture))?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        stock(&db, "Chicken thighs", 1.0, "kg").await;
+        stock(&db, "Onions", 3.0, "each").await;
+        stock(&db, "Garlic", 1.0, "each").await;
+        stock(&db, "Rice", 2.0, "lb").await;
+        stock(&db, "Eggs", 12.0, "each").await;
+        let goal = Goal {
+            calories: Some(2000),
+            protein_g: Some(150),
+            fat_g: Some(60),
+            cuisine_preferences: vec!["dominican".into()],
+            ..Goal::default()
+        };
+        assert!(db.save_goal(0, goal).await.unwrap());
+        let lunch = FoodEntry {
+            name: "Lunch".into(),
+            portion: "1 plate".into(),
+            source: FoodSource::Estimate,
+            calories: Some(1500),
+            protein_g: Some(100),
+            carbs_g: None,
+            fat_g: None,
+        };
+        assert!(
+            db.log_food("lunch".into(), DAY.into(), lunch)
+                .await
+                .unwrap()
+        );
+
+        let (status, page) = get(&recipes, json!({"meal": "dinner", "day": DAY})).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(page["meal"], "dinner");
+        assert_eq!(page["remaining"], json!({"kcal": 500, "proteinG": 50}));
+        assert_eq!(page["cuisinePreferences"], json!(["dominican"]));
+        assert_eq!(page["limit"], 6);
+        let (_, page) = get(
+            &recipes,
+            json!({"meal": "dinner", "day": DAY, "limit": "20"}),
+        )
+        .await;
+        let dinner = ids(&page);
+        assert_eq!(dinner[0], "stew-a");
+        assert!(
+            !dinner.contains(&"garlic-rice"),
+            "a side is not a dinner suggestion even with everything on hand"
+        );
+        let have = |item: &Value| item["breakdown"]["haveCount"].as_u64().unwrap();
+        let items = page["items"].as_array().unwrap();
+        let tacos_at = dinner.iter().position(|id| *id == "tacos").unwrap();
+        assert!(
+            items[..tacos_at].iter().all(|item| have(item) > 0),
+            "nothing on hand sorts after any coverage"
+        );
+        assert!(items[tacos_at..].iter().all(|item| have(item) == 0));
+        let (_, lunch) = get(
+            &recipes,
+            json!({"meal": "lunch", "day": DAY, "limit": "20"}),
+        )
+        .await;
+        assert_eq!(ids(&lunch), dinner, "lunch is mains too");
+        let (_, any) = get(&recipes, json!({"meal": "any", "day": DAY, "limit": "20"})).await;
+        assert!(ids(&any).contains(&"garlic-rice"));
+        let stew = &page["items"][0];
+        assert_eq!(stew["variationCount"], 2, "stew-b is the same dish");
+        assert_eq!(stew["dishName"], "Chicken and rice stew");
+        assert_eq!(
+            stew["reasons"],
+            json!(["Have all 4", "Dominican", "40 min"])
+        );
+        let breakdown = &stew["breakdown"];
+        assert_eq!(breakdown["haveCount"], 4);
+        assert_eq!(breakdown["needCount"], 4);
+        assert_eq!(breakdown["missing"], json!([]));
+        assert_eq!(breakdown["costCents"], 0);
+        assert_eq!(
+            breakdown["amountUnknown"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|fact| fact["key"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["garlic", "rice"],
+            "cloves vs each, cups vs lb: present, amount not comparable"
+        );
+        assert_eq!(breakdown["notCounted"][0]["usage"], "garnish");
+        assert_eq!(breakdown["notCounted"][0]["reason"], "garnish");
+        let tacos = &items[tacos_at];
+        assert_eq!(
+            tacos["reasons"],
+            json!(["Have 0 of 2", "+35 g protein", "100 kcal over", "20 min"])
+        );
+        assert_eq!(
+            tacos["breakdown"]["costCents"],
+            Value::Null,
+            "no prices stored"
+        );
+        assert_eq!(tacos["breakdown"]["missing"][0]["key"], "ground beef");
+        assert_eq!(tacos["breakdown"]["macroFit"]["fit"], "over");
+        assert!(!ids(&page).contains(&"omelette"));
+
+        let (_, ready) = get(
+            &recipes,
+            json!({"meal": "dinner", "day": DAY, "cookNow": "true"}),
+        )
+        .await;
+        assert_eq!(ids(&ready), ["stew-a"]);
+
+        let (_, breakfast) = get(&recipes, json!({"meal": "breakfast", "day": DAY})).await;
+        assert_eq!(ids(&breakfast), ["omelette"]);
+        assert_eq!(breakfast["items"][0]["servings"], Value::Null);
+        assert_eq!(breakfast["items"][0]["reasons"], json!(["Have 1 of 2"]));
+
+        let (_, first) = get(&recipes, json!({"meal": "any", "day": DAY, "limit": "1"})).await;
+        let total = first["total"].as_u64().unwrap();
+        assert!(total >= 3, "every dish once, catalog included");
+        assert_eq!(first["nextOffset"], 1);
+        assert_eq!(first["courses"], json!([]));
+        let (_, last) = get(
+            &recipes,
+            json!({"meal": "any", "day": DAY, "limit": "1", "offset": (total - 1).to_string()}),
+        )
+        .await;
+        assert_eq!(last["items"].as_array().unwrap().len(), 1);
+        assert_eq!(last["nextOffset"], Value::Null);
+
+        for bad in [
+            json!({"meal": "brunch"}),
+            json!({"limit": "21"}),
+            json!({"maxMinutes": "0"}),
+            json!({"cuisine": "klingon"}),
+            json!({"cookNow": "yes"}),
+            json!({"day": "2026-13-01"}),
+        ] {
+            assert_eq!(
+                get(&recipes, bad.clone()).await.0,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "{bad}"
+            );
+        }
+        drop(recipes);
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn pantry_staples_and_to_taste_follow_preferences_and_exclude_staples_only_from_cook_now()
+    {
+        let (db, path) = temp_db("recipes-suggest-staples");
+        let images =
+            std::env::temp_dir().join(format!("coach-suggest-staples-{}", std::process::id()));
+        let recipes = Recipes::new(db.clone(), images, HttpFetcher::default()).unwrap();
+
+        let fixtures = [
+            Fixture {
+                key: "poached-eggs",
+                name: "Poached eggs",
+                course: "breakfast",
+                cuisine: None,
+                minutes: Some(10),
+                servings: Some(1),
+                nutrition: None,
+                lines: &[
+                    "2 eggs",
+                    "2 cups water",
+                    "1 tsp salt",
+                    "1/2 tsp black pepper",
+                    "Red pepper flakes, to taste",
+                ],
+            },
+            Fixture {
+                key: "brine-only",
+                name: "Simple brine",
+                course: "breakfast",
+                cuisine: None,
+                minutes: Some(5),
+                servings: Some(1),
+                nutrition: None,
+                lines: &["2 cups water", "1 tbsp salt", "1 tsp black pepper"],
+            },
+        ];
+        db.write(move |tx, s| {
+            for fixture in fixtures {
+                ingest_draft(tx, s, draft(fixture))?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        // Stock eggs AND salt/water/red pepper flakes: staples and unmeasured toTaste still
+        // go to notCounted and never count as have.
+        stock(&db, "Eggs", 6.0, "each").await;
+        stock(&db, "Water", 4.0, "cup").await;
+        stock(&db, "Salt", 500.0, "g").await;
+        stock(&db, "Red pepper flakes", 1.0, "jar").await;
+
+        let (status, page) = get(&recipes, json!({"meal": "breakfast", "day": DAY})).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let items = page["items"].as_array().unwrap();
+        let poached = items.iter().find(|i| i["id"] == "poached-eggs").unwrap();
+        assert_eq!(poached["breakdown"]["haveCount"], 1);
+        assert_eq!(poached["breakdown"]["needCount"], 1);
+        assert_eq!(poached["breakdown"]["missing"], json!([]));
+        assert_eq!(poached["reasons"], json!(["Have all 1", "10 min"]));
+        let not_counted: Vec<(u64, &str)> = poached["breakdown"]["notCounted"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| {
+                (
+                    r["position"].as_u64().unwrap(),
+                    r["reason"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            not_counted,
+            [(1, "staple"), (2, "staple"), (3, "staple"), (4, "toTaste")]
+        );
+
+        let brine = items.iter().find(|i| i["id"] == "brine-only").unwrap();
+        assert_eq!(brine["breakdown"]["haveCount"], 0);
+        assert_eq!(brine["breakdown"]["needCount"], 0);
+        assert_eq!(
+            brine["breakdown"]["notCounted"].as_array().unwrap().len(),
+            3
+        );
+
+        // cookNow=true includes poached-eggs (1/1) and excludes brine-only (0/0 staples-only).
+        let (_, ready) = get(
+            &recipes,
+            json!({"meal": "breakfast", "day": DAY, "cookNow": "true"}),
+        )
+        .await;
+        assert_eq!(ids(&ready), ["poached-eggs"]);
+
+        // Updating /v1/preferences to clear staples causes water/salt/black pepper to count:
+        // black pepper is not in the pantry, so poached-eggs is no longer cookNow.
+        crate::preferences::tests::put(&db, json!({"pantryStaples": [], "version": 0}))
+            .await
+            .unwrap();
+        let (_, after_clear) = get(
+            &recipes,
+            json!({"meal": "breakfast", "day": DAY, "cookNow": "true"}),
+        )
+        .await;
+        assert!(ids(&after_clear).is_empty());
+
+        let (_, breakfast) = get(&recipes, json!({"meal": "breakfast", "day": DAY})).await;
+        let poached = breakfast["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == "poached-eggs")
+            .unwrap();
+        assert_eq!(poached["breakdown"]["haveCount"], 3);
+        assert_eq!(poached["breakdown"]["needCount"], 4);
+        assert_eq!(poached["breakdown"]["missing"][0]["key"], "black pepper");
+        assert_eq!(
+            poached["breakdown"]["notCounted"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(poached["breakdown"]["notCounted"][0]["reason"], "toTaste");
+
+        drop(recipes);
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A price paid for `key`: an emptied pantry item (no stock) with its observation.
+    async fn paid(
+        db: &CoachDb,
+        key: &'static str,
+        cents: i64,
+        amount: f64,
+        unit: &'static str,
+        days_ago: i32,
+    ) {
+        db.write(move |tx, s| {
+            let item = format!("item-paid-{key}-{days_ago}");
+            tx.insert(s.pantry_item)
+                .values([InsertPantryItem::new(
+                    &item, &item, "{}", key, 0, unit, "pantry",
+                )])
+                .execute()?;
+            let ingredient = crate::ingredients::ensure(tx, s, key)?.unwrap();
+            let observed_on = crate::foods::today()
+                .checked_sub(jiff::ToSpan::days(days_ago))
+                .unwrap()
+                .to_string();
+            tx.insert(s.price_observation)
+                .values([crate::storage::InsertPriceObservation::new(
+                    format!("price-{item}"),
+                    format!("request-{item}"),
+                    "{}",
+                    ingredient,
+                    observed_on,
+                    cents,
+                    Quantity::from_f64(amount).unwrap().milli(),
+                    unit,
+                    "pantryAdd",
+                )
+                .with_pantry_item_id(crate::storage::nullable(Some(item.as_str())))])
+                .execute()?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn costs_come_from_prices_paid_and_macro_fit_from_usda_nutrition() {
+        use crate::recipes::nutrition::test_support::{GARLIC_RICE, draft as recipe};
+
+        let (db, path) = temp_db("recipes-suggest-prices");
+        let images =
+            std::env::temp_dir().join(format!("coach-suggest-prices-{}", std::process::id()));
+        let recipes = Recipes::new(db.clone(), images, HttpFetcher::default()).unwrap();
+        db.write(|tx, s| {
+            ingest_draft(
+                tx,
+                s,
+                recipe("garlic-rice", "Garlic rice", Some(4), GARLIC_RICE),
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let goal = Goal {
+            calories: Some(2000),
+            ..Goal::default()
+        };
+        assert!(db.save_goal(0, goal).await.unwrap());
+        let today = crate::foods::today().to_string();
+        let query = json!({"meal": "any", "q": "garlic rice", "day": today});
+
+        // No prices and no USDA data yet: cost and fit are unknown, never zero.
+        let (_, page) = get(&recipes, query.clone()).await;
+        let item = &page["items"][0];
+        assert_eq!(item["reasons"], json!(["Have 0 of 4", "30 min"]));
+        assert_eq!(
+            (
+                &item["breakdown"]["costCents"],
+                &item["breakdown"]["pricedCents"],
+                &item["breakdown"]["unpricedCount"]
+            ),
+            (&Value::Null, &Value::Null, &json!(4))
+        );
+        assert_eq!(item["breakdown"]["macroFit"], Value::Null);
+
+        // Whole packages at the last price paid within 180 days.
+        paid(&db, "canola oil", 599, 48.0, "fl oz", 3).await; // 2 tbsp: one 48 fl oz bottle
+        paid(&db, "garlic", 50, 10.0, "clove", 10).await; // 2 cloves: one 10-clove bag
+        paid(&db, "garlic", 40, 10.0, "clove", 181).await; // too old to count
+        paid(&db, "white rice", 249, 2.0, "lb", 1).await; // 1 cup: cups don't convert to lb
+        paid(&db, "onion", 99, 1.0, "each", 181).await; // too old: the onion stays unpriced
+        crate::library::fdc::fixtures::load(&db).await;
+        db.write(|tx, s| {
+            tx.insert(s.ingredient_fdc_map)
+                .values([crate::storage::InsertIngredientFdcMap::new(
+                    "white-rice",
+                    169_756,
+                    "owner",
+                )])
+                .execute()?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+        let (status, page) = get(&recipes, query).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let item = &page["items"][0];
+        let facts = &item["breakdown"];
+        assert_eq!(
+            facts["missing"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| (m["line"].as_str().unwrap(), m.get("costCents").cloned()))
+                .collect::<Vec<_>>(),
+            [
+                ("1 large onion, diced", None),
+                ("2 cloves garlic, minced", Some(json!(50))),
+                ("2 tbsp canola oil", Some(json!(599))),
+                ("1 cup white rice", None),
+            ]
+        );
+        assert_eq!(
+            (
+                &facts["costCents"],
+                &facts["pricedCents"],
+                &facts["unpricedCount"]
+            ),
+            (&Value::Null, &json!(649), &json!(2))
+        );
+        assert_eq!(
+            facts["macroFit"],
+            json!({"kcal": 248, "proteinG": 4, "basis": "computed", "fit": "fits"})
+        );
+        assert_eq!(
+            item["reasons"],
+            json!([
+                "Have 0 of 4",
+                "$6.49 to buy + 2 unpriced",
+                "+4 g protein",
+                "Fits 2000 kcal left",
+                "30 min"
+            ])
+        );
+        drop(recipes);
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+}

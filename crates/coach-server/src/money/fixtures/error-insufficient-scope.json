@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/api/v1/budgets/household-budget/months/2026-12/assignments"
+  },
+  "response": {
+    "status": 403,
+    "revision": null,
+    "retryAfterPresent": false,
+    "body": {
+      "error": {
+        "code": "insufficient_scope",
+        "message": "This connection needs the budget:write scope. Reconnect and allow it.",
+        "retryable": false,
+        "details": {
+          "requiredScope": "budget:write"
+        }
+      }
+    }
+  }
+}
