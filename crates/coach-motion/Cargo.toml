@@ -1,0 +1,13 @@
+[package]
+name = "coach-motion"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+coach-core = { path = "../coach-core" }
+# Trigonometry in pure Rust. `std` calls each platform's own maths library, whose last bits differ.
+libm = { version = "=0.2.16", default-features = false }
+serde.workspace = true
+serde_json = "=1.0.154"
