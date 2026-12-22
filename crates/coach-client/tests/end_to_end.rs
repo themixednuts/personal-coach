@@ -180,7 +180,11 @@ fn on_big_stack<F: Future<Output = ()> + 'static>(test: fn() -> F) {
                 .enable_all()
                 .build()
                 .unwrap()
-                .block_on(test())
+                .block_on(async {
+                    tokio::time::timeout(std::time::Duration::from_secs(120), test())
+                        .await
+                        .expect("the test is stuck");
+                })
         })
         .unwrap()
         .join()

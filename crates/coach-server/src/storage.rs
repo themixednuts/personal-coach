@@ -154,6 +154,13 @@ impl CoachDb {
         self.run(TransactionConfig::Immediate, work).await
     }
 
+    /// Makes every write fail, as a full disk does, until it is called with `false`.
+    #[cfg(test)]
+    pub async fn refuse_writes(&self, refuse: bool) {
+        let db = self.db.lock().await;
+        db.conn().pragma_update(None, "query_only", refuse).unwrap();
+    }
+
     /// Runs an immediate transaction synchronously during startup/setup before the database is
     /// shared across concurrent tasks.
     pub fn write_sync<T>(
