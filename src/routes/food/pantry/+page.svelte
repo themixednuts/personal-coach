@@ -239,7 +239,10 @@
 			<div class="pc-row is-fact"><dt class="pc-row__meta">Expiry</dt><dd class:soon={exp?.soon}>{exp?.text ?? 'Not set'}</dd></div>
 			<div class="pc-row is-fact">
 				<dt class="pc-row__meta">Paid</dt>
-				<dd>{item.price ? `${dollars(item.price.cents)} for ${qtyText(item.price.amount)} ${item.price.unit}` : 'Not recorded'}</dd>
+				<dd>
+					{#if item.price?.deletedAt}Removed{:else if item.price}{dollars(item.price.cents)} for {qtyText(item.price.amount)}
+						{item.price.unit}{:else}Not recorded{/if}
+				</dd>
 			</div>
 		</dl>
 		{#if !item.price}

@@ -58,7 +58,7 @@ const prefs = <K extends readonly string[]>(keys: K) =>
 /** `GET /v1/health/status`: Apple Health link state and share choices. */
 export const HealthStatus = Schema.Struct({
 	deviceId: Schema.String,
-	deviceName: Schema.NullOr(Schema.String),
+	deviceName: Schema.String,
 	linked: Schema.Boolean,
 	readPrefs: prefs(readPrefKeys),
 	writePrefs: prefs(writePrefKeys),

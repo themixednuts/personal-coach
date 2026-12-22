@@ -1,0 +1,19 @@
+{
+  "pantryStaples": [
+    "water",
+    "salt"
+  ],
+  "tabOrder": [
+    "today",
+    "fitness",
+    "nutrition",
+    "kitchen",
+    "career"
+  ],
+  "version": 1,
+  "voice": {
+    "enabled": false,
+    "language": "auto",
+    "model": "parakeet_unified_en"
+  }
+}

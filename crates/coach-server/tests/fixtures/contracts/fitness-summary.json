@@ -1,0 +1,14 @@
+{
+  "activeSessionId": "00000000-0000-4000-8000-000000000001",
+  "date": "2031-03-12",
+  "exercises": 2,
+  "finishedSessions": [
+    {
+      "finishedAt": "2031-03-12T12:10:01.000Z",
+      "id": "00000000-0000-4000-8000-000000000002",
+      "sets": 2,
+      "title": "Legs · Example Gym"
+    }
+  ],
+  "setsLogged": 5
+}

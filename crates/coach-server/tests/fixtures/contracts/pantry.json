@@ -1,0 +1,86 @@
+[
+  {
+    "addedAt": "2031-03-10T13:00:17.000Z",
+    "deletedAt": null,
+    "expiresOn": "2031-09-30",
+    "gtin": "09521234543213",
+    "id": "00000000-0000-4000-8000-000000000001",
+    "location": "pantry",
+    "name": "Examplebeans",
+    "price": {
+      "amount": 400.0,
+      "cents": 149,
+      "deletedAt": null,
+      "id": "00000000-0000-4000-8000-000000000002",
+      "ingredientId": "examplebean",
+      "observedOn": "2031-03-10",
+      "unit": "g"
+    },
+    "productId": "00000000-0000-4000-8000-000000000003",
+    "quantity": 400.0,
+    "unit": "g",
+    "updatedAt": "2031-03-10T13:00:17.000Z",
+    "version": 1
+  },
+  {
+    "addedAt": "2031-03-10T13:00:21.000Z",
+    "deletedAt": null,
+    "expiresOn": null,
+    "gtin": null,
+    "id": "00000000-0000-4000-8000-000000000004",
+    "location": "freezer",
+    "name": "Inventedpeppers",
+    "price": {
+      "amount": 4.0,
+      "cents": 320,
+      "deletedAt": null,
+      "id": "00000000-0000-4000-8000-000000000005",
+      "ingredientId": "inventedpepper",
+      "observedOn": "2031-03-10",
+      "unit": "each"
+    },
+    "productId": null,
+    "quantity": 0.0,
+    "unit": "each",
+    "updatedAt": "2031-03-10T13:00:21.000Z",
+    "version": 1
+  },
+  {
+    "addedAt": "2031-03-10T13:00:18.000Z",
+    "deletedAt": null,
+    "expiresOn": null,
+    "gtin": null,
+    "id": "00000000-0000-4000-8000-000000000006",
+    "location": "fridge",
+    "name": "Leftover something",
+    "price": null,
+    "productId": null,
+    "quantity": 1.5,
+    "unit": "cup",
+    "updatedAt": "2031-03-10T13:00:18.000Z",
+    "version": 1
+  },
+  {
+    "addedAt": "2031-03-10T13:00:19.000Z",
+    "deletedAt": null,
+    "expiresOn": null,
+    "gtin": null,
+    "id": "00000000-0000-4000-8000-000000000007",
+    "location": "pantry",
+    "name": "Pretendoil",
+    "price": {
+      "amount": 1.0,
+      "cents": 700,
+      "deletedAt": "2031-03-10T13:00:20.000Z",
+      "id": "00000000-0000-4000-8000-000000000008",
+      "ingredientId": "pretendoil",
+      "observedOn": "2031-03-10",
+      "unit": "l"
+    },
+    "productId": null,
+    "quantity": 0.5,
+    "unit": "tbsp",
+    "updatedAt": "2031-03-10T13:00:19.000Z",
+    "version": 1
+  }
+]

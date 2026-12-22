@@ -1,0 +1,50 @@
+{
+  "items": [
+    {
+      "category": "strength",
+      "equipment": [
+        "barbell",
+        "squatRack"
+      ],
+      "id": "barbell-squat",
+      "level": "beginner",
+      "mediaKind": "video3d",
+      "name": "Barbell Squat",
+      "primaryAreas": [
+        "quadriceps"
+      ],
+      "thumbnailUrl": "/media/fitness/barbell-back-squat.jpg"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "bodyOnly"
+      ],
+      "id": "bodyweight-squat",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Bodyweight Squat",
+      "primaryAreas": [
+        "quadriceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/bodyweight-squat/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "machine"
+      ],
+      "id": "chair-squat",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Chair Squat",
+      "primaryAreas": [
+        "quadriceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/chair-squat/image/0"
+    }
+  ],
+  "limit": 3,
+  "offset": 0,
+  "total": 56
+}

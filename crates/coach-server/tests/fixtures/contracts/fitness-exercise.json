@@ -1,0 +1,103 @@
+{
+  "aliases": [
+    "Barbell back squat"
+  ],
+  "category": "strength",
+  "equipment": [
+    "barbell",
+    "squatRack"
+  ],
+  "force": "push",
+  "id": "barbell-squat",
+  "instructions": [
+    "This exercise is best performed inside a squat rack for safety purposes. To begin, first set the bar on a rack to just below shoulder level. Once the correct height is chosen and the bar is loaded, step under the bar and place the back of your shoulders (slightly below the neck) across it.",
+    "Hold on to the bar using both arms at each side and lift it off the rack by first pushing with your legs and at the same time straightening your torso.",
+    "Step away from the rack and position your legs using a shoulder width medium stance with the toes slightly pointed out. Keep your head up at all times and also maintain a straight back. This will be your starting position. (Note: For the purposes of this discussion we will use the medium stance described above which targets overall development; however you can choose any of the three stances discussed in the foot stances section).",
+    "Begin to slowly lower the bar by bending the knees and hips as you maintain a straight posture with the head up. Continue down until the angle between the upper leg and the calves becomes slightly less than 90-degrees. Inhale as you perform this portion of the movement. Tip: If you performed the exercise correctly, the front of the knees should make an imaginary straight line with the toes that is perpendicular to the front. If your knees are past that imaginary line (if they are past your toes) then you are placing undue stress on the knee and the exercise has been performed incorrectly.",
+    "Begin to raise the bar as you exhale by pushing the floor with the heel of your foot as you straighten the legs again and go back to the starting position.",
+    "Repeat for the recommended amount of repetitions."
+  ],
+  "level": "beginner",
+  "mechanic": "compound",
+  "media": [
+    {
+      "credit": "GymPlan exercise library",
+      "cues": [
+        {
+          "atMs": 330,
+          "cue": "Rest bar on upper back; stand tall.",
+          "label": "Set"
+        },
+        {
+          "atMs": 2650,
+          "cue": "Bend knees and sit hips back.",
+          "label": "Lower"
+        },
+        {
+          "atMs": 5960,
+          "cue": "Keep heels down.",
+          "label": "Bottom"
+        },
+        {
+          "atMs": 7620,
+          "cue": "Drive through feet back to standing.",
+          "label": "Stand"
+        }
+      ],
+      "kind": "video3d",
+      "license": "CC0 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "mediaType": "video/mp4",
+      "posterUrl": "/media/fitness/barbell-back-squat.jpg",
+      "sourceUrl": "https://github.com/namnq/workout-free-videos/blob/v2.0.0/media/video/barbell-back-squat.mp4",
+      "title": "Barbell back squat demonstration",
+      "url": "/media/fitness/barbell-back-squat.mp4"
+    },
+    {
+      "credit": "free-exercise-db by yuhonas",
+      "kind": "image",
+      "license": "Unlicense (public domain)",
+      "licenseUrl": "https://unlicense.org",
+      "sourceUrl": "https://raw.githubusercontent.com/yuhonas/free-exercise-db/f00c92c7dcf1216a928a52c3706c7ce8e2f71ed5/exercises/Barbell_Squat/0.jpg",
+      "url": "/v1/fitness/exercises/barbell-squat/image/0"
+    },
+    {
+      "credit": "free-exercise-db by yuhonas",
+      "kind": "image",
+      "license": "Unlicense (public domain)",
+      "licenseUrl": "https://unlicense.org",
+      "sourceUrl": "https://raw.githubusercontent.com/yuhonas/free-exercise-db/f00c92c7dcf1216a928a52c3706c7ce8e2f71ed5/exercises/Barbell_Squat/1.jpg",
+      "url": "/v1/fitness/exercises/barbell-squat/image/1"
+    }
+  ],
+  "mediaKind": "video3d",
+  "name": "Barbell Squat",
+  "primaryAreas": [
+    "quadriceps"
+  ],
+  "primaryMuscles": [
+    "quadriceps"
+  ],
+  "secondaryAreas": [
+    "calves",
+    "gluteal",
+    "hamstring",
+    "lower-back"
+  ],
+  "secondaryMuscles": [
+    "calves",
+    "glutes",
+    "hamstrings",
+    "lower back"
+  ],
+  "source": {
+    "attribution": "free-exercise-db by yuhonas",
+    "license": "Unlicense (public domain)",
+    "licenseUrl": "https://unlicense.org",
+    "name": "free-exercise-db",
+    "sourceId": "Barbell_Squat",
+    "url": "https://github.com/yuhonas/free-exercise-db/blob/f00c92c7dcf1216a928a52c3706c7ce8e2f71ed5/exercises/Barbell_Squat.json"
+  },
+  "thumbnailUrl": "/media/fitness/barbell-back-squat.jpg",
+  "unmappedMuscles": []
+}

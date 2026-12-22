@@ -177,6 +177,8 @@ const SetResult = Schema.Struct({
 	reps: num,
 	durationSec: num,
 	loadLb: num,
+	/** The owner's own rating of perceived exertion; null when they gave none. */
+	rpe: num,
 	performedAt: Schema.String
 });
 

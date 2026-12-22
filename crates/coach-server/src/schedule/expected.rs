@@ -262,7 +262,7 @@ pub(super) struct ExpectedQuery {
 /// `around`: `now` (default) or an RFC 3339 time.
 pub(super) fn around(value: Option<&str>) -> Result<Timestamp, StatusCode> {
     match value.map(str::trim) {
-        None | Some("" | "now") => Ok(Timestamp::now()),
+        None | Some("" | "now") => Ok(crate::clock::now()),
         Some(text) => text.parse().map_err(|_| StatusCode::UNPROCESSABLE_ENTITY),
     }
 }

@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "ead73e31-06f6-42c3-aea0-f53a41e00a47",
+  "id": "d98a537e-5415-4c07-99f6-4734dc9aa1a2",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -311,6 +311,23 @@
       "table": "training_set",
       "name": "training_set_load_tenths_lb_check",
       "value": "load_tenths_lb BETWEEN 0 AND 15000"
+    },
+    {
+      "entityType": "columns",
+      "table": "training_set",
+      "name": "rpe_tenths",
+      "type": "INTEGER",
+      "notNull": false,
+      "autoincrement": null,
+      "default": null,
+      "generated": null,
+      "collate": null
+    },
+    {
+      "entityType": "checks",
+      "table": "training_set",
+      "name": "training_set_rpe_tenths_check",
+      "value": "rpe_tenths BETWEEN 10 AND 100 AND rpe_tenths % 5 = 0"
     },
     {
       "entityType": "columns",

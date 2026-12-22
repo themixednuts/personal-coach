@@ -57,18 +57,20 @@ export const PantryItem = Schema.Struct({
 	location: Schema.Literals(pantryLocations),
 	expiresOn: Schema.NullOr(Schema.String),
 	version: Schema.Number,
-	/** What the owner paid (Wave 2A), or null. `amount unit` is what the price bought. */
-	price: Schema.optionalKey(
-		Schema.NullOr(
-			Schema.Struct({
-				id: Schema.String,
-				ingredientId: Schema.String,
-				cents: Schema.Number,
-				amount: Schema.Number,
-				unit: Schema.String,
-				observedOn: Schema.String
-			})
-		)
+	/**
+	 * What the owner paid (Wave 2A), or null. `amount unit` is what the price bought. A price
+	 * taken back stays here with `deletedAt` set, and is no longer what the item cost.
+	 */
+	price: Schema.NullOr(
+		Schema.Struct({
+			id: Schema.String,
+			ingredientId: Schema.String,
+			cents: Schema.Number,
+			amount: Schema.Number,
+			unit: Schema.String,
+			observedOn: Schema.String,
+			deletedAt: Schema.NullOr(Schema.String)
+		})
 	)
 });
 export type PantryItem = typeof PantryItem.Type;
@@ -162,26 +164,26 @@ export const Preferences = Schema.Struct({
 
 const Nutrients = Schema.Struct({ kcal: num, proteinG: num, carbsG: num, fatG: num });
 
-/** `GET /v1/foods/barcode/{code}`: the product, cached from USDA or Open Food Facts. */
+/**
+ * `GET /v1/foods/barcode/{code}`: the product, cached from USDA or Open Food Facts. A source can
+ * leave out anything but its own name, so a known barcode can have no product name.
+ */
 export const BarcodeLookup = Schema.Struct({
 	product: Schema.NullOr(
 		Schema.Struct({
 			id: Schema.String,
 			gtin: Schema.NullOr(Schema.String),
-			name: Schema.String,
+			name: Schema.NullOr(Schema.String),
 			brand: Schema.NullOr(Schema.String),
 			servingSize: Schema.NullOr(
-				Schema.Union([
-					Schema.String,
-					Schema.Struct({
-						text: Schema.optional(Schema.NullOr(Schema.String)),
-						amount: Schema.optional(num),
-						unit: Schema.optional(Schema.NullOr(Schema.String))
-					})
-				])
+				Schema.Struct({
+					text: Schema.NullOr(Schema.String),
+					amount: num,
+					unit: Schema.NullOr(Schema.String)
+				})
 			),
 			per100: Schema.NullOr(Nutrients),
-			per100Unit: Schema.Literals(['g', 'ml']),
+			per100Unit: Schema.NullOr(Schema.Literals(['g', 'ml'])),
 			perServing: Schema.NullOr(Nutrients),
 			source: Schema.Literals(['usda', 'openFoodFacts', 'user']),
 			sourceUrl: Schema.NullOr(Schema.String),

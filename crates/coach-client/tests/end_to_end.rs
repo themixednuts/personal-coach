@@ -180,7 +180,11 @@ fn on_big_stack<F: Future<Output = ()> + 'static>(test: fn() -> F) {
                 .enable_all()
                 .build()
                 .unwrap()
-                .block_on(test())
+                .block_on(async {
+                    tokio::time::timeout(std::time::Duration::from_secs(120), test())
+                        .await
+                        .expect("the test is stuck");
+                })
         })
         .unwrap()
         .join()
@@ -408,6 +412,64 @@ fn offline_writes_wait_and_land_once_connected() {
             1
         );
         world.assert_pantry_matches().await;
+    });
+}
+
+/// The owner's RPE reaches the server and comes back on the set and its workout. A set without
+/// one stays without one.
+#[test]
+fn a_sets_rpe_is_kept_and_never_filled_in() {
+    on_big_stack(|| async {
+        let world = world("rpe").await;
+        let plan = json!({
+            "version": 0, "goal": "strength", "experience": "intermediate", "daysPerWeek": 1,
+            "preferredDays": ["mon"], "sessionMinutes": 45, "splitMode": "automatic",
+            "locations": [{
+                "id": "home", "name": "Home", "isDefault": true, "equipment": [],
+                "dumbbellIncrements": null
+            }],
+            "limitations": [], "exercisePrefs": {}, "units": "lb", "defaultRestSec": null,
+            "includeWarmup": true
+        });
+        world
+            .web_ok(Method::Put, "/v1/fitness/plan", Some(plan))
+            .await;
+        let workout = world
+            .web_ok(
+                Method::Post,
+                "/v1/fitness/plan/sessions",
+                Some(json!({ "requestId": uuid::Uuid::new_v4() })),
+            )
+            .await;
+        let exercise = &workout["workout"]["exercises"][0];
+        let effort = match exercise["prescription"]["kind"].as_str() {
+            Some("seconds") => "durationSec",
+            _ => "reps",
+        };
+        let set = json!({
+            "exerciseId": exercise["exerciseId"], effort: 8, "workoutSessionId": workout["id"]
+        });
+        let mut rated = set.clone();
+        rated["rpe"] = json!(8.5);
+        world.network.offline(true);
+        let [rated, unrated] = [rated, set].map(|set| {
+            world
+                .queue(Method::Post, "/v1/fitness/plan/sets", Some(set))
+                .request_id
+        });
+        world.network.offline(false);
+        let report = world.sync(SyncOutcome::UpToDate).await;
+        assert_eq!((report.sent, report.waiting), (2, 0));
+
+        let set = |id: &str| world.mirrored(EntityType::TrainingSet, id).unwrap();
+        assert_eq!(set(&rated)["rpe"], json!(8.5));
+        assert_eq!(set(&unrated).get("rpe"), Some(&Value::Null));
+        let id = workout["id"].as_str().unwrap();
+        let workout = world.mirrored(EntityType::WorkoutSession, id).unwrap();
+        let sets = workout["logged"][0]["sets"].as_array().unwrap();
+        let mut rpes: Vec<_> = sets.iter().map(|set| set["rpe"].as_f64()).collect();
+        rpes.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert_eq!(rpes, [None, Some(8.5)]);
     });
 }
 

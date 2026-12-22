@@ -9,10 +9,11 @@ export const Lead = Schema.Struct({
 	id: Schema.String,
 	company: Schema.String,
 	role: Schema.String,
-	location: text,
+	/** Empty when not given, like `contact.title` and `evidence.proof`. */
+	location: Schema.String,
 	comp: text,
 	stage: Schema.Literals(stages),
-	contact: Schema.NullOr(Schema.Struct({ name: text, title: text })),
+	contact: Schema.NullOr(Schema.Struct({ name: Schema.String, title: Schema.String })),
 	fit: text,
 	evidence: Schema.Array(
 		Schema.Struct({
@@ -22,7 +23,7 @@ export const Lead = Schema.Struct({
 			guideUrl: text
 		})
 	),
-	nextStep: Schema.NullOr(Schema.Struct({ text: Schema.String, dueOn: text, time: text })),
+	nextStep: Schema.NullOr(Schema.Struct({ text: Schema.String, dueOn: Schema.String, time: text })),
 	log: Schema.Array(Schema.Struct({ at: Schema.String, text: Schema.String })),
 	sample: Schema.Boolean,
 	version: Schema.Number

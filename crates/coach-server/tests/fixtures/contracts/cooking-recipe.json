@@ -1,0 +1,242 @@
+{
+  "back": null,
+  "canLogFood": true,
+  "clip": null,
+  "cookMinutes": null,
+  "declaredNutrition": {
+    "basis": "page",
+    "perServing": {
+      "carbsG": null,
+      "fatG": 0.0,
+      "fiberG": null,
+      "kcal": 412.5,
+      "proteinG": 18.0,
+      "saturatedFatG": null,
+      "sodiumMg": null,
+      "sugarG": null
+    },
+    "servingSize": "1 bowl"
+  },
+  "dishId": "00000000-0000-4000-8000-000000000001",
+  "dishName": "Example Bean Bowl",
+  "id": "00000000-0000-4000-8000-000000000002",
+  "imageUrl": "/v1/recipes/00000000-0000-4000-8000-000000000002/image",
+  "ingredients": [
+    {
+      "item": "examplebeans",
+      "line": "2 cups examplebeans, rinsed",
+      "note": "rinsed",
+      "pantry": {
+        "notCountedReason": null,
+        "short": null,
+        "shortUnit": null,
+        "status": "amountUnknown"
+      },
+      "position": 0,
+      "quantity": 2.0,
+      "quantityMax": null,
+      "section": null,
+      "unit": "cup",
+      "usage": "needed"
+    },
+    {
+      "item": "pretendoil",
+      "line": "1 to 2 tbsp pretendoil",
+      "note": null,
+      "pantry": {
+        "notCountedReason": null,
+        "short": 0.5,
+        "shortUnit": "tbsp",
+        "status": "short"
+      },
+      "position": 1,
+      "quantity": 1.0,
+      "quantityMax": 2.0,
+      "section": null,
+      "unit": "tbsp",
+      "usage": "needed"
+    },
+    {
+      "item": "inventedpeppers",
+      "line": "3 inventedpeppers",
+      "note": null,
+      "pantry": {
+        "notCountedReason": null,
+        "short": 3.0,
+        "shortUnit": "each",
+        "status": "none"
+      },
+      "position": 2,
+      "quantity": 3.0,
+      "quantityMax": null,
+      "section": null,
+      "unit": null,
+      "usage": "needed"
+    },
+    {
+      "item": null,
+      "line": "salt to taste",
+      "note": null,
+      "pantry": {
+        "notCountedReason": "toTaste",
+        "short": null,
+        "shortUnit": null,
+        "status": "notCounted"
+      },
+      "position": 3,
+      "quantity": null,
+      "quantityMax": null,
+      "section": null,
+      "unit": null,
+      "usage": "toTaste"
+    },
+    {
+      "item": "cilantro",
+      "line": "1/4 cup cilantro, for garnish (optional)",
+      "note": "for garnish (optional)",
+      "pantry": {
+        "notCountedReason": "optional",
+        "short": null,
+        "shortUnit": null,
+        "status": "notCounted"
+      },
+      "position": 4,
+      "quantity": 0.25,
+      "quantityMax": null,
+      "section": null,
+      "unit": "cup",
+      "usage": "optional"
+    }
+  ],
+  "name": "Example Bean Bowl",
+  "next": 2,
+  "nutrition": {
+    "basis": "page",
+    "computed": {
+      "atLeastPerServing": {
+        "carbsG": 18.0,
+        "fatG": 3.8,
+        "fiberG": null,
+        "kcal": 132.0,
+        "proteinG": 6.8,
+        "saturatedFatG": null,
+        "sodiumMg": null,
+        "sugarG": null
+      },
+      "atLeastWholeRecipe": {
+        "carbsG": 71.0,
+        "fatG": 15.0,
+        "fiberG": null,
+        "kcal": 527.0,
+        "proteinG": 27.0,
+        "saturatedFatG": null,
+        "sodiumMg": null,
+        "sugarG": null
+      },
+      "counted": [
+        {
+          "fdcId": 900001,
+          "food": "Examplebeans",
+          "grams": 340.0,
+          "ingredientId": "examplebean",
+          "line": "2 cups examplebeans, rinsed",
+          "position": 0,
+          "usedLower": false
+        },
+        {
+          "fdcId": 900002,
+          "food": "Pretendoil",
+          "grams": 13.5,
+          "ingredientId": "pretendoil",
+          "line": "1 to 2 tbsp pretendoil",
+          "position": 1,
+          "usedLower": true
+        }
+      ],
+      "missing": [
+        {
+          "ingredientId": "inventedpepper",
+          "line": "3 inventedpeppers",
+          "position": 2,
+          "reason": "noFdcFood"
+        },
+        {
+          "ingredientId": "cilantro",
+          "line": "1/4 cup cilantro, for garnish (optional)",
+          "position": 4,
+          "reason": "noFdcFood"
+        }
+      ],
+      "notCounted": [
+        {
+          "line": "salt to taste",
+          "position": 3,
+          "reason": "toTaste"
+        }
+      ],
+      "perServing": {
+        "carbsG": null,
+        "fatG": null,
+        "fiberG": null,
+        "kcal": null,
+        "proteinG": null,
+        "saturatedFatG": null,
+        "sodiumMg": null,
+        "sugarG": null
+      },
+      "wholeRecipe": {
+        "carbsG": null,
+        "fatG": null,
+        "fiberG": null,
+        "kcal": null,
+        "proteinG": null,
+        "saturatedFatG": null,
+        "sodiumMg": null,
+        "sugarG": null
+      }
+    },
+    "label": "From the recipe page",
+    "otherBasisNote": null,
+    "perServing": {
+      "carbsG": null,
+      "fatG": 0.0,
+      "fiberG": null,
+      "kcal": 413.0,
+      "proteinG": 18.0,
+      "saturatedFatG": null,
+      "sodiumMg": null,
+      "sugarG": null
+    },
+    "servings": 4
+  },
+  "prepMinutes": null,
+  "servingSize": "1 bowl",
+  "servings": 4,
+  "sourceName": "recipes.example.com",
+  "step": 1,
+  "stepCount": 2,
+  "steps": [
+    {
+      "clip": null,
+      "cue": null,
+      "minutes": null,
+      "number": 1,
+      "position": 0,
+      "section": "Beans",
+      "text": "Simmer the beans for 20 minutes."
+    },
+    {
+      "clip": null,
+      "cue": null,
+      "minutes": null,
+      "number": 2,
+      "position": 1,
+      "section": "Bowl",
+      "text": "Slice the peppers and toss with the oil."
+    }
+  ],
+  "totalMinutes": 35,
+  "variationLabel": "recipes.example.com",
+  "videoUrl": null,
+  "yieldText": "4 servings"
+}

@@ -1,0 +1,117 @@
+{
+  "back": null,
+  "canLogFood": false,
+  "clip": null,
+  "cookMinutes": null,
+  "declaredNutrition": null,
+  "dishId": "00000000-0000-4000-8000-000000000001",
+  "dishName": "Example Mystery Stew",
+  "id": "00000000-0000-4000-8000-000000000002",
+  "imageUrl": null,
+  "ingredients": [
+    {
+      "item": null,
+      "line": "examplebeans",
+      "note": null,
+      "pantry": {
+        "notCountedReason": null,
+        "short": null,
+        "shortUnit": null,
+        "status": "amountUnknown"
+      },
+      "position": 0,
+      "quantity": null,
+      "quantityMax": null,
+      "section": null,
+      "unit": null,
+      "usage": "needed"
+    },
+    {
+      "item": null,
+      "line": "a little of everything",
+      "note": null,
+      "pantry": {
+        "notCountedReason": null,
+        "short": null,
+        "shortUnit": null,
+        "status": "none"
+      },
+      "position": 1,
+      "quantity": null,
+      "quantityMax": null,
+      "section": null,
+      "unit": null,
+      "usage": "needed"
+    }
+  ],
+  "name": "Example Mystery Stew",
+  "next": 2,
+  "nutrition": {
+    "basis": "computed",
+    "computed": {
+      "atLeastPerServing": null,
+      "atLeastWholeRecipe": {
+        "carbsG": null,
+        "fatG": null,
+        "fiberG": null,
+        "kcal": null,
+        "proteinG": null,
+        "saturatedFatG": null,
+        "sodiumMg": null,
+        "sugarG": null
+      },
+      "counted": [],
+      "missing": [
+        {
+          "ingredientId": "examplebean",
+          "line": "examplebeans",
+          "position": 0,
+          "reason": "noQuantity"
+        },
+        {
+          "ingredientId": "little-everything",
+          "line": "a little of everything",
+          "position": 1,
+          "reason": "noFdcFood"
+        }
+      ],
+      "notCounted": [],
+      "perServing": null,
+      "wholeRecipe": {
+        "carbsG": null,
+        "fatG": null,
+        "fiberG": null,
+        "kcal": null,
+        "proteinG": null,
+        "saturatedFatG": null,
+        "sodiumMg": null,
+        "sugarG": null
+      }
+    },
+    "label": "Computed from USDA FoodData Central",
+    "otherBasisNote": null,
+    "perServing": null,
+    "servings": null
+  },
+  "prepMinutes": null,
+  "servingSize": null,
+  "servings": null,
+  "sourceName": "recipes.example.com",
+  "step": 1,
+  "stepCount": 1,
+  "steps": [
+    {
+      "clip": null,
+      "cue": null,
+      "minutes": null,
+      "number": 1,
+      "position": 0,
+      "section": null,
+      "text": "Cook until done."
+    }
+  ],
+  "totalMinutes": null,
+  "variationLabel": "recipes.example.com",
+  "videoUrl": null,
+  "yieldText": null
+}

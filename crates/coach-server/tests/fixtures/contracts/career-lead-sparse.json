@@ -1,0 +1,18 @@
+{
+  "comp": null,
+  "company": "Pretend Pots",
+  "contact": null,
+  "createdAt": "2031-03-12T16:50:27.000Z",
+  "deletedAt": null,
+  "evidence": [],
+  "fit": null,
+  "id": "00000000-0000-4000-8000-000000000001",
+  "location": "",
+  "log": [],
+  "nextStep": null,
+  "role": "Potter",
+  "sample": false,
+  "stage": "sourced",
+  "updatedAt": "2031-03-12T16:50:27.000Z",
+  "version": 1
+}

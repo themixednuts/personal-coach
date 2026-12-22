@@ -11,10 +11,10 @@ export const Block = Schema.Struct({
 	source: Schema.NonEmptyString,
 	area: Schema.NonEmptyString,
 	title: Schema.NonEmptyString,
-	/** A factual sub-line from stored state; absent or null when unknown (Wave 1.2). */
-	reason: Schema.optional(Schema.NullOr(Schema.String)),
+	/** A factual sub-line from stored state; null when unknown (Wave 1.2). */
+	reason: Schema.NullOr(Schema.String),
 	/** Finished (a workout, a career log) or checked off. */
-	done: Schema.optional(Schema.Boolean),
+	done: Schema.Boolean,
 	kind: Schema.Literals(['block', 'calendarEvent', 'reminder']),
 	sample: Schema.Boolean,
 	start: Schema.String,

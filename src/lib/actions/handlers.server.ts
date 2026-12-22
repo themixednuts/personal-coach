@@ -133,6 +133,7 @@ const handlers = {
 		reps?: number;
 		durationSec?: number;
 		loadLb?: number;
+		rpe?: number;
 		workoutSessionId?: string;
 		requestId?: string;
 	}) =>
@@ -144,6 +145,7 @@ const handlers = {
 					? { durationSec: String(input.durationSec) }
 					: { reps: num(input.reps) }),
 				loadLb: num(input.loadLb),
+				rpe: num(input.rpe),
 				...(input.workoutSessionId ? { workoutSessionId: input.workoutSessionId } : {})
 			}),
 			{

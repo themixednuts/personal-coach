@@ -30,6 +30,7 @@ CREATE TABLE `training_set` (
 	`reps` INTEGER,
 	`duration_sec` INTEGER,
 	`load_tenths_lb` INTEGER,
+	`rpe_tenths` INTEGER,
 	`recorded_at` TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL,
 	`performed_at` TEXT,
 	`workout_session_id` TEXT,
@@ -37,6 +38,7 @@ CREATE TABLE `training_set` (
 	CONSTRAINT `training_set_reps_check` CHECK(reps BETWEEN 1 AND 1000),
 	CONSTRAINT `training_set_duration_sec_check` CHECK(duration_sec BETWEEN 1 AND 3600),
 	CONSTRAINT `training_set_load_tenths_lb_check` CHECK(load_tenths_lb BETWEEN 0 AND 15000),
+	CONSTRAINT `training_set_rpe_tenths_check` CHECK(rpe_tenths BETWEEN 10 AND 100 AND rpe_tenths % 5 = 0),
 	CONSTRAINT `training_set_effort` CHECK((reps IS NULL) <> (duration_sec IS NULL))
 );
 --> statement-breakpoint

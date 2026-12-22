@@ -1,0 +1,38 @@
+[
+  {
+    "bytes": 28,
+    "createdAt": "2031-03-12T16:50:23.000Z",
+    "deletedAt": null,
+    "durationMs": null,
+    "id": "00000000-0000-4000-8000-000000000001",
+    "kind": "clip",
+    "label": null,
+    "mime": "video/webm",
+    "sha256": "bbf0d343e2f9b800499d885f2feaa01c6234f682a4c6d7b0086e203a6e117192",
+    "takenOn": null
+  },
+  {
+    "bytes": 21,
+    "createdAt": "2031-03-12T16:50:22.000Z",
+    "deletedAt": null,
+    "durationMs": 12500,
+    "id": "00000000-0000-4000-8000-000000000002",
+    "kind": "clip",
+    "label": null,
+    "mime": "video/webm",
+    "sha256": "e09befc8a4e1730d987ba03843704f8487a2d8961f88f0076f94c31c1acf02bd",
+    "takenOn": null
+  },
+  {
+    "bytes": 28,
+    "createdAt": "2031-03-12T16:50:21.000Z",
+    "deletedAt": null,
+    "durationMs": null,
+    "id": "00000000-0000-4000-8000-000000000003",
+    "kind": "photo",
+    "label": "Front café",
+    "mime": "image/png",
+    "sha256": "a010b05bd441d6c7d4c3ce317e81256e100141aaeef4b648f47b4986a51594af",
+    "takenOn": "2031-03-12"
+  }
+]

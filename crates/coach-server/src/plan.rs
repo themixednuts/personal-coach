@@ -25,7 +25,7 @@ use axum::{
     routing::{get, post},
 };
 use coach_core::exercises::Exercise;
-use coach_core::fitness::{LibrarySet, SetEffort, parse_set_load};
+use coach_core::fitness::{LibrarySet, SetEffort, parse_set_load, parse_set_rpe};
 use coach_core::plan::{DayType, FieldError, LocationPreset, PlanGoal, PlanVersion, Weekday};
 use coach_core::schedule::{
     AppAction, ItemKind, ScheduleDay, ScheduleItem, ScheduleSource, ScheduleTime,
@@ -46,6 +46,7 @@ mod sessions;
 pub use sessions::summary_routes;
 pub(crate) use sessions::{session_missing, session_record};
 
+use crate::clock;
 use crate::storage::{
     CoachDb, DbResult, InsertTrainingPlan, InsertTrainingSet, Schema, SelectTrainingPlan,
     SelectTrainingSet, SelectWorkoutSession, StorageError, Tx, UpdateTrainingPlan, nullable,
@@ -193,7 +194,7 @@ async fn today(State(state): State<Arc<PlanState>>, Query(query): Query<TodayQue
             }
         }
     };
-    let through = Timestamp::now();
+    let through = clock::now();
     let Ok(since) = through.checked_sub(SignedDuration::from_hours(training::WINDOW_DAYS * 24))
     else {
         return message(StatusCode::INTERNAL_SERVER_ERROR, "Clock error.");
@@ -249,6 +250,8 @@ struct SetBody {
     duration_sec: String,
     #[serde(default, deserialize_with = "text_or_number")]
     load_lb: String,
+    #[serde(default, deserialize_with = "text_or_number")]
+    rpe: String,
     #[serde(default)]
     performed_at: Option<Timestamp>,
     #[serde(default)]
@@ -263,6 +266,7 @@ impl PlanState {
         let effort = SetEffort::parse(&body.reps, &body.duration_sec)
             .map_err(|(name, text)| field(name, text))?;
         let load_tenths_lb = parse_set_load(&body.load_lb).map_err(|text| field("loadLb", text))?;
+        let rpe_tenths = parse_set_rpe(&body.rpe).map_err(|text| field("rpe", text))?;
         if body
             .performed_at
             .is_some_and(|at| at > now + SignedDuration::from_mins(5))
@@ -274,6 +278,7 @@ impl PlanState {
             exercise_id: exercise.id.clone(),
             effort,
             load_tenths_lb,
+            rpe_tenths,
             performed_at: body.performed_at,
             workout_session_id: body.workout_session_id,
         })
@@ -281,11 +286,11 @@ impl PlanState {
 }
 
 async fn record(State(state): State<Arc<PlanState>>, body: Bytes) -> Response {
-    let set =
-        match parse_body::<SetBody>(&body).and_then(|body| state.prepare(body, Timestamp::now())) {
-            Ok(set) => set,
-            Err(response) => return response,
-        };
+    let set = match parse_body::<SetBody>(&body).and_then(|body| state.prepare(body, clock::now()))
+    {
+        Ok(set) => set,
+        Err(response) => return response,
+    };
     let recorded = state.db.write(move |tx, s| record_set(tx, s, &set)).await;
     match recorded {
         Ok(Ok(true)) => StatusCode::NO_CONTENT.into_response(),
@@ -310,6 +315,8 @@ struct LoggedSet {
     reps: Option<u16>,
     duration_sec: Option<u16>,
     load_lb: Option<f64>,
+    /// The owner's own entry; `null` when they gave none.
+    rpe: Option<f64>,
     performed_at: String,
     workout_session_id: Option<String>,
 }
@@ -447,6 +454,7 @@ fn record_set(tx: &Tx<'_>, s: Schema, set: &LibrarySet) -> DbResult<Result<bool,
             && receipt.reps == reps
             && receipt.duration_sec == duration_sec
             && receipt.load_tenths_lb == set.load_tenths_lb
+            && receipt.rpe_tenths == set.rpe_tenths
             && receipt.performed_at == performed_at
             && receipt.workout_session_id == session));
     }
@@ -460,6 +468,7 @@ fn record_set(tx: &Tx<'_>, s: Schema, set: &LibrarySet) -> DbResult<Result<bool,
             .with_reps(nullable(reps))
             .with_duration_sec(nullable(duration_sec))
             .with_load_tenths_lb(nullable(set.load_tenths_lb))
+            .with_rpe_tenths(nullable(set.rpe_tenths))
             .with_performed_at(nullable(performed_at))
             .with_workout_session_id(nullable(session.as_deref()))])
         .execute()?;
@@ -511,6 +520,7 @@ fn logged_set(row: SelectTrainingSet) -> LoggedSet {
         reps: row.reps,
         duration_sec: row.duration_sec,
         load_lb: row.load_tenths_lb.map(|load| f64::from(load) / 10.0),
+        rpe: row.rpe_tenths.map(|rpe| f64::from(rpe) / 10.0),
         performed_at: iso_time(row.performed_at.as_deref().unwrap_or(&row.recorded_at)),
         workout_session_id: row.workout_session_id,
     }
@@ -1064,6 +1074,7 @@ mod tests {
             "exerciseId": "dumbbell-bench-press",
             "reps": 8,
             "loadLb": 50.5,
+            "rpe": 8.5,
             "performedAt": "2026-12-01T18:30:00-05:00",
         });
         let (status, _) = send(addr, "POST", "/v1/fitness/plan/sets", Some(&first)).await;
@@ -1075,14 +1086,23 @@ mod tests {
         let (status, _) = send(addr, "POST", "/v1/fitness/plan/sets", Some(&changed)).await;
         assert_eq!(status, 409);
 
-        // Reps and loads may come as form strings; an empty load means bodyweight.
-        for (reps, load) in [("5", ""), ("3", "135")] {
-            let squat = json!({ "requestId": Uuid::new_v4(), "exerciseId": "barbell-squat", "reps": reps, "loadLb": load });
+        // Leaving the RPE out, or giving another, is a different set.
+        for rpe in [Value::Null, json!(8)] {
+            let mut changed = first.clone();
+            changed["rpe"] = rpe;
+            let (status, _) = send(addr, "POST", "/v1/fitness/plan/sets", Some(&changed)).await;
+            assert_eq!(status, 409);
+        }
+
+        // Numbers may come as form strings; an empty load means bodyweight, and an empty RPE
+        // that the owner gave none.
+        for (reps, load, rpe) in [("5", "", ""), ("3", "135", "7")] {
+            let squat = json!({ "requestId": Uuid::new_v4(), "exerciseId": "barbell-squat", "reps": reps, "loadLb": load, "rpe": rpe });
             let (status, _) = send(addr, "POST", "/v1/fitness/plan/sets", Some(&squat)).await;
             assert_eq!(status, 204);
         }
         // Reusing a request id for a different exercise is a conflict, not a storage error.
-        let reused = json!({ "requestId": first["requestId"], "exerciseId": "barbell-squat", "reps": 8, "loadLb": 50.5 });
+        let reused = json!({ "requestId": first["requestId"], "exerciseId": "barbell-squat", "reps": 8, "loadLb": 50.5, "rpe": 8.5 });
         let (status, _) = send(addr, "POST", "/v1/fitness/plan/sets", Some(&reused)).await;
         assert_eq!(status, 409);
 
@@ -1106,6 +1126,14 @@ mod tests {
             (
                 json!({ "requestId": Uuid::new_v4(), "exerciseId": "pushups", "reps": 5, "loadLb": 1.25 }),
                 "loadLb",
+            ),
+            (
+                json!({ "requestId": Uuid::new_v4(), "exerciseId": "pushups", "reps": 5, "rpe": 0 }),
+                "rpe",
+            ),
+            (
+                json!({ "requestId": Uuid::new_v4(), "exerciseId": "pushups", "reps": 5, "rpe": 8.3 }),
+                "rpe",
             ),
             (
                 json!({ "requestId": Uuid::new_v4(), "exerciseId": "pushups", "reps": 5, "performedAt": "2999-01-01T00:00:00Z" }),
@@ -1138,7 +1166,7 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(
             bench["sets"],
-            json!([{ "reps": 8, "durationSec": null, "loadLb": 50.5, "performedAt": "2026-12-01T23:30:00Z", "workoutSessionId": null }])
+            json!([{ "reps": 8, "durationSec": null, "loadLb": 50.5, "rpe": 8.5, "performedAt": "2026-12-01T23:30:00Z", "workoutSessionId": null }])
         );
         let (_, squats) = send(
             addr,
@@ -1151,10 +1179,11 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .map(|s| (s["reps"].as_u64().unwrap(), s["loadLb"].as_f64()))
+            .map(|s| (s["reps"].as_u64().unwrap(), s["loadLb"].as_f64(), &s["rpe"]))
             .collect();
         assert_eq!(logged.len(), 2);
-        assert!(logged.contains(&(5, None)) && logged.contains(&(3, Some(135.0))));
+        assert!(logged.contains(&(5, None, &Value::Null)));
+        assert!(logged.contains(&(3, Some(135.0), &json!(7.0))));
         let (status, _) = send(addr, "GET", "/v1/fitness/plan/sets?exerciseId=nope", None).await;
         assert_eq!(status, 404);
 

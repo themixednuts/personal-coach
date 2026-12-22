@@ -1,0 +1,20 @@
+{
+  "pantryStaples": [
+    "water",
+    "salt",
+    "black pepper"
+  ],
+  "tabOrder": [
+    "today",
+    "fitness",
+    "nutrition",
+    "kitchen",
+    "finance"
+  ],
+  "version": 0,
+  "voice": {
+    "enabled": true,
+    "language": "en",
+    "model": "parakeet_unified_en"
+  }
+}

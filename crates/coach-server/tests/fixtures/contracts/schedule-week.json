@@ -1,0 +1,514 @@
+{
+  "days": [
+    {
+      "blocks": [
+        {
+          "action": {
+            "href": "/fitness",
+            "label": "Open today's workout"
+          },
+          "area": "fitness",
+          "done": false,
+          "id": "fitness:2031-03-10:workout",
+          "kind": "block",
+          "minutes": null,
+          "reason": "Strength",
+          "sample": false,
+          "source": "fitness",
+          "start": "All day",
+          "state": "due",
+          "title": "Workout · Example Gym · 45 min"
+        },
+        {
+          "action": {
+            "href": "/career?lead=00000000-0000-4000-8000-000000000001",
+            "label": "Open Example Kites"
+          },
+          "area": "career",
+          "done": false,
+          "id": "career:00000000-0000-4000-8000-000000000001",
+          "kind": "block",
+          "minutes": null,
+          "reason": "Kite tester · Interview",
+          "sample": false,
+          "source": "career",
+          "start": "09:30",
+          "state": "due",
+          "title": "Example Kites: Fly a kite"
+        },
+        {
+          "action": {
+            "href": "/career?lead=northwind",
+            "label": "Open Northwind Freight"
+          },
+          "area": "career",
+          "done": false,
+          "id": "career:northwind",
+          "kind": "block",
+          "minutes": null,
+          "reason": "Junior software developer · Warehouse tools · Applied",
+          "sample": true,
+          "source": "career",
+          "start": "10:30",
+          "state": "due",
+          "title": "Northwind Freight: Link the prep-inventory app and its test results in a short follow-up"
+        },
+        {
+          "action": null,
+          "area": "nutrition",
+          "done": false,
+          "id": "nutrition-preview:2031-03-10:lunch",
+          "kind": "block",
+          "minutes": 30,
+          "reason": "2300 kcal remaining",
+          "sample": true,
+          "source": "nutrition-preview",
+          "start": "12:30",
+          "state": "past",
+          "title": "Lunch: leftover lentil bowl"
+        },
+        {
+          "action": {
+            "href": "/career?lead=halden",
+            "label": "Open Halden Health"
+          },
+          "area": "career",
+          "done": false,
+          "id": "career:halden",
+          "kind": "block",
+          "minutes": null,
+          "reason": "Controls technician trainee · Packaging · Screen",
+          "sample": true,
+          "source": "career",
+          "start": "14:00",
+          "state": "due",
+          "title": "Halden Health: Explain a simulated start/stop circuit and how you tested fault recovery"
+        },
+        {
+          "action": {
+            "href": "/#dinner",
+            "label": "Decide dinner so prep starts by 18:45"
+          },
+          "area": "cooking",
+          "done": false,
+          "id": "cooking-preview:2031-03-10:dinner",
+          "kind": "block",
+          "minutes": 45,
+          "reason": "3 items in pantry",
+          "sample": true,
+          "source": "cooking-preview",
+          "start": "19:00",
+          "state": "past",
+          "title": "Dinner"
+        },
+        {
+          "action": null,
+          "area": "finance",
+          "done": false,
+          "id": "finance-preview:2031-03-10:groceries",
+          "kind": "block",
+          "minutes": 10,
+          "reason": null,
+          "sample": true,
+          "source": "finance-preview",
+          "start": "21:30",
+          "state": "past",
+          "title": "Grocery spend check-in"
+        }
+      ],
+      "date": "2031-03-10",
+      "failedSources": [],
+      "isToday": false,
+      "remaining": 4
+    },
+    {
+      "blocks": [
+        {
+          "action": null,
+          "area": "nutrition",
+          "done": false,
+          "id": "nutrition-preview:2031-03-11:lunch",
+          "kind": "block",
+          "minutes": 30,
+          "reason": "2300 kcal remaining",
+          "sample": true,
+          "source": "nutrition-preview",
+          "start": "12:30",
+          "state": "past",
+          "title": "Lunch: leftover lentil bowl"
+        },
+        {
+          "action": {
+            "href": "/#dinner",
+            "label": "Decide dinner so prep starts by 18:45"
+          },
+          "area": "cooking",
+          "done": false,
+          "id": "cooking-preview:2031-03-11:dinner",
+          "kind": "block",
+          "minutes": 45,
+          "reason": "3 items in pantry",
+          "sample": true,
+          "source": "cooking-preview",
+          "start": "19:00",
+          "state": "past",
+          "title": "Dinner"
+        },
+        {
+          "action": null,
+          "area": "finance",
+          "done": false,
+          "id": "finance-preview:2031-03-11:groceries",
+          "kind": "block",
+          "minutes": 10,
+          "reason": null,
+          "sample": true,
+          "source": "finance-preview",
+          "start": "21:30",
+          "state": "past",
+          "title": "Grocery spend check-in"
+        }
+      ],
+      "date": "2031-03-11",
+      "failedSources": [],
+      "isToday": false,
+      "remaining": 0
+    },
+    {
+      "blocks": [
+        {
+          "action": {
+            "href": "/career?lead=moss",
+            "label": "Open Moss & Co"
+          },
+          "area": "career",
+          "done": false,
+          "id": "career:moss",
+          "kind": "block",
+          "minutes": null,
+          "reason": "Robotics integration trainee · Sourced",
+          "sample": true,
+          "source": "career",
+          "start": "All day",
+          "state": "due",
+          "title": "Moss & Co: Check travel requirements and ask what simulation tools the team uses"
+        },
+        {
+          "action": {
+            "href": "/fitness",
+            "label": "Open today's workout"
+          },
+          "area": "fitness",
+          "done": true,
+          "id": "fitness:2031-03-12:workout",
+          "kind": "block",
+          "minutes": null,
+          "reason": "Finished · 2 sets",
+          "sample": false,
+          "source": "fitness",
+          "start": "All day",
+          "state": "due",
+          "title": "Workout · Example Gym · 45 min"
+        },
+        {
+          "action": null,
+          "area": "nutrition",
+          "done": false,
+          "id": "nutrition-preview:2031-03-12:lunch",
+          "kind": "block",
+          "minutes": 30,
+          "reason": "2 items logged",
+          "sample": true,
+          "source": "nutrition-preview",
+          "start": "12:30",
+          "state": "now",
+          "title": "Lunch: leftover lentil bowl"
+        },
+        {
+          "action": {
+            "href": "/#dinner",
+            "label": "Decide dinner so prep starts by 18:45"
+          },
+          "area": "cooking",
+          "done": false,
+          "id": "cooking-preview:2031-03-12:dinner",
+          "kind": "block",
+          "minutes": 45,
+          "reason": "3 items in pantry",
+          "sample": true,
+          "source": "cooking-preview",
+          "start": "19:00",
+          "state": "later",
+          "title": "Dinner"
+        },
+        {
+          "action": null,
+          "area": "finance",
+          "done": true,
+          "id": "finance-preview:2031-03-12:groceries",
+          "kind": "block",
+          "minutes": 10,
+          "reason": null,
+          "sample": true,
+          "source": "finance-preview",
+          "start": "21:30",
+          "state": "later",
+          "title": "Grocery spend check-in"
+        }
+      ],
+      "date": "2031-03-12",
+      "failedSources": [],
+      "isToday": true,
+      "remaining": 3
+    },
+    {
+      "blocks": [
+        {
+          "action": null,
+          "area": "nutrition",
+          "done": false,
+          "id": "nutrition-preview:2031-03-13:lunch",
+          "kind": "block",
+          "minutes": 30,
+          "reason": "2300 kcal remaining",
+          "sample": true,
+          "source": "nutrition-preview",
+          "start": "12:30",
+          "state": "later",
+          "title": "Lunch: leftover lentil bowl"
+        },
+        {
+          "action": {
+            "href": "/#dinner",
+            "label": "Decide dinner so prep starts by 18:45"
+          },
+          "area": "cooking",
+          "done": false,
+          "id": "cooking-preview:2031-03-13:dinner",
+          "kind": "block",
+          "minutes": 45,
+          "reason": "3 items in pantry",
+          "sample": true,
+          "source": "cooking-preview",
+          "start": "19:00",
+          "state": "next",
+          "title": "Dinner"
+        },
+        {
+          "action": null,
+          "area": "finance",
+          "done": false,
+          "id": "finance-preview:2031-03-13:groceries",
+          "kind": "block",
+          "minutes": 10,
+          "reason": null,
+          "sample": true,
+          "source": "finance-preview",
+          "start": "21:30",
+          "state": "later",
+          "title": "Grocery spend check-in"
+        }
+      ],
+      "date": "2031-03-13",
+      "failedSources": [],
+      "isToday": false,
+      "remaining": 3
+    },
+    {
+      "blocks": [
+        {
+          "action": {
+            "href": "/fitness",
+            "label": "Open today's workout"
+          },
+          "area": "fitness",
+          "done": false,
+          "id": "fitness:2031-03-14:workout",
+          "kind": "block",
+          "minutes": null,
+          "reason": "Strength",
+          "sample": false,
+          "source": "fitness",
+          "start": "All day",
+          "state": "later",
+          "title": "Workout · Example Gym · 45 min"
+        },
+        {
+          "action": null,
+          "area": "nutrition",
+          "done": false,
+          "id": "nutrition-preview:2031-03-14:lunch",
+          "kind": "block",
+          "minutes": 30,
+          "reason": "2300 kcal remaining",
+          "sample": true,
+          "source": "nutrition-preview",
+          "start": "12:30",
+          "state": "later",
+          "title": "Lunch: leftover lentil bowl"
+        },
+        {
+          "action": {
+            "href": "/#dinner",
+            "label": "Decide dinner so prep starts by 18:45"
+          },
+          "area": "cooking",
+          "done": false,
+          "id": "cooking-preview:2031-03-14:dinner",
+          "kind": "block",
+          "minutes": 45,
+          "reason": "3 items in pantry",
+          "sample": true,
+          "source": "cooking-preview",
+          "start": "19:00",
+          "state": "next",
+          "title": "Dinner"
+        },
+        {
+          "action": null,
+          "area": "finance",
+          "done": false,
+          "id": "finance-preview:2031-03-14:groceries",
+          "kind": "block",
+          "minutes": 10,
+          "reason": null,
+          "sample": true,
+          "source": "finance-preview",
+          "start": "21:30",
+          "state": "later",
+          "title": "Grocery spend check-in"
+        }
+      ],
+      "date": "2031-03-14",
+      "failedSources": [],
+      "isToday": false,
+      "remaining": 4
+    },
+    {
+      "blocks": [
+        {
+          "action": null,
+          "area": "nutrition",
+          "done": false,
+          "id": "nutrition-preview:2031-03-15:lunch",
+          "kind": "block",
+          "minutes": 30,
+          "reason": "2300 kcal remaining",
+          "sample": true,
+          "source": "nutrition-preview",
+          "start": "12:30",
+          "state": "later",
+          "title": "Lunch: leftover lentil bowl"
+        },
+        {
+          "action": {
+            "href": "/#dinner",
+            "label": "Decide dinner so prep starts by 18:45"
+          },
+          "area": "cooking",
+          "done": false,
+          "id": "cooking-preview:2031-03-15:dinner",
+          "kind": "block",
+          "minutes": 45,
+          "reason": "3 items in pantry",
+          "sample": true,
+          "source": "cooking-preview",
+          "start": "19:00",
+          "state": "next",
+          "title": "Dinner"
+        },
+        {
+          "action": null,
+          "area": "finance",
+          "done": false,
+          "id": "finance-preview:2031-03-15:groceries",
+          "kind": "block",
+          "minutes": 10,
+          "reason": null,
+          "sample": true,
+          "source": "finance-preview",
+          "start": "21:30",
+          "state": "later",
+          "title": "Grocery spend check-in"
+        }
+      ],
+      "date": "2031-03-15",
+      "failedSources": [],
+      "isToday": false,
+      "remaining": 3
+    },
+    {
+      "blocks": [
+        {
+          "action": {
+            "href": "/career?lead=arcway",
+            "label": "Open Arcway"
+          },
+          "area": "career",
+          "done": false,
+          "id": "career:arcway",
+          "kind": "block",
+          "minutes": null,
+          "reason": "Firmware technician · Sensor products · Interview",
+          "sample": true,
+          "source": "career",
+          "start": "11:00",
+          "state": "next",
+          "title": "Arcway: Prepare a five-minute demo: polling, disconnect detection, recovery"
+        },
+        {
+          "action": null,
+          "area": "nutrition",
+          "done": false,
+          "id": "nutrition-preview:2031-03-16:lunch",
+          "kind": "block",
+          "minutes": 30,
+          "reason": "2300 kcal remaining",
+          "sample": true,
+          "source": "nutrition-preview",
+          "start": "12:30",
+          "state": "later",
+          "title": "Lunch: leftover lentil bowl"
+        },
+        {
+          "action": {
+            "href": "/#dinner",
+            "label": "Decide dinner so prep starts by 18:45"
+          },
+          "area": "cooking",
+          "done": false,
+          "id": "cooking-preview:2031-03-16:dinner",
+          "kind": "block",
+          "minutes": 45,
+          "reason": "3 items in pantry",
+          "sample": true,
+          "source": "cooking-preview",
+          "start": "19:00",
+          "state": "later",
+          "title": "Dinner"
+        },
+        {
+          "action": null,
+          "area": "finance",
+          "done": false,
+          "id": "finance-preview:2031-03-16:groceries",
+          "kind": "block",
+          "minutes": 10,
+          "reason": null,
+          "sample": true,
+          "source": "finance-preview",
+          "start": "21:30",
+          "state": "later",
+          "title": "Grocery spend check-in"
+        }
+      ],
+      "date": "2031-03-16",
+      "failedSources": [],
+      "isToday": false,
+      "remaining": 4
+    }
+  ],
+  "end": "2031-03-16",
+  "start": "2031-03-10",
+  "today": "2031-03-12"
+}

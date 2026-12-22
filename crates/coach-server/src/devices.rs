@@ -32,6 +32,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::auth::{Access, Caller, owner_only};
+use crate::clock;
 use crate::foods::clean_text;
 use crate::money::random_token;
 use crate::recipes::store::sha256_hex;
@@ -133,7 +134,7 @@ pub(crate) async fn authenticate(
     let Some(device) = device else {
         return Ok(None);
     };
-    let now = Timestamp::now();
+    let now = clock::now();
     let recent = device
         .last_used_at
         .as_deref()
@@ -179,7 +180,7 @@ async fn create_code(State(state): State<Devices>) -> Response {
     }
     let code = new_code();
     let hash = sha256_hex(&code);
-    let created = Timestamp::now();
+    let created = clock::now();
     let expires_at = time_text(created + CODE_LIFETIME);
     let row_expires = expires_at.clone();
     let saved = state
@@ -319,7 +320,7 @@ async fn pair(
     let code_hash = sha256_hex(&code);
     let paired = state
         .db
-        .write(move |tx, s| redeem(tx, s, Timestamp::now(), &code_hash, device))
+        .write(move |tx, s| redeem(tx, s, clock::now(), &code_hash, device))
         .await;
     match paired {
         Ok(Some(device)) => reply(StatusCode::CREATED, Paired { token, device }),
@@ -359,7 +360,7 @@ async fn list(State(state): State<Devices>) -> Response {
                 .all()?;
             Ok(DeviceList {
                 devices: rows.into_iter().map(to_device).collect::<DbResult<_>>()?,
-                pairing: open_code(tx, s, Timestamp::now())?.map(|open| OpenCode {
+                pairing: open_code(tx, s, clock::now())?.map(|open| OpenCode {
                     attempts_left: MAX_ATTEMPTS - open.failed_attempts,
                     expires_at: open.expires_at,
                 }),

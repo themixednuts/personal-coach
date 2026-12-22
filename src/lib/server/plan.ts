@@ -146,6 +146,8 @@ export type NewSet = {
 	reps?: string;
 	durationSec?: string;
 	loadLb: string;
+	/** The owner's own rating, 1 to 10 in half steps; blank when they gave none. */
+	rpe: string;
 	performedAt?: string;
 	workoutSessionId?: string;
 };

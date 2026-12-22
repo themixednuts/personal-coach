@@ -25,7 +25,7 @@ use coach_core::{
     units::Quantity,
 };
 use drizzle::core::expr::{eq, is_null};
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::tz::TimeZone;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -172,14 +172,14 @@ pub(crate) async fn parse_request(
     }
     let zone = match input.zone.as_deref() {
         Some(name) => TimeZone::get(name).map_err(|_| invalid("Unknown time zone."))?,
-        None => TimeZone::system(),
+        None => crate::clock::zone(),
     };
     if let Some(id) = &input.exercise_id
         && !coach.exercises.iter().any(|e| &e.id == id)
     {
         return Err(invalid("Unknown exercise."));
     }
-    let page = expected::load(&coach.schedule, Timestamp::now(), zone)
+    let page = expected::load(&coach.schedule, crate::clock::now(), zone)
         .await
         .map_err(|_| invalid("Couldn't read today's schedule."))?;
     let blocks = expected::block_refs(&page);

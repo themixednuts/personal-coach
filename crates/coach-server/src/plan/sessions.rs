@@ -39,7 +39,7 @@ use drizzle::core::{
     asc,
     expr::{alias, coalesce, count, count_distinct, eq, gte, is_not_null, is_null, lt},
 };
-use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
+use jiff::{SignedDuration, civil::Date, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
@@ -48,6 +48,7 @@ use super::{
     PlanState, field, iso_time, logged_sets, message, parse_body, read_plan, reply, sql_time,
     unavailable,
 };
+use crate::clock;
 use crate::storage::{
     CoachDb, DbResult, InsertWorkoutSession, Schema, SelectTrainingSet, SelectWorkoutSession, Tx,
     UpdateWorkoutSession, now, time_text, vanished,
@@ -66,6 +67,7 @@ struct LoggedSet {
     reps: Option<u16>,
     duration_sec: Option<u16>,
     load_lb: Option<f64>,
+    rpe: Option<f64>,
     performed_at: String,
 }
 
@@ -162,6 +164,7 @@ fn group_sets(
                         reps: row.reps,
                         duration_sec: row.duration_sec,
                         load_lb: row.load_tenths_lb.map(|load| f64::from(load) / 10.0),
+                        rpe: row.rpe_tenths.map(|rpe| f64::from(rpe) / 10.0),
                         performed_at: iso_time(
                             row.performed_at.as_deref().unwrap_or(&row.recorded_at),
                         ),
@@ -376,7 +379,7 @@ pub(super) async fn start(State(state): State<Arc<PlanState>>, body: Bytes) -> R
         );
     };
     let request_id = body.request_id.to_string();
-    let through = Timestamp::now();
+    let through = clock::now();
     let Ok(since) = through.checked_sub(SignedDuration::from_hours(training::WINDOW_DAYS * 24))
     else {
         return message(StatusCode::INTERNAL_SERVER_ERROR, "Clock error.");
@@ -819,10 +822,10 @@ async fn day_summary(State(db): State<CoachDb>, Query(query): Query<SummaryQuery
             Ok(zone) => zone,
             Err(_) => return field("zone", "Unknown time zone."),
         },
-        None => TimeZone::system(),
+        None => clock::zone(),
     };
     let date = match query.date.as_deref() {
-        None => Timestamp::now().to_zoned_datetime(zone.clone()).date(),
+        None => clock::now().to_zoned_datetime(zone.clone()).date(),
         Some(text) => match text.parse::<Date>() {
             Ok(date) => date,
             Err(_) => return field("date", "Use a date like 2026-12-03."),

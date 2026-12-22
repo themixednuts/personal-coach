@@ -40,7 +40,7 @@ pub fn migrations() -> Vec<Migration> {
 
 /// The current time as stored in `*_at` columns.
 pub fn now() -> String {
-    time_text(jiff::Timestamp::now())
+    time_text(crate::clock::now())
 }
 
 /// A time as stored in `*_at` columns: `YYYY-MM-DDTHH:MM:SS.sssZ`, UTC, so times compare as
@@ -93,6 +93,8 @@ impl CoachDb {
         db.execute(Pragma::foreign_keys(true))?;
         db.migrate(&migrations(), Tracking::SQLITE)?;
         db.conn().busy_timeout(Duration::from_secs(2))?;
+        #[cfg(test)]
+        crate::clock::held::answer_sqlite(db.conn())?;
         let feed_id = uuid::Uuid::new_v4().simple().to_string();
         db.transaction(TransactionConfig::Immediate, |tx| {
             tx.insert(tx.schema().sync_feed)
@@ -115,7 +117,14 @@ impl CoachDb {
         work: impl FnOnce(&Tx<'_>, Schema) -> DbResult<T> + Send + 'static,
     ) -> Result<T, StorageError> {
         let mut db = self.db.clone().lock_owned().await;
-        Ok(spawn_blocking(move || db.transaction(mode, |tx| work(tx, *tx.schema()))).await??)
+        #[cfg(test)]
+        let held = crate::clock::held::get();
+        Ok(spawn_blocking(move || {
+            #[cfg(test)]
+            crate::clock::held::set(held);
+            db.transaction(mode, |tx| work(tx, *tx.schema()))
+        })
+        .await??)
     }
 
     /// Runs `work` in a deferred transaction, for reads.
@@ -143,6 +152,13 @@ impl CoachDb {
         work: impl FnOnce(&Tx<'_>, Schema) -> DbResult<T> + Send + 'static,
     ) -> Result<T, StorageError> {
         self.run(TransactionConfig::Immediate, work).await
+    }
+
+    /// Makes every write fail, as a full disk does, until it is called with `false`.
+    #[cfg(test)]
+    pub async fn refuse_writes(&self, refuse: bool) {
+        let db = self.db.lock().await;
+        db.conn().pragma_update(None, "query_only", refuse).unwrap();
     }
 
     /// Runs an immediate transaction synchronously during startup/setup before the database is

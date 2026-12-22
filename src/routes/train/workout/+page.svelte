@@ -36,7 +36,8 @@
 	 */
 	let { data, form }: PageProps = $props();
 
-	type Row = { key: string; requestId: string; reps: string; load: string; done: boolean; saving: boolean };
+	/** `rpe` is the owner's own rating: always blank until they give one. */
+	type Row = { key: string; requestId: string; reps: string; load: string; rpe: string; done: boolean; saving: boolean };
 	type Ex = {
 		exerciseId: string;
 		name: string;
@@ -76,6 +77,7 @@
 				requestId: '',
 				reps: String(metric(s, timed) ?? ''),
 				load: fmtLoad(s.loadLb),
+				rpe: String(s.rpe ?? ''),
 				done: true,
 				saving: false
 			}));
@@ -88,6 +90,7 @@
 					requestId: e.requestIds[i] ?? '',
 					reps: String(metric(e.previous[i], timed) ?? prescription.low),
 					load: fmtLoad(e.previous[i]?.loadLb ?? lastLoad),
+					rpe: '',
 					done: false,
 					saving: false
 				};
@@ -171,15 +174,22 @@
 	}
 
 	// ---- Keypad ----
-	type Field = 'reps' | 'load';
+	type Field = 'reps' | 'load' | 'rpe';
 	let active = $state<{ row: number; field: Field } | null>(null);
 	const target = $derived.by(() => {
 		if (!ex) return null;
 		if (active && ex.rows[active.row] && !ex.rows[active.row].done) return active;
 		return nextRow >= 0 ? { row: nextRow, field: 'reps' as Field } : null;
 	});
-	const fieldName = (field: Field) => (field === 'load' ? `Load (${unit})` : ex?.timed ? 'Seconds' : 'Reps');
-	const prefilled = $derived(!!ex && !!target && !!ex.previous[target.row]);
+	const fieldName = (field: Field) =>
+		field === 'load' ? `Load (${unit})` : field === 'rpe' ? 'RPE' : ex?.timed ? 'Seconds' : 'Reps';
+	const hint = $derived.by(() => {
+		if (!ex || !target) return '';
+		if (target.field === 'rpe') return ' · optional, 1 to 10';
+		return ex.previous[target.row] ? ' · prefilled from last time' : '';
+	});
+	/** What − and + change the selected cell by. */
+	const step = $derived(target?.field === 'rpe' ? 0.5 : 1);
 	function press(key: string) {
 		if (!ex || !target) return;
 		const row = ex.rows[target.row];
@@ -187,7 +197,10 @@
 		let next = value;
 		if (key === 'back') next = value.slice(0, -1);
 		else if (key === 'clear') next = '';
-		else if (key === '+1' || key === '-1') next = String(Math.max(0, (Number(value) || 0) + (key === '+1' ? 1 : -1)));
+		else if (key === 'more' || key === 'less') {
+			const changed = (Number(value) || 0) + (key === 'more' ? step : -step);
+			next = String(target.field === 'rpe' ? Math.min(10, Math.max(1, changed)) : Math.max(0, changed));
+		}
 		else if (key === '.') next = value.includes('.') ? value : `${value || '0'}.`;
 		// The first digit after selecting a cell replaces its prefilled value.
 		else next = (fresh ? '' : value) + key;
@@ -216,6 +229,7 @@
 			[move.timed ? 'durationSec' : 'reps']: row.reps,
 			load: move.unloaded ? '' : row.load,
 			loadUnit: unit,
+			rpe: row.rpe,
 			workoutSessionId: data.session.id
 		});
 		row.saving = false;
@@ -232,7 +246,8 @@
 		if (!move.rows.some((r) => !r.done)) sayNextExercise();
 		else if (!move.restSec) sayNextSet();
 		const amount = `${row.reps} ${move.timed ? 's' : 'reps'}`;
-		showToast(row.load && !move.unloaded ? `Logged ${amount} at ${row.load} ${unit}.` : `Logged ${amount}.`);
+		const load = row.load && !move.unloaded ? ` at ${row.load} ${unit}` : '';
+		showToast(`Logged ${amount}${load}${row.rpe ? `, RPE ${row.rpe}` : ''}.`);
 	}
 	function startRest(seconds: number) {
 		now = Date.now();
@@ -246,6 +261,7 @@
 			requestId: crypto.randomUUID(),
 			reps: last?.reps ?? '',
 			load: last?.load ?? '',
+			rpe: '',
 			done: false,
 			saving: false
 		});
@@ -361,11 +377,12 @@
 		const prev = move.previous[i];
 		const value = metric(prev, move.timed);
 		if (!prev || value == null) return '—';
-		const amount = `${value} ${move.timed ? 's' : 'reps'}`;
-		return prev.loadLb !== null ? `${amount} × ${fromLb(prev.loadLb, unit)}` : amount;
+		if (move.timed) return prev.loadLb !== null ? `${value} s × ${fromLb(prev.loadLb, unit)}` : `${value} s`;
+		return prev.loadLb !== null ? `${value} × ${fromLb(prev.loadLb, unit)}` : `${value} reps`;
 	};
-	const keys = ['1', '2', '3', 'back', '4', '5', '6', '-1', '7', '8', '9', '+1'];
-	const keyLabel: Record<string, string> = { '-1': '−1', '+1': '+1' };
+	const keys = ['1', '2', '3', 'back', '4', '5', '6', 'less', '7', '8', '9', 'more'];
+	const keyLabel: Record<string, string> = $derived({ less: `−${step}`, more: `+${step}` });
+	const keyName: Record<string, string> = $derived({ back: 'Delete', less: `Minus ${step}`, more: `Plus ${step}` });
 </script>
 
 <svelte:head><title>{data.session.workout.title} · Workout</title></svelte:head>
@@ -521,6 +538,7 @@
 							<span class="pc-settable__h" role="columnheader">Last time</span>
 							<span class="pc-settable__h" role="columnheader">Load</span>
 							<span class="pc-settable__h" role="columnheader">{ex.timed ? 'Secs' : 'Reps'}</span>
+							<span class="pc-settable__h" role="columnheader">RPE</span>
 							<span class="pc-settable__h" role="columnheader"><Check size={14} aria-label="Logged" /></span>
 						</div>
 						{#each ex.rows as row, i (row.key)}
@@ -563,6 +581,21 @@
 										bind:value={row.reps}
 										readonly={row.done}
 										onfocus={() => !row.done && select(i, 'reps')}
+									/>
+								</span>
+								<span role="cell">
+									<input
+										class="pc-cell"
+										class:is-active={isTarget && target?.field === 'rpe'}
+										form={formId}
+										name="rpe"
+										inputmode={mounted ? 'none' : 'decimal'}
+										placeholder="—"
+										autocomplete="off"
+										aria-label="RPE, set {i + 1}{row.done ? (row.rpe ? '' : ', not recorded') : ', optional'}"
+										bind:value={row.rpe}
+										readonly={row.done}
+										onfocus={() => !row.done && select(i, 'rpe')}
 									/>
 								</span>
 								<span role="cell">
@@ -633,7 +666,7 @@
 		{#if mounted && ex && target}
 			<div class="pc-keypad" role="group" aria-label="Number keypad">
 				<p class="pc-keypad__hint">
-					<span>{fieldName(target.field)} for set {target.row + 1}{prefilled ? ' · prefilled from last time' : ''}</span>
+					<span>{fieldName(target.field)} for set {target.row + 1}{hint}</span>
 					{#if rest}
 						<button type="button" class="pc-restpill is-on" onclick={() => (rest = null)}>Rest <span class="pc-num">{restLabel(restLeft)}</span> · Skip</button>
 					{/if}
@@ -642,14 +675,14 @@
 					<button
 						type="button"
 						class="pc-key"
-						class:is-side={key === 'back' || key === '-1' || key === '+1'}
+						class:is-side={key in keyName}
 						onclick={() => press(key)}
-						aria-label={key === 'back' ? 'Delete' : key === '-1' ? 'Minus one' : key === '+1' ? 'Plus one' : undefined}
+						aria-label={keyName[key]}
 					>
 						{#if key === 'back'}<Delete size={20} aria-hidden="true" />{:else}{keyLabel[key] ?? key}{/if}
 					</button>
 				{/each}
-				{#if target.field === 'load'}
+				{#if target.field !== 'reps'}
 					<button type="button" class="pc-key" onclick={() => press('.')} aria-label="Decimal point">.</button>
 				{:else}
 					<button type="button" class="pc-key clear" onclick={() => press('clear')}>Clear</button>
@@ -848,6 +881,7 @@
 		padding: var(--space-3);
 	}
 	.pc-settable {
+		grid-template-columns: 28px minmax(44px, 1fr) minmax(44px, 58px) repeat(2, minmax(40px, 46px)) 28px;
 		row-gap: var(--space-2);
 	}
 	.row {

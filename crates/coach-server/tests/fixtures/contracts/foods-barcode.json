@@ -1,0 +1,55 @@
+{
+  "cached": false,
+  "message": null,
+  "product": {
+    "attribution": "Example food database",
+    "brand": "Sample Foods",
+    "fetchedAt": "2031-03-10T13:00:14.000Z",
+    "gtin": "09521234543213",
+    "id": "00000000-0000-4000-8000-000000000001",
+    "license": "Example licence",
+    "licenseUrl": "https://foods.example.com/licence",
+    "name": "Examplebeans",
+    "packageSize": {
+      "amount": 400.0,
+      "text": "400 g",
+      "unit": "g"
+    },
+    "per100": {
+      "carbsG": 16.25,
+      "fatG": 0.0,
+      "fiberG": null,
+      "kcal": 91.5,
+      "proteinG": 6.0,
+      "saturatedFatG": null,
+      "sodiumMg": null,
+      "sugarG": null
+    },
+    "per100Unit": "g",
+    "perServing": {
+      "carbsG": null,
+      "fatG": null,
+      "fiberG": null,
+      "kcal": 114.0,
+      "proteinG": 7.5,
+      "saturatedFatG": null,
+      "sodiumMg": null,
+      "sugarG": null
+    },
+    "servingSize": {
+      "amount": 125.0,
+      "text": "125 g",
+      "unit": "g"
+    },
+    "source": "openFoodFacts",
+    "sourceId": "9521234543213",
+    "sourceUrl": "https://foods.example.com/examplebeans"
+  },
+  "scan": {
+    "batch": null,
+    "bestBefore": null,
+    "expiresOn": null,
+    "format": "ean13",
+    "gtin": "09521234543213"
+  }
+}

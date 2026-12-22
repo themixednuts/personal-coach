@@ -1,0 +1,989 @@
+//! The answers the web app's contracts are tested against, taken from the real server.
+//!
+//! `tests/fixtures/contracts/*.json` holds one answer per file. The test here builds the whole
+//! server on an empty database at a held time, fills it through its own endpoints with
+//! invented data, and fails when an answer differs from its file. The web app decodes the same
+//! files in `src/lib/server/contracts/contracts.test.ts`.
+//!
+//! After changing an answer on purpose, write the files again and review their diff:
+//!
+//! ```sh
+//! cargo test -p coach-server --locked write_contract_fixtures -- --ignored
+//! ```
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Request, header},
+};
+use coach_core::{
+    fdc::description_keys,
+    food::{Measure, Nutrients, ProductData, Source},
+};
+use futures_util::future::BoxFuture;
+use jiff::{SignedDuration, Timestamp, tz::TimeZone};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+use crate::{
+    clock::held,
+    foods::tests::{Answer, Fake},
+    recipes::fetch::{FetchError, Page, PageFetcher},
+    storage::{
+        CoachDb, InsertDataSource, InsertFdcFood, InsertFdcFoodKey, InsertFdcNutrient,
+        InsertFdcPortion, UpdateDataSource,
+    },
+};
+
+const ZONE: &str = "America/Chicago";
+const TODAY: &str = "2031-03-12";
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot really a picture";
+const WEBM: &[u8] = b"\x1A\x45\xDF\xA3not really a clip";
+
+/// Barcodes under GS1's demonstration prefix (952).
+const FULL_BARCODE: &str = "9521234543213";
+const SPARSE_BARCODE: &str = "9521234543220";
+const UNKNOWN_BARCODE: &str = "9521234543237";
+
+const BOWL_URL: &str = "https://recipes.example.com/bean-bowl";
+const STEW_URL: &str = "https://recipes.example.com/mystery-stew";
+
+type Fixtures = BTreeMap<&'static str, String>;
+
+fn dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/contracts")
+}
+
+/// The files on disk, by name.
+fn stored() -> BTreeMap<String, String> {
+    let Ok(entries) = std::fs::read_dir(dir()) else {
+        return BTreeMap::new();
+    };
+    entries
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            let text = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+            (name, text)
+        })
+        .collect()
+}
+
+#[test]
+fn answers_match_the_contract_fixtures() {
+    let answers = answers();
+    let stored = stored();
+    let mut wrong: Vec<String> = Vec::new();
+    for (name, answer) in &answers {
+        match stored.get(*name) {
+            None => wrong.push(format!("{name}: no file")),
+            Some(file) if file != answer => {
+                let line = file
+                    .lines()
+                    .zip(answer.lines())
+                    .position(|(file, answer)| file != answer)
+                    .unwrap_or_else(|| file.lines().count().min(answer.lines().count()));
+                let at = |text: &str| text.lines().nth(line).unwrap_or("(end)").trim().to_owned();
+                wrong.push(format!(
+                    "{name}:{}: the file has `{}`, the server answers `{}`",
+                    line + 1,
+                    at(file),
+                    at(answer)
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    for name in stored.keys() {
+        if !answers.contains_key(name.as_str()) {
+            wrong.push(format!("{name}: nothing answers this any more"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "The server's answers changed:\n{}\nIf that's intended, run\n  \
+         cargo test -p coach-server --locked write_contract_fixtures -- --ignored\n\
+         then `vp test`, and review the diff.",
+        wrong.join("\n")
+    );
+}
+
+#[test]
+#[ignore = "overwrites the contract fixtures"]
+fn write_contract_fixtures() {
+    let answers = answers();
+    std::fs::create_dir_all(dir()).unwrap();
+    for name in stored().keys() {
+        if !answers.contains_key(name.as_str()) {
+            std::fs::remove_file(dir().join(name)).unwrap();
+        }
+    }
+    for (name, answer) in answers {
+        std::fs::write(dir().join(name), answer).unwrap();
+    }
+}
+
+/// Building the whole server needs more than a test thread's stack in debug builds.
+fn answers() -> Fixtures {
+    std::thread::Builder::new()
+        .stack_size(32 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(collect())
+        })
+        .unwrap()
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// Ids are random, so each is replaced by its order of appearance in the answer.
+fn number_ids(text: &str) -> String {
+    let is_id = |text: &str| {
+        text.len() == 36
+            && text.bytes().enumerate().all(|(at, byte)| match at {
+                8 | 13 | 18 | 23 => byte == b'-',
+                _ => byte.is_ascii_hexdigit(),
+            })
+    };
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(next) = text[at..].chars().next() {
+        match text.get(at..at + 36).filter(|id| is_id(id)) {
+            Some(id) => {
+                let count = seen.len() + 1;
+                let number = *seen.entry(id).or_insert(count);
+                out.push_str(&format!("00000000-0000-4000-8000-{number:012}"));
+                at += id.len();
+            }
+            None => {
+                out.push(next);
+                at += next.len_utf8();
+            }
+        }
+    }
+    out
+}
+
+/// The invented recipe pages, and nothing else on the web.
+struct Pages;
+
+impl PageFetcher for Pages {
+    fn get(&self, url: String, _max: u64) -> BoxFuture<'static, Result<Page, FetchError>> {
+        let page = match url.as_str() {
+            BOWL_URL => Some(("text/html", recipe_page(&bowl()))),
+            STEW_URL => Some(("text/html", recipe_page(&stew()))),
+            "https://recipes.example.com/bean-bowl.png" => Some(("image/png", PNG.to_vec())),
+            _ => None,
+        };
+        Box::pin(async move {
+            let (content_type, body) = page.ok_or(FetchError::Status(404))?;
+            Ok(Page {
+                url,
+                content_type: Some(content_type.to_owned()),
+                body,
+            })
+        })
+    }
+}
+
+fn recipe_page(recipe: &Value) -> Vec<u8> {
+    format!("<html><head><script type=\"application/ld+json\">{recipe}</script></head></html>")
+        .into_bytes()
+}
+
+fn bowl() -> Value {
+    json!({
+        "@context": "https://schema.org", "@type": "Recipe",
+        "name": "Example Bean Bowl",
+        "author": { "@type": "Person", "name": "Sample Cook" },
+        "image": "https://recipes.example.com/bean-bowl.png",
+        "recipeYield": "4 servings", "totalTime": "PT35M", "recipeCategory": "Main",
+        "recipeCuisine": "Mexican",
+        "recipeIngredient": [
+            "2 cups examplebeans, rinsed", "1 to 2 tbsp pretendoil", "3 inventedpeppers",
+            "salt to taste", "1/4 cup cilantro, for garnish (optional)"
+        ],
+        "recipeInstructions": [
+            { "@type": "HowToSection", "name": "Beans", "itemListElement": [
+                { "@type": "HowToStep", "text": "Simmer the beans for 20 minutes." }
+            ]},
+            { "@type": "HowToSection", "name": "Bowl", "itemListElement": [
+                { "@type": "HowToStep", "text": "Slice the peppers and toss with the oil." }
+            ]}
+        ],
+        "nutrition": {
+            "@type": "NutritionInformation", "servingSize": "1 bowl",
+            "calories": "412.5 calories", "proteinContent": "18 g", "fatContent": "0 g"
+        }
+    })
+}
+
+/// A page that says as little as a recipe can.
+fn stew() -> Value {
+    json!({
+        "@context": "https://schema.org", "@type": "Recipe",
+        "name": "Example Mystery Stew",
+        "recipeIngredient": ["examplebeans", "a little of everything"],
+        "recipeInstructions": "Cook until done."
+    })
+}
+
+fn product(name: Option<&str>) -> ProductData {
+    ProductData {
+        gtin: None,
+        name: name.map(str::to_owned),
+        brand: Some("Sample Foods".into()),
+        package_size: None,
+        serving_size: None,
+        per_100: None,
+        per_100_unit: None,
+        per_serving: None,
+        source: Source::OpenFoodFacts,
+        source_id: None,
+        source_url: None,
+        license: None,
+        license_url: None,
+        attribution: None,
+    }
+}
+
+fn full_product() -> ProductData {
+    ProductData {
+        package_size: Measure::from_text("400 g"),
+        serving_size: Measure::from_text("125 g"),
+        per_100: Some(Nutrients {
+            kcal: Some(91.5),
+            protein_g: Some(6.0),
+            carbs_g: Some(16.25),
+            fat_g: Some(0.0),
+            ..Nutrients::default()
+        }),
+        per_100_unit: Some("g".into()),
+        per_serving: Some(Nutrients {
+            kcal: Some(114.0),
+            protein_g: Some(7.5),
+            ..Nutrients::default()
+        }),
+        source_id: Some(FULL_BARCODE.into()),
+        source_url: Some("https://foods.example.com/examplebeans".into()),
+        license: Some("Example licence".into()),
+        license_url: Some("https://foods.example.com/licence".into()),
+        attribution: Some("Example food database".into()),
+        ..product(Some("Examplebeans"))
+    }
+}
+
+struct World {
+    app: Router,
+    db: CoachDb,
+    barcodes: Arc<Fake>,
+    fixtures: Mutex<Fixtures>,
+    root: PathBuf,
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        held::set(None);
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// Moves the held time to a local time.
+fn at(local: &str) {
+    let time = local.parse::<jiff::civil::DateTime>().unwrap();
+    let zone = TimeZone::get(ZONE).unwrap();
+    let now = time.to_zoned_datetime(zone.clone()).unwrap().timestamp();
+    held::set(Some((now, zone)));
+}
+
+/// Moves the held time on a second, so nothing is written at the same moment.
+fn tick() {
+    held::set(held::get().map(|(now, zone)| (now + SignedDuration::from_secs(1), zone)));
+}
+
+fn request_id(number: u32) -> String {
+    format!("00000000-0000-4000-9000-{number:012}")
+}
+
+impl World {
+    async fn new() -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "coach-contracts-{}-{}",
+            std::process::id(),
+            Timestamp::now().as_nanosecond()
+        ));
+        at("2031-03-10T08:00:00");
+        let options = crate::Options {
+            db_path: root.join("coach.sqlite3"),
+            media_dir: root.join("media"),
+            internal_token: None,
+            background: false,
+        };
+        let db = CoachDb::open(&options.db_path).unwrap();
+        let barcodes = Fake::new(Source::OpenFoodFacts, Answer::Missing);
+        let outside = crate::Outside {
+            money: crate::money::Money::offline(db.clone()),
+            foods: vec![barcodes.clone()],
+            recipe_pages: Pages,
+        };
+        let app = Box::pin(crate::router(options, db.clone(), outside))
+            .await
+            .unwrap();
+        Self {
+            app,
+            db,
+            barcodes,
+            fixtures: Mutex::default(),
+            root,
+        }
+    }
+
+    async fn call(&self, request: Request<Body>) -> (u16, Value) {
+        tick();
+        let response = Box::pin(self.app.clone().oneshot(request)).await.unwrap();
+        let status = response.status().as_u16();
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let body = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes)
+                .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
+        };
+        (status, body)
+    }
+
+    /// A write that has to work.
+    async fn send(&self, method: &str, path: &str, body: Value) -> Value {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::HOST, "127.0.0.1")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let (status, answer) = self.call(request).await;
+        assert!(
+            (200..300).contains(&status),
+            "{method} {path}: {status} {answer}"
+        );
+        answer
+    }
+
+    async fn upload(&self, id: u32, bytes: &'static [u8], headers: &[(&str, &str)]) {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/v1/media")
+            .header(header::HOST, "127.0.0.1")
+            .header("x-request-id", request_id(id));
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let (status, answer) = self.call(request.body(Body::from(bytes)).unwrap()).await;
+        assert_eq!(status, 201, "{answer}");
+    }
+
+    /// Keeps the answer to a read as a fixture.
+    async fn keep(&self, name: &'static str, status: u16, path: &str) -> Value {
+        let request = Request::builder()
+            .uri(path)
+            .header(header::HOST, "127.0.0.1")
+            .body(Body::empty())
+            .unwrap();
+        let (answered, answer) = self.call(request).await;
+        assert_eq!(answered, status, "{path}: {answer}");
+        let text = serde_json::to_string_pretty(&answer).unwrap();
+        let before = self
+            .fixtures
+            .lock()
+            .unwrap()
+            .insert(name, number_ids(&text) + "\n");
+        assert!(before.is_none(), "{name} is written twice");
+        answer
+    }
+
+    /// Two invented USDA foods for the bean bowl. The peppers have none.
+    async fn add_usda_foods(&self) {
+        self.db
+            .write(|tx, s| {
+                tx.insert(s.data_source)
+                    .values([InsertDataSource::new(
+                        "fdcSrLegacy",
+                        "foods",
+                        "Invented foods",
+                        "Nobody",
+                        "None",
+                        true,
+                    )])
+                    .on_conflict(s.data_source.id)
+                    .do_update(UpdateDataSource::default().with_enabled(true))
+                    .execute()?;
+                // Calories, protein, fat and carbs per 100 g. The oil's carbs aren't known.
+                for (id, name, cup_grams, nutrients) in [
+                    (
+                        900_001,
+                        "Examplebeans",
+                        170.0,
+                        &[(1008, 120.0), (1003, 8.0), (1004, 0.5), (1005, 21.0)][..],
+                    ),
+                    (
+                        900_002,
+                        "Pretendoil",
+                        216.0,
+                        &[(1008, 884.0), (1003, 0.0), (1004, 100.0)][..],
+                    ),
+                ] {
+                    let keys = description_keys(name).unwrap();
+                    tx.insert(s.fdc_food)
+                        .values([InsertFdcFood::new(
+                            "fdcSrLegacy",
+                            name,
+                            &keys.name_key,
+                            &keys.head_key,
+                            keys.qualifiers.clone(),
+                        )
+                        .with_fdc_id(id)])
+                        .execute()?;
+                    for key in &keys.match_keys {
+                        tx.insert(s.fdc_food_key)
+                            .values([InsertFdcFoodKey::new(key, id)])
+                            .execute()?;
+                    }
+                    for (nutrient, amount) in nutrients {
+                        tx.insert(s.fdc_nutrient)
+                            .values([InsertFdcNutrient::new(id, *nutrient, *amount)])
+                            .execute()?;
+                    }
+                    tx.insert(s.fdc_portion)
+                        .values([InsertFdcPortion::new(
+                            id,
+                            1.0,
+                            "undetermined",
+                            cup_grams,
+                            "volume",
+                        )
+                        .with_id(id)
+                        .with_modifier("cup")
+                        .with_unit("cup")])
+                        .execute()?;
+                }
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+}
+
+async fn collect() -> Fixtures {
+    let world = World::new().await;
+    unset(&world).await;
+    food(&world).await;
+    recipes(&world).await;
+    training(&world).await;
+    body(&world).await;
+    career(&world).await;
+    // The day itself comes last: its lines read everything above.
+    at("2031-03-12T12:40:00");
+    world
+        .send(
+            "PUT",
+            "/v1/schedule/blocks/finance-preview:2031-03-12:groceries/done",
+            Value::Null,
+        )
+        .await;
+    world
+        .keep(
+            "schedule-day.json",
+            200,
+            &format!("/v1/schedule/day?zone={ZONE}"),
+        )
+        .await;
+    world
+        .keep(
+            "schedule-week.json",
+            200,
+            &format!("/v1/schedule/week?zone={ZONE}&start=2031-03-10"),
+        )
+        .await;
+    std::mem::take(&mut *world.fixtures.lock().unwrap())
+}
+
+/// Answers before the owner has entered anything.
+async fn unset(world: &World) {
+    for (name, path) in [
+        ("goals-unset.json", "/v1/goals"),
+        ("body-weight-none.json", "/v1/body/weight"),
+        ("health-status-unlinked.json", "/v1/health/status"),
+        ("preferences-unset.json", "/v1/preferences"),
+        ("fitness-plan-unset.json", "/v1/fitness/plan"),
+        (
+            "fitness-active-session-none.json",
+            "/v1/fitness/plan/sessions?active=true",
+        ),
+    ] {
+        world.keep(name, 200, path).await;
+    }
+}
+
+async fn food(world: &World) {
+    world
+        .send(
+            "PUT",
+            "/v1/preferences",
+            json!({
+                "version": 0, "tabOrder": ["today", "fitness", "nutrition", "kitchen", "career"],
+                "pantryStaples": ["water", "salt"], "voice": { "enabled": false, "language": "auto" }
+            }),
+        )
+        .await;
+    world.keep("preferences.json", 200, "/v1/preferences").await;
+    world
+        .send(
+            "PUT",
+            "/v1/goals",
+            json!({
+                "version": 0, "weightLb": "171.5", "heightIn": "", "exercise": "Pretend lifting",
+                "calories": "2300", "proteinG": "150", "fatG": "", "cuisinePreferences": ["thai"]
+            }),
+        )
+        .await;
+    world.keep("goals.json", 200, "/v1/goals").await;
+    let diary = format!("/v1/nutrition/diary/{TODAY}");
+    for (id, name, source, calories, protein, carbs, fat) in [
+        (1, "Sample porridge", "packageLabel", "310", "0", "54", "6"),
+        (2, "Something at a party", "estimate", "", "", "", ""),
+    ] {
+        world
+            .send(
+                "POST",
+                &diary,
+                json!({
+                    "requestId": request_id(id), "name": name, "portion": "1 bowl",
+                    "source": source, "calories": calories, "proteinG": protein,
+                    "carbsG": carbs, "fatG": fat
+                }),
+            )
+            .await;
+    }
+    world.keep("nutrition-diary.json", 200, &diary).await;
+
+    let answers = [
+        (
+            "foods-barcode.json",
+            FULL_BARCODE,
+            Answer::Found(Box::new(full_product())),
+            200,
+        ),
+        (
+            "foods-barcode-sparse.json",
+            SPARSE_BARCODE,
+            Answer::Found(Box::new(product(None))),
+            200,
+        ),
+        (
+            "foods-barcode-unknown.json",
+            UNKNOWN_BARCODE,
+            Answer::Missing,
+            404,
+        ),
+    ];
+    for (name, barcode, answer, status) in answers {
+        world.barcodes.answer(answer);
+        world
+            .keep(name, status, &format!("/v1/foods/barcode/{barcode}"))
+            .await;
+    }
+
+    // One bought by barcode, one with nothing known, one whose price was taken back, and one
+    // used up but still priced.
+    world
+        .send(
+            "POST",
+            "/v1/pantry",
+            json!({
+                "requestId": request_id(3), "barcode": FULL_BARCODE, "location": "pantry",
+                "expiresOn": "2031-09-30", "price": { "cents": 149 }
+            }),
+        )
+        .await;
+    world
+        .send(
+            "POST",
+            "/v1/pantry",
+            json!({
+                "requestId": request_id(4), "name": "Leftover something", "quantity": 1.5,
+                "unit": "cup", "location": "fridge"
+            }),
+        )
+        .await;
+    let oil = world
+        .send(
+            "POST",
+            "/v1/pantry",
+            json!({
+                "requestId": request_id(5), "name": "Pretendoil", "quantity": 0.5, "unit": "tbsp",
+                "location": "pantry", "price": { "cents": 700, "amount": 1, "unit": "l" }
+            }),
+        )
+        .await;
+    let price = oil["price"]["id"].as_str().unwrap();
+    world
+        .send("DELETE", &format!("/v1/prices/{price}"), Value::Null)
+        .await;
+    world
+        .send(
+            "POST",
+            "/v1/pantry",
+            json!({
+                "requestId": request_id(6), "name": "Inventedpeppers", "quantity": 0, "unit": "each",
+                "location": "freezer", "price": { "cents": 320, "amount": 4, "unit": "each" }
+            }),
+        )
+        .await;
+    world.keep("pantry.json", 200, "/v1/pantry").await;
+}
+
+async fn recipes(world: &World) {
+    world.add_usda_foods().await;
+    let mut ids = Vec::new();
+    for (id, url) in [(20, BOWL_URL), (21, STEW_URL)] {
+        let recipe = world
+            .send(
+                "POST",
+                "/v1/recipes/import",
+                json!({ "requestId": request_id(id), "url": url }),
+            )
+            .await;
+        ids.push(recipe["id"].as_str().unwrap().to_owned());
+    }
+    let [bowl, stew] = ids.try_into().unwrap();
+    for (ingredient, food) in [("examplebean", 900_001), ("pretendoil", 900_002)] {
+        world
+            .send(
+                "PUT",
+                &format!("/v1/ingredients/{ingredient}/fdc"),
+                json!({ "fdcId": food }),
+            )
+            .await;
+    }
+    world
+        .send(
+            "POST",
+            &format!("/v1/recipes/{bowl}/variations"),
+            json!({
+                "requestId": request_id(22), "label": "Without beans", "servings": null,
+                "ingredients": [{ "line": "1 cup imaginarygrain" }, { "line": "2 madeupfruits" }],
+                "steps": [{ "text": "Mix.", "minutes": 5 }]
+            }),
+        )
+        .await;
+    for (name, path) in [
+        ("recipe.json", format!("/v1/recipes/{bowl}")),
+        ("recipe-sparse.json", format!("/v1/recipes/{stew}")),
+        (
+            "cooking-recipe.json",
+            format!("/v1/cooking/recipes/{bowl}?step=1"),
+        ),
+        (
+            "cooking-recipe-sparse.json",
+            format!("/v1/cooking/recipes/{stew}?step=1"),
+        ),
+        (
+            "recipes-dishes.json",
+            "/v1/recipes/dishes?q=example".to_owned(),
+        ),
+        (
+            "recipes-suggest.json",
+            "/v1/recipes/suggest?day=2031-03-11&meal=any&q=example&limit=20".to_owned(),
+        ),
+        (
+            "recipes-suggest-page.json",
+            format!("/v1/recipes/suggest?day={TODAY}&meal=dinner&limit=1"),
+        ),
+    ] {
+        world.keep(name, 200, &path).await;
+    }
+}
+
+async fn training(world: &World) {
+    let plan = world
+        .send(
+            "PUT",
+            "/v1/fitness/plan",
+            json!({
+                "version": 0, "goal": "strength", "experience": "intermediate", "daysPerWeek": 3,
+                "preferredDays": ["mon", "wed", "fri"], "sessionMinutes": 45,
+                "splitMode": "automatic", "focus": null,
+                "locations": [
+                    {
+                        "id": "gym", "name": "Example Gym", "isDefault": true,
+                        "equipment": ["barbell", "bench", "squatRack", "dumbbells", "bodyOnly"],
+                        "dumbbellIncrements": { "minLb": 5, "maxLb": 50, "stepLb": 2.5 }
+                    },
+                    {
+                        "id": "home", "name": "Pretend Home", "isDefault": false,
+                        "equipment": ["dumbbells"],
+                        "dumbbellIncrements": { "weightsLb": [10, 12.5, 20] }
+                    },
+                    {
+                        "id": "park", "name": "Made-up Park", "isDefault": false, "equipment": [],
+                        "dumbbellIncrements": null
+                    }
+                ],
+                "limitations": [
+                    { "region": "shoulder", "severity": "modify", "active": true },
+                    { "region": "neck", "severity": "avoidLoading", "active": true },
+                    { "region": "knee", "severity": "avoidLoading", "active": false }
+                ],
+                "exercisePrefs": { "barbell-squat": "prefer", "pushups": "exclude" },
+                "units": "lb", "defaultRestSec": null, "includeWarmup": true
+            }),
+        )
+        .await;
+    assert_eq!(plan["version"], 1);
+    world
+        .keep("fitness-plan.json", 200, "/v1/fitness/plan")
+        .await;
+
+    // A finished workout this morning, and one in progress at noon.
+    at("2031-03-12T06:30:00");
+    let first = world
+        .send(
+            "POST",
+            "/v1/fitness/plan/sessions",
+            json!({ "requestId": request_id(40), "focus": "legs" }),
+        )
+        .await;
+    let first = first["id"].as_str().unwrap();
+    let log = async |id: u32, set: Value| {
+        let mut set = set;
+        set["requestId"] = json!(request_id(id));
+        world.send("POST", "/v1/fitness/plan/sets", set).await;
+    };
+    let squat = |load: Value, rpe: Value| json!({ "exerciseId": "barbell-squat", "reps": 5, "loadLb": load, "rpe": rpe, "workoutSessionId": first });
+    log(41, squat(json!(182.5), json!(8))).await;
+    log(42, squat(Value::Null, Value::Null)).await;
+    at("2031-03-12T07:10:00");
+    world
+        .send(
+            "POST",
+            &format!("/v1/fitness/plan/sessions/{first}/finish"),
+            Value::Null,
+        )
+        .await;
+    log(
+        43,
+        json!({
+            "exerciseId": "barbell-squat", "reps": 3, "loadLb": 200,
+            "performedAt": "2031-03-11T17:00:00-05:00"
+        }),
+    )
+    .await;
+    at("2031-03-12T11:50:00");
+    world
+        .keep("fitness-today.json", 200, "/v1/fitness/plan/today")
+        .await;
+    let second = world
+        .send(
+            "POST",
+            "/v1/fitness/plan/sessions",
+            json!({ "requestId": request_id(44) }),
+        )
+        .await;
+    let session = second["id"].as_str().unwrap();
+    world
+        .send(
+            "PATCH",
+            &format!("/v1/fitness/plan/sessions/{session}"),
+            json!({ "version": 1, "op": "add", "exerciseId": "plank", "sets": 2 }),
+        )
+        .await;
+    let lift = second["workout"]["exercises"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|exercise| exercise["prescription"]["kind"] == "reps")
+        .unwrap();
+    log(
+        45,
+        json!({
+            "exerciseId": lift["exerciseId"], "reps": 6, "loadLb": 95.5, "rpe": 8.5,
+            "workoutSessionId": session
+        }),
+    )
+    .await;
+    log(
+        46,
+        json!({ "exerciseId": lift["exerciseId"], "reps": 6, "workoutSessionId": session }),
+    )
+    .await;
+    log(
+        47,
+        json!({ "exerciseId": "plank", "durationSec": 40, "workoutSessionId": session }),
+    )
+    .await;
+    for (name, path) in [
+        (
+            "fitness-finished-session.json",
+            format!("/v1/fitness/plan/sessions/{first}"),
+        ),
+        (
+            "fitness-active-session.json",
+            "/v1/fitness/plan/sessions?active=true".to_owned(),
+        ),
+        (
+            "fitness-sets.json",
+            "/v1/fitness/plan/sets?exerciseId=barbell-squat".to_owned(),
+        ),
+        (
+            "fitness-sets-hold.json",
+            "/v1/fitness/plan/sets?exerciseId=plank".to_owned(),
+        ),
+        (
+            "fitness-summary.json",
+            format!("/v1/fitness/summary?date={TODAY}&zone={ZONE}"),
+        ),
+        (
+            "fitness-exercises.json",
+            "/v1/fitness/exercises?q=squat&limit=3".to_owned(),
+        ),
+        (
+            "fitness-exercise.json",
+            "/v1/fitness/exercises/barbell-squat".to_owned(),
+        ),
+    ] {
+        world.keep(name, 200, &path).await;
+    }
+}
+
+async fn body(world: &World) {
+    for (id, weight, measured_at) in [
+        (60, 176.0, "2031-02-09T07:00:00-06:00"),
+        (61, 173.2, "2031-03-04T07:05:00-06:00"),
+        (62, 171.5, "2031-03-11T07:10:00-05:00"),
+    ] {
+        world
+            .send(
+                "POST",
+                "/v1/body/weight",
+                json!({
+                    "requestId": request_id(id), "weightLb": weight, "measuredAt": measured_at
+                }),
+            )
+            .await;
+    }
+    world
+        .send(
+            "POST",
+            "/v1/body/weight",
+            json!({
+                "requestId": request_id(63), "weightLb": 171.5, "source": "appleHealth",
+                "measuredAt": "2031-03-12T07:00:00-05:00", "externalId": "example-reading-1",
+                "deviceName": "Pretend Scale", "note": "Before breakfast"
+            }),
+        )
+        .await;
+    world
+        .keep("body-weight.json", 200, "/v1/body/weight?limit=3")
+        .await;
+    world
+        .send(
+            "PUT",
+            "/v1/health/status",
+            json!({
+                "version": 0, "deviceId": "test-iphone", "deviceName": "Test iPhone",
+                "linked": true, "readPrefs": { "weight": true, "heartRate": true },
+                "writePrefs": { "food": true }, "recordsPrefs": { "allergies": true },
+                "lastSyncedAt": "2031-03-12T07:01:00-05:00"
+            }),
+        )
+        .await;
+    world
+        .keep("health-status.json", 200, "/v1/health/status")
+        .await;
+    world
+        .upload(
+            64,
+            PNG,
+            &[
+                ("content-type", "image/png"),
+                ("x-media-kind", "photo"),
+                ("x-taken-on", TODAY),
+                ("x-label", "Front%20caf%C3%A9"),
+            ],
+        )
+        .await;
+    world
+        .upload(
+            65,
+            WEBM,
+            &[
+                ("content-type", "video/webm"),
+                ("x-media-kind", "clip"),
+                ("x-duration-ms", "12500"),
+            ],
+        )
+        .await;
+    world
+        .upload(
+            66,
+            b"\x1A\x45\xDF\xA3a clip of unknown length",
+            &[("content-type", "video/webm"), ("x-media-kind", "clip")],
+        )
+        .await;
+    world.keep("media.json", 200, "/v1/media").await;
+}
+
+async fn career(world: &World) {
+    let lead = world
+        .send(
+            "POST",
+            "/v1/career",
+            json!({
+                "requestId": request_id(80), "company": "Example Kites", "role": "Kite tester",
+                "location": "Nowhere", "comp": "$1 a year", "stage": "interview",
+                "contact": { "name": "Sam Sample" }, "fit": "Enjoys wind.",
+                "evidence": [
+                    {
+                        "need": "Kites", "proof": "Flew one.", "strength": "strong",
+                        "guideUrl": "https://example.com/kites"
+                    },
+                    { "need": "Weather", "strength": "gap" }
+                ],
+                "nextStep": { "text": "Fly a kite", "dueOn": "2031-03-10", "time": "09:30" }
+            }),
+        )
+        .await;
+    let lead = format!("/v1/career/{}", lead["id"].as_str().unwrap());
+    world
+        .send(
+            "POST",
+            &format!("{lead}/log"),
+            json!({ "requestId": request_id(81), "text": "Bought string" }),
+        )
+        .await;
+    let sparse = world
+        .send(
+            "POST",
+            "/v1/career",
+            json!({ "requestId": request_id(82), "company": "Pretend Pots", "role": "Potter" }),
+        )
+        .await;
+    let sparse = format!("/v1/career/{}", sparse["id"].as_str().unwrap());
+    for (name, path) in [
+        ("career-lead.json", lead.as_str()),
+        ("career-lead-sparse.json", sparse.as_str()),
+        ("career-summary.json", "/v1/career/summary"),
+    ] {
+        world.keep(name, 200, path).await;
+    }
+}

@@ -36,7 +36,11 @@ fn on_big_stack<F: Future<Output = ()> + 'static>(test: fn() -> F) {
                 .enable_all()
                 .build()
                 .unwrap()
-                .block_on(test())
+                .block_on(async {
+                    tokio::time::timeout(std::time::Duration::from_secs(120), test())
+                        .await
+                        .expect("the test is stuck");
+                })
         })
         .unwrap()
         .join()
@@ -671,19 +675,28 @@ fn a_write_that_fails_leaves_no_change() {
 }
 
 #[test]
-#[should_panic(expected = "a write to app_preferences wasn't recorded")]
 fn the_feed_check_catches_a_write_that_forgets_the_feed() {
     let (db, path) = crate::foods::tests::temp_db("feed-check");
-    let _ = std::fs::remove_file(path);
-    let _ = db.write_sync(|tx, s| {
-        tx.insert(s.app_preferences)
-            .values([crate::storage::InsertAppPreferences::new(
-                1u32,
-                Vec::new(),
-                Vec::new(),
-                crate::preferences::VoicePrefs::default(),
-            )
-            .with_id(1)])
-            .execute()
+    let write = std::panic::AssertUnwindSafe(|| {
+        db.write_sync(|tx, s| {
+            tx.insert(s.app_preferences)
+                .values([crate::storage::InsertAppPreferences::new(
+                    1u32,
+                    Vec::new(),
+                    Vec::new(),
+                    crate::preferences::VoicePrefs::default(),
+                )
+                .with_id(1)])
+                .execute()
+        })
     });
+    let caught = std::panic::catch_unwind(write).expect_err("the write should be caught");
+    drop(db);
+    // Only now: Linux deletes an open database, and the write would fail before the check.
+    std::fs::remove_file(path).unwrap();
+    let message = caught.downcast_ref::<String>().unwrap();
+    assert!(
+        message.contains("a write to app_preferences wasn't recorded"),
+        "{message}"
+    );
 }

@@ -53,10 +53,10 @@ const samples: Record<
 		path: /^\/v1\/schedule\/blocks\/fitness%3A2026-12-10%3Aworkout\/done$/
 	},
 	log_training_set: {
-		input: { exerciseId: 'barbell-squat', reps: 8, loadLb: 135 },
+		input: { exerciseId: 'barbell-squat', reps: 8, loadLb: 135, rpe: 8.5 },
 		method: 'POST',
 		path: /^\/v1\/fitness\/plan\/sets$/,
-		body: ['requestId', 'exerciseId', 'reps', 'loadLb']
+		body: ['requestId', 'exerciseId', 'reps', 'loadLb', 'rpe']
 	},
 	log_body_weight: {
 		input: { weightLb: 181.44 },
@@ -244,7 +244,8 @@ const item = {
 	unit: 'each',
 	location: 'fridge',
 	expiresOn: null,
-	version: 1
+	version: 1,
+	price: null
 };
 
 /** Fake API answers good enough for each action to succeed. */
@@ -286,7 +287,8 @@ const answer = (seen: Seen) => {
 					cents: 129,
 					amount: 6,
 					unit: 'oz',
-					observedOn: '2026-12-10'
+					observedOn: '2026-12-10',
+					deletedAt: null
 				}
 			},
 			201
@@ -349,6 +351,25 @@ describe('action JSON Schemas', () => {
 		assert.strictEqual(decodeInput('log_body_weight', { weightLb: 180, extra: 1 })._tag, 'Failure');
 		assert.strictEqual(decodeInput('log_body_weight', { weightLb: 'heavy' })._tag, 'Failure');
 	});
+
+	it.effect('an RPE off the scale is refused in plain words, and none is never filled in', () =>
+		Effect.gen(function* () {
+			const set = { exerciseId: 'barbell-squat', reps: 8 };
+			const api = fakeCoachApi(answer);
+			for (const rpe of [0, 0.5, 8.3, 10.5]) {
+				const refused = yield* Effect.flip(invokeAction('log_training_set', { ...set, rpe })).pipe(
+					Effect.provide(api.layer)
+				);
+				assert.strictEqual(
+					refused.message,
+					'Enter an RPE from 1 to 10 in half steps, or leave it blank.'
+				);
+			}
+			assert.lengthOf(api.seen, 0);
+			yield* invokeAction('log_training_set', set).pipe(Effect.provide(api.layer));
+			assert.strictEqual((api.seen[0].body as { rpe: unknown }).rpe, '');
+		})
+	);
 
 	it("the agent catalog is the design's list (platform §5.2), less Money and drafts", () => {
 		assert.deepStrictEqual([...agentActions].sort(), [

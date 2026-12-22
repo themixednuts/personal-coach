@@ -171,6 +171,7 @@ export const actions: Actions = {
 						'loadLb',
 						toLb(String(form.get('load') ?? ''), form.get('loadUnit') === 'kg' ? 'kg' : 'lb')
 					),
+					...number('rpe', String(form.get('rpe') ?? '')),
 					workoutSessionId: session,
 					...requestIdOf(form)
 				},

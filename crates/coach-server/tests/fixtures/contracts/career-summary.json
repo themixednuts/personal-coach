@@ -1,0 +1,348 @@
+{
+  "counts": {
+    "active": 7,
+    "dueToday": 1,
+    "dueWithin7Days": 6,
+    "gaps": 9,
+    "overdue": 3
+  },
+  "sample": true,
+  "stages": [
+    {
+      "count": 2,
+      "label": "Sourced",
+      "leads": [
+        {
+          "comp": "Pay unlisted",
+          "company": "Moss & Co",
+          "contact": {
+            "name": "Dana Ruiz",
+            "title": "Team contact"
+          },
+          "createdAt": "2031-03-10T13:00:00.000Z",
+          "deletedAt": null,
+          "dueInDays": 0,
+          "evidence": [
+            {
+              "guideUrl": "https://docs.ros.org/en/rolling/Tutorials.html",
+              "need": "ROS 2 topics and debugging",
+              "proof": "Run a simulated publisher and subscriber, then save the commands and observed output.",
+              "strength": "gap"
+            }
+          ],
+          "fit": "Build a small simulation and document what actually ran before approaching an integration team.",
+          "id": "moss",
+          "location": "Lab and customer sites",
+          "log": [
+            {
+              "at": "2031-03-09T17:00:00.000Z",
+              "text": "Saved from Dana’s LinkedIn post"
+            }
+          ],
+          "nextStep": {
+            "dueOn": "2031-03-12",
+            "text": "Check travel requirements and ask what simulation tools the team uses",
+            "time": null
+          },
+          "role": "Robotics integration trainee",
+          "sample": true,
+          "stage": "sourced",
+          "updatedAt": "2031-03-10T13:00:00.000Z",
+          "version": 1
+        },
+        {
+          "comp": null,
+          "company": "Pretend Pots",
+          "contact": null,
+          "createdAt": "2031-03-12T16:50:27.000Z",
+          "deletedAt": null,
+          "dueInDays": null,
+          "evidence": [],
+          "fit": null,
+          "id": "00000000-0000-4000-8000-000000000001",
+          "location": "",
+          "log": [],
+          "nextStep": null,
+          "role": "Potter",
+          "sample": false,
+          "stage": "sourced",
+          "updatedAt": "2031-03-12T16:50:27.000Z",
+          "version": 1
+        }
+      ],
+      "stage": "sourced"
+    },
+    {
+      "count": 2,
+      "label": "Applied",
+      "leads": [
+        {
+          "comp": "Pay unconfirmed",
+          "company": "Northwind Freight",
+          "contact": {
+            "name": "Lena Ortiz",
+            "title": "Technical recruiter"
+          },
+          "createdAt": "2031-03-10T13:00:00.000Z",
+          "deletedAt": null,
+          "dueInDays": -2,
+          "evidence": [
+            {
+              "guideUrl": "https://sqlite.org/lang_createtable.html",
+              "need": "SQL and record validation",
+              "proof": "Build a prep-inventory app with stock adjustments and tests for duplicate submissions.",
+              "strength": "gap"
+            },
+            {
+              "guideUrl": "https://doc.rust-lang.org/book/ch11-00-testing.html",
+              "need": "Debugging and documentation",
+              "proof": "Add one bug report, the smallest failing test, and the fix to the repository.",
+              "strength": "gap"
+            },
+            {
+              "guideUrl": null,
+              "need": "Working with frontline users",
+              "proof": "Use a real shift handoff you can describe. Remove names and employer details.",
+              "strength": "partial"
+            }
+          ],
+          "fit": "Stock counts and handoffs are useful context for warehouse software. Demonstrate the code separately.",
+          "id": "northwind",
+          "location": "Remote (US)",
+          "log": [
+            {
+              "at": "2031-03-04T18:00:00.000Z",
+              "text": "Applied with software-trainee-resume.pdf"
+            },
+            {
+              "at": "2031-03-08T18:00:00.000Z",
+              "text": "Asked to send a repository link"
+            }
+          ],
+          "nextStep": {
+            "dueOn": "2031-03-10",
+            "text": "Link the prep-inventory app and its test results in a short follow-up",
+            "time": "10:30"
+          },
+          "role": "Junior software developer · Warehouse tools",
+          "sample": true,
+          "stage": "applied",
+          "updatedAt": "2031-03-10T13:00:00.000Z",
+          "version": 1
+        },
+        {
+          "comp": "Pay unconfirmed",
+          "company": "Tern Energy",
+          "contact": {
+            "name": "No contact yet",
+            "title": "Applied cold"
+          },
+          "createdAt": "2031-03-10T13:00:00.000Z",
+          "deletedAt": null,
+          "dueInDays": 5,
+          "evidence": [
+            {
+              "guideUrl": null,
+              "need": "Read a drawing and verify a part",
+              "proof": "Mark datums and tolerances on a practice drawing; record a simulated or supervised inspection.",
+              "strength": "gap"
+            }
+          ],
+          "fit": "Prep checklists show process discipline. Reading tolerances and verifying dimensions require separate practice.",
+          "id": "tern",
+          "location": "On site",
+          "log": [
+            {
+              "at": "2031-03-06T18:00:00.000Z",
+              "text": "Applied on careers page"
+            }
+          ],
+          "nextStep": {
+            "dueOn": "2031-03-17",
+            "text": "Ask about supervised machine time and read a simple part drawing",
+            "time": null
+          },
+          "role": "CNC operator apprentice",
+          "sample": true,
+          "stage": "applied",
+          "updatedAt": "2031-03-10T13:00:00.000Z",
+          "version": 1
+        }
+      ],
+      "stage": "applied"
+    },
+    {
+      "count": 1,
+      "label": "Screen",
+      "leads": [
+        {
+          "comp": "Pay unconfirmed",
+          "company": "Halden Health",
+          "contact": {
+            "name": "Priya Nair",
+            "title": "Technical screener"
+          },
+          "createdAt": "2031-03-10T13:00:00.000Z",
+          "deletedAt": null,
+          "dueInDays": -2,
+          "evidence": [
+            {
+              "guideUrl": "https://edge.autonomylogic.com/docs/openplc-editor/examples/start-stop-seal-in/",
+              "need": "Ladder logic",
+              "proof": "Export a simulated start/stop ladder program and a table of expected and observed outputs.",
+              "strength": "gap"
+            },
+            {
+              "guideUrl": null,
+              "need": "Repeatable troubleshooting",
+              "proof": "Write up a real equipment fault you helped diagnose, with the checks in order.",
+              "strength": "partial"
+            },
+            {
+              "guideUrl": null,
+              "need": "Electrical safety awareness",
+              "proof": "Ask what training and supervision the site provides. Simulation is not equipment certification.",
+              "strength": "gap"
+            }
+          ],
+          "fit": "Use kitchen troubleshooting to show how you isolate a problem; use a simulator to demonstrate PLC logic.",
+          "id": "halden",
+          "location": "On site",
+          "log": [
+            {
+              "at": "2031-03-01T18:00:00.000Z",
+              "text": "Applied with controls-trainee-resume.pdf"
+            },
+            {
+              "at": "2031-03-07T18:00:00.000Z",
+              "text": "Scheduled a screening call"
+            }
+          ],
+          "nextStep": {
+            "dueOn": "2031-03-10",
+            "text": "Explain a simulated start/stop circuit and how you tested fault recovery",
+            "time": "14:00"
+          },
+          "role": "Controls technician trainee · Packaging",
+          "sample": true,
+          "stage": "screen",
+          "updatedAt": "2031-03-10T13:00:00.000Z",
+          "version": 1
+        }
+      ],
+      "stage": "screen"
+    },
+    {
+      "count": 2,
+      "label": "Interview",
+      "leads": [
+        {
+          "comp": "$1 a year",
+          "company": "Example Kites",
+          "contact": {
+            "name": "Sam Sample",
+            "title": ""
+          },
+          "createdAt": "2031-03-12T16:50:25.000Z",
+          "deletedAt": null,
+          "dueInDays": -2,
+          "evidence": [
+            {
+              "guideUrl": "https://example.com/kites",
+              "need": "Kites",
+              "proof": "Flew one.",
+              "strength": "strong"
+            },
+            {
+              "guideUrl": null,
+              "need": "Weather",
+              "proof": "",
+              "strength": "gap"
+            }
+          ],
+          "fit": "Enjoys wind.",
+          "id": "00000000-0000-4000-8000-000000000002",
+          "location": "Nowhere",
+          "log": [
+            {
+              "at": "2031-03-12T16:50:26.000Z",
+              "text": "Bought string"
+            }
+          ],
+          "nextStep": {
+            "dueOn": "2031-03-10",
+            "text": "Fly a kite",
+            "time": "09:30"
+          },
+          "role": "Kite tester",
+          "sample": false,
+          "stage": "interview",
+          "updatedAt": "2031-03-12T16:50:26.000Z",
+          "version": 1
+        },
+        {
+          "comp": "Pay unconfirmed",
+          "company": "Arcway",
+          "contact": {
+            "name": "Marcus Bell",
+            "title": "Firmware lead"
+          },
+          "createdAt": "2031-03-10T13:00:00.000Z",
+          "deletedAt": null,
+          "dueInDays": 4,
+          "evidence": [
+            {
+              "guideUrl": "https://docs.embassy.dev/",
+              "need": "Read a sensor over I²C",
+              "proof": "Publish the wiring diagram, driver code, and a capture with the device address annotated.",
+              "strength": "gap"
+            },
+            {
+              "guideUrl": null,
+              "need": "Test fault handling",
+              "proof": "Record the serial output when the sensor is disconnected and reconnected.",
+              "strength": "gap"
+            }
+          ],
+          "fit": "A small, reproducible project can show testing and debugging without claiming prior firmware employment.",
+          "id": "arcway",
+          "location": "Lab based",
+          "log": [
+            {
+              "at": "2031-02-24T18:00:00.000Z",
+              "text": "Shared firmware-technician-resume.pdf"
+            },
+            {
+              "at": "2031-03-05T18:00:00.000Z",
+              "text": "Asked for a fault-recovery walkthrough"
+            }
+          ],
+          "nextStep": {
+            "dueOn": "2031-03-16",
+            "text": "Prepare a five-minute demo: polling, disconnect detection, recovery",
+            "time": "11:00"
+          },
+          "role": "Firmware technician · Sensor products",
+          "sample": true,
+          "stage": "interview",
+          "updatedAt": "2031-03-10T13:00:00.000Z",
+          "version": 1
+        }
+      ],
+      "stage": "interview"
+    },
+    {
+      "count": 0,
+      "label": "Offer",
+      "leads": [],
+      "stage": "offer"
+    },
+    {
+      "count": 0,
+      "label": "Closed",
+      "leads": [],
+      "stage": "closed"
+    }
+  ],
+  "today": "2031-03-12"
+}

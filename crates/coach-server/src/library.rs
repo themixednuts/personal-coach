@@ -184,6 +184,51 @@ pub struct Library {
     myplate_wayback: myplate::WaybackSyncConfig,
     fdc: fdc::FdcConfig,
     refresh_receipts: Arc<Mutex<HashMap<String, RefreshReceipt>>>,
+    running: Running,
+}
+
+/// The sources being refreshed now. `data_source.status` alone can't say: on a full disk a
+/// refresh can't save that it ended.
+#[derive(Clone, Default)]
+struct Running(Arc<Mutex<HashSet<String>>>);
+
+/// A source counts as running until its claim is dropped, however its refresh ends.
+struct Claim {
+    source_id: String,
+    running: Running,
+}
+
+impl Running {
+    /// Claims every source, or none of them when some are running already.
+    fn claim(&self, source_ids: &[String]) -> Result<Vec<Claim>, Vec<String>> {
+        let mut running = self.0.lock().unwrap();
+        let taken: Vec<String> = source_ids
+            .iter()
+            .filter(|id| running.contains(*id))
+            .cloned()
+            .collect();
+        if !taken.is_empty() {
+            return Err(taken);
+        }
+        running.extend(source_ids.iter().cloned());
+        Ok(source_ids
+            .iter()
+            .map(|id| Claim {
+                source_id: id.clone(),
+                running: self.clone(),
+            })
+            .collect())
+    }
+
+    fn now(&self) -> HashSet<String> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.running.0.lock().unwrap().remove(&self.source_id);
+    }
 }
 
 /// Per-source loader settings.
@@ -290,6 +335,7 @@ impl Library {
             myplate_wayback,
             fdc,
             refresh_receipts: Arc::new(Mutex::new(HashMap::new())),
+            running: Running::default(),
         })
     }
 
@@ -334,16 +380,33 @@ impl Library {
             Ok(to_run)
         })?;
 
-        if !pending.is_empty() {
-            let bg = self.clone();
-            let sources = pending.clone();
-            tokio::spawn(async move {
-                for source_id in sources {
-                    let _ = bg.run_source_now(&source_id).await;
-                }
-            });
+        if !pending.is_empty()
+            && let Ok(claims) = self.running.claim(&pending)
+        {
+            self.run_in_background(claims);
         }
         Ok(pending)
+    }
+
+    fn run_in_background(&self, claims: Vec<Claim>) {
+        let library = self.clone();
+        tokio::spawn(async move {
+            for claim in claims {
+                let _ = library.run_source_now(&claim.source_id).await;
+            }
+        });
+    }
+
+    /// `row` as the owner sees it. A refresh that couldn't save its end left "running" behind.
+    /// `running` was read before `row`, so one ending in between isn't taken for that.
+    fn view(&self, mut row: SelectDataSource, running: &HashSet<String>) -> DataSourceView {
+        if row.status == "running"
+            && !running.contains(&row.id)
+            && !self.running.now().contains(&row.id)
+        {
+            row.status = "interrupted".to_owned();
+        }
+        DataSourceView::from(row)
     }
 
     /// Runs a single source refresh inline and updates `data_source` status/progress.
@@ -590,6 +653,7 @@ struct LibraryEnvelope {
 }
 
 async fn list_sources(State(library): State<Library>) -> Result<Json<LibraryEnvelope>, Reply> {
+    let running = library.running.now();
     let rows = library
         .db
         .read(|tx, s| {
@@ -608,7 +672,7 @@ async fn list_sources(State(library): State<Library>) -> Result<Json<LibraryEnve
     let mut ordered = Vec::with_capacity(SOURCES.len());
     for spec in SOURCES {
         if let Some(row) = by_id.remove(spec.id) {
-            ordered.push(DataSourceView::from(row));
+            ordered.push(library.view(row, &running));
         }
     }
     Ok(Json(LibraryEnvelope { sources: ordered }))
@@ -644,6 +708,7 @@ async fn patch_source(
 
     let version = input.version;
     let enabled = input.enabled;
+    let running = library.running.now();
     let outcome = library
         .db
         .write(move |tx, s| {
@@ -689,7 +754,7 @@ async fn patch_source(
         .map_err(unavailable)?;
 
     match outcome {
-        PatchOutcome::Updated(row) => Ok(Json(DataSourceView::from(*row))),
+        PatchOutcome::Updated(row) => Ok(Json(library.view(*row, &running))),
         PatchOutcome::Stale => Err((
             StatusCode::CONFLICT,
             "This source was updated elsewhere. Reload and try again.".into(),
@@ -789,17 +854,12 @@ async fn refresh_sources(
             .collect(),
     };
 
-    let already_running: Vec<String> = requested
-        .iter()
-        .filter(|id| row_map.get(*id).is_some_and(|r| r.status == "running"))
-        .cloned()
-        .collect();
-    if !already_running.is_empty() {
-        return Err((
+    let claims = library.running.claim(&requested).map_err(|running| {
+        (
             StatusCode::CONFLICT,
-            format!("Already refreshing: {}.", already_running.join(", ")),
-        ));
-    }
+            format!("Already refreshing: {}.", running.join(", ")),
+        )
+    })?;
 
     let ts = now();
     let to_mark = requested.clone();
@@ -824,7 +884,7 @@ async fn refresh_sources(
         .map_err(unavailable)?;
 
     let response = RefreshResponse {
-        started: requested.clone(),
+        started: requested,
         running: Vec::new(),
     };
     library.refresh_receipts.lock().unwrap().insert(
@@ -835,12 +895,7 @@ async fn refresh_sources(
         },
     );
 
-    let bg = library.clone();
-    tokio::spawn(async move {
-        for source_id in requested {
-            let _ = bg.run_source_now(&source_id).await;
-        }
-    });
+    library.run_in_background(claims);
 
     Ok((StatusCode::ACCEPTED, Json(response)).into_response())
 }
@@ -1027,6 +1082,47 @@ mod tests {
             max_consecutive_transient_failures: 3,
             cdx_timeout: Duration::from_secs(5),
             fetch_timeout: Duration::from_secs(5),
+        }
+    }
+
+    /// Far longer than any refresh here takes, even on a busy machine.
+    const STUCK: Duration = Duration::from_secs(60);
+
+    type Sync = tokio::task::JoinHandle<Result<i64, String>>;
+
+    /// Waits until `sync` makes the request behind `entered`. It fails at once when `sync`
+    /// ends first, for example because the disk is full: nothing would ever wake this.
+    async fn reached(entered: &tokio::sync::Notify, sync: &mut Sync) {
+        tokio::select! {
+            biased;
+            () = entered.notified() => {}
+            ended = sync => panic!("the sync ended before the request to wait for: {ended:?}"),
+            () = tokio::time::sleep(STUCK) => panic!("the sync is stuck before the request"),
+        }
+    }
+
+    async fn finished(sync: Sync) -> i64 {
+        tokio::time::timeout(STUCK, sync)
+            .await
+            .expect("the sync is stuck")
+            .unwrap()
+            .unwrap()
+    }
+
+    /// The source once it isn't running any more.
+    async fn ended(lib: &Library, id: &str) -> DataSourceView {
+        let deadline = std::time::Instant::now() + STUCK;
+        loop {
+            let Json(list) = list_sources(State(lib.clone())).await.unwrap();
+            let source = list.sources.into_iter().find(|s| s.id == id).unwrap();
+            if source.status != "running" {
+                return source;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{id} is still running"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
 
@@ -1774,8 +1870,8 @@ mod tests {
         );
 
         let runner = lib.clone();
-        let handle = tokio::spawn(async move { runner.run_source_now("themealdb").await });
-        b_entered.notified().await;
+        let mut handle = tokio::spawn(async move { runner.run_source_now("themealdb").await });
+        reached(&b_entered, &mut handle).await;
         let Json(disabled) = patch_source(
             State(lib.clone()),
             Path("themealdb".into()),
@@ -1789,7 +1885,7 @@ mod tests {
         assert!(!disabled.enabled);
         b_release.notify_one();
 
-        let paused_count = handle.await.unwrap().unwrap();
+        let paused_count = finished(handle).await;
         assert_eq!(paused_count, 1);
         assert_eq!(env.fake.calls_for(a_url), 1);
         assert_eq!(env.fake.calls_for(b_url), 1);
@@ -2239,18 +2335,60 @@ mod tests {
         assert_eq!(conflict.0, StatusCode::CONFLICT);
 
         // Wait for the spawned zero-delay background task to finish before cleanup.
-        let mut finished = false;
-        for _ in 0..500 {
-            let Json(list) = list_sources(State(lib.clone())).await.unwrap();
-            let mealdb = list.sources.iter().find(|s| s.id == "themealdb").unwrap();
-            if mealdb.status != "running" {
-                assert_eq!(mealdb.status, "succeeded");
-                finished = true;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        assert!(finished, "background themealdb refresh did not finish");
+        assert_eq!(ended(&lib, "themealdb").await.status, "succeeded");
+    }
+
+    /// On a full disk a refresh can't even save that it failed. It must not count as running
+    /// for ever, or hold up anything else that uses the database.
+    #[tokio::test]
+    async fn a_refresh_that_cannot_save_its_end_can_be_started_again() {
+        let env = setup("lib-refresh-unsaved");
+        let lib = env.library();
+        let (entered, release) = (
+            Arc::new(tokio::sync::Notify::new()),
+            Arc::new(tokio::sync::Notify::new()),
+        );
+        env.fake.sequence(
+            "https://www.themealdb.com/api/json/v1/1/search.php?f=a",
+            vec![FakeOutcome::Gate(
+                entered.clone(),
+                release.clone(),
+                Box::new(FakeOutcome::Ok(
+                    "application/json".into(),
+                    br#"{"meals":null}"#.to_vec(),
+                )),
+            )],
+        );
+        let refresh = async |request_id: &str| {
+            refresh_sources(
+                State(lib.clone()),
+                Json(RefreshRequest {
+                    request_id: request_id.into(),
+                    sources: Some(vec!["themealdb".into()]),
+                }),
+            )
+            .await
+            .map_or_else(|error| error.0, |response| response.status())
+        };
+
+        assert_eq!(refresh("req-unsaved-001").await, StatusCode::ACCEPTED);
+        tokio::time::timeout(STUCK, entered.notified())
+            .await
+            .expect("the refresh never asked for its first page");
+        assert_eq!(refresh("req-unsaved-002").await, StatusCode::CONFLICT);
+
+        env.db.refuse_writes(true).await;
+        release.notify_one();
+        assert_eq!(ended(&lib, "themealdb").await.status, "interrupted");
+        assert_eq!(
+            source_row(&env.db, "themealdb").await.status,
+            "running",
+            "this test is about an end that wasn't saved"
+        );
+
+        env.db.refuse_writes(false).await;
+        assert_eq!(refresh("req-unsaved-003").await, StatusCode::ACCEPTED);
+        assert_eq!(ended(&lib, "themealdb").await.status, "succeeded");
     }
 
     #[tokio::test]
@@ -2290,19 +2428,11 @@ mod tests {
         let started = lib.start_autoload(true).unwrap();
         assert_eq!(started, vec!["themealdb"]);
 
-        let mut finished = false;
-        for _ in 0..500 {
-            let Json(list) = list_sources(State(lib.clone())).await.unwrap();
-            let mealdb = list.sources.iter().find(|s| s.id == "themealdb").unwrap();
-            if mealdb.status != "running" {
-                assert_eq!(mealdb.status, "succeeded");
-                assert_eq!(mealdb.item_count, 1);
-                finished = true;
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        assert!(finished, "background themealdb autoload did not finish");
+        let mealdb = ended(&lib, "themealdb").await;
+        assert_eq!(
+            (mealdb.status.as_str(), mealdb.item_count),
+            ("succeeded", 1)
+        );
 
         // Subsequent restart after success does not re-trigger autoload.
         let calls_after_first = env.fake.calls();
@@ -2906,8 +3036,8 @@ mod tests {
         // Start myplate sync in background, wait deterministically until page 1 is in flight,
         // disable myplate via PATCH, then release page 1.
         let runner = lib.clone();
-        let handle = tokio::spawn(async move { runner.run_source_now("myplate").await });
-        page1_entered.notified().await;
+        let mut handle = tokio::spawn(async move { runner.run_source_now("myplate").await });
+        reached(&page1_entered, &mut handle).await;
         let _ = patch_source(
             State(lib.clone()),
             Path("myplate".into()),
@@ -2920,7 +3050,7 @@ mod tests {
         .unwrap();
         page1_release.notify_one();
 
-        let paused_count = handle.await.unwrap().unwrap();
+        let paused_count = finished(handle).await;
         assert_eq!(paused_count, 1);
         assert_eq!(
             env.fake.calls_for(page2_url),
@@ -3026,10 +3156,10 @@ mod tests {
         );
 
         let runner = lib.clone();
-        let sync_task = tokio::spawn(async move { runner.run_source_now("themealdb").await });
+        let mut sync_task = tokio::spawn(async move { runner.run_source_now("themealdb").await });
 
         // Wait until the 100-recipe 'a' seed is done and letter 's' is about to return 60 meals.
-        s_entered.notified().await;
+        reached(&s_entered, &mut sync_task).await;
 
         let done_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let reader_done = done_flag.clone();
@@ -3065,9 +3195,12 @@ mod tests {
         });
 
         s_release.notify_one();
-        let synced = sync_task.await.unwrap().unwrap();
+        let synced = finished(sync_task).await;
         done_flag.store(true, std::sync::atomic::Ordering::Release);
-        let (reads, max_wait, saw_intermediate_batch) = reader_task.await.unwrap();
+        let (reads, max_wait, saw_intermediate_batch) = tokio::time::timeout(STUCK, reader_task)
+            .await
+            .expect("a read is stuck")
+            .unwrap();
 
         assert_eq!(synced, 160);
         assert!(reads > 0);

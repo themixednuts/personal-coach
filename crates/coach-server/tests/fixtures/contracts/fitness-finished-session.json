@@ -1,0 +1,299 @@
+{
+  "finishedAt": "2031-03-12T12:10:01.000Z",
+  "id": "00000000-0000-4000-8000-000000000001",
+  "logged": [
+    {
+      "exerciseId": "barbell-squat",
+      "name": "Barbell Squat",
+      "sets": [
+        {
+          "durationSec": null,
+          "loadLb": 182.5,
+          "performedAt": "2031-03-12T11:30:02Z",
+          "reps": 5,
+          "rpe": 8.0
+        },
+        {
+          "durationSec": null,
+          "loadLb": null,
+          "performedAt": "2031-03-12T11:30:03Z",
+          "reps": 5,
+          "rpe": null
+        }
+      ]
+    }
+  ],
+  "startedAt": "2031-03-12T11:30:01.000Z",
+  "summary": {
+    "durationSec": 0,
+    "exercises": [
+      {
+        "durationSec": 0,
+        "exerciseId": "barbell-squat",
+        "name": "Barbell Squat",
+        "reps": 10,
+        "sets": 2,
+        "volumeLb": 912.5
+      }
+    ],
+    "reps": 10,
+    "sets": 2,
+    "volumeLb": 912.5
+  },
+  "version": 2,
+  "workout": {
+    "dayType": "legs",
+    "exercises": [
+      {
+        "exerciseId": "barbell-squat",
+        "mechanic": "compound",
+        "name": "Barbell Squat",
+        "pattern": "squat",
+        "prescription": {
+          "high": 6,
+          "kind": "reps",
+          "low": 3
+        },
+        "prescriptionRule": "primary",
+        "primaryAreas": [
+          "quadriceps"
+        ],
+        "restSec": 180,
+        "sets": 3
+      },
+      {
+        "exerciseId": "romanian-deadlift",
+        "mechanic": "compound",
+        "name": "Romanian Deadlift",
+        "pattern": "hinge",
+        "prescription": {
+          "high": 6,
+          "kind": "reps",
+          "low": 3
+        },
+        "prescriptionRule": "primary",
+        "primaryAreas": [
+          "hamstring"
+        ],
+        "restSec": 180,
+        "sets": 3
+      },
+      {
+        "exerciseId": "dumbbell-lunges",
+        "mechanic": "compound",
+        "name": "Dumbbell Lunges",
+        "pattern": "lunge",
+        "prescription": {
+          "high": 6,
+          "kind": "reps",
+          "low": 3
+        },
+        "prescriptionRule": "primary",
+        "primaryAreas": [
+          "quadriceps"
+        ],
+        "restSec": 180,
+        "sets": 3
+      },
+      {
+        "exerciseId": "standing-dumbbell-calf-raise",
+        "mechanic": "isolation",
+        "name": "Standing Dumbbell Calf Raise",
+        "pattern": "accessory",
+        "prescription": {
+          "high": 12,
+          "kind": "reps",
+          "low": 8
+        },
+        "prescriptionRule": "assistance",
+        "primaryAreas": [
+          "calves"
+        ],
+        "restSec": 60,
+        "sets": 3
+      },
+      {
+        "exerciseId": "barbell-ab-rollout",
+        "mechanic": "compound",
+        "name": "Barbell Ab Rollout",
+        "pattern": "core",
+        "prescription": {
+          "high": 12,
+          "kind": "reps",
+          "low": 8
+        },
+        "prescriptionRule": "assistance",
+        "primaryAreas": [
+          "abs"
+        ],
+        "restSec": 60,
+        "sets": 3
+      }
+    ],
+    "includeWarmup": true,
+    "locationId": "gym",
+    "locationName": "Example Gym",
+    "minutes": 45,
+    "rationale": {
+      "areaSets": [
+        {
+          "area": "chest",
+          "sets": 0
+        },
+        {
+          "area": "upper-back",
+          "sets": 0
+        },
+        {
+          "area": "trapezius",
+          "sets": 0
+        },
+        {
+          "area": "front-deltoids",
+          "sets": 0
+        },
+        {
+          "area": "back-deltoids",
+          "sets": 0
+        },
+        {
+          "area": "biceps",
+          "sets": 0
+        },
+        {
+          "area": "triceps",
+          "sets": 0
+        },
+        {
+          "area": "forearm",
+          "sets": 0
+        },
+        {
+          "area": "abs",
+          "sets": 0
+        },
+        {
+          "area": "obliques",
+          "sets": 0
+        },
+        {
+          "area": "lower-back",
+          "sets": 0
+        },
+        {
+          "area": "gluteal",
+          "sets": 0
+        },
+        {
+          "area": "quadriceps",
+          "sets": 0
+        },
+        {
+          "area": "hamstring",
+          "sets": 0
+        },
+        {
+          "area": "adductor",
+          "sets": 0
+        },
+        {
+          "area": "abductors",
+          "sets": 0
+        },
+        {
+          "area": "calves",
+          "sets": 0
+        }
+      ],
+      "candidates": 280,
+      "dayTypeSource": "request",
+      "dayTypes": [
+        {
+          "candidates": 280,
+          "dayType": "fullBody",
+          "lastTrained": null,
+          "setsInWindow": 0
+        }
+      ],
+      "evidence": [
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC12965823/",
+        "https://bjsm.bmj.com/content/57/18/1211",
+        "https://pubmed.ncbi.nlm.nih.gov/19204579/",
+        "https://pubmed.ncbi.nlm.nih.gov/22292516/",
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC7927075/",
+        "https://www.nsca.com/contentassets/8323553f698a466a98220b21d9eb9a65/foundationsoffitnessprogramming_201508.pdf",
+        "https://pubmed.ncbi.nlm.nih.gov/26010794/"
+      ],
+      "excluded": [
+        {
+          "count": 254,
+          "reason": "notWorkingSets"
+        },
+        {
+          "count": 5,
+          "reason": "noBodyMapArea"
+        },
+        {
+          "count": 291,
+          "reason": "equipment"
+        },
+        {
+          "count": 1,
+          "reason": "excludedByYou"
+        },
+        {
+          "count": 7,
+          "reason": "limitation",
+          "region": "neck"
+        },
+        {
+          "count": 27,
+          "reason": "specialSetup"
+        },
+        {
+          "count": 12,
+          "reason": "experience"
+        }
+      ],
+      "goalRule": {
+        "goal": "strength",
+        "repsHigh": 6,
+        "repsLow": 3,
+        "restHighSec": 180,
+        "restLowSec": 150
+      },
+      "inputs": {
+        "activeLimitations": [
+          {
+            "active": true,
+            "region": "shoulder",
+            "severity": "modify"
+          },
+          {
+            "active": true,
+            "region": "neck",
+            "severity": "avoidLoading"
+          }
+        ],
+        "daysPerWeek": 3,
+        "experience": "intermediate",
+        "experienceUsed": "intermediate",
+        "goal": "strength",
+        "locationSource": "plan",
+        "minutesSource": "plan",
+        "splitMode": "automatic",
+        "windowDays": 7
+      },
+      "policy": "training-context",
+      "restSource": "goal",
+      "split": "fullBody",
+      "volume": {
+        "compoundSets": 3,
+        "exercises": 5,
+        "fromMinutes": 45,
+        "otherSets": 3
+      }
+    },
+    "title": "Legs · Example Gym"
+  }
+}
