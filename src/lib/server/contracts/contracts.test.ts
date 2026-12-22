@@ -40,6 +40,8 @@ const contracts: [Schema.Codec<unknown, unknown>, ...string[]][] = [
 	[Goal, 'goals.json', 'goals-unset.json'],
 	[Weights, 'body-weight.json', 'body-weight-none.json'],
 	[HealthStatus, 'health-status.json', 'health-status-unlinked.json'],
+	[HealthReceived, 'health-received.json'],
+	[HealthWorkouts, 'health-workouts.json'],
 	[SuggestPage, 'recipes-suggest.json', 'recipes-suggest-page.json'],
 	[Dishes, 'recipes-dishes.json'],
 	[RecipeDetail, 'recipe.json', 'recipe-sparse.json'],

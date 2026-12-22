@@ -19,7 +19,6 @@ use axum::{
 };
 use coach_core::health_import::{self, Counts, Kind, Readings, Refusal, Unreadable};
 use drizzle::core::expr::{eq, is_null};
-use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::json;
 
@@ -170,7 +169,7 @@ async fn receive(
         Caller::Owner => None,
         Caller::Device(id) | Caller::Shortcuts(id) => Some(id),
     };
-    let batch = match health_import::read(&body, Timestamp::now()) {
+    let batch = match health_import::read(&body, crate::clock::now()) {
         Ok(batch) => batch,
         Err(Unreadable { kind, reason }) => {
             if let Some(kind) = kind {

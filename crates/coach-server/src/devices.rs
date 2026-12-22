@@ -200,7 +200,7 @@ async fn create_shortcuts(State(state): State<Devices>) -> Response {
     };
     let added = state
         .db
-        .write(move |tx, s| add_device(tx, s, Timestamp::now(), device))
+        .write(move |tx, s| add_device(tx, s, clock::now(), device))
         .await;
     match added {
         Ok(device) => reply(StatusCode::CREATED, Paired { token, device }),

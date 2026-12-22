@@ -36,8 +36,8 @@ use crate::{
     foods::tests::{Answer, Fake},
     recipes::fetch::{FetchError, Page, PageFetcher},
     storage::{
-        CoachDb, InsertDataSource, InsertFdcFood, InsertFdcFoodKey, InsertFdcNutrient,
-        InsertFdcPortion, UpdateDataSource,
+        CoachDb, InsertDataSource, InsertDeviceToken, InsertFdcFood, InsertFdcFoodKey,
+        InsertFdcNutrient, InsertFdcPortion, UpdateDataSource, now,
     },
 };
 
@@ -514,6 +514,7 @@ async fn collect() -> Fixtures {
             &format!("/v1/schedule/week?zone={ZONE}&start=2031-03-10"),
         )
         .await;
+    apple_health(&world).await;
     std::mem::take(&mut *world.fixtures.lock().unwrap())
 }
 
@@ -941,6 +942,70 @@ async fn body(world: &World) {
         )
         .await;
     world.keep("media.json", 200, "/v1/media").await;
+}
+
+/// What Shortcuts sent from Apple Health: weights with a paired key, one of them unreadable,
+/// and workouts from this machine, one of them the session logged in Train.
+async fn apple_health(world: &World) {
+    const KEY: &str = "example-shortcuts-key";
+    world
+        .db
+        .write(|tx, s| {
+            tx.insert(s.device_token)
+                .values([InsertDeviceToken::new(
+                    "example-device",
+                    "Shortcuts",
+                    "shortcuts",
+                    crate::recipes::store::sha256_hex(KEY),
+                    now(),
+                )])
+                .execute()
+        })
+        .await
+        .unwrap();
+    let import = async |key: Option<&str>, samples: Value| {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/v1/health/import")
+            .header(header::HOST, "127.0.0.1");
+        if let Some(key) = key {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {key}"));
+        }
+        let (status, answer) = world
+            .call(request.body(Body::from(samples.to_string())).unwrap())
+            .await;
+        assert_eq!(status, 200, "{answer}");
+    };
+    import(
+        Some(KEY),
+        json!({
+            "Type": "Weight", "Value": "77.6\n1,234", "Unit": "kg\nkg",
+            "Start": "2031-03-12T07:20:00-05:00\n2031-03-11T07:20:00-05:00",
+            "Source": "Pretend Scale\nPretend Scale"
+        }),
+    )
+    .await;
+    import(
+        None,
+        json!({
+            "Type": "Workout", "Id": "example-workout-1\nexample-workout-2",
+            "Activity": "Pretend Lifting\nPretend Rowing",
+            "Start": "2031-03-12T06:29:00-05:00\n2031-03-10T18:00:00-05:00",
+            "End": "2031-03-12T07:10:00-05:00\n2031-03-10T18:31:00-05:00",
+            "Kcal": "312\n", "Bpm": "128\n", "Distance": "1.5 km\n", "Source": "Pretend Watch\n"
+        }),
+    )
+    .await;
+    world
+        .keep("health-received.json", 200, "/v1/health/received")
+        .await;
+    world
+        .keep(
+            "health-workouts.json",
+            200,
+            "/v1/health/workouts?from=2031-03-10T00:00:00Z&to=2031-03-13T00:00:00Z",
+        )
+        .await;
 }
 
 async fn career(world: &World) {

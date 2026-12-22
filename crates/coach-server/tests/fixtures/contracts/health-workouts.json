@@ -1,0 +1,26 @@
+{
+  "workouts": [
+    {
+      "activeKcal": 312,
+      "activity": "Pretend Lifting",
+      "avgBpm": 128,
+      "distanceM": 1500,
+      "endedAt": "2031-03-12T12:10:00.000Z",
+      "id": "00000000-0000-4000-8000-000000000001",
+      "sessionId": "00000000-0000-4000-8000-000000000002",
+      "sourceName": "Pretend Watch",
+      "startedAt": "2031-03-12T11:29:00.000Z"
+    },
+    {
+      "activeKcal": null,
+      "activity": "Pretend Rowing",
+      "avgBpm": null,
+      "distanceM": null,
+      "endedAt": "2031-03-10T23:31:00.000Z",
+      "id": "00000000-0000-4000-8000-000000000003",
+      "sessionId": null,
+      "sourceName": null,
+      "startedAt": "2031-03-10T23:00:00.000Z"
+    }
+  ]
+}
