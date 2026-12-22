@@ -9,8 +9,16 @@
 //! 403, 422…) moves to the owner's review list; it is never dropped or forced. A refusal
 //! while the owner is submitting goes straight back to the form instead.
 //!
+//! A write whose answer never arrived may already be in the budget (`outcomeUnknown`). It says
+//! so, and can't be discarded, until sending the same key again settles it. ynab-rs keeps keys
+//! per user, so it is only ever resent as the user it was first sent as.
+//!
+//! Sending never depends on the request that asked for it: that request answers within
+//! `Config::answer_within` with what is known, and the sending carries on.
+//!
 //! Cash expenses ("$6.40 coffee") are outbox items too: kept as `needsDetails` until the owner
-//! picks the account, payee and category (never guessed), then sent like any write.
+//! picks the account, payee and category (never guessed), then sent like any write. If ynab-rs
+//! refuses them they come back as `needsDetails` with its reason.
 
 use axum::{
     Json,
@@ -29,13 +37,13 @@ use sha2::{Digest, Sha256};
 
 use super::{
     Down, Fail, Money,
-    client::{Method, encode},
+    client::{Method, Reply, encode},
     invalid, proxy, reply,
 };
 use crate::foods::{today, valid_request_id};
 use crate::storage::{
     InsertBudgetOutbox, SelectBudgetOutbox, StorageError, UpdateBudgetOutbox, now, nullable,
-    set_nullable,
+    set_nullable, vanished,
 };
 
 const SHOWN: [&str; 3] = ["needsDetails", "waiting", "review"];
@@ -66,6 +74,7 @@ pub(super) fn view(row: &SelectBudgetOutbox) -> Value {
         "id": row.id,
         "operation": operation(row),
         "state": row.state,
+        "outcomeUnknown": row.outcome_unknown,
         "method": row.method,
         "path": row.path,
         "body": row.body,
@@ -117,6 +126,55 @@ async fn update(
         .await
 }
 
+/// Changes a row that is still in `state` and not discarded; false when it no longer is.
+async fn update_while(
+    money: &Money,
+    seq: i64,
+    state: &'static str,
+    update: UpdateBudgetOutbox<'static, NonEmpty>,
+) -> Result<bool, StorageError> {
+    money
+        .db()
+        .write(move |tx, s| {
+            let outbox = s.budget_outbox;
+            let changed = tx
+                .update(outbox)
+                .set(update)
+                .r#where(and(
+                    and(eq(outbox.seq, seq), eq(outbox.state, state)),
+                    is_null(outbox.deleted_at),
+                ))
+                .execute()?;
+            Ok(changed == 1)
+        })
+        .await
+}
+
+/// Keeps a new row, or finds the one its key already has.
+async fn insert_or_find(
+    money: &Money,
+    key: String,
+    row: InsertBudgetOutbox<'static, impl Send + 'static>,
+) -> Result<(SelectBudgetOutbox, bool), StorageError> {
+    money
+        .db()
+        .write(move |tx, s| {
+            let outbox = s.budget_outbox;
+            let inserted = tx
+                .insert(outbox)
+                .values([row])
+                .on_conflict_do_nothing()
+                .execute()?;
+            let row: Option<SelectBudgetOutbox> = tx
+                .select(())
+                .from(outbox)
+                .r#where(eq(outbox.idempotency_key, key))
+                .get()?;
+            Ok((row.ok_or_else(|| vanished("the change"))?, inserted == 1))
+        })
+        .await
+}
+
 pub(super) async fn counts(money: &Money) -> Result<Value, StorageError> {
     let rows: Vec<SelectBudgetOutbox> = money
         .db()
@@ -132,17 +190,20 @@ pub(super) async fn counts(money: &Money) -> Result<Value, StorageError> {
         "needsDetails": count("needsDetails"),
         "waiting": count("waiting"),
         "review": count("review"),
+        "outcomeUnknown": rows
+            .iter()
+            .filter(|r| r.outcome_unknown && SHOWN.contains(&r.state.as_str()))
+            .count(),
     }))
 }
 
-/// Sends waiting writes oldest first until one has to wait. `live_key` is the write the owner
-/// is submitting right now: if ynab-rs refuses it, it is `rejected` (the form shows why)
-/// rather than put on the review list.
-pub(super) async fn drain(money: &Money, live_key: Option<&str>) -> Result<(), StorageError> {
-    Box::pin(drain_now(money, live_key)).await
+/// Sends waiting writes oldest first until one has to wait. A write ynab-rs refuses goes back to
+/// the form that is still waiting for it (`rejected`), else onto the review list.
+pub(super) async fn drain(money: &Money) -> Result<(), StorageError> {
+    Box::pin(drain_now(money)).await
 }
 
-async fn drain_now(money: &Money, live_key: Option<&str>) -> Result<(), StorageError> {
+async fn drain_now(money: &Money) -> Result<(), StorageError> {
     let _in_order = money.0.outbox.lock().await;
     loop {
         let next: Option<SelectBudgetOutbox> = money
@@ -159,26 +220,51 @@ async fn drain_now(money: &Money, live_key: Option<&str>) -> Result<(), StorageE
         let Some(row) = next else {
             return Ok(());
         };
-        let waits = |down: Down| {
-            UpdateBudgetOutbox::default()
+        // Still waiting: nothing was sent, or ynab-rs turned it away unread, unless `down` says
+        // the answer was lost.
+        let waits = |fail: Fail| {
+            let down = match fail {
+                Fail::Down(down) => down,
+                Fail::Storage(error) => return Err(error),
+                Fail::Upstream(_) | Fail::Invalid(..) => Down::Unreachable,
+            };
+            Ok(UpdateBudgetOutbox::default()
                 .with_attempts(row.attempts + 1)
                 .with_last_attempt_at(set_nullable(Some(now())))
                 .with_last_error(set_nullable(Some(down.status().to_owned())))
+                .with_outcome_unknown(row.outcome_unknown || down == Down::NoAnswer))
         };
-        let budget = match &row.budget_id {
-            Some(budget) => budget.clone(),
-            None => match money.budget_id().await {
-                Ok(budget) => {
-                    let pinned = UpdateBudgetOutbox::default()
-                        .with_budget_id(set_nullable(Some(budget.clone())));
-                    update(money, row.seq, pinned).await?;
-                    budget
-                }
-                Err(Fail::Down(down)) => return update(money, row.seq, waits(down)).await,
-                Err(Fail::Storage(error)) => return Err(error),
-                Err(_) => return update(money, row.seq, waits(Down::Unreachable)).await,
-            },
+        let live = match money.live().await {
+            Ok(live) => live,
+            Err(fail) => return update(money, row.seq, waits(fail)?).await,
         };
+        let user = match money.user_id(&live).await {
+            Ok(user) => user,
+            Err(fail) => return update(money, row.seq, waits(fail)?).await,
+        };
+        let Some(budget) = row.budget_id.clone().or(live.conn.budget_id.clone()) else {
+            return update(money, row.seq, waits(Down::BudgetNotChosen.into())?).await;
+        };
+        if row.outcome_unknown && row.user_id.as_ref().is_some_and(|sent_as| *sent_as != user) {
+            let problem = json!({
+                "code": "differentUser",
+                "message": "It was sent while your budget was connected as someone else, and no answer came back.",
+                "retryable": false,
+            });
+            let review = UpdateBudgetOutbox::default()
+                .with_state("review")
+                .with_problem(set_nullable(Some(problem)));
+            update(money, row.seq, review).await?;
+            continue;
+        }
+        let sending = UpdateBudgetOutbox::default()
+            .with_budget_id(set_nullable(Some(budget.clone())))
+            .with_user_id(set_nullable(Some(user)))
+            .with_outcome_unknown(true);
+        if !update_while(money, row.seq, "waiting", sending).await? {
+            // Discarded just now.
+            continue;
+        }
         let mut headers = vec![("idempotency-key", row.idempotency_key.clone())];
         if let Some(revision) = &row.if_match {
             headers.push(("if-match", revision.clone()));
@@ -186,69 +272,181 @@ async fn drain_now(money: &Money, live_key: Option<&str>) -> Result<(), StorageE
         let method = Method::parse(&row.method).unwrap_or(Method::Post);
         let rel = format!("budgets/{}/{}", encode(&budget), row.path);
         let body = Some(row.body.clone()).filter(|body| !body.is_null());
-        let sent = match money.live().await {
-            Ok(live) => money.send(&live, method, &rel, headers, body).await,
-            Err(fail) => Err(fail),
-        };
+        let sent = money.send(&live, method, &rel, headers, body).await;
         // Applied, refused or unanswered, the budget may have changed.
         money.0.cache.clear();
         let reply = match sent {
             Ok(reply) => reply,
-            Err(Fail::Down(down)) => return update(money, row.seq, waits(down)).await,
-            Err(Fail::Storage(error)) => return Err(error),
-            Err(_) => return update(money, row.seq, waits(Down::Unreachable)).await,
+            Err(fail) => return update(money, row.seq, waits(fail)?).await,
         };
         if let Some(down) = Down::from_reply(&reply).filter(Down::is_temporary) {
-            return update(money, row.seq, waits(down)).await;
+            return update(money, row.seq, waits(down.into())?).await;
         }
-        let done = UpdateBudgetOutbox::default()
-            .with_attempts(row.attempts + 1)
-            .with_last_attempt_at(set_nullable(Some(now())))
-            .with_last_error(set_nullable(None::<String>))
-            .with_status_code(set_nullable(Some(i64::from(reply.status))));
-        let done = if reply.ok() {
-            done.with_state("applied")
-                .with_receipt(set_nullable(Some(reply.body.clone())))
-                .with_applied_at(set_nullable(Some(now())))
-        } else {
-            let problem = match reply.error() {
-                Value::Null => {
-                    json!({"code": format!("http{}", reply.status), "message": "Your budget refused this change."})
-                }
-                error => error,
-            };
-            let state = if live_key == Some(row.idempotency_key.as_str()) {
-                "rejected"
-            } else {
-                "review"
-            };
-            done.with_state(state)
-                .with_problem(set_nullable(Some(problem)))
-        };
-        update(money, row.seq, done).await?;
+        settle(money, &row, &reply).await?;
     }
+}
+
+/// Whether ynab-rs's answer says what became of a write that may have been sent before. It
+/// looks for the key's receipt before it checks the change itself, so a conflict with the
+/// budget means the change was never made. Being refused access says nothing about the past.
+fn settles(reply: &Reply) -> bool {
+    let reason = reply.body.pointer("/error/details/reason");
+    let conflict = reason
+        .and_then(Value::as_str)
+        .is_some_and(|reason| !matches!(reason, "idempotency_key_reused" | "lifecycle"));
+    reply.ok() || reply.status == 422 || (reply.status == 409 && conflict)
+}
+
+/// Records what ynab-rs answered.
+async fn settle(
+    money: &Money,
+    row: &SelectBudgetOutbox,
+    reply: &Reply,
+) -> Result<(), StorageError> {
+    let unknown = row.outcome_unknown && !settles(reply);
+    let done = UpdateBudgetOutbox::default()
+        .with_attempts(row.attempts + 1)
+        .with_last_attempt_at(set_nullable(Some(now())))
+        .with_last_error(set_nullable(None::<String>))
+        .with_status_code(set_nullable(Some(i64::from(reply.status))))
+        .with_outcome_unknown(unknown);
+    if reply.ok() {
+        let applied = done
+            .with_state("applied")
+            .with_problem(set_nullable(None::<Value>))
+            .with_receipt(set_nullable(Some(reply.body.clone())))
+            .with_applied_at(set_nullable(Some(now())));
+        return update(money, row.seq, applied).await;
+    }
+    let problem = match reply.error() {
+        Value::Null => {
+            json!({"code": format!("http{}", reply.status), "message": "Your budget refused this change."})
+        }
+        error => error,
+    };
+    let forms = money.0.forms.lock().await;
+    let state = if unknown {
+        "review"
+    } else if row.cash {
+        "needsDetails"
+    } else if forms.contains_key(&row.idempotency_key) {
+        "rejected"
+    } else {
+        "review"
+    };
+    let refused = done
+        .with_state(state)
+        .with_problem(set_nullable(Some(problem)));
+    update(money, row.seq, refused).await
+}
+
+/// A form waiting to hear what became of its write. If it goes away unanswered, a refusal goes
+/// to the review list, so the owner still hears of it.
+struct WaitingForm {
+    money: Money,
+    key: Option<String>,
+}
+
+impl WaitingForm {
+    async fn new(money: &Money, key: &str) -> Self {
+        let mut forms = money.0.forms.lock().await;
+        *forms.entry(key.to_owned()).or_insert(0) += 1;
+        Self {
+            money: money.clone(),
+            key: Some(key.to_owned()),
+        }
+    }
+
+    /// Sends what is waiting, and stops waiting for it after `answer_within`.
+    async fn send(&self) -> Result<(), StorageError> {
+        let money = self.money.clone();
+        let sending = tokio::spawn(async move { drain(&money).await });
+        match tokio::time::timeout(self.money.0.config.answer_within, sending).await {
+            Ok(sent) => sent?,
+            Err(_) => Ok(()),
+        }
+    }
+
+    /// The write as it stands, to answer the form with.
+    async fn answer(mut self) -> Result<SelectBudgetOutbox, StorageError> {
+        match self.key.take() {
+            Some(key) => stop_waiting(&self.money, key, true).await,
+            None => Err("the form was already answered".into()),
+        }
+    }
+}
+
+impl Drop for WaitingForm {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            let money = self.money.clone();
+            runtime.spawn(async move {
+                if let Err(error) = stop_waiting(&money, key, false).await {
+                    eprintln!("money: couldn't settle an unanswered change: {error}");
+                }
+            });
+        }
+    }
+}
+
+async fn stop_waiting(
+    money: &Money,
+    key: String,
+    answered: bool,
+) -> Result<SelectBudgetOutbox, StorageError> {
+    let mut forms = money.0.forms.lock().await;
+    let others = forms.get(&key).map_or(0, |waiting| waiting - 1);
+    if others == 0 {
+        forms.remove(&key);
+    } else {
+        forms.insert(key.clone(), others);
+    }
+    let row = find(money, "key", key)
+        .await?
+        .ok_or("the change vanished")?;
+    if !answered && others == 0 && row.state == "rejected" {
+        let review = UpdateBudgetOutbox::default().with_state("review");
+        update(money, row.seq, review).await?;
+    }
+    Ok(row)
+}
+
+fn status_of(row: &SelectBudgetOutbox) -> Option<StatusCode> {
+    row.status_code
+        .and_then(|code| u16::try_from(code).ok())
+        .and_then(|code| StatusCode::from_u16(code).ok())
+}
+
+/// ynab-rs refused it while the owner was submitting it.
+fn refused(row: &SelectBudgetOutbox) -> Response {
+    let status = status_of(row);
+    reply(
+        status.unwrap_or(StatusCode::CONFLICT),
+        json!({
+            "status": if status == Some(StatusCode::FORBIDDEN) { "scopeInsufficient" } else { "connected" },
+            "outcome": "rejected",
+            "error": row.problem,
+            "change": view(row),
+        }),
+    )
 }
 
 /// The answer to a write, from its row after sending.
 fn answer(row: &SelectBudgetOutbox) -> Response {
-    let status = row
-        .status_code
-        .and_then(|code| u16::try_from(code).ok())
-        .and_then(|code| StatusCode::from_u16(code).ok());
+    if row.deleted_at.is_some() {
+        return reply(
+            StatusCode::CONFLICT,
+            json!({"code": "changeDiscarded", "message": "You discarded this change. Reload the page to make it again."}),
+        );
+    }
     match row.state.as_str() {
         "applied" => reply(
-            status.unwrap_or(StatusCode::OK),
+            status_of(row).unwrap_or(StatusCode::OK),
             json!({"status": "connected", "outcome": "applied", "change": view(row), "data": row.receipt}),
         ),
-        "rejected" => reply(
-            status.unwrap_or(StatusCode::CONFLICT),
-            json!({
-                "status": if status == Some(StatusCode::FORBIDDEN) { "scopeInsufficient" } else { "connected" },
-                "outcome": "rejected",
-                "error": row.problem,
-                "change": view(row),
-            }),
-        ),
+        "rejected" => refused(row),
         "review" => reply(
             StatusCode::CONFLICT,
             json!({"status": "connected", "outcome": "review", "error": row.problem, "change": view(row)}),
@@ -262,7 +460,11 @@ fn answer(row: &SelectBudgetOutbox) -> Response {
             json!({
                 "status": row.last_error.as_deref().unwrap_or("unreachable"),
                 "outcome": "waitingToSync",
-                "message": "Saved here, waiting to sync. It isn't in your budget or balances yet.",
+                "message": if row.outcome_unknown {
+                    "Your budget hasn't confirmed this yet. It may already be saved, so don't enter it again: it's checked by itself."
+                } else {
+                    "Saved here, waiting to sync. It isn't in your budget or balances yet."
+                },
                 "change": view(row),
             }),
         ),
@@ -324,15 +526,10 @@ async fn read(
         // The auto-assign preview reads with a body; it is never cached or queued.
         let body = json_body(body)?;
         let live = money.live().await?;
-        let budget = money.budget_id().await?;
+        let budget = live.conn.budget_id.clone().ok_or(Down::BudgetNotChosen)?;
+        let rel = format!("budgets/{}/{path}", encode(&budget));
         let reply = money
-            .send(
-                &live,
-                Method::Post,
-                &format!("budgets/{}/{path}", encode(&budget)),
-                vec![],
-                body,
-            )
+            .in_time(money.send(&live, Method::Post, &rel, vec![], body))
             .await?;
         if !reply.ok() {
             return Err(Down::from_reply(&reply).map_or(Fail::Upstream(reply), Fail::Down));
@@ -430,17 +627,10 @@ async fn write(
     }
     let budget = money.queue_budget_id().await?;
     let hash = request_hash(method.as_str(), path, if_match.as_deref(), body.as_ref());
-    if let Some(earlier) = find(money, "key", key.clone()).await? {
-        return Ok(if earlier.request_hash == hash {
-            answer(&earlier)
-        } else {
-            idempotency_conflict()
-        });
-    }
     let row = InsertBudgetOutbox::new(
         uuid::Uuid::new_v4().to_string(),
         key.clone(),
-        hash,
+        hash.clone(),
         method.as_str(),
         path.to_owned(),
         body.unwrap_or(Value::Null),
@@ -448,32 +638,23 @@ async fn write(
     )
     .with_budget_id(nullable(Some(budget)))
     .with_if_match(nullable(if_match));
-    let inserted = money
-        .db()
-        .write(move |tx, s| {
-            tx.insert(s.budget_outbox)
-                .values([row])
-                .on_conflict_do_nothing()
-                .execute()
-        })
-        .await?;
-    if inserted == 0 {
-        // The same key arrived twice at once; answer from the first.
-        return Ok(find(money, "key", key)
-            .await?
-            .map_or_else(idempotency_conflict, |row| answer(&row)));
+    let form = WaitingForm::new(money, &key).await;
+    let (row, _) = insert_or_find(money, key, row).await?;
+    if row.request_hash == hash && row.state == "waiting" && row.deleted_at.is_none() {
+        form.send().await?;
     }
-    drain(money, Some(&key)).await?;
-    let row = find(money, "key", key)
-        .await?
-        .ok_or_else(|| Fail::Storage("the new outbox row vanished".into()))?;
-    Ok(answer(&row))
+    let row = form.answer().await?;
+    Ok(if row.request_hash == hash {
+        answer(&row)
+    } else {
+        idempotency_conflict()
+    })
 }
 
 fn idempotency_conflict() -> Response {
     reply(
         StatusCode::CONFLICT,
-        json!({"code": "idempotencyKeyReused", "message": "This Idempotency-Key was already used for a different change."}),
+        json!({"code": "idempotencyKeyReused", "message": "This was already sent with different details. Check Waiting to sync and your budget before making it again."}),
     )
 }
 
@@ -513,7 +694,14 @@ pub(super) async fn list(State(money): State<Money>, Query(query): Query<ListQue
 
 /// Tries to send what's waiting now ("Retry").
 pub(super) async fn sync(State(money): State<Money>) -> Response {
-    if let Err(error) = drain(&money, None).await {
+    let sending = {
+        let money = money.clone();
+        tokio::spawn(async move { drain(&money).await })
+    };
+    // Past the limit it carries on, and the list shows how far it got.
+    if let Ok(sent) = tokio::time::timeout(money.0.config.answer_within, sending).await
+        && let Err(error) = sent.unwrap_or_else(|error| Err(error.into()))
+    {
         return Fail::Storage(error).into_response();
     }
     match listed(&money, false).await {
@@ -523,30 +711,41 @@ pub(super) async fn sync(State(money): State<Money>) -> Response {
 }
 
 async fn set_discarded(money: &Money, id: String, discarded: bool) -> Result<Response, Fail> {
-    // Never while it's being sent.
-    let _in_order = money.0.outbox.lock().await;
-    let Some(row) = find(money, "id", id).await? else {
-        return Err(Fail::Invalid(
-            StatusCode::NOT_FOUND,
-            "unknownChange",
-            "Unknown change.".into(),
-        ));
-    };
-    if row.state == "applied" {
-        return Err(Fail::Invalid(
-            StatusCode::CONFLICT,
-            "alreadyApplied",
-            "This change is already in your budget. Change it there instead.".into(),
-        ));
+    let refusal = money
+        .db()
+        .write(move |tx, s| {
+            let outbox = s.budget_outbox;
+            let row: Option<SelectBudgetOutbox> =
+                tx.select(()).from(outbox).r#where(eq(outbox.id, id)).get()?;
+            let Some(row) = row else {
+                return Ok(Some((StatusCode::NOT_FOUND, "unknownChange", "Unknown change.")));
+            };
+            if row.state == "applied" {
+                return Ok(Some((
+                    StatusCode::CONFLICT,
+                    "alreadyApplied",
+                    "This change is already in your budget. Change it there instead.",
+                )));
+            }
+            if discarded && row.state == "waiting" && row.outcome_unknown {
+                return Ok(Some((
+                    StatusCode::CONFLICT,
+                    "outcomeUnknown",
+                    "This may already be in your budget. You can discard it once your budget answers.",
+                )));
+            }
+            let stamp = discarded.then(|| row.deleted_at.clone().unwrap_or_else(now));
+            tx.update(outbox)
+                .set(UpdateBudgetOutbox::default().with_deleted_at(set_nullable(stamp)))
+                .r#where(eq(outbox.seq, row.seq))
+                .execute()?;
+            Ok(None)
+        })
+        .await?;
+    match refusal {
+        Some((status, code, message)) => Err(Fail::Invalid(status, code, message.into())),
+        None => Ok(StatusCode::NO_CONTENT.into_response()),
     }
-    let stamp = discarded.then(|| row.deleted_at.clone().unwrap_or_else(now));
-    update(
-        money,
-        row.seq,
-        UpdateBudgetOutbox::default().with_deleted_at(set_nullable(stamp)),
-    )
-    .await?;
-    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 pub(super) async fn discard(State(money): State<Money>, Path(id): Path<String>) -> Response {
@@ -564,6 +763,8 @@ pub(super) async fn restore(State(money): State<Money>, Path(id): Path<String>) 
 // ---- Cash expenses ----
 
 const MAX_CENTS: i64 = 1_000_000_000;
+/// ynab-rs's limit on a payee.
+const MAX_PAYEE: usize = 100;
 
 #[derive(Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -613,35 +814,23 @@ async fn add_cash_entry(money: &Money, input: CashInput) -> Result<Response, Fai
         None,
         Some(&serde_json::to_value(&input).unwrap_or(Value::Null)),
     );
-    if let Some(earlier) = find(money, "key", input.request_id.clone()).await? {
-        return Ok(if earlier.request_hash == hash {
-            answer(&earlier)
-        } else {
-            idempotency_conflict()
-        });
-    }
     let body = json!({"date": spent_on, "amountMilliunits": -input.amount_cents * 10, "memo": memo.unwrap_or_default()});
     let row = InsertBudgetOutbox::new(
         uuid::Uuid::new_v4().to_string(),
         input.request_id.clone(),
-        hash,
+        hash.clone(),
         "POST",
         "transactions",
         body,
         "needsDetails",
     );
-    money
-        .db()
-        .write(move |tx, s| {
-            tx.insert(s.budget_outbox)
-                .values([row])
-                .on_conflict_do_nothing()
-                .execute()
-        })
-        .await?;
-    let row = find(money, "key", input.request_id)
-        .await?
-        .ok_or_else(|| Fail::Storage("the new cash entry vanished".into()))?;
+    let (row, created) = insert_or_find(money, input.request_id, row).await?;
+    if row.request_hash != hash {
+        return Ok(idempotency_conflict());
+    }
+    if !created {
+        return Ok(answer(&row));
+    }
     Ok(reply(
         StatusCode::CREATED,
         json!({"outcome": "needsDetails", "change": view(&row)}),
@@ -678,7 +867,7 @@ async fn complete_details(money: &Money, id: String, details: Details) -> Result
         (1..=max).contains(&text.chars().count()) && !text.chars().any(char::is_control)
     };
     let payee = details.payee.trim().to_owned();
-    if !text_ok(&details.account_id, 200) || !text_ok(&payee, 120) {
+    if !text_ok(&details.account_id, 200) || !text_ok(&payee, MAX_PAYEE) {
         return Err(invalid(
             "invalidDetails",
             "Choose the account and enter the payee.",
@@ -695,41 +884,36 @@ async fn complete_details(money: &Money, id: String, details: Details) -> Result
         }
     };
     let budget = money.queue_budget_id().await?;
-    let key = {
-        let _in_order = money.0.outbox.lock().await;
-        let Some(row) = find(money, "id", id).await? else {
-            return Err(Fail::Invalid(
-                StatusCode::NOT_FOUND,
-                "unknownChange",
-                "Unknown change.".into(),
-            ));
-        };
-        if row.state != "needsDetails" || row.deleted_at.is_some() {
-            return Ok(answer(&row));
-        }
-        let mut body = row.body.clone();
-        body["accountId"] = json!(details.account_id);
-        body["payee"] = json!(payee);
-        body["categoryKind"] = json!(details.category_kind);
-        if let Some(category) = category_id {
-            body["categoryId"] = json!(category);
-        }
-        update(
-            money,
-            row.seq,
-            UpdateBudgetOutbox::default()
-                .with_state("waiting")
-                .with_body(body)
-                .with_budget_id(set_nullable(Some(budget))),
-        )
-        .await?;
-        row.idempotency_key
+    let Some(row) = find(money, "id", id).await? else {
+        return Err(Fail::Invalid(
+            StatusCode::NOT_FOUND,
+            "unknownChange",
+            "Unknown change.".into(),
+        ));
     };
-    drain(money, Some(&key)).await?;
-    let row = find(money, "key", key)
-        .await?
-        .ok_or_else(|| Fail::Storage("the cash entry vanished".into()))?;
-    Ok(answer(&row))
+    let mut body = row.body.clone();
+    body["accountId"] = json!(details.account_id);
+    body["payee"] = json!(payee);
+    body["categoryKind"] = json!(details.category_kind);
+    // Null when it isn't a category, so an earlier choice doesn't stay behind.
+    body["categoryId"] = json!(category_id);
+    let form = WaitingForm::new(money, &row.idempotency_key).await;
+    let ready = UpdateBudgetOutbox::default()
+        .with_state("waiting")
+        .with_cash(true)
+        .with_body(body)
+        .with_problem(set_nullable(None::<Value>))
+        .with_status_code(set_nullable(None::<i64>))
+        .with_budget_id(set_nullable(Some(budget)));
+    if update_while(money, row.seq, "needsDetails", ready).await? || row.state == "waiting" {
+        form.send().await?;
+    }
+    let row = form.answer().await?;
+    Ok(if row.state == "needsDetails" && row.problem.is_some() {
+        refused(&row)
+    } else {
+        answer(&row)
+    })
 }
 
 /// Writes that reached ynab-rs, for the tests.

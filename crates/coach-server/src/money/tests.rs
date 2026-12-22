@@ -47,6 +47,10 @@ struct World {
 
 impl World {
     async fn new(name: &str, ttl: Duration) -> Self {
+        Self::answering(name, ttl, Duration::from_secs(4)).await
+    }
+
+    async fn answering(name: &str, ttl: Duration, answer_within: Duration) -> Self {
         let (db, db_path) = temp_db(name);
         let fake = Fake::start().await;
         let key_dir = std::env::temp_dir().join(format!("coach-money-{}", uuid::Uuid::new_v4()));
@@ -58,6 +62,7 @@ impl World {
                 plan_ttl: ttl,
                 other_ttl: ttl,
                 replay_every: Duration::from_secs(3600),
+                answer_within,
             },
         );
         Self {
@@ -70,7 +75,11 @@ impl World {
     }
 
     async fn connected(name: &str, ttl: Duration) -> Self {
-        let world = Self::new(name, ttl).await;
+        Self::new(name, ttl).await.connected_now().await
+    }
+
+    async fn connected_now(self) -> Self {
+        let world = self;
         let (status, body) = world.connect().await;
         assert_eq!(
             (status, &body["status"]),
@@ -505,7 +514,7 @@ async fn writes_wait_while_unreachable_and_replay_in_order_exactly_once_body() {
     let listed = world.listed().await;
     assert_eq!(
         listed["counts"],
-        json!({"needsDetails": 0, "waiting": 2, "review": 0})
+        json!({"needsDetails": 0, "waiting": 2, "review": 0, "outcomeUnknown": 1})
     );
     assert_eq!(
         listed["items"]
@@ -520,7 +529,7 @@ async fn writes_wait_while_unreachable_and_replay_in_order_exactly_once_body() {
 
     // Back: replayed in order, with the key and revision they were prepared with.
     world.fake.set_down(false);
-    outbox::drain(&world.money, None).await.unwrap();
+    outbox::drain(&world.money).await.unwrap();
     let applied: Vec<_> = world
         .fake
         .state()
@@ -576,7 +585,7 @@ async fn writes_wait_while_unreachable_and_replay_in_order_exactly_once_body() {
         })
         .await
         .unwrap();
-    outbox::drain(&world.money, None).await.unwrap();
+    outbox::drain(&world.money).await.unwrap();
     assert_eq!(world.api_writes(), writes + 1, "sent again");
     assert_eq!(world.fake.state().applied.len(), 2, "applied once");
     assert_eq!(outbox::applied(&world.money).await.len(), 2);
@@ -598,7 +607,7 @@ async fn writes_wait_while_unreachable_and_replay_in_order_exactly_once_body() {
     // Reconnecting sends them, in order.
     world.fake.state().revoked = false;
     assert_eq!(world.connect().await.1["status"], "connected");
-    outbox::drain(&world.money, None).await.unwrap();
+    outbox::drain(&world.money).await.unwrap();
     let keys: Vec<String> = world
         .fake
         .state()
@@ -631,12 +640,12 @@ async fn a_refused_replay_goes_to_review_with_its_reason_and_is_never_resent_bod
     }
     world.fake.set_down(false);
     world.fake.state().next_write = outcomes.iter().copied().collect();
-    outbox::drain(&world.money, None).await.unwrap();
+    outbox::drain(&world.money).await.unwrap();
     assert!(world.fake.state().applied.is_empty(), "nothing forced");
     let listed = world.listed().await;
     assert_eq!(
         listed["counts"],
-        json!({"needsDetails": 0, "waiting": 0, "review": 10})
+        json!({"needsDetails": 0, "waiting": 0, "review": 10, "outcomeUnknown": 0})
     );
     let items = listed["items"].as_array().unwrap();
     for (item, reason) in items.iter().zip(REASONS) {
@@ -651,7 +660,7 @@ async fn a_refused_replay_goes_to_review_with_its_reason_and_is_never_resent_bod
 
     // Never re-sent by itself.
     let writes = world.api_writes();
-    outbox::drain(&world.money, None).await.unwrap();
+    outbox::drain(&world.money).await.unwrap();
     assert_eq!(world.api_writes(), writes);
 
     // The owner dismisses one (and can bring it back); applied ones can't be dismissed.
@@ -816,7 +825,7 @@ async fn cash_expenses_wait_for_details_then_sync_body() {
 
     world.connect().await;
     // Connecting doesn't send it: the owner hasn't chosen where it goes.
-    outbox::drain(&world.money, None).await.unwrap();
+    outbox::drain(&world.money).await.unwrap();
     assert!(world.fake.state().applied.is_empty());
     let id = created["change"]["id"].as_str().unwrap().to_owned();
     let details = |body: Value| {

@@ -25,6 +25,7 @@ mod fake;
 mod tests;
 
 use std::{
+    collections::HashMap,
     path::Path,
     sync::Arc,
     time::{Duration, Instant},
@@ -50,7 +51,7 @@ use crate::storage::{
     SelectBudgetAuthRequest, SelectBudgetConnection, SelectBudgetOauthClient, StorageError,
     UpdateBudgetConnection, now, nullable, set_nullable, time_text,
 };
-use client::{Body, Http, Method, Reply, clean_base_url, encode, valid_redirect_uri};
+use client::{Body, Http, Method, NoReply, Reply, clean_base_url, encode, valid_redirect_uri};
 use oauth::OauthError;
 use proxy::{Cache, Cached};
 pub(crate) use vault::random_token;
@@ -67,6 +68,9 @@ pub struct Config {
     pub plan_ttl: Duration,
     pub other_ttl: Duration,
     pub replay_every: Duration,
+    /// How long a request waits for ynab-rs before it answers with what is known. Shorter than
+    /// the web's own limit, so the owner always gets that answer. Sending carries on.
+    pub answer_within: Duration,
 }
 
 impl Config {
@@ -79,6 +83,7 @@ impl Config {
             plan_ttl: Duration::from_secs(30),
             other_ttl: Duration::from_secs(15),
             replay_every: Duration::from_secs(30),
+            answer_within: Duration::from_secs(4),
         }
     }
 }
@@ -95,6 +100,9 @@ struct Inner {
     refresh: tokio::sync::Mutex<()>,
     /// Serializes sending the outbox, so writes reach ynab-rs in order.
     outbox: tokio::sync::Mutex<()>,
+    /// The writes (by Idempotency-Key) whose forms are still waiting to hear, and how many. A
+    /// refusal is settled under this lock, so it always reaches the form or the review list.
+    forms: tokio::sync::Mutex<HashMap<String, usize>>,
 }
 
 // ---- States ----
@@ -108,7 +116,19 @@ pub enum Down {
     /// ynab-rs's 403 error.
     ScopeInsufficient(Value),
     Maintenance(Option<u64>),
+    /// The request never got to ynab-rs.
     Unreachable,
+    /// The request may have got to ynab-rs, but no usable answer came back.
+    NoAnswer,
+}
+
+impl From<NoReply> for Down {
+    fn from(reason: NoReply) -> Self {
+        match reason {
+            NoReply::NotSent => Self::Unreachable,
+            NoReply::NoAnswer => Self::NoAnswer,
+        }
+    }
 }
 
 const RECONNECT: &str = "Your budget connection expired. Reconnect in Settings › Budget.";
@@ -121,7 +141,7 @@ impl Down {
             Self::ReauthRequired(_) => "reauthRequired",
             Self::ScopeInsufficient(_) => "scopeInsufficient",
             Self::Maintenance(_) => "maintenance",
-            Self::Unreachable => "unreachable",
+            Self::Unreachable | Self::NoAnswer => "unreachable",
         }
     }
 
@@ -130,7 +150,9 @@ impl Down {
             Self::NotConnected(_) | Self::BudgetNotChosen => StatusCode::CONFLICT,
             Self::ReauthRequired(_) => StatusCode::UNAUTHORIZED,
             Self::ScopeInsufficient(_) => StatusCode::FORBIDDEN,
-            Self::Maintenance(_) | Self::Unreachable => StatusCode::SERVICE_UNAVAILABLE,
+            Self::Maintenance(_) | Self::Unreachable | Self::NoAnswer => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
         }
     }
 
@@ -145,7 +167,7 @@ impl Down {
                 )
                 .to_owned(),
             Self::Maintenance(_) => "Your budget is updating. Try again shortly.".into(),
-            Self::Unreachable => "Can't reach your budget right now.".into(),
+            Self::Unreachable | Self::NoAnswer => "Can't reach your budget right now.".into(),
         }
     }
 
@@ -167,7 +189,8 @@ impl Down {
             503 if reply.error_code() == "maintenance" => {
                 Some(Self::Maintenance(reply.retry_after))
             }
-            500..=599 => Some(Self::Unreachable),
+            // It failed on the way, perhaps after the change was made.
+            500..=599 => Some(Self::NoAnswer),
             403 => Some(Self::ScopeInsufficient(reply.error())),
             _ => None,
         }
@@ -298,6 +321,7 @@ impl Money {
             cache,
             refresh: tokio::sync::Mutex::new(()),
             outbox: tokio::sync::Mutex::new(()),
+            forms: tokio::sync::Mutex::default(),
         }))
     }
 
@@ -320,6 +344,7 @@ impl Money {
                 plan_ttl: Duration::from_secs(30),
                 other_ttl: Duration::from_secs(15),
                 replay_every: Duration::from_secs(3600),
+                answer_within: Duration::from_secs(4),
             },
         )
     }
@@ -449,6 +474,29 @@ impl Money {
         }
     }
 
+    /// Who the connection is signed in as. ynab-rs keeps Idempotency-Keys per user, so a change
+    /// is only ever resent as the user it was first sent as.
+    async fn user_id(&self, live: &Live) -> Result<String, Fail> {
+        if let Some(user) = &live.conn.user_id {
+            return Ok(user.clone());
+        }
+        let reply = self
+            .send(live, Method::Get, "budgets", vec![], None)
+            .await?;
+        if !reply.ok() {
+            return Err(Down::from_reply(&reply).map_or(Fail::Upstream(reply), Fail::Down));
+        }
+        let user = reply.body["userId"]
+            .as_str()
+            .ok_or(Down::Unreachable)?
+            .to_owned();
+        let update =
+            UpdateBudgetConnection::default().with_user_id(set_nullable(Some(user.clone())));
+        self.update_connection(live.conn.connected_at.clone(), update)
+            .await?;
+        Ok(user)
+    }
+
     /// A current access token and the grant it belongs to.
     async fn token(&self, live: &Live) -> Result<(String, Grant), Fail> {
         let grant = live.grant();
@@ -570,21 +618,29 @@ impl Money {
                 .http
                 .send(method, url.clone(), headers, body.clone().map(Body::Json))
         };
-        let reply = attempt(token).await.map_err(|_| Down::Unreachable)?;
+        let reply = attempt(token).await.map_err(Down::from)?;
         if reply.status != 401 {
             return Ok(reply);
         }
         let (token, grant) = self.refresh_after(grant).await?;
-        let reply = attempt(token).await.map_err(|_| Down::Unreachable)?;
+        let reply = attempt(token).await.map_err(Down::from)?;
         if reply.status == 401 {
             return Err(self.require_reauth(&grant).await);
         }
         Ok(reply)
     }
 
+    /// A read that gives up in time to say the budget can't be reached.
+    async fn in_time<T>(&self, read: impl Future<Output = Result<T, Fail>>) -> Result<T, Fail> {
+        tokio::time::timeout(self.0.config.answer_within, read)
+            .await
+            .unwrap_or_else(|_| Err(Down::Unreachable.into()))
+    }
+
     /// A GET through the cache. `key` names the cached entry; `rel` is below `/api/v1/`.
     async fn fetch(&self, key: String, rel: String, refresh: bool) -> Result<Fetched, Fail> {
-        Box::pin(self.fetch_now(key, rel, refresh)).await
+        self.in_time(Box::pin(self.fetch_now(key, rel, refresh)))
+            .await
     }
 
     async fn fetch_now(&self, key: String, rel: String, refresh: bool) -> Result<Fetched, Fail> {
@@ -693,7 +749,7 @@ impl Money {
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(money.0.config.replay_every).await;
-                if let Err(error) = outbox::drain(&money, None).await {
+                if let Err(error) = outbox::drain(&money).await {
                     eprintln!("money: outbox replay storage error: {error}");
                 }
             }
@@ -1000,7 +1056,7 @@ async fn callback(State(money): State<Money>, Json(input): Json<CallbackInput>) 
         Ok(()) => {
             let drain = money.clone();
             tokio::spawn(async move {
-                let _ = outbox::drain(&drain, None).await;
+                let _ = outbox::drain(&drain).await;
             });
             status(State(money), Query(RefreshQuery { refresh: None })).await
         }
@@ -1107,6 +1163,12 @@ async fn finish_connect(money: &Money, input: CallbackInput) -> Result<(), Fail>
     money.0.cache.clear();
     if let Ok(fetched) = money.budgets(true).await {
         let text = |value: &Value| value.as_str().map(str::to_owned);
+        if let Some(user) = text(&fetched.body["userId"]) {
+            let update = UpdateBudgetConnection::default().with_user_id(set_nullable(Some(user)));
+            money
+                .update_connection(connected_at.clone(), update)
+                .await?;
+        }
         // With one budget, that's the one.
         if let Some([only]) = fetched.body["budgets"].as_array().map(Vec::as_slice)
             && let Some(id) = text(&only["budgetId"])

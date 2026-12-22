@@ -73,9 +73,38 @@ impl Reply {
     }
 }
 
-/// ynab-rs couldn't be reached, timed out, or answered with something that isn't its API.
+/// Why there is no reply from ynab-rs.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Unreachable;
+pub enum NoReply {
+    /// No connection was made, so ynab-rs never got the request.
+    NotSent,
+    /// It may have arrived: the answer timed out, broke off, or isn't the budget API's.
+    NoAnswer,
+}
+
+impl From<ureq::Error> for NoReply {
+    fn from(error: ureq::Error) -> Self {
+        use std::io::ErrorKind;
+        let never_connected = match &error {
+            ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => true,
+            ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect) => true,
+            ureq::Error::Io(error) => matches!(
+                error.kind(),
+                ErrorKind::ConnectionRefused
+                    | ErrorKind::HostUnreachable
+                    | ErrorKind::NetworkUnreachable
+                    | ErrorKind::NetworkDown
+                    | ErrorKind::AddrNotAvailable
+            ),
+            _ => false,
+        };
+        if never_connected {
+            Self::NotSent
+        } else {
+            Self::NoAnswer
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct Http {
@@ -101,11 +130,11 @@ impl Http {
         url: String,
         headers: Vec<(&'static str, String)>,
         body: Option<Body>,
-    ) -> Result<Reply, Unreachable> {
+    ) -> Result<Reply, NoReply> {
         let agent = self.agent.clone();
         tokio::task::spawn_blocking(move || send_blocking(&agent, method, &url, &headers, body))
             .await
-            .map_err(|_| Unreachable)?
+            .map_err(|_| NoReply::NoAnswer)?
     }
 }
 
@@ -115,7 +144,7 @@ fn send_blocking(
     url: &str,
     headers: &[(&'static str, String)],
     body: Option<Body>,
-) -> Result<Reply, Unreachable> {
+) -> Result<Reply, NoReply> {
     fn with<B>(
         mut request: ureq::RequestBuilder<B>,
         headers: &[(&'static str, String)],
@@ -140,14 +169,14 @@ fn send_blocking(
                 None => request.send_empty(),
                 Some(Body::Json(value)) => request
                     .header("content-type", "application/json")
-                    .send(serde_json::to_vec(&value).map_err(|_| Unreachable)?),
+                    .send(serde_json::to_vec(&value).map_err(|_| NoReply::NotSent)?),
                 Some(Body::Form(fields)) => {
                     request.send_form(fields.iter().map(|(k, v)| (*k, v.as_str())))
                 }
             }
         }
     };
-    let mut response = result.map_err(|_| Unreachable)?;
+    let mut response = result?;
     let header = |name: &str| {
         response
             .headers()
@@ -166,14 +195,14 @@ fn send_blocking(
         .with_config()
         .limit(MAX_BODY_BYTES)
         .read_to_vec()
-        .map_err(|_| Unreachable)?;
+        .map_err(|_| NoReply::NoAnswer)?;
     let body = if bytes.is_empty() {
         Value::Null
     } else {
         match serde_json::from_slice(&bytes) {
             Ok(value) => value,
             // ynab-rs always answers JSON; anything else is a proxy or captive page.
-            Err(_) if status != 304 => return Err(Unreachable),
+            Err(_) if status != 304 => return Err(NoReply::NoAnswer),
             Err(_) => Value::Null,
         }
     };
@@ -235,6 +264,20 @@ pub fn encode(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_refused_connection_was_never_sent_but_a_dropped_one_may_have_arrived() {
+        let http = Http::new();
+        let post = |url: String| http.send(Method::Post, url, vec![], None);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let (dropped, _) = tokio::join!(post(url.clone()), async {
+            drop(listener.accept().await.unwrap());
+        });
+        assert_eq!(dropped.unwrap_err(), NoReply::NoAnswer);
+        drop(listener);
+        assert_eq!(post(url).await.unwrap_err(), NoReply::NotSent);
+    }
 
     #[test]
     fn base_urls_are_https_or_local_http_without_paths() {
