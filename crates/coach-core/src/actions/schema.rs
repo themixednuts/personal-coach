@@ -20,6 +20,8 @@ pub enum Ty {
         min: Option<f64>,
         exclusive_min: Option<f64>,
         max: Option<f64>,
+        /// The value is a multiple of this.
+        step: Option<f64>,
     },
     Boolean,
     /// One of these strings.
@@ -112,6 +114,16 @@ pub fn number(min: f64, max: f64) -> Ty {
         min: Some(min),
         exclusive_min: None,
         max: Some(max),
+        step: None,
+    }
+}
+
+pub fn stepped_number(min: f64, max: f64, step: f64) -> Ty {
+    Ty::Number {
+        min: Some(min),
+        exclusive_min: None,
+        max: Some(max),
+        step: Some(step),
     }
 }
 
@@ -120,6 +132,7 @@ pub fn positive_number(max: f64) -> Ty {
         min: None,
         exclusive_min: Some(0.0),
         max: Some(max),
+        step: None,
     }
 }
 
@@ -128,6 +141,7 @@ pub fn any_number() -> Ty {
         min: None,
         exclusive_min: None,
         max: None,
+        step: None,
     }
 }
 
@@ -204,11 +218,13 @@ impl Ty {
                 min,
                 exclusive_min,
                 max,
+                step,
             } => {
                 map.insert("type".into(), "number".into());
                 bound(&mut map, "minimum", *min);
                 bound(&mut map, "exclusiveMinimum", *exclusive_min);
                 bound(&mut map, "maximum", *max);
+                bound(&mut map, "multipleOf", *step);
             }
             Ty::Boolean => {
                 map.insert("type".into(), "boolean".into());
@@ -294,11 +310,19 @@ impl Ty {
                 min,
                 exclusive_min,
                 max,
+                step,
             } => match value.as_f64() {
                 Some(n)
                     if min.is_none_or(|min| n >= min)
                         && exclusive_min.is_none_or(|min| n > min)
-                        && max.is_none_or(|max| n <= max) => {}
+                        && max.is_none_or(|max| n <= max) =>
+                {
+                    if let Some(step) = step
+                        && n % step != 0.0
+                    {
+                        fail(format!("{n} isn't a multiple of {step}"));
+                    }
+                }
                 Some(n) => fail(format!("{n} out of range")),
                 None => fail("expected a number".into()),
             },
@@ -410,6 +434,7 @@ mod tests {
             opt("id", uuid()),
             opt("kind", Ty::Enum(&["a", "b"])),
             opt("load", nullable(positive_number(10.0))),
+            opt("rpe", stepped_number(1.0, 10.0, 0.5)),
         ]);
         assert_eq!(
             ty.to_json(),
@@ -419,16 +444,17 @@ mod tests {
                 "day": {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$"},
                 "id": {"type": "string", "format": "uuid"},
                 "kind": {"type": "string", "enum": ["a", "b"]},
-                "load": {"anyOf": [{"type": "number", "exclusiveMinimum": 0.0, "maximum": 10.0}, {"type": "null"}]}
+                "load": {"anyOf": [{"type": "number", "exclusiveMinimum": 0.0, "maximum": 10.0}, {"type": "null"}]},
+                "rpe": {"type": "number", "minimum": 1.0, "maximum": 10.0, "multipleOf": 0.5}
             }})
         );
         assert!(
-            ty.validate(&json!({"reps": 10, "day": "2026-12-10", "load": null}))
+            ty.validate(&json!({"reps": 10, "day": "2026-12-10", "load": null, "rpe": 8.5}))
                 .is_empty()
         );
         assert_eq!(
             ty.validate(
-                &json!({"reps": 501, "day": "12/10", "id": "x", "kind": "c", "load": 0, "extra": 1})
+                &json!({"reps": 501, "day": "12/10", "id": "x", "kind": "c", "load": 0, "rpe": 8.3, "extra": 1})
             ),
             [
                 "$.extra: not allowed",
@@ -437,6 +463,7 @@ mod tests {
                 "$.id: not a UUID",
                 r#"$.kind: expected one of ["a", "b"]"#,
                 "$.load: 0 out of range",
+                "$.rpe: 8.3 isn't a multiple of 0.5",
             ]
         );
         assert_eq!(ty.validate(&json!({})), ["$.reps: required"]);

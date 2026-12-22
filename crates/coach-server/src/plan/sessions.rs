@@ -67,6 +67,7 @@ struct LoggedSet {
     reps: Option<u16>,
     duration_sec: Option<u16>,
     load_lb: Option<f64>,
+    rpe: Option<f64>,
     performed_at: String,
 }
 
@@ -163,6 +164,7 @@ fn group_sets(
                         reps: row.reps,
                         duration_sec: row.duration_sec,
                         load_lb: row.load_tenths_lb.map(|load| f64::from(load) / 10.0),
+                        rpe: row.rpe_tenths.map(|rpe| f64::from(rpe) / 10.0),
                         performed_at: iso_time(
                             row.performed_at.as_deref().unwrap_or(&row.recorded_at),
                         ),

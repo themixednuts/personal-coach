@@ -58,6 +58,7 @@ const bounds = [
 	'maximum',
 	'exclusiveMinimum',
 	'exclusiveMaximum',
+	'multipleOf',
 	'minLength',
 	'maxLength',
 	'pattern',

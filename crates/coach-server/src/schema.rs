@@ -73,6 +73,9 @@ pub struct TrainingSet {
     pub duration_sec: Option<u16>,
     #[column(check = "load_tenths_lb BETWEEN 0 AND 15000")]
     pub load_tenths_lb: Option<u16>,
+    /// The owner's own RPE (`coach_core::fitness::parse_set_rpe`); null when they gave none.
+    #[column(check = "rpe_tenths BETWEEN 10 AND 100 AND rpe_tenths % 5 = 0")]
+    pub rpe_tenths: Option<u8>,
     #[column(default = CURRENT_TIMESTAMP)]
     pub recorded_at: String,
     pub performed_at: Option<String>,

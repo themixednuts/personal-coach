@@ -50,6 +50,9 @@ const Amount = (description: string) =>
 		Schema.isLessThanOrEqualTo(100_000)
 	).annotate({ description });
 
+/** What the owner reads when their RPE isn't on the scale; the same words as coach-core's. */
+const rpeMessage = 'Enter an RPE from 1 to 10 in half steps, or leave it blank.';
+
 /** What was paid (cents); `amount`/`unit` default to the quantity and unit added. */
 const PricePaid = {
 	cents: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10_000_000 })).annotate({
@@ -201,7 +204,7 @@ export const actions = {
 		name: 'log_training_set',
 		title: 'Log a set',
 		description:
-			'Logs one set: reps for a dynamic exercise or durationSec for a hold, and the load in pounds when there is one. Pass workoutSessionId to log against the workout in progress.',
+			'Logs one set: reps for a dynamic exercise or durationSec for a hold, and the load in pounds when there is one. Give rpe only when the owner states it; never estimate it. Pass workoutSessionId to log against the workout in progress.',
 		tier: 'log',
 		input: Schema.Struct({
 			exerciseId: Id('An exercise id, e.g. barbell-squat.'),
@@ -210,6 +213,15 @@ export const actions = {
 				Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3600 }))
 			),
 			loadLb: Schema.optionalKey(Amount('Load in pounds; leave out for bodyweight.')),
+			rpe: Schema.optionalKey(
+				Schema.Finite.check(
+					Schema.isBetween({ minimum: 1, maximum: 10 }, { message: rpeMessage }),
+					Schema.isMultipleOf(0.5, { message: rpeMessage })
+				).annotate({
+					description:
+						"The owner's own rating of perceived exertion, 1 to 10 in half steps; leave out when they gave none."
+				})
+			),
 			workoutSessionId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
 			requestId: Schema.optionalKey(RequestId)
 		})

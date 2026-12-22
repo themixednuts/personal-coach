@@ -10,13 +10,15 @@
           "durationSec": null,
           "loadLb": 95.5,
           "performedAt": "2031-03-12T16:50:04Z",
-          "reps": 6
+          "reps": 6,
+          "rpe": 8.5
         },
         {
           "durationSec": null,
           "loadLb": null,
           "performedAt": "2031-03-12T16:50:05Z",
-          "reps": 6
+          "reps": 6,
+          "rpe": null
         }
       ]
     },
@@ -28,7 +30,8 @@
           "durationSec": 40,
           "loadLb": null,
           "performedAt": "2031-03-12T16:50:06Z",
-          "reps": null
+          "reps": null,
+          "rpe": null
         }
       ]
     }

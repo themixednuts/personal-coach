@@ -329,7 +329,7 @@
           "path": "/v1/fitness/plan/sets"
         }
       ],
-      "description": "Logs one set: reps for a dynamic exercise or durationSec for a hold, and the load in pounds when there is one. Pass workoutSessionId to log against the workout in progress.",
+      "description": "Logs one set: reps for a dynamic exercise or durationSec for a hold, and the load in pounds when there is one. Give rpe only when the owner states it; never estimate it. Pass workoutSessionId to log against the workout in progress.",
       "exposure": "agents",
       "inputSchema": {
         "additionalProperties": false,
@@ -360,6 +360,13 @@
             "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
             "format": "uuid",
             "type": "string"
+          },
+          "rpe": {
+            "description": "The owner's own rating of perceived exertion, 1 to 10 in half steps; leave out when they gave none.",
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "multipleOf": 0.5,
+            "type": "number"
           },
           "workoutSessionId": {
             "format": "uuid",

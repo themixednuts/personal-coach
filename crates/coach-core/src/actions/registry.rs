@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use super::schema::{
     Field, Ty, any_number, array, day, int, int_at_least, max_text, nullable, number, object, opt,
-    pattern, positive_number, req, string, text, uuid,
+    pattern, positive_number, req, stepped_number, string, text, uuid,
 };
 
 pub const PANTRY_LOCATIONS: &[&str] = &["fridge", "freezer", "pantry"];
@@ -281,7 +281,7 @@ fn build() -> Vec<ActionSpec> {
         spec(
             "log_training_set",
             "Log a set",
-            "Logs one set: reps for a dynamic exercise or durationSec for a hold, and the load in pounds when there is one. Pass workoutSessionId to log against the workout in progress.",
+            "Logs one set: reps for a dynamic exercise or durationSec for a hold, and the load in pounds when there is one. Give rpe only when the owner states it; never estimate it. Pass workoutSessionId to log against the workout in progress.",
             Log,
             Agents,
             &[call("POST", "/v1/fitness/plan/sets")],
@@ -290,6 +290,9 @@ fn build() -> Vec<ActionSpec> {
                 opt("reps", int(0, 500)),
                 opt("durationSec", int(1, 3600)),
                 opt("loadLb", amount()).describe("Load in pounds; leave out for bodyweight."),
+                opt("rpe", stepped_number(1.0, 10.0, 0.5)).describe(
+                    "The owner's own rating of perceived exertion, 1 to 10 in half steps; leave out when they gave none.",
+                ),
                 opt("workoutSessionId", uuid()),
                 request_id(),
             ]),
