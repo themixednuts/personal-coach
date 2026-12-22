@@ -1,15 +1,19 @@
 /**
  * Money's forms end to end, minus the browser: a posted form goes through its page's action to a
- * scripted coach-server, and the pages are rendered with what comes back. Every change carries
- * what ynab-rs asks for.
+ * scripted coach-server, and the pages are rendered with what comes back. An answer that never
+ * came is never called a failure, and every change carries what ynab-rs asks for.
  */
 import { afterEach, assert, beforeEach, describe, it, vi } from 'vite-plus/test';
+import { isActionFailure, isRedirect } from '@sveltejs/kit';
 import { render } from 'svelte/server';
 import accountRegister from '../../../../crates/coach-server/src/money/fixtures/register.json';
+import SyncStrip from '#lib/money/SyncStrip.svelte';
 import { actions as account } from '../../../routes/money/account/[id]/+page.server.js';
 import AccountPage from '../../../routes/money/account/[id]/+page.svelte';
 import { actions as accounts } from '../../../routes/money/accounts/+page.server.js';
 import { actions as plan } from '../../../routes/money/+page.server.js';
+import { actions as sync } from '../../../routes/money/sync/+page.server.js';
+import SyncPage from '../../../routes/money/sync/+page.svelte';
 
 vi.mock('$app/env/private', () => ({
 	COACH_API_URL: 'http://coach.test',
@@ -59,6 +63,11 @@ async function post(
 	return { sent, answer };
 }
 
+const failure = (answer: unknown) => {
+	assert.isTrue(isActionFailure(answer), JSON.stringify(answer));
+	return (answer as { data: Record<string, unknown> }).data;
+};
+
 const transaction = {
 	mode: 'single',
 	direction: 'outflow',
@@ -70,6 +79,46 @@ const transaction = {
 
 beforeEach(() => vi.spyOn(console, 'error').mockImplementation(() => {}));
 afterEach(() => vi.restoreAllMocks());
+
+describe('an answer that never came', () => {
+	it('may already be saved, and the form keeps its key', async () => {
+		const { answer } = await post(account.add, transaction, 'dropped');
+		const data = failure(answer);
+		assert.include(String(data.message), 'may already be saved');
+		assert.deepInclude(data, { form: 'add', uncertain: true, requestId: key });
+	});
+
+	it('a refusal is definite: nothing to keep', async () => {
+		const { answer } = await post(account.add, transaction, {
+			status: 422,
+			body: {
+				status: 'connected',
+				outcome: 'rejected',
+				error: { code: 'validation_error', message: 'Check the payee.', retryable: false }
+			}
+		});
+		assert.deepEqual(failure(answer), { form: 'add', message: 'Check the payee.', reason: null });
+	});
+
+	it('says so for a cash entry and its details too', async () => {
+		const cash = failure((await post(plan.expense, { amount: '6.40' }, 'dropped')).answer);
+		assert.deepInclude(cash, { form: 'expense', uncertain: true, requestId: key });
+		const details = { id: 'c1', accountId: 'checking', payee: 'Cafe', category: 'rta' };
+		const completed = failure((await post(sync.complete, details, 'dropped')).answer);
+		assert.deepInclude(completed, { form: 'item:c1', uncertain: true });
+		assert.include(String(completed.message), 'may already be saved');
+	});
+
+	it('without JavaScript, a change that waits goes to where it is listed', async () => {
+		const waiting = {
+			status: 202,
+			body: { status: 'unreachable', outcome: 'waitingToSync', message: 'Kept.' }
+		};
+		const { answer } = await post(account.add, transaction, waiting, { enhanced: false });
+		assert.isTrue(isRedirect(answer));
+		assert.strictEqual((answer as { location: string }).location, '/money/sync');
+	});
+});
 
 describe('what each change carries', () => {
 	const accepted = { status: 200, body: applied };
@@ -146,6 +195,75 @@ const summary = {
 };
 
 describe('what the pages say', () => {
+	it('the strip never calls a sent change "not in your budget"', () => {
+		const waits = render(SyncStrip, { props: { counts: { ...counts, waiting: 1 } } }).body;
+		assert.include(waits, 'Not in your budget');
+		const sent = { ...counts, waiting: 1, outcomeUnknown: 1 };
+		const unknown = render(SyncStrip, { props: { counts: sent } }).body;
+		assert.notInclude(unknown, 'Not in your budget');
+		assert.include(unknown, 'may already be saved');
+	});
+
+	const item = {
+		id: 'w1',
+		operation: 'addTransaction',
+		state: 'waiting',
+		outcomeUnknown: false,
+		method: 'POST',
+		path: 'transactions',
+		body: { payee: 'Corner Market', amountMilliunits: -12_500, date: '2026-12-10' },
+		attempts: 1,
+		lastAttemptAt: null,
+		lastError: 'unreachable',
+		reason: null,
+		problem: null,
+		createdAt: '2026-12-10T10:00:00Z',
+		appliedAt: null,
+		discardedAt: null
+	};
+	const syncPage = (items: unknown[]) =>
+		render(SyncPage, {
+			props: {
+				data: {
+					summary,
+					gate: null,
+					outbox: { items, counts },
+					accounts: [{ id: 'checking', name: 'Checking' }],
+					groups: [{ name: 'Needs', categories: [{ id: 'groceries', name: 'Groceries' }] }],
+					requestIds: {}
+				},
+				form: null
+			} as never
+		}).body;
+
+	it('a sent change can only be discarded once the budget answers', () => {
+		const discard = 'action="?/discard"';
+		assert.include(syncPage([item]), discard);
+		const unknown = syncPage([{ ...item, outcomeUnknown: true }]);
+		assert.notInclude(unknown, discard);
+		assert.include(unknown, 'may already be saved');
+		assert.notInclude(unknown, 'None of this is in your budget');
+	});
+
+	it('a refused cash entry shows why and keeps what was entered', () => {
+		const refused = syncPage([
+			{
+				...item,
+				state: 'needsDetails',
+				body: {
+					...item.body,
+					accountId: 'checking',
+					categoryKind: 'category',
+					categoryId: 'groceries'
+				},
+				problem: { code: 'validation_error', message: 'That category is hidden.' }
+			}
+		]);
+		assert.include(refused, 'That category is hidden.');
+		assert.match(refused, /name="payee"[^>]*maxlength="100"[^>]*value="Corner Market"/);
+		assert.match(refused, /value="category:groceries" selected/);
+	});
+
 	const register = accountRegister.response.body;
 	const accountPage = (row: Record<string, unknown>, form: unknown = null) =>
 		render(AccountPage, {
@@ -212,5 +330,13 @@ describe('what the pages say', () => {
 		});
 		assert.match(page, /name="line0Memo"[^>]*value="milk"/);
 		assert.match(page, /name="line1Memo"[^>]*value="bread"/);
+	});
+
+	it('only a form with no answer keeps its key', () => {
+		const failed = { form: 'add', message: 'm' };
+		assert.include(accountPage(transfer, failed), 'fresh-key-0001');
+		const uncertain = accountPage(transfer, { ...failed, uncertain: true, requestId: key });
+		assert.include(uncertain, key);
+		assert.notInclude(uncertain, 'fresh-key-0001');
 	});
 });

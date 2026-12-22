@@ -7,14 +7,13 @@
 	 * owner picks their details in Waiting to sync.
 	 */
 	import { enhance, type SubmitFunction } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
 	import { ChevronLeft, ChevronRight, Plus, ShoppingBasket, Sparkles } from '@lucide/svelte';
 	import MoneyGate from '#lib/money/MoneyGate.svelte';
 	import SyncStrip from '#lib/money/SyncStrip.svelte';
 	import { ago, dayLabel, shiftMonth, strategyText, targetKindText } from '#lib/money/labels.js';
+	import { keyFor, submitChange } from '#lib/money/submit.js';
 	import { amountInput, money as format } from '#lib/money.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
-	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
 
 	let { data, form }: PageProps = $props();
@@ -46,6 +45,7 @@
 
 	let sheet = $state<'inspect' | 'category' | null>(null);
 	let saving = $state(false);
+	let entry = $state<HTMLFormElement>();
 	let chosenId = $state<string | null>(null);
 	const inspectedId = $derived(
 		chosenId ?? data.categoryId ?? (failedForm && /^(assign|move|target):/.test(failedForm) ? failedForm.split(':')[1] : null)
@@ -98,42 +98,13 @@
 	}
 	const inspectHref = (id: string) => `?month=${plan?.month ?? ''}&category=${encodeURIComponent(id)}#category-sheet`;
 
-	/** After a write: close, reload the figures, and say what happened (waiting is said too). */
-	const write =
-		(close = true): SubmitFunction =>
-		() => {
-			saving = true;
-			return async ({ result, update }) => {
-				try {
-					if (result.type === 'success' && result.data && 'ok' in result.data) {
-						if (close) sheet = null;
-						await invalidateAll();
-						showToast(String(result.data.message));
-					} else await update({ reset: false });
-				} finally {
-					saving = false;
-				}
-			};
-		};
+	const busy = (sending: boolean) => (saving = sending);
+	const write = () => submitChange(busy, () => (sheet = null));
 	const keep: SubmitFunction = () => {
 		saving = true;
 		return async ({ update }) => {
 			await update({ reset: false, invalidateAll: false });
 			saving = false;
-		};
-	};
-	const expense: SubmitFunction = ({ formElement }) => {
-		saving = true;
-		return async ({ result, update }) => {
-			try {
-				if (result.type === 'success') {
-					formElement.reset();
-					await invalidateAll();
-					showToast(String((result.data as { message?: string } | undefined)?.message ?? 'Saved.'));
-				} else await update({ reset: false });
-			} finally {
-				saving = false;
-			}
 		};
 	};
 	const reasonNote = (r: string | null) =>
@@ -142,9 +113,9 @@
 
 <svelte:head><title>Money · Personal Coach</title></svelte:head>
 
-{#snippet hidden(month: string, key: string, rev: number | null)}
+{#snippet hidden(name: string, month: string, key: string, rev: number | null)}
 	<input type="hidden" name="month" value={month} />
-	<input type="hidden" name="requestId" value={key} />
+	<input type="hidden" name="requestId" value={keyFor(form, name, key)} />
 	{#if rev !== null}<input type="hidden" name="revision" value={rev} />{/if}
 {/snippet}
 
@@ -240,8 +211,8 @@
 								{/each}
 							</ul>
 							<p class="pc-row__meta">{money(preview.totalAssignedMilliunits, true)} in total · Ready to assign after: {money(preview.readyToAssignAfterMilliunits)}</p>
-							<form method="POST" action="?/autoAssign" use:enhance={write()}>
-								{@render hidden(plan.month, data.requestIds.auto, previewRevision)}
+							<form method="POST" action="?/autoAssign" data-form="auto" use:enhance={write()}>
+								{@render hidden('auto', plan.month, data.requestIds.auto, previewRevision)}
 								<input type="hidden" name="strategy" value={preview.strategy} />
 								<button class="pc-btn pc-btn--primary" disabled={saving}>Assign these</button>
 							</form>
@@ -287,8 +258,8 @@
 
 	<section aria-labelledby="add-h">
 		<div class="pc-sh"><h2 class="pc-sh__title" id="add-h">Add a cash entry</h2><span class="pc-sh__meta">kept here until it has details</span></div>
-		<form class="pc-card expense" method="POST" action="?/expense" use:enhance={expense}>
-			<input type="hidden" name="requestId" value={data.requestIds.expense} />
+		<form class="pc-card expense" method="POST" action="?/expense" data-form="expense" use:enhance={submitChange(busy, () => entry?.reset())} bind:this={entry}>
+			<input type="hidden" name="requestId" value={keyFor(form, 'expense', data.requestIds.expense)} />
 			<div class="pc-fields">
 				<label class="pc-field">
 					<span>Amount ($)</span>
@@ -303,7 +274,7 @@
 					<input name="spentOn" type="date" max={data.today} value={expenseDraft?.spentOn || data.today} />
 				</label>
 			</div>
-			{#if expenseDraft?.message}<p class="error" role="alert">{expenseDraft.message}</p>{/if}
+			{@render problem('expense')}
 			<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>{saving ? 'Saving…' : 'Save cash entry'}</button>
 			<p class="pc-row__meta">It isn't in your budget or any balance until you pick its account, payee and category.</p>
 		</form>
@@ -339,8 +310,8 @@
 			{/if}
 
 			{#if canWrite}
-				<form class="sheet-form" method="POST" action="?/assign" use:enhance={write()}>
-					{@render hidden(plan.month, data.requestIds.assign, revision)}
+				<form class="sheet-form" method="POST" action="?/assign" data-form={`assign:${inspected.id}`} use:enhance={write()}>
+					{@render hidden(`assign:${inspected.id}`, plan.month, data.requestIds.assign, revision)}
 					<input type="hidden" name="categoryId" value={inspected.id} />
 					<input type="hidden" name="previousAssigned" value={inspected.assignedMilliunits} />
 					<label class="pc-field">
@@ -354,8 +325,8 @@
 
 				<details class="more" open={failedForm === `move:${inspected.id}`}>
 					<summary>Move money</summary>
-					<form class="sheet-form" method="POST" action="?/move" use:enhance={write()}>
-						{@render hidden(plan.month, data.requestIds.move, revision)}
+					<form class="sheet-form" method="POST" action="?/move" data-form={`move:${inspected.id}`} use:enhance={write()}>
+						{@render hidden(`move:${inspected.id}`, plan.month, data.requestIds.move, revision)}
 						<input type="hidden" name="from" value={inspected.id} />
 						<label class="pc-field">
 							<span>Amount</span>
@@ -380,8 +351,8 @@
 
 				<details class="more" open={failedForm === `target:${inspected.id}`}>
 					<summary>{target ? 'Change target' : 'Set a target'}</summary>
-					<form class="sheet-form target-form" method="POST" action="?/target" use:enhance={write()}>
-						{@render hidden(plan.month, data.requestIds.target, revision)}
+					<form class="sheet-form target-form" method="POST" action="?/target" data-form={`target:${inspected.id}`} use:enhance={write()}>
+						{@render hidden(`target:${inspected.id}`, plan.month, data.requestIds.target, revision)}
 						<input type="hidden" name="categoryId" value={inspected.id} />
 						<label class="pc-field">
 							<span>Kind</span>
@@ -419,15 +390,15 @@
 					{#if target}
 						<div class="pc-actions">
 							{#if !snoozed(target)}
-								<form method="POST" action="?/snooze" use:enhance={write()}>
-									{@render hidden(plan.month, data.requestIds.snooze, revision)}
+								<form method="POST" action="?/snooze" data-form={`target:${inspected.id}`} use:enhance={write()}>
+									{@render hidden(`target:${inspected.id}`, plan.month, data.requestIds.snooze, revision)}
 									<input type="hidden" name="targetId" value={target.targetId} />
 									<input type="hidden" name="categoryId" value={inspected.id} />
 									<button class="pc-btn pc-btn--sm" disabled={saving}>Snooze this month</button>
 								</form>
 							{/if}
-							<form method="POST" action="?/endTarget" use:enhance={write()}>
-								{@render hidden(plan.month, data.requestIds.end, revision)}
+							<form method="POST" action="?/endTarget" data-form={`target:${inspected.id}`} use:enhance={write()}>
+								{@render hidden(`target:${inspected.id}`, plan.month, data.requestIds.end, revision)}
 								<input type="hidden" name="targetId" value={target.targetId} />
 								<input type="hidden" name="categoryId" value={inspected.id} />
 								<button class="pc-btn pc-btn--sm" disabled={saving}>Remove target</button>
@@ -443,8 +414,8 @@
 	</Sheet>
 
 	<Sheet id="add-category" title="Add category" bind:open={() => sheet === 'category', (v) => (sheet = v ? 'category' : null)} initiallyOpen={failedForm === 'category' || failedForm === 'group'}>
-		<form class="sheet-form" method="POST" action="?/addCategory" use:enhance={write()}>
-			{@render hidden(plan.month, data.requestIds.category, revision)}
+		<form class="sheet-form" method="POST" action="?/addCategory" data-form="category" use:enhance={write()}>
+			{@render hidden('category', plan.month, data.requestIds.category, revision)}
 			<label class="pc-field">
 				<span>Name</span>
 				<input name="name" required maxlength="80" placeholder="Groceries" autocomplete="off" />
@@ -458,8 +429,8 @@
 			{@render problem('category')}
 			<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>Add category</button>
 		</form>
-		<form class="sheet-form group-form" method="POST" action="?/addGroup" use:enhance={write()}>
-			{@render hidden(plan.month, data.requestIds.group, revision)}
+		<form class="sheet-form group-form" method="POST" action="?/addGroup" data-form="group" use:enhance={write()}>
+			{@render hidden('group', plan.month, data.requestIds.group, revision)}
 			<label class="pc-field">
 				<span>New group</span>
 				<input name="name" required maxlength="80" placeholder="Everyday" autocomplete="off" />

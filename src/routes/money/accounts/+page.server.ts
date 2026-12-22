@@ -74,7 +74,7 @@ export const actions: Actions = {
 				revision: revisionOf(data),
 				body: { name, kind, openingBalanceMilliunits: opening, openingBalanceDate: date }
 			}),
-			{ done: 'Account added.', back: '/money/accounts' }
+			{ data, done: 'Account added.', back: '/money/accounts' }
 		);
 	}
 };

@@ -5,14 +5,14 @@
 	 * state), approve imported ones, and reconcile against a statement (preview first).
 	 */
 	import { enhance, type SubmitFunction } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
 	import { ArrowLeftRight, Check, ChevronLeft, ChevronRight, Plus, Scale } from '@lucide/svelte';
 	import MoneyGate from '#lib/money/MoneyGate.svelte';
+	import SyncStrip from '#lib/money/SyncStrip.svelte';
 	import { ago, dayLabel } from '#lib/money/labels.js';
+	import { keyFor, submitChange } from '#lib/money/submit.js';
 	import { amountInput, money as format } from '#lib/money.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
-	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
 
 	let { data, form }: PageProps = $props();
@@ -44,22 +44,8 @@
 	const editId = $derived(chosenId ?? data.txId ?? (failedForm?.startsWith('edit:') ? failedForm.slice(5) : null));
 	const editing = $derived(rows.find((r) => r.id === editId) ?? null);
 
-	const write =
-		(close = true): SubmitFunction =>
-		() => {
-			saving = true;
-			return async ({ result, update }) => {
-				try {
-					if (result.type === 'success' && result.data && 'ok' in result.data) {
-						if (close) sheet = null;
-						await invalidateAll();
-						showToast(String(result.data.message));
-					} else await update({ reset: false });
-				} finally {
-					saving = false;
-				}
-			};
-		};
+	const busy = (sending: boolean) => (saving = sending);
+	const write = submitChange(busy, () => (sheet = null));
 	const keep: SubmitFunction = () => {
 		saving = true;
 		return async ({ update }) => {
@@ -195,6 +181,8 @@
 			{/if}
 		</section>
 
+		<SyncStrip counts={view.summary.outbox} />
+
 		<form class="filters" method="GET">
 			<label class="pc-field search">
 				<span class="pc-sr">Search</span>
@@ -219,8 +207,8 @@
 							{#if row.balanceAfterMilliunits !== null}<span class="pc-row__meta pc-num">{money(row.balanceAfterMilliunits)}</span>{/if}
 						</span>
 						{#if !row.approved && canWrite}
-							<form method="POST" action="?/approve" use:enhance={write(false)}>
-								<input type="hidden" name="requestId" value={data.requestIds.approve} />
+							<form method="POST" action="?/approve" data-form={`approve:${row.id}`} use:enhance={submitChange(busy)}>
+								<input type="hidden" name="requestId" value={keyFor(form, `approve:${row.id}`, data.requestIds.approve)} />
 								<input type="hidden" name="id" value={row.id} />
 								<input type="hidden" name="revision" value={row.revision} />
 								<input type="hidden" name="flag" value={row.flag ?? ''} />
@@ -247,8 +235,8 @@
 
 {#if register && canWrite}
 	<Sheet id="add-tx" title="Add transaction" bind:open={() => sheet === 'add', (v) => (sheet = v ? 'add' : null)} initiallyOpen={failedForm === 'add'}>
-		<form class="sheet-form tx-form" method="POST" action="?/add" use:enhance={write()}>
-			<input type="hidden" name="requestId" value={data.requestIds.add} />
+		<form class="sheet-form tx-form" method="POST" action="?/add" data-form="add" use:enhance={write}>
+			<input type="hidden" name="requestId" value={keyFor(form, 'add', data.requestIds.add)} />
 			{@render transactionFields(null, true)}
 			{@render problem('add')}
 			<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>{saving ? 'Adding…' : 'Add'}</button>
@@ -261,8 +249,8 @@
 				<p class="pc-callout">Reconciled transactions are locked.</p>
 			{:else if editing.transferId && editing.transferPeerClearedStatus}
 				{@const [from, to] = editing.amountMilliunits < 0 ? [editing.clearedStatus, editing.transferPeerClearedStatus] : [editing.transferPeerClearedStatus, editing.clearedStatus]}
-				<form class="sheet-form" method="POST" action="?/editTransfer" use:enhance={write()}>
-					<input type="hidden" name="requestId" value={data.requestIds.transfer} />
+				<form class="sheet-form" method="POST" action="?/editTransfer" data-form={`edit:${editing.id}`} use:enhance={write}>
+					<input type="hidden" name="requestId" value={keyFor(form, `edit:${editing.id}`, data.requestIds.transfer)} />
 					<input type="hidden" name="id" value={editing.id} />
 					<input type="hidden" name="transferId" value={editing.transferId} />
 					<input type="hidden" name="revision" value={editing.revision} />
@@ -281,8 +269,8 @@
 				</form>
 				<details class="danger">
 					<summary class="pc-btn pc-btn--plain">Remove transfer…</summary>
-					<form method="POST" action="?/removeTransfer" use:enhance={write()}>
-						<input type="hidden" name="requestId" value={data.requestIds.remove} />
+					<form method="POST" action="?/removeTransfer" data-form={`edit:${editing.id}`} use:enhance={write}>
+						<input type="hidden" name="requestId" value={keyFor(form, `edit:${editing.id}`, data.requestIds.remove)} />
 						<input type="hidden" name="id" value={editing.id} />
 						<input type="hidden" name="transferId" value={editing.transferId} />
 						<input type="hidden" name="revision" value={editing.revision} />
@@ -292,8 +280,8 @@
 			{:else if editing.transferId || editing.splitLines.some((l) => l.categoryKind === 'transfer')}
 				<p class="pc-callout">This includes a transfer; edit it in your budget.</p>
 			{:else}
-				<form class="sheet-form tx-form" method="POST" action="?/edit" use:enhance={write()}>
-					<input type="hidden" name="requestId" value={data.requestIds.edit} />
+				<form class="sheet-form tx-form" method="POST" action="?/edit" data-form={`edit:${editing.id}`} use:enhance={write}>
+					<input type="hidden" name="requestId" value={keyFor(form, `edit:${editing.id}`, data.requestIds.edit)} />
 					<input type="hidden" name="id" value={editing.id} />
 					<input type="hidden" name="revision" value={editing.revision} />
 					{@render transactionFields(editing, false)}
@@ -322,8 +310,8 @@
 				<div><dt>Difference</dt><dd class="pc-num" class:negative={reconcile.differenceMilliunits !== 0}>{money(reconcile.differenceMilliunits, true)}</dd></div>
 				<div><dt>Transactions to lock</dt><dd>{reconcile.eligibleTransactionCount}</dd></div>
 			</dl>
-			<form class="sheet-form" method="POST" action="?/reconcile" use:enhance={write()}>
-				<input type="hidden" name="requestId" value={data.requestIds.reconcile} />
+			<form class="sheet-form" method="POST" action="?/reconcile" data-form="reconcile" use:enhance={write}>
+				<input type="hidden" name="requestId" value={keyFor(form, 'reconcile', data.requestIds.reconcile)} />
 				<input type="hidden" name="revision" value={reconcile.revision} />
 				<input type="hidden" name="asOfDate" value={reconcile.asOfDate} />
 				<input type="hidden" name="statementBalanceMilliunits" value={statementBalance} />

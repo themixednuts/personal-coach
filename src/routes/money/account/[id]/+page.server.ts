@@ -135,7 +135,7 @@ export const actions: Actions = {
 						...(memo ? { memo } : {})
 					}
 				}),
-				{ done: 'Transfer added.', back: `/money/account/${segment(accountId)}` }
+				{ data, done: 'Transfer added.', back: `/money/account/${segment(accountId)}` }
 			);
 		}
 		const body = transactionBody(data);
@@ -144,7 +144,7 @@ export const actions: Actions = {
 			event,
 			'add',
 			budgetWrite('POST', 'transactions', { requestId: keyOf(data), body: { accountId, ...body } }),
-			{ done: 'Transaction added.', back: `/money/account/${segment(accountId)}` }
+			{ data, done: 'Transaction added.', back: `/money/account/${segment(accountId)}` }
 		);
 	},
 
@@ -164,7 +164,7 @@ export const actions: Actions = {
 				revision: revisionOf(data),
 				body
 			}),
-			{ done: 'Transaction saved.', back: `/money/account/${segment(event.params.id)}` }
+			{ data, done: 'Transaction saved.', back: `/money/account/${segment(event.params.id)}` }
 		);
 	},
 
@@ -181,7 +181,7 @@ export const actions: Actions = {
 				revision: revisionOf(data),
 				body: { approved: true, flag: flag || null }
 			}),
-			{ done: 'Approved.', back: `/money/account/${segment(event.params.id)}` }
+			{ data, done: 'Approved.', back: `/money/account/${segment(event.params.id)}` }
 		);
 	},
 
@@ -211,7 +211,7 @@ export const actions: Actions = {
 				revision: revisionOf(data),
 				body: { date, amountMilliunits: amount, memo, fromClearedStatus, toClearedStatus }
 			}),
-			{ done: 'Transfer saved.', back: `/money/account/${segment(event.params.id)}` }
+			{ data, done: 'Transfer saved.', back: `/money/account/${segment(event.params.id)}` }
 		);
 	},
 
@@ -226,7 +226,7 @@ export const actions: Actions = {
 				requestId: keyOf(data),
 				revision: revisionOf(data)
 			}),
-			{ done: 'Transfer removed.', back: `/money/account/${segment(event.params.id)}` }
+			{ data, done: 'Transfer removed.', back: `/money/account/${segment(event.params.id)}` }
 		);
 	},
 
@@ -274,7 +274,7 @@ export const actions: Actions = {
 					createAdjustment: field(data, 'createAdjustment') === 'on'
 				}
 			}),
-			{ done: 'Reconciled.', back: `/money/account/${segment(event.params.id)}` }
+			{ data, done: 'Reconciled.', back: `/money/account/${segment(event.params.id)}` }
 		);
 	}
 };

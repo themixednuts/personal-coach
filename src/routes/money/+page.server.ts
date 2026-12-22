@@ -16,6 +16,7 @@ import {
 } from '#lib/server/money/contracts.js';
 import {
 	failed,
+	failureOf,
 	field,
 	invalid,
 	isDay,
@@ -99,7 +100,7 @@ export const actions: Actions = {
 					previousAssignedMilliunits: previous
 				}
 			}),
-			{ done: 'Assigned.', back: `/money?month=${month}` }
+			{ data, done: 'Assigned.', back: `/money?month=${month}` }
 		);
 	},
 
@@ -126,7 +127,7 @@ export const actions: Actions = {
 					amountMilliunits: amount
 				}
 			}),
-			{ done: 'Money moved.', back: `/money?month=${month}` }
+			{ data, done: 'Money moved.', back: `/money?month=${month}` }
 		);
 	},
 
@@ -160,7 +161,7 @@ export const actions: Actions = {
 				revision: revisionOf(data),
 				body: { strategy }
 			}),
-			{ done: 'Assigned.', back: `/money?month=${month}` }
+			{ data, done: 'Assigned.', back: `/money?month=${month}` }
 		);
 	},
 
@@ -205,7 +206,7 @@ export const actions: Actions = {
 				revision: revisionOf(data),
 				body
 			}),
-			{ done: 'Target saved.', back: `/money?month=${month}` }
+			{ data, done: 'Target saved.', back: `/money?month=${month}` }
 		);
 	},
 
@@ -223,7 +224,7 @@ export const actions: Actions = {
 				revision: revisionOf(data),
 				body: { month }
 			}),
-			{ done: 'Target snoozed this month.', back: `/money?month=${month}` }
+			{ data, done: 'Target snoozed this month.', back: `/money?month=${month}` }
 		);
 	},
 
@@ -238,7 +239,7 @@ export const actions: Actions = {
 				requestId: keyOf(data),
 				revision: revisionOf(data)
 			}),
-			{ done: 'Target removed.', back: `/money?month=${field(data, 'month')}` }
+			{ data, done: 'Target removed.', back: `/money?month=${field(data, 'month')}` }
 		);
 	},
 
@@ -256,7 +257,7 @@ export const actions: Actions = {
 				revision: revisionOf(data),
 				body: { groupId, name }
 			}),
-			{ done: 'Category added.', back: '/money' }
+			{ data, done: 'Category added.', back: '/money' }
 		);
 	},
 
@@ -272,7 +273,7 @@ export const actions: Actions = {
 				revision: revisionOf(data),
 				body: { name }
 			}),
-			{ done: 'Group added.', back: '/money' }
+			{ data, done: 'Group added.', back: '/money' }
 		);
 	},
 
@@ -284,11 +285,15 @@ export const actions: Actions = {
 		const spentOn = field(form, 'spentOn');
 		if (!/^\d{1,7}(\.\d{1,2})?$/.test(amount) || Number(amount) <= 0)
 			return fail(422, {
-				expense: { amount, what, spentOn, message: 'Enter an amount like 6.40.' }
+				form: 'expense',
+				message: 'Enter an amount like 6.40.',
+				expense: { amount, what, spentOn }
 			});
 		if (spentOn && !isDay(spentOn))
 			return fail(422, {
-				expense: { amount, what, spentOn, message: 'Choose the day it was spent.' }
+				form: 'expense',
+				message: 'Choose the day it was spent.',
+				expense: { amount, what, spentOn }
 			});
 		const cents = Math.round(Number(amount) * 100);
 		const saved = invokeAction(
@@ -303,10 +308,16 @@ export const actions: Actions = {
 		);
 		return runAction(
 			event,
-			Effect.map(saved, (result) => ({ saved: true, message: String(result.message ?? 'Saved.') })),
+			Effect.map(saved, (result) => ({
+				ok: true as const,
+				message: String(result.message ?? 'Saved.')
+			})),
 			{
 				redirectTo: () => '/money/sync#details-h',
-				failure: (problem) => ({ expense: { amount, what, spentOn, message: problem.message } })
+				failure: (problem) => ({
+					...failureOf('expense', form, problem),
+					expense: { amount, what, spentOn }
+				})
 			}
 		);
 	}

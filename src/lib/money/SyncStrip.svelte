@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
 	 * Changes kept here and not in the budget: cash entries needing details, writes waiting to sync,
-	 * and refused replays to review. None of them is in any balance.
+	 * and refused replays to review. One that was sent without an answer may already be saved, and
+	 * says so; none of the others is in any balance.
 	 */
 	import { ChevronRight, CloudOff } from '@lucide/svelte';
 	import type { OutboxCounts } from '#lib/server/money/contracts.js';
@@ -14,6 +15,11 @@
 			counts.review ? `${counts.review} to review` : null
 		].filter(Boolean)
 	);
+	const note = $derived(
+		counts.outcomeUnknown
+			? `${counts.outcomeUnknown} ${counts.outcomeUnknown === 1 ? 'was' : 'were'} sent without an answer and may already be saved. Don't enter ${counts.outcomeUnknown === 1 ? 'it' : 'them'} again.`
+			: 'Not in your budget or any balance yet.'
+	);
 </script>
 
 {#if parts.length}
@@ -21,7 +27,7 @@
 		<CloudOff size={18} aria-hidden="true" />
 		<span class="body">
 			<span class="title">{parts.join(' · ')}</span>
-			<span class="pc-row__meta">Not in your budget or any balance yet.</span>
+			<span class="pc-row__meta">{note}</span>
 		</span>
 		<ChevronRight size={18} aria-hidden="true" />
 	</a>
