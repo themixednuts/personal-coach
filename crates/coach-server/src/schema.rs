@@ -1126,6 +1126,53 @@ pub struct HealthDeviceStatus {
     pub version: u32,
 }
 
+/// A workout from Apple Health (`health::workouts`). A measure that never arrived is NULL,
+/// never 0. Rows are only ever soft-deleted, so a removed one isn't imported again.
+#[SQLiteTable(check(name = "health_workout_span", expr = "ended_at > started_at"))]
+pub struct HealthWorkout {
+    #[column(primary, check = "length(id) BETWEEN 1 AND 64")]
+    pub id: String,
+    /// Apple Health's own identifier.
+    #[column(unique, check = "length(external_id) BETWEEN 1 AND 100")]
+    pub external_id: String,
+    #[column(check = "length(activity) BETWEEN 1 AND 80")]
+    pub activity: String,
+    pub started_at: String,
+    pub ended_at: String,
+    #[column(check = "active_kcal > 0")]
+    pub active_kcal: Option<u32>,
+    #[column(check = "avg_bpm > 0")]
+    pub avg_bpm: Option<u32>,
+    #[column(check = "distance_m > 0")]
+    pub distance_m: Option<u32>,
+    /// The app or watch that recorded it.
+    #[column(check = "length(source_name) BETWEEN 1 AND 120")]
+    pub source_name: Option<String>,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub created_at: String,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub updated_at: String,
+    pub deleted_at: Option<String>,
+}
+
+#[SQLiteIndex(name = "health_workout_started")]
+pub struct HealthWorkoutStarted(HealthWorkout::deleted_at, HealthWorkout::started_at);
+
+/// The latest import of each kind of Apple Health sample, for Settings > Apple Health.
+#[SQLiteTable(without_rowid)]
+pub struct HealthReceipt {
+    #[column(primary, check = "kind IN ('weight', 'workout')")]
+    pub kind: String,
+    pub received_at: String,
+    /// The name of the paired device that sent it.
+    pub sender: Option<String>,
+    /// What the phone was told.
+    pub answer: String,
+    /// The latest answer that refused or left out something.
+    pub problem: Option<String>,
+    pub problem_at: Option<String>,
+}
+
 /// Explicit owner check-off for a schedule block (`PUT/DELETE /v1/schedule/blocks/{id}/done`).
 #[SQLiteTable(without_rowid)]
 pub struct ScheduleBlockDone {
@@ -1174,7 +1221,7 @@ pub struct DeviceToken {
     pub id: String,
     #[column(check = "length(name) BETWEEN 1 AND 80")]
     pub name: String,
-    #[column(check = "platform IN ('iphone', 'watch', 'windows')")]
+    #[column(check = "platform IN ('iphone', 'watch', 'windows', 'shortcuts')")]
     pub platform: String,
     /// SHA-256 hex of the token; the token itself is sent once and never stored.
     #[column(unique, check = "length(token_hash) = 64")]
@@ -1295,6 +1342,9 @@ pub struct Schema {
     pub body_weight: BodyWeight,
     pub body_weight_measured: BodyWeightMeasured,
     pub health_device_status: HealthDeviceStatus,
+    pub health_workout: HealthWorkout,
+    pub health_workout_started: HealthWorkoutStarted,
+    pub health_receipt: HealthReceipt,
     pub schedule_block_done: ScheduleBlockDone,
     pub cook_completion: CookCompletion,
     pub pairing_code: PairingCode,

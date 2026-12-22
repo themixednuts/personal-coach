@@ -3,6 +3,7 @@ import { Effect } from 'effect';
 import {
 	cancelPairingCode,
 	createPairingCode,
+	createShortcutsKey,
 	readDevices,
 	removeDevice
 } from '#lib/server/devices.js';
@@ -11,7 +12,10 @@ import type { Actions, PageServerLoad } from './$types.js';
 
 const isoTime = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/;
 
-/** Settings > Devices: pair an iPhone, Watch or Windows app, see what's paired, remove one. */
+/**
+ * Settings > Devices: pair an iPhone, Watch or Windows app, create a key for Apple's Shortcuts
+ * app, see what's paired, remove one.
+ */
 export const load: PageServerLoad = async (event) => {
 	event.setHeaders({ 'cache-control': 'private, no-store' });
 	event.depends('coach:devices');
@@ -37,6 +41,17 @@ export const actions: Actions = {
 			{
 				unavailable: "Couldn't create a code. Try again.",
 				failure: ({ message }) => ({ form: 'code' as const, message })
+			}
+		),
+
+	/** Like a code, the key is only ever in this answer. */
+	shortcuts: (event) =>
+		runAction(
+			event,
+			Effect.map(createShortcutsKey, ({ token }) => ({ key: token })),
+			{
+				unavailable: "Couldn't create a key. Try again.",
+				failure: ({ message }) => ({ form: 'shortcuts' as const, message })
 			}
 		),
 

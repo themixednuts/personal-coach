@@ -8,6 +8,7 @@ import { Effect, Schema, SchemaAST } from 'effect';
 import { HealthStatus, Weights } from './body.js';
 import { CareerSummary, Lead } from './career.js';
 import { BarcodeLookup, Diary, Goal, Pantry, Preferences } from './food.js';
+import { HealthReceived, HealthWorkouts } from './health.js';
 import { MediaList } from './media.js';
 import { CookRecipe, Dishes, RecipeDetail, SuggestPage } from './recipes.js';
 import { Agenda, Week } from './today.js';

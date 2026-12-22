@@ -11,7 +11,8 @@
 	/**
 	 * Train · Body (StBody / StBodyLinked): the weight trend and readings from `/v1/body/weight`,
 	 * Log weight (StWeigh), and what Apple Health may share (StHealthSheet, `/v1/health/status`).
-	 * Linking Apple Health happens in the iPhone app; the web saves the choices for it.
+	 * Weight can arrive through the iPhone's Shortcuts app (Settings > Apple Health). Linking happens
+	 * in the iPhone app; the web saves the choices for it.
 	 */
 	let { data, form }: PageProps = $props();
 	const trend = $derived(data.weights?.trend ?? null);
@@ -176,7 +177,7 @@
 					<li class="pc-row">
 						<span class="pc-row__body">
 							<span class="pc-row__title pc-num">{lb(e.weightLb)} lb</span>
-							<span class="pc-row__meta">{day(e.measuredAt)} · {e.source === 'appleHealth' ? `${e.deviceName ?? 'Scale'} · Apple Health` : 'Manual'}</span>
+							<span class="pc-row__meta">{day(e.measuredAt)} · {e.source === 'appleHealth' ? `${e.deviceName ? `${e.deviceName} · ` : ''}Apple Health` : 'Manual'}</span>
 						</span>
 						{#if e.deltaLb !== null}<span class="pc-row__trail">{signed(e.deltaLb)}</span>{/if}
 						<form method="POST" action="?/removeWeight" use:enhance={remove(e.id, e.weightLb)}>
@@ -198,7 +199,7 @@
 	<section aria-labelledby="health-h">
 		<div class="pc-sh">
 			<h2 class="pc-sh__title" id="health-h">Apple Health</h2>
-			{#if health?.linked}<span class="pc-pill pc-pill--good">Connected</span>{:else}<span class="pc-pill">Not linked</span>{/if}
+			{#if health?.linked}<span class="pc-pill pc-pill--good">Connected</span>{:else if data.weightReceivedAt}<span class="pc-pill pc-pill--good">Through Shortcuts</span>{:else}<span class="pc-pill">Not linked</span>{/if}
 		</div>
 		<div class="pc-card">
 			<div class="intro">
@@ -211,17 +212,27 @@
 								? ` Last synced ${new Intl.DateTimeFormat('en-US', { weekday: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(health.lastSyncedAt))}.`
 								: ' Not synced yet.'}
 						</p>
-					{:else}
-						<p class="pc-headline">Connect Apple Health</p>
+					{:else if data.weightReceivedAt}
+						<p class="pc-headline">Weight from your iPhone</p>
 						<p class="pc-callout">
-							Bring in scale weight, Apple Watch workouts and heart rate; send workouts, weight and food back. Linking happens in the iPhone
-							app. Choices made here are saved for it.
+							Last received {new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(data.weightReceivedAt))},
+							through the Shortcuts app.
+						</p>
+					{:else}
+						<p class="pc-headline">Bring in Apple Health</p>
+						<p class="pc-callout">
+							The Shortcuts app on your iPhone can send your weight here, and Apple Watch workouts with one more app.
 						</p>
 					{/if}
 				</div>
 			</div>
+			{#if !health?.linked}
+				<a class="pc-btn pc-btn--lg pc-btn--primary" href="/more/health">{data.weightReceivedAt ? 'Apple Health settings' : 'Set it up'}</a>
+			{/if}
 			{#if health}
-				<a class="pc-btn pc-btn--lg pc-btn--primary" href="#health">Choose what to share</a>
+				<a class={['pc-btn pc-btn--lg', health.linked ? 'pc-btn--primary' : 'later']} href="#health">
+					{health.linked ? 'Choose what to share' : 'Choices for the iPhone app'}
+				</a>
 			{:else}
 				<p class="pc-section-note">Apple Health settings didn't load. Reload to try again.</p>
 			{/if}
@@ -345,6 +356,9 @@
 	.icon {
 		flex: none;
 		margin: 0;
+	}
+	.later {
+		margin-top: var(--space-2);
 	}
 	.intro .pc-callout {
 		margin-top: 4px;

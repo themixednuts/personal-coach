@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Apple, CalendarDays, ChevronRight, Mic, MonitorSmartphone, PanelTop, SlidersHorizontal, Target, Video, Wallet } from '@lucide/svelte';
+	import { Apple, CalendarDays, ChevronRight, HeartPulse, Mic, MonitorSmartphone, PanelTop, SlidersHorizontal, Target, Video, Wallet } from '@lucide/svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import { tabById, type Tab } from '#lib/workspaces.js';
@@ -16,6 +16,7 @@
 		{ name: 'Ingredient matches', detail: 'USDA nutrition for recipe ingredients', href: '/food/ingredients', icon: Apple },
 		{ name: 'Budget', detail: 'Connection for Money', href: '/more/budget', icon: Wallet },
 		{ name: 'Voice', detail: 'Speech in Tell the coach', href: '/more/voice', icon: Mic },
+		{ name: 'Apple Health', detail: 'Weight and workouts from your iPhone', href: '/more/health', icon: HeartPulse },
 		{ name: 'Devices', detail: 'Paired iPhone, Watch and Windows apps', href: '/more/devices', icon: MonitorSmartphone },
 		{ name: 'Tab order', detail: tabs.map((t) => t.label).join(', '), href: '#customize', icon: PanelTop }
 	]);

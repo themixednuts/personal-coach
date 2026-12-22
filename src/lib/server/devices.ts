@@ -3,7 +3,7 @@
  * removing are the owner's own presses: neither is in the action catalog, so no WebMCP tool,
  * voice command or agent can reach them.
  *
- * A pairing code is a secret. It goes from coach-server's one answer into the page that asked,
+ * A pairing code is a secret, and so is a Shortcuts key. Each goes from coach-server's one answer into the page that asked,
  * and nowhere else: never a URL, a cookie, a log line or an error message.
  */
 import { Effect, Schema } from 'effect';
@@ -39,24 +39,29 @@ export type DevicesAnswer = { now: number } & (
 	| { kind: 'unavailable' }
 );
 
+const ShortcutsKey = Schema.Struct({ token: Schema.NonEmptyString });
+
 export const readDevices = whenAvailable(get('/v1/devices', Devices)).pipe(
 	Effect.map((list): DevicesAnswer => ({
 		now: Date.now(),
 		...(list ? { kind: 'ready', list } : { kind: 'unavailable' })
 	}))
 );
-/** Creates a code, replacing any earlier one. Never retried: each call makes a new code. */
-export const createPairingCode = send(
-	'POST',
-	'/v1/devices/pairing-code',
-	undefined,
-	PairingCode
-).pipe(
-	// A contract mismatch is logged, and its message can quote the body: the code.
-	Effect.catchTag('CoachDecodeError', ({ method, path }) =>
-		Effect.fail(new CoachDecodeError({ method, path, message: 'unexpected body (not shown)' }))
-	)
-);
+
+/** A call that answers with a secret. Never retried: each one makes another. */
+const create = <A, I>(path: string, contract: Schema.Codec<A, I>) =>
+	send('POST', path, undefined, contract).pipe(
+		// A contract mismatch is logged, and its message can quote the body: the secret.
+		Effect.catchTag('CoachDecodeError', ({ method, path }) =>
+			Effect.fail(new CoachDecodeError({ method, path, message: 'unexpected body (not shown)' }))
+		)
+	);
+
+/** Creates a code, replacing any earlier one. */
+export const createPairingCode = create('/v1/devices/pairing-code', PairingCode);
+
+/** Creates a key for the iPhone's Shortcuts app. It can only add Apple Health data. */
+export const createShortcutsKey = create('/v1/devices/shortcuts', ShortcutsKey);
 
 export const cancelPairingCode = exec('DELETE', '/v1/devices/pairing-code');
 

@@ -12,23 +12,32 @@ import { decodeRequest, readForm, textField } from '#lib/server/effect/form.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
 import { invokeAction, owner } from '#lib/actions/handlers.server.js';
 import { readGoal } from '#lib/server/goals.js';
+import { readReceived } from '#lib/server/health.js';
 import type { Actions, PageServerLoad } from './$types.js';
 
 /** Train · Body: weight readings and trend, the goal weight, and Apple Health's share choices. */
 export const load: PageServerLoad = async (event) => {
 	event.depends('coach:body');
 	// Each part renders its own "unavailable" state; a contract mismatch fails the page.
-	const [goal, weights, health] = await runLoad(
+	const [goal, weights, health, received] = await runLoad(
 		event,
-		Effect.all([whenAvailable(readGoal), whenAvailable(readWeights()), whenAvailable(readHealth)], {
-			concurrency: 'unbounded'
-		})
+		Effect.all(
+			[
+				whenAvailable(readGoal),
+				whenAvailable(readWeights()),
+				whenAvailable(readHealth),
+				whenAvailable(readReceived)
+			],
+			{ concurrency: 'unbounded' }
+		)
 	);
 	return {
 		goalWeight: goal?.goal.weightLb ?? null,
 		goalKnown: goal !== null,
 		weights,
 		health,
+		/** When Shortcuts last sent a weight. */
+		weightReceivedAt: received?.find((r) => r.kind === 'weight')?.receivedAt ?? null,
 		requestId: crypto.randomUUID()
 	};
 };

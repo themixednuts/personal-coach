@@ -6,6 +6,8 @@
 //! - `DELETE /pairing-code`: cancels it.
 //! - `GET /`: the devices and whether a code is open.
 //! - `DELETE /{id}`: revokes a device. Its next request is refused.
+//! - `POST /shortcuts`: a token for the iPhone's Shortcuts app, to paste into a shortcut. It
+//!   can only add Apple Health data (`auth`). Also 409 while `COACH_INTERNAL_TOKEN` is unset.
 //!
 //! Anyone holding a code: `POST /pair {code, name, platform}` answers with the device's token.
 //! A device about itself: `GET /self`, and `DELETE /self` to unpair.
@@ -45,6 +47,8 @@ use crate::storage::{
 const CODE_LIFETIME: SignedDuration = SignedDuration::from_mins(10);
 const MAX_ATTEMPTS: u32 = 5;
 const TOKEN_BYTES: usize = 32;
+/// What Settings calls a Shortcuts token.
+const SHORTCUTS_NAME: &str = "Shortcuts on iPhone";
 /// `last_used_at` is kept to the minute, so most requests don't write.
 const LAST_USED_STEP: SignedDuration = SignedDuration::from_mins(1);
 
@@ -58,6 +62,7 @@ pub fn routes(db: CoachDb, access: &Access) -> Router {
     let owner = Router::new()
         .route("/", get(list))
         .route("/pairing-code", post(create_code).delete(cancel_code))
+        .route("/shortcuts", post(create_shortcuts))
         .route("/{id}", delete(revoke))
         .route_layer(from_fn(owner_only));
     Router::new()
@@ -115,11 +120,11 @@ fn to_device(row: SelectDeviceToken) -> DbResult<Device> {
 
 // ---- Tokens ----
 
-/// The id of the device this token belongs to. Read from the database on every request.
+/// The device this token belongs to: its id and what it is. Read from the database on every request.
 pub(crate) async fn authenticate(
     db: &CoachDb,
     token: &str,
-) -> Result<Option<String>, StorageError> {
+) -> Result<Option<(String, Platform)>, StorageError> {
     let hash = sha256_hex(token);
     let device = db
         .read(move |tx, s| {
@@ -132,6 +137,10 @@ pub(crate) async fn authenticate(
         })
         .await?;
     let Some(device) = device else {
+        return Ok(None);
+    };
+    // A platform this server doesn't know gets no access, rather than a device's.
+    let Some(platform) = Platform::parse(&device.platform) else {
         return Ok(None);
     };
     let now = clock::now();
@@ -155,7 +164,7 @@ pub(crate) async fn authenticate(
             return Ok(None);
         }
     }
-    Ok(Some(device.id))
+    Ok(Some((device.id, platform)))
 }
 
 // ---- Pairing ----
@@ -170,13 +179,38 @@ fn new_code() -> String {
         .collect()
 }
 
+fn pairing_off() -> Response {
+    problem(
+        StatusCode::CONFLICT,
+        "internalTokenRequired",
+        "Set the same COACH_INTERNAL_TOKEN for coach-server and the web app, then restart both to pair a device.",
+    )
+}
+
+/// The owner is signed in here and copies the token over themselves, so there is no code.
+async fn create_shortcuts(State(state): State<Devices>) -> Response {
+    if !state.can_pair {
+        return pairing_off();
+    }
+    let token = random_token(TOKEN_BYTES);
+    let device = InsertDevice {
+        name: SHORTCUTS_NAME.to_owned(),
+        platform: Platform::Shortcuts,
+        token_hash: sha256_hex(&token),
+    };
+    let added = state
+        .db
+        .write(move |tx, s| add_device(tx, s, Timestamp::now(), device))
+        .await;
+    match added {
+        Ok(device) => reply(StatusCode::CREATED, Paired { token, device }),
+        Err(error) => unavailable(error),
+    }
+}
+
 async fn create_code(State(state): State<Devices>) -> Response {
     if !state.can_pair {
-        return problem(
-            StatusCode::CONFLICT,
-            "internalTokenRequired",
-            "Set the same COACH_INTERNAL_TOKEN for coach-server and the web app, then restart both to pair a device.",
-        );
+        return pairing_off();
     }
     let code = new_code();
     let hash = sha256_hex(&code);
@@ -250,6 +284,10 @@ fn redeem(
         return Ok(None);
     }
     clear_code(tx, s)?;
+    add_device(tx, s, now, device).map(Some)
+}
+
+fn add_device(tx: &Tx<'_>, s: Schema, now: Timestamp, device: InsertDevice) -> DbResult<Device> {
     let id = uuid::Uuid::new_v4().to_string();
     tx.insert(s.device_token)
         .values([InsertDeviceToken::new(
@@ -268,7 +306,6 @@ fn redeem(
     row.map(to_device)
         .transpose()?
         .ok_or_else(|| vanished("the paired device"))
-        .map(Some)
 }
 
 struct InsertDevice {
@@ -291,7 +328,10 @@ async fn pair(
     input: Result<Json<PairRequest>, JsonRejection>,
 ) -> Response {
     // The rejection isn't repeated back: it can quote the body.
-    let Ok(Json(input)) = input else {
+    let device = input
+        .ok()
+        .filter(|Json(input)| input.platform != Platform::Shortcuts);
+    let Some(Json(input)) = device else {
         return problem(
             StatusCode::UNPROCESSABLE_ENTITY,
             "invalid",
@@ -397,7 +437,7 @@ async fn revoke(State(state): State<Devices>, Path(id): Path<String>) -> Respons
 // ---- The calling device ----
 
 async fn own(State(state): State<Devices>, Extension(caller): Extension<Caller>) -> Response {
-    let Caller::Device(id) = caller else {
+    let (Caller::Device(id) | Caller::Shortcuts(id)) = caller else {
         return unknown_device();
     };
     let found = state
@@ -421,7 +461,7 @@ async fn own(State(state): State<Devices>, Extension(caller): Extension<Caller>)
 async fn unpair(State(state): State<Devices>, Extension(caller): Extension<Caller>) -> Response {
     match caller {
         Caller::Device(id) => forget(state, id).await,
-        Caller::Owner => unknown_device(),
+        Caller::Owner | Caller::Shortcuts(_) => unknown_device(),
     }
 }
 

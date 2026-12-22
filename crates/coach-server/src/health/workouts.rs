@@ -1,0 +1,340 @@
+//! Workouts from Apple Health under `/v1/health/workouts`.
+//!
+//! - `GET /?from=&to=`: those that started in that time, newest first.
+//! - `DELETE /{id}` and `POST /{id}/restore`.
+//!
+//! They stay apart from the sessions logged in Train, which hold the sets. When one covers the
+//! same time as a session, `sessionId` names it: that is one workout, recorded twice, so it is
+//! shown with the session and not counted again. The link is worked out on each read, so it is
+//! right whichever of the two arrives first.
+
+use axum::{
+    Json, Router,
+    extract::{Path, Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{delete, get, post},
+};
+use coach_core::health_import::WorkoutReading;
+use drizzle::core::{
+    desc,
+    expr::{coalesce, eq, gt, gte, is_not_null, is_null, lt},
+};
+use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use super::{Imported, invalid, no_store, unavailable};
+use crate::storage::{
+    CoachDb, DbResult, InsertHealthWorkout, Schema, SelectHealthWorkout, SelectTrainingSet,
+    SelectWorkoutSession, Tx, UpdateHealthWorkout, now, nullable, set_nullable, time_text,
+};
+
+const LONGEST_RANGE: SignedDuration = SignedDuration::from_hours(400 * 24);
+
+pub fn routes(db: CoachDb) -> Router {
+    Router::new()
+        .route("/", get(list))
+        .route("/{id}", delete(remove))
+        .route("/{id}/restore", post(restore))
+        .with_state(db)
+}
+
+// ---- Import ----
+
+/// Stores one workout, known by Apple Health's identifier. A later copy can fill in or correct
+/// a measure, but one that arrives without it doesn't erase it.
+pub fn import(tx: &Tx<'_>, s: Schema, reading: WorkoutReading) -> DbResult<Imported> {
+    let table = s.health_workout;
+    let started_at = time_text(reading.started_at);
+    let ended_at = time_text(reading.ended_at);
+    let existing: Option<SelectHealthWorkout> = tx
+        .select(())
+        .from(table)
+        .r#where(eq(table.external_id, &reading.id))
+        .get()?;
+    let Some(row) = existing else {
+        tx.insert(table)
+            .values([InsertHealthWorkout::new(
+                uuid::Uuid::new_v4().to_string(),
+                reading.id,
+                reading.activity,
+                started_at,
+                ended_at,
+            )
+            .with_active_kcal(nullable(reading.active_kcal))
+            .with_avg_bpm(nullable(reading.avg_bpm))
+            .with_distance_m(nullable(reading.distance_m))
+            .with_source_name(nullable(reading.source))])
+            .execute()?;
+        return Ok(Imported::Added);
+    };
+    if row.deleted_at.is_some() {
+        return Ok(Imported::KeptRemoved);
+    }
+    let active_kcal = reading.active_kcal.or(row.active_kcal);
+    let avg_bpm = reading.avg_bpm.or(row.avg_bpm);
+    let distance_m = reading.distance_m.or(row.distance_m);
+    let source_name = reading.source.or_else(|| row.source_name.clone());
+    if (
+        &reading.activity,
+        &started_at,
+        &ended_at,
+        active_kcal,
+        avg_bpm,
+        distance_m,
+        &source_name,
+    ) == (
+        &row.activity,
+        &row.started_at,
+        &row.ended_at,
+        row.active_kcal,
+        row.avg_bpm,
+        row.distance_m,
+        &row.source_name,
+    ) {
+        return Ok(Imported::AlreadyThere);
+    }
+    tx.update(table)
+        .set(
+            UpdateHealthWorkout::default()
+                .with_activity(reading.activity)
+                .with_started_at(started_at)
+                .with_ended_at(ended_at)
+                .with_active_kcal(set_nullable(active_kcal))
+                .with_avg_bpm(set_nullable(avg_bpm))
+                .with_distance_m(set_nullable(distance_m))
+                .with_source_name(set_nullable(source_name))
+                .with_updated_at(now()),
+        )
+        .r#where(eq(table.id, row.id))
+        .execute()?;
+    Ok(Imported::Updated)
+}
+
+// ---- The same workout in Train ----
+
+#[derive(Clone, Copy, Debug)]
+struct Span {
+    start: Timestamp,
+    end: Timestamp,
+}
+
+impl Span {
+    fn length(self) -> SignedDuration {
+        self.end.duration_since(self.start)
+    }
+
+    /// How long both ran, when that is at least half of the shorter one. Back-to-back workouts
+    /// that overlap by a minute stay two.
+    fn shared(self, other: Self) -> Option<SignedDuration> {
+        let start = self.start.max(other.start);
+        let end = self.end.min(other.end);
+        let shared = end.duration_since(start);
+        (start <= end && shared * 2 >= self.length().min(other.length())).then_some(shared)
+    }
+}
+
+/// Finished sessions that could overlap `from..to`, each until its last set. "Finish" may be
+/// pressed hours later, and what happened in between isn't part of it.
+fn sessions(tx: &Tx<'_>, s: Schema, from: &str, to: &str) -> DbResult<Vec<(String, Span)>> {
+    let (table, sets) = (s.workout_session, s.training_set);
+    let rows: Vec<SelectWorkoutSession> = tx
+        .select(())
+        .from(table)
+        .r#where((
+            is_not_null(table.finished_at),
+            gt(table.finished_at, from),
+            lt(table.started_at, to),
+        ))
+        .all()?;
+    let mut found = Vec::new();
+    for row in rows {
+        let last: Option<SelectTrainingSet> = tx
+            .select(())
+            .from(sets)
+            .r#where(eq(sets.workout_session_id, &row.id))
+            .order_by(desc(coalesce(sets.performed_at, sets.recorded_at)))
+            .limit(1)
+            .get()?;
+        // Sets keep SQLite's own time format, in UTC.
+        let last_set = last
+            .map(|set| set.performed_at.unwrap_or(set.recorded_at))
+            .and_then(|at| format!("{at}Z").parse::<Timestamp>().ok());
+        let finished = row.finished_at.and_then(|at| at.parse::<Timestamp>().ok());
+        let (Ok(start), Some(end)) = (row.started_at.parse::<Timestamp>(), last_set.or(finished))
+        else {
+            continue;
+        };
+        found.push((
+            row.id,
+            Span {
+                start,
+                end: end.max(start),
+            },
+        ));
+    }
+    Ok(found)
+}
+
+/// The session that shares the most time with it.
+fn matching(workout: Span, sessions: &[(String, Span)]) -> Option<String> {
+    sessions
+        .iter()
+        .filter_map(|(id, session)| Some((workout.shared(*session)?, id)))
+        .max()
+        .map(|(_, id)| id.clone())
+}
+
+// ---- Reading ----
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkoutView {
+    id: String,
+    activity: String,
+    started_at: String,
+    ended_at: String,
+    active_kcal: Option<u32>,
+    avg_bpm: Option<u32>,
+    distance_m: Option<u32>,
+    source_name: Option<String>,
+    /// The Train session it covers, when there is one.
+    session_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Range {
+    from: String,
+    to: String,
+}
+
+async fn list(State(db): State<CoachDb>, Query(range): Query<Range>) -> Response {
+    let (Ok(from), Ok(to)) = (
+        range.from.parse::<Timestamp>(),
+        range.to.parse::<Timestamp>(),
+    ) else {
+        return invalid("Use ISO timestamps for from and to.");
+    };
+    if to <= from || to.duration_since(from) > LONGEST_RANGE {
+        return invalid("Choose a range up to 400 days.");
+    }
+    let found = db
+        .read(move |tx, s| {
+            let table = s.health_workout;
+            let rows: Vec<SelectHealthWorkout> = tx
+                .select(())
+                .from(table)
+                .r#where((
+                    is_null(table.deleted_at),
+                    gte(table.started_at, time_text(from)),
+                    lt(table.started_at, time_text(to)),
+                ))
+                .order_by((desc(table.started_at), desc(table.id)))
+                .all()?;
+            let Some(until) = rows.iter().map(|row| row.ended_at.clone()).max() else {
+                return Ok(Vec::new());
+            };
+            let sessions = sessions(tx, s, &time_text(from), &until)?;
+            Ok(rows
+                .into_iter()
+                .map(|row| {
+                    let span = row.started_at.parse().ok().zip(row.ended_at.parse().ok());
+                    WorkoutView {
+                        session_id: span
+                            .and_then(|(start, end)| matching(Span { start, end }, &sessions)),
+                        id: row.id,
+                        activity: row.activity,
+                        started_at: row.started_at,
+                        ended_at: row.ended_at,
+                        active_kcal: row.active_kcal,
+                        avg_bpm: row.avg_bpm,
+                        distance_m: row.distance_m,
+                        source_name: row.source_name,
+                    }
+                })
+                .collect())
+        })
+        .await;
+    match found {
+        Ok(workouts) => (no_store(), Json(json!({ "workouts": workouts }))).into_response(),
+        Err(error) => unavailable(error),
+    }
+}
+
+// ---- Remove and restore ----
+
+async fn set_deleted(db: CoachDb, id: String, deleted: bool) -> Response {
+    let changed = db
+        .write(move |tx, s| {
+            tx.update(s.health_workout)
+                .set(
+                    UpdateHealthWorkout::default()
+                        .with_deleted_at(set_nullable(deleted.then(now)))
+                        .with_updated_at(now()),
+                )
+                .r#where(eq(s.health_workout.id, id))
+                .execute()
+        })
+        .await;
+    match changed {
+        Ok(0) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "message": "Unknown workout." })),
+        )
+            .into_response(),
+        Ok(_) => (StatusCode::NO_CONTENT, no_store()).into_response(),
+        Err(error) => unavailable(error),
+    }
+}
+
+async fn remove(State(db): State<CoachDb>, Path(id): Path<String>) -> Response {
+    set_deleted(db, id, true).await
+}
+
+async fn restore(State(db): State<CoachDb>, Path(id): Path<String>) -> Response {
+    set_deleted(db, id, false).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn span(start: &str, end: &str) -> Span {
+        let at = |time: &str| format!("2026-12-05T{time}:00Z").parse().unwrap();
+        Span {
+            start: at(start),
+            end: at(end),
+        }
+    }
+
+    #[test]
+    fn sharing_half_of_the_shorter_one_makes_it_the_same_workout() {
+        let session = span("18:00", "19:00");
+        for (other, same) in [
+            (span("18:05", "19:10"), true),
+            (span("17:30", "18:30"), true),
+            (span("18:20", "18:30"), true),
+            (span("17:00", "20:00"), true),
+            // One set logged: the session has no length.
+            (span("18:30", "18:30"), true),
+            (span("18:55", "19:40"), false),
+            (span("19:00", "19:30"), false),
+            (span("20:00", "21:00"), false),
+        ] {
+            assert_eq!(session.shared(other).is_some(), same, "{other:?}");
+            assert_eq!(other.shared(session).is_some(), same, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn it_joins_the_session_it_shares_most_time_with() {
+        let sessions = [
+            ("a".to_owned(), span("17:30", "18:20")),
+            ("b".to_owned(), span("18:20", "19:00")),
+        ];
+        let found = matching(span("18:00", "19:00"), &sessions);
+        assert_eq!(found.as_deref(), Some("b"));
+        assert_eq!(matching(span("20:00", "21:00"), &sessions), None);
+    }
+}
