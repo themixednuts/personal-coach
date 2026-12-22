@@ -245,8 +245,13 @@ async fn record(money: &Money, transaction_id: String, input: LogInput) -> Resul
                 .r#where(eq(s.price_observation.request_id, &first))
                 .all()?;
             if let Some(earlier) = earlier.first() {
-                if earlier.request_body != body {
-                    return Ok(None);
+                if earlier.request_body != body
+                    || earlier.source_transaction_id.as_deref() != Some(&transaction_id)
+                {
+                    return Ok(Err((
+                        "requestIdReused",
+                        "These prices were already saved with different details.",
+                    )));
                 }
                 let ids: Vec<String> = (0..cleaned.len())
                     .map(|i| format!("{request_id}-{i}"))
@@ -259,7 +264,21 @@ async fn record(money: &Money, transaction_id: String, input: LogInput) -> Resul
                         ids.iter().map(String::as_str),
                     ))
                     .all()?;
-                return Ok(Some((false, rows.into_iter().map(|row| row.id).collect())));
+                return Ok(Ok((false, rows.into_iter().map(|row| row.id).collect())));
+            }
+            let itemised: Option<SelectPriceObservation> = tx
+                .select(())
+                .from(s.price_observation)
+                .r#where((
+                    eq(s.price_observation.source_transaction_id, &transaction_id),
+                    is_null(s.price_observation.deleted_at),
+                ))
+                .get()?;
+            if itemised.is_some() {
+                return Ok(Err((
+                    "alreadyItemised",
+                    "The prices of this transaction are already saved.",
+                )));
             }
             let mut ids = Vec::new();
             for (index, (key, price)) in cleaned.iter().enumerate() {
@@ -283,11 +302,11 @@ async fn record(money: &Money, transaction_id: String, input: LogInput) -> Resul
             tx.delete(s.grocery_skip)
                 .r#where(eq(s.grocery_skip.transaction_id, &transaction_id))
                 .execute()?;
-            Ok(Some((true, ids)))
+            Ok(Ok((true, ids)))
         })
         .await?;
     match saved {
-        Some((created, ids)) => Ok(reply(
+        Ok((created, ids)) => Ok(reply(
             if created {
                 StatusCode::CREATED
             } else {
@@ -295,11 +314,7 @@ async fn record(money: &Money, transaction_id: String, input: LogInput) -> Resul
             },
             json!({"priceIds": ids}),
         )),
-        None => Err(Fail::Invalid(
-            StatusCode::CONFLICT,
-            "requestIdReused",
-            "These prices were already saved with different details.".into(),
-        )),
+        Err((code, message)) => Err(Fail::Invalid(StatusCode::CONFLICT, code, message.into())),
     }
 }
 

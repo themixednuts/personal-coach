@@ -166,6 +166,15 @@ impl World {
             .unwrap();
     }
 
+    async fn prices(&self) -> usize {
+        let rows: Vec<SelectPriceObservation> = self
+            .db
+            .read(|tx, s| tx.select(()).from(s.price_observation).all())
+            .await
+            .unwrap();
+        rows.len()
+    }
+
     async fn outbox(&self) -> Vec<SelectBudgetOutbox> {
         self.db
             .read(|tx, s| tx.select(()).from(s.budget_outbox).all())

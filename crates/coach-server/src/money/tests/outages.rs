@@ -35,3 +35,35 @@ async fn creating_accounts_groups_and_categories_needs_the_revision_body() {
     }
     world.finish();
 }
+
+#[test]
+fn a_grocery_transaction_is_itemised_once() {
+    on_big_stack(a_grocery_transaction_is_itemised_once_body);
+}
+
+async fn a_grocery_transaction_is_itemised_once_body() {
+    let world = World::connected("money-itemise", TTL).await;
+    let log = |request: &str, transaction: &str| {
+        let today = crate::foods::today().to_string();
+        let input = json!({"requestId": request, "date": today, "items": [{"name": "Whole milk", "cents": 389, "amount": 1, "unit": "gal"}]});
+        groceries::log_prices(
+            State(world.money.clone()),
+            Path(transaction.to_owned()),
+            Json(serde_json::from_value(input).unwrap()),
+        )
+    };
+    let (status, _) = json_of(log("itemise-0001", "t-1").await).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, body) = json_of(log("itemise-0002", "t-1").await).await;
+    assert_eq!(
+        (status, &body["code"]),
+        (StatusCode::CONFLICT, &json!("alreadyItemised"))
+    );
+    let (status, body) = json_of(log("itemise-0001", "t-2").await).await;
+    assert_eq!(
+        (status, &body["code"]),
+        (StatusCode::CONFLICT, &json!("requestIdReused"))
+    );
+    assert_eq!(world.prices().await, 1);
+    world.finish();
+}
