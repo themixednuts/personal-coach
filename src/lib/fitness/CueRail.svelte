@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Play } from '@lucide/svelte';
+	import { ChevronsRight, Pause, Play } from '@lucide/svelte';
 	import type { Clip } from './clip.svelte.js';
 	import { fragmentHref, stamp } from './cues.js';
 
@@ -20,7 +20,7 @@
 			{#if clip.hydrated}
 				<li>
 					<button type="button" class="pc-chip play" onclick={() => clip.toggle()}>
-						<Play size={14} fill="currentColor" aria-hidden="true" />{clip.stepping ? 'Next' : clip.playing ? 'Pause' : 'Play'}
+						{#if clip.stepping}<ChevronsRight size={14} aria-hidden="true" />{:else if clip.playing}<Pause size={14} fill="currentColor" aria-hidden="true" />{:else}<Play size={14} fill="currentColor" aria-hidden="true" />{/if}{clip.stepping ? 'Next' : clip.playing ? 'Pause' : 'Play'}
 					</button>
 				</li>
 			{/if}
@@ -82,6 +82,14 @@
 <style>
 	.chips {
 		margin-block: var(--space-3);
+	}
+	/* Beside other content there is no screen edge to scroll under. */
+	@media (min-width: 48rem) {
+		.chips {
+			flex-wrap: wrap;
+			margin-inline: 0;
+			padding-inline: 0;
+		}
 	}
 	.chips .pc-num {
 		font-size: 12px;

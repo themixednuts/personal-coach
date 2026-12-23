@@ -1,12 +1,11 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
 	import { page } from '$app/state';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import {
 		ArrowLeftRight,
 		BookOpen,
 		Check,
-		Delete,
 		Dumbbell,
 		Ellipsis,
 		Plus,
@@ -18,6 +17,7 @@
 	import { validCues } from '#lib/fitness/cues.js';
 	import ClipGuide from '#lib/fitness/ClipGuide.svelte';
 	import Instructions from '#lib/fitness/Instructions.svelte';
+	import Keypad from '#lib/fitness/Keypad.svelte';
 	import { areaLabel, dose, restLabel } from '#lib/fitness/labels.js';
 	import MuscleMap from '#lib/fitness/MuscleMap.svelte';
 	import { fromLb, loadUnitName } from '#lib/fitness/units.js';
@@ -31,8 +31,9 @@
 
 	/**
 	 * A workout (StSession, StRest, StDone): one move at a time with its clip and cues, the set
-	 * table and a number keypad. Without JavaScript the move strip is links (`?ex=`), the cells
-	 * are plain inputs and each tick posts its set.
+	 * table and, for touch, a number keypad; a mouse and keyboard type into the cells. Without
+	 * JavaScript the move strip is links (`?ex=`), the cells are
+	 * plain inputs and each tick posts its set.
 	 */
 	let { data, form }: PageProps = $props();
 
@@ -113,7 +114,7 @@
 	let exercises = $state<Ex[]>(initial());
 	const startedAt = $derived(Date.parse(data.session.startedAt));
 	let now = $state<number | null>(null);
-	let rest = $state<{ endsAt: number; total: number } | null>(null);
+	let resting = $state<{ endsAt: number; total: number } | null>(null);
 	let mounted = $state(false);
 	$effect.pre(() => {
 		exercises = initial();
@@ -131,12 +132,12 @@
 		s >= 3600
 			? `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
 			: `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-	const restLeft = $derived(rest && now !== null ? Math.max(0, Math.ceil((rest.endsAt - now) / 1000)) : 0);
+	const restLeft = $derived(resting && now !== null ? Math.max(0, Math.ceil((resting.endsAt - now) / 1000)) : 0);
 	$effect(() => {
-		if (rest && restLeft === 0) {
+		if (resting && restLeft === 0) {
 			// Spoken cue (off unless the owner turned cues on): the next set of the move on screen.
-			const due = rest.endsAt;
-			rest = null;
+			const due = resting.endsAt;
+			resting = null;
 			untrack(() => sayNextSet(due, true));
 		}
 	});
@@ -171,15 +172,52 @@
 		event.preventDefault();
 		pickedId = exercises[index].exerciseId;
 		active = null;
+		window.scrollTo({ top: 0 });
+		// Picked with the keyboard: carry on typing in the new move's first set.
+		if (!pointer) void focusNext();
 	}
 
-	// ---- Keypad ----
+	// ---- Entering a set: the keypad for touch, typing for a mouse and keyboard ----
 	type Field = 'reps' | 'load' | 'rpe';
 	let active = $state<{ row: number; field: Field } | null>(null);
 	const target = $derived.by(() => {
 		if (!ex) return null;
 		if (active && ex.rows[active.row] && !ex.rows[active.row].done) return active;
 		return nextRow >= 0 ? { row: nextRow, field: 'reps' as Field } : null;
+	});
+	let padOpen = $state(false);
+	let padHeight = $state(0);
+	/** The keypad is up: the clip shrinks beside the name so the sets stay in view. */
+	const entering = $derived(padOpen && !!target);
+	let table = $state<HTMLElement>();
+	/** What last touched the page: a tablet can have a mouse, a laptop a touchscreen. */
+	let pointer = '';
+	function enter(input: HTMLInputElement, row: number, field: Field) {
+		if (!ex || ex.rows[row].done) return;
+		select(row, field);
+		padOpen = pointer ? pointer !== 'mouse' : matchMedia('(pointer: coarse)').matches;
+		if (!padOpen) requestAnimationFrame(() => input.select());
+	}
+	function closePad() {
+		padOpen = false;
+		if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
+	}
+	// The row being filled in stays above the keypad, with the set before it when both fit.
+	$effect(() => {
+		if (!entering || !target || !padHeight) return;
+		const { row } = target;
+		void tick().then(() => {
+			const rows = table?.querySelectorAll('[data-set]');
+			const current = rows?.[row]?.getBoundingClientRect();
+			if (!rows || !current) return;
+			const pad = document.querySelector('.pc-keypad')?.getBoundingClientRect();
+			const sideways = !!pad && pad.left > current.left;
+			const bottom = (sideways || !pad ? innerHeight : pad.top) - 12;
+			const top = 56 + 8;
+			const first = (rows[row - 1] ?? rows[row]).getBoundingClientRect().top;
+			const by = first < top ? first - top : Math.max(0, current.bottom - bottom);
+			if (by) window.scrollBy({ top: by });
+		});
 	});
 	const fieldName = (field: Field) =>
 		field === 'load' ? `Load (${unit})` : field === 'rpe' ? 'RPE' : ex?.timed ? 'Seconds' : 'Reps';
@@ -217,6 +255,12 @@
 		const formEl = document.getElementById(`set-${ex.rows[target.row].key}`) as HTMLFormElement | null;
 		formEl?.requestSubmit();
 	}
+	/** After a typed set: on to the next set's first field, or to what comes after the last one. */
+	async function focusNext() {
+		await tick();
+		const cell = table?.querySelector<HTMLInputElement>('input:not([readonly], [type="hidden"])');
+		(cell ?? document.getElementById('next-move') ?? document.getElementById('finish'))?.focus();
+	}
 
 	// ---- Logging ----
 	async function log(event: SubmitEvent, move: Ex, row: Row) {
@@ -238,9 +282,12 @@
 			showToast(typeof message === 'string' ? message : "Couldn't log set. Try again.");
 			return;
 		}
+		const typed = !padOpen && !!table?.contains(document.activeElement);
 		row.done = true;
 		active = null;
 		fresh = true;
+		if (typed) void focusNext();
+		else if (!move.rows.some((r) => !r.done)) closePad();
 		startRest(move.restSec);
 		// The move's last set: say what's next. With no rest, the next set is said now.
 		if (!move.rows.some((r) => !r.done)) sayNextExercise();
@@ -251,7 +298,7 @@
 	}
 	function startRest(seconds: number) {
 		now = Date.now();
-		rest = { endsAt: now + seconds * 1000, total: seconds };
+		resting = { endsAt: now + seconds * 1000, total: seconds };
 	}
 
 	function addSet(move: Ex) {
@@ -380,9 +427,6 @@
 		if (move.timed) return prev.loadLb !== null ? `${value} s × ${fromLb(prev.loadLb, unit)}` : `${value} s`;
 		return prev.loadLb !== null ? `${value} × ${fromLb(prev.loadLb, unit)}` : `${value} reps`;
 	};
-	const keys = ['1', '2', '3', 'back', '4', '5', '6', 'less', '7', '8', '9', 'more'];
-	const keyLabel: Record<string, string> = $derived({ less: `−${step}`, more: `+${step}` });
-	const keyName: Record<string, string> = $derived({ back: 'Delete', less: `Minus ${step}`, more: `Plus ${step}` });
 </script>
 
 <svelte:head><title>{data.session.workout.title} · Workout</title></svelte:head>
@@ -402,7 +446,15 @@
 	{#if url}<img src={url} alt="" loading="lazy" onerror={(e) => e.currentTarget.remove()} />{/if}
 {/snippet}
 
-<div class="workout">
+<svelte:window
+	onpointerdowncapture={(event) => (pointer = event.pointerType)}
+	onkeydown={(event) => {
+		pointer = '';
+		if (event.key === 'Escape' && entering) closePad();
+	}}
+/>
+
+<div class="workout" class:entering style:--pad="{entering ? padHeight : 0}px">
 	{#if data.session.summary}
 		{@const summary = data.session.summary}
 		{@const finished = data.session.finishedAt ? new Date(data.session.finishedAt) : null}
@@ -463,8 +515,8 @@
 				<h1 class="pc-row__meta">{data.session.workout.title} · {focus + 1} of {exercises.length}</h1>
 			</div>
 			{#if mounted}
-				{#if rest}
-					<button type="button" class="pc-restpill is-on" onclick={() => (rest = null)} aria-label="Rest {restLabel(restLeft)} left. Skip rest">
+				{#if resting}
+					<button type="button" class="pc-restpill is-on" onclick={() => (resting = null)} aria-label="Rest {restLabel(restLeft)} left. Skip rest">
 						<Timer size={16} aria-hidden="true" /><span class="pc-num">{restLabel(restLeft)}</span>
 					</button>
 				{:else if ex}
@@ -521,6 +573,7 @@
 					</a>
 				</div>
 
+				<div class="guide">
 				{#if clip && clip.kind === 'video3d'}
 					{#key ex.exerciseId}<ClipGuide name={ex.name} url={clip.url} posterUrl={clip.posterUrl} cues={clip.cues} />{/key}
 				{:else if photo && photo.kind === 'image'}
@@ -530,8 +583,13 @@
 						><BookOpen size={16} aria-hidden="true" />How to do it</a
 					>
 				{/if}
+				{#if entering && (clip || photo)}
+					<button type="button" class="enlarge" onclick={closePad} aria-label="Hide keypad and show the demonstration"></button>
+				{/if}
+				</div>
 
-				<div class="pc-card table">
+				<div class="sets">
+				<div class="pc-card table" bind:this={table}>
 					<div class="pc-settable" role="table" aria-label="Sets for {ex.name}">
 						<div class="row" role="row">
 							<span class="pc-settable__h" role="columnheader">Set</span>
@@ -543,8 +601,8 @@
 						</div>
 						{#each ex.rows as row, i (row.key)}
 							{@const formId = `set-${row.key}`}
-							{@const isTarget = mounted && target?.row === i}
-							<div class="row" role="row">
+							{@const isTarget = entering && target?.row === i}
+							<div class="row" role="row" data-set>
 								<span role="cell"
 									><span class="pc-circle" class:is-done={row.done} class:is-cur={!row.done && i === nextRow}>{i + 1}</span></span
 								>
@@ -564,7 +622,8 @@
 											aria-label="Load in {loadUnitName(unit)}, set {i + 1}"
 											bind:value={row.load}
 											readonly={row.done}
-											onfocus={() => !row.done && select(i, 'load')}
+											onfocus={(e) => enter(e.currentTarget, i, 'load')}
+											onclick={(e) => !entering && enter(e.currentTarget, i, 'load')}
 										/>
 									{/if}
 								</span>
@@ -580,7 +639,8 @@
 										aria-label="{ex.timed ? 'Seconds' : 'Reps'}, set {i + 1}"
 										bind:value={row.reps}
 										readonly={row.done}
-										onfocus={() => !row.done && select(i, 'reps')}
+										onfocus={(e) => enter(e.currentTarget, i, 'reps')}
+										onclick={(e) => !entering && enter(e.currentTarget, i, 'reps')}
 									/>
 								</span>
 								<span role="cell">
@@ -595,7 +655,8 @@
 										aria-label="RPE, set {i + 1}{row.done ? (row.rpe ? '' : ', not recorded') : ', optional'}"
 										bind:value={row.rpe}
 										readonly={row.done}
-										onfocus={() => !row.done && select(i, 'rpe')}
+										onfocus={(e) => enter(e.currentTarget, i, 'rpe')}
+										onclick={(e) => !entering && enter(e.currentTarget, i, 'rpe')}
 									/>
 								</span>
 								<span role="cell">
@@ -637,6 +698,7 @@
 					{#if nextRow < 0 && nextMove >= 0}
 						<a
 							class="pc-btn pc-btn--primary"
+							id="next-move"
 							href="{workoutUrl}&ex={encodeURIComponent(exercises[nextMove].exerciseId)}"
 							onclick={(e) => pick(e, nextMove)}>Next: {exercises[nextMove].name}</a
 						>
@@ -649,7 +711,8 @@
 							openPicker(null);
 						}}><Plus size={16} aria-hidden="true" />Add exercise</a
 					>
-					<a class="pc-btn" class:pc-btn--primary={current < 0} href="#summary">Finish</a>
+					<a class="pc-btn" id="finish" class:pc-btn--primary={current < 0} href="#summary">Finish</a>
+				</div>
 				</div>
 			</section>
 		{:else}
@@ -663,33 +726,24 @@
 			</div>
 		{/if}
 
-		{#if mounted && ex && target}
-			<div class="pc-keypad" role="group" aria-label="Number keypad">
-				<p class="pc-keypad__hint">
-					<span>{fieldName(target.field)} for set {target.row + 1}{hint}</span>
-					{#if rest}
-						<button type="button" class="pc-restpill is-on" onclick={() => (rest = null)}>Rest <span class="pc-num">{restLabel(restLeft)}</span> · Skip</button>
+		{#if ex && target && entering}
+			<Keypad
+				bind:height={padHeight}
+				hint="{fieldName(target.field)} for set {target.row + 1}{hint}"
+				{step}
+				decimal={target.field !== 'reps'}
+				logLabel="Log set {target.row + 1}"
+				saving={ex.rows[target.row].saving}
+				onpress={press}
+				onlog={go}
+				onclose={closePad}
+			>
+				{#snippet rest()}
+					{#if resting}
+						<button type="button" class="pc-restpill is-on" onclick={() => (resting = null)}>Rest <span class="pc-num">{restLabel(restLeft)}</span> · Skip</button>
 					{/if}
-				</p>
-				{#each keys as key (key)}
-					<button
-						type="button"
-						class="pc-key"
-						class:is-side={key in keyName}
-						onclick={() => press(key)}
-						aria-label={keyName[key]}
-					>
-						{#if key === 'back'}<Delete size={20} aria-hidden="true" />{:else}{keyLabel[key] ?? key}{/if}
-					</button>
-				{/each}
-				{#if target.field !== 'reps'}
-					<button type="button" class="pc-key" onclick={() => press('.')} aria-label="Decimal point">.</button>
-				{:else}
-					<button type="button" class="pc-key clear" onclick={() => press('clear')}>Clear</button>
-				{/if}
-				<button type="button" class="pc-key" onclick={() => press('0')}>0</button>
-				<button type="button" class="pc-key is-go" onclick={go} aria-label="Log set {target.row + 1}"><Check size={24} strokeWidth={2.5} aria-hidden="true" /></button>
-			</div>
+				{/snippet}
+			</Keypad>
 		{/if}
 	{/if}
 </div>
@@ -823,7 +877,7 @@
 		max-width: 44rem;
 		min-height: 100dvh;
 		margin-inline: auto;
-		padding: 0 var(--space-4) var(--space-6);
+		padding: 0 var(--space-4) calc(var(--space-6) + var(--pad, 0px));
 	}
 	.pc-sesbar {
 		margin-inline: calc(var(--space-4) * -1);
@@ -868,10 +922,19 @@
 	.move-head .pc-callout {
 		margin-top: 2px;
 	}
+	.guide {
+		position: relative;
+		min-width: 0;
+	}
 	.photo {
 		height: auto;
 		object-fit: cover;
 		margin-block: var(--space-3);
+	}
+	.enlarge {
+		position: absolute;
+		inset: 0;
+		border-radius: var(--radius-md);
 	}
 	.guide-link {
 		margin-block: var(--space-3);
@@ -897,6 +960,111 @@
 	.pc-tick:disabled {
 		opacity: 0.5;
 	}
+	/* Phones with the keypad up: the clip sits beside the name, so the sets fit above the pad. */
+	@media not (min-width: 48rem) {
+		.entering .move {
+			display: grid;
+			grid-template-columns: 96px minmax(0, 1fr);
+			gap: 0 var(--space-3);
+			margin-top: var(--space-3);
+		}
+		.entering .move-head {
+			grid-area: 1 / 2;
+			align-self: center;
+			margin: 0;
+		}
+		.entering .move-head :is(.pc-title, .pc-callout) {
+			display: -webkit-box;
+			overflow: hidden;
+			-webkit-line-clamp: 2;
+			line-clamp: 2;
+			-webkit-box-orient: vertical;
+		}
+		.entering .move-head .pc-title {
+			font-size: 18px;
+			line-height: 22px;
+		}
+		.entering .move-head .pc-footnote,
+		.entering .guide :global(:is(.chips, .cuenow, .pc-media__time, .failed)) {
+			display: none;
+		}
+		.entering .guide {
+			grid-area: 1 / 1;
+		}
+		.entering .guide :global(.pc-media) {
+			margin: 0;
+			border-radius: var(--radius-md);
+		}
+		.entering .move:has(.guide-link) {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.entering .move:has(.guide-link) .move-head {
+			grid-column: 1;
+		}
+		.entering .guide:has(.guide-link) {
+			display: none;
+		}
+		.entering .sets {
+			grid-column: 1 / -1;
+		}
+		.entering .table {
+			margin-top: var(--space-3);
+		}
+	}
+	/* Wide: the demonstration and its cues beside the sets. */
+	@media (min-width: 48rem) {
+		.workout {
+			max-width: calc(980px + 2 * var(--space-8));
+			margin-inline: 0;
+			padding-inline: var(--space-8);
+		}
+		.pc-sesbar,
+		.strip {
+			margin-inline: calc(var(--space-8) * -1);
+			padding-inline: calc(var(--space-8) - 11px) var(--space-8);
+		}
+		.strip {
+			padding-inline-start: var(--space-8);
+		}
+		.move {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+			gap: 0 var(--space-6);
+			align-items: start;
+		}
+		.move-head {
+			grid-column: 1 / -1;
+			margin-bottom: var(--space-3);
+		}
+		.table {
+			margin-top: 0;
+		}
+		.guide .photo,
+		.guide .guide-link {
+			margin-top: 0;
+		}
+		.pc-settable {
+			grid-template-columns: 28px minmax(56px, 1fr) minmax(44px, 72px) repeat(2, minmax(40px, 64px)) 28px;
+		}
+	}
+	/* A phone on its side: the pad has the right half. */
+	@media (min-width: 36rem) and (max-height: 32rem) {
+		.workout.entering {
+			padding-right: calc(50% + var(--space-3));
+			padding-bottom: var(--space-6);
+		}
+		.entering .move {
+			display: block;
+		}
+		.entering .guide {
+			display: none;
+		}
+	}
+	@media (pointer: coarse) {
+		.pc-cell {
+			height: 44px;
+		}
+	}
 	.table-actions {
 		margin-top: var(--space-3);
 	}
@@ -908,30 +1076,12 @@
 		color: var(--danger);
 		font-weight: 600;
 	}
-	.pc-keypad {
-		position: sticky;
-		bottom: 0;
-		z-index: 10;
-		margin: var(--space-6) calc(var(--space-4) * -1) calc(var(--space-6) * -1);
-		padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--space-4));
-	}
-	.pc-key.is-go {
-		grid-row: auto;
-		grid-column: span 2;
-		height: 48px;
-		background: var(--ink);
-		color: var(--surface);
-	}
-	.clear {
-		font-size: 15px;
-		font-weight: 700;
-	}
-	.pc-keypad__hint .pc-restpill {
-		height: 32px;
-		margin-left: auto;
-	}
 
 	/* Done */
+	.completed {
+		max-width: 34rem;
+		margin-inline: auto;
+	}
 	.done-bar {
 		margin-inline: calc(var(--space-4) * -1);
 	}

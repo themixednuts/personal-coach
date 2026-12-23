@@ -17,8 +17,10 @@
 	useWebMcp(() => globalToolNames);
 
 	const path = $derived(page.url.pathname);
-	// Full-screen modes (a workout, cook mode) hide the shell entirely.
-	const immersive = $derived(path === '/train/workout' || /^\/food\/recipes\/[^/]+\/cook$/.test(path));
+	// Cook mode hides the shell entirely.
+	const immersive = $derived(/^\/food\/recipes\/[^/]+\/cook$/.test(path));
+	// A workout hides the tab bar and + on a phone and keeps the side bar on desktop (StSession).
+	const workout = $derived(path === '/train/workout');
 	const lens = $derived(lensFor(path));
 	const subs = $derived(subTabs[lens] ?? []);
 	// Tab roots get the large title (and sub-tabs); deeper screens bring their own navbar.
@@ -113,7 +115,7 @@
 {#if immersive}
 	<main id="main" tabindex="-1">{@render children()}</main>
 {:else}
-	<div class="app" class:root>
+	<div class="app" class:root class:workout>
 		<!-- Desktop: the five areas down the side, Capture at the bottom. -->
 		<nav class="side" aria-label="Areas">
 			<a class="brand" href="/"><span class="mark" aria-hidden="true">PC</span>Personal Coach</a>
@@ -232,6 +234,12 @@
 		padding: 6px var(--space-2) max(env(safe-area-inset-bottom, 0px), var(--space-3));
 		background: var(--surface);
 		box-shadow: var(--shadow-bar);
+	}
+	.workout :is(.pc-tabbar, .pc-fab) {
+		display: none;
+	}
+	.workout main {
+		padding-bottom: 0;
 	}
 	.pc-tab {
 		position: relative;

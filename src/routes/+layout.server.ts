@@ -3,9 +3,8 @@ import { tabOrder } from '#lib/server/preferences.js';
 import { readShell } from '#lib/server/shell.js';
 import type { LayoutServerLoad } from './$types.js';
 
-/** Full-screen modes (a workout, cook mode) show no shell, so they skip its reads. */
-const immersive = (path: string) =>
-	path === '/train/workout' || /^\/food\/recipes\/[^/]+\/cook$/.test(path);
+/** Cook mode is full screen: it shows no shell, so it skips its reads. */
+const immersive = (path: string) => /^\/food\/recipes\/[^/]+\/cook$/.test(path);
 
 export const load: LayoutServerLoad = async (event) => {
 	const { cookies, url, depends } = event;
