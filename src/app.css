@@ -880,6 +880,7 @@ summary {
 }
 .pc-btn--plain:hover {
 	background: var(--done-tint);
+	color: color-mix(in oklab, var(--done) 80%, var(--ink));
 }
 .pc-btn--ghost {
 	background: transparent;

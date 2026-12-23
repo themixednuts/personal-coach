@@ -311,6 +311,10 @@
 {/if}
 
 <style>
+	/* The step numbers stay in view above the step. */
+	#cook-step {
+		scroll-margin-top: calc(var(--safe-top) + 144px);
+	}
 	.cook {
 		max-width: 72rem;
 		min-height: 100dvh;

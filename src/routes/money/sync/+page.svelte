@@ -117,7 +117,7 @@
 								</label>
 								<label class="pc-field">
 									<span>Payee</span>
-									<input name="payee" required maxlength="100" autocomplete="off" placeholder="Where it was spent" value={before.payee} />
+									<input name="payee" required maxlength="100" autocomplete="off" placeholder="Where it was spent" defaultValue={before.payee} />
 								</label>
 								<label class="pc-field">
 									<span>Category</span>
@@ -234,6 +234,7 @@
 	}
 	.complete {
 		flex-basis: 100%;
+		min-width: 0;
 		order: 3;
 	}
 	.complete > summary {
@@ -245,6 +246,7 @@
 	}
 	.fields {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-2);
 	}
 	.retry {

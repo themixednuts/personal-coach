@@ -38,7 +38,7 @@
 </script>
 
 {#snippet figure(regions: readonly BodyRegion[])}
-	<svg viewBox="0 0 100 200" aria-hidden="true">
+	<svg viewBox="0 0 100 221" aria-hidden="true">
 		{#each regions as [id, points], index (index)}
 			<polygon {points} data-tone={tone(id)} style:--i={index % 12} />
 		{/each}
