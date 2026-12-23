@@ -10,7 +10,8 @@
 		max,
 		step,
 		placeholder = '–',
-		maxlength
+		maxlength,
+		grouped = false
 	}: {
 		name: string;
 		label: string;
@@ -22,21 +23,28 @@
 		step?: number | 'any';
 		placeholder?: string;
 		maxlength?: number;
+		/** Whole numbers with thousands commas ("2,300"); the server action drops the commas. */
+		grouped?: boolean;
 	} = $props();
+	const group = (text: string) => (/^\d+$/.test(text) ? Number(text).toLocaleString('en-US') : text);
 </script>
 
 <label class="pc-field field-row">
 	<span>{label}</span>
 	<input
 		{name}
-		{type}
-		inputmode={type === 'number' ? 'decimal' : undefined}
-		{min}
-		{max}
-		{step}
+		type={grouped ? 'text' : type}
+		inputmode={grouped ? 'numeric' : type === 'number' ? 'decimal' : undefined}
+		autocomplete="off"
+		min={grouped ? undefined : min}
+		max={grouped ? undefined : max}
+		step={grouped ? undefined : step}
 		{maxlength}
 		{placeholder}
-		{value}
+		value={grouped ? group(value) : value}
+		onblur={(event) => {
+			if (grouped) event.currentTarget.value = group(event.currentTarget.value.replaceAll(',', '').trim());
+		}}
 		class:pc-num={type === 'number'}
 		onfocus={(event) => event.currentTarget.select()}
 	/>

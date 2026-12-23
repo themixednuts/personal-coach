@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Check, CookingPot, ExternalLink, Timer } from '@lucide/svelte';
 	import { macroFitText, nutritionGap, recipeFacts, variationName } from '#lib/recipes.js';
+	import { capital } from '#lib/text.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { useWebMcp } from '#lib/webmcp/use.svelte.js';
 	import type { PageProps } from './$types.js';
@@ -131,7 +132,7 @@
 								</span>
 							{/if}
 							<span class="pc-row__body">
-								<span class="pc-row__title">{ingredient.item ?? ingredient.line}</span>
+								<span class="pc-row__title">{capital(ingredient.item ?? ingredient.line)}</span>
 								{#if m?.note}<span class="pc-row__meta" class:hot={m.hot}>{m.note}</span>{/if}
 								{#if ingredient.note}<span class="pc-row__meta">{ingredient.note}</span>{/if}
 							</span>
@@ -176,7 +177,7 @@
 							{#each nutrition.computed.missing as m (m.position)}
 								<li class="pc-row">
 									<span class="pc-row__body">
-										<span class="pc-row__title">{m.line}</span>
+										<span class="pc-row__title">{capital(m.line)}</span>
 										<span class="pc-row__meta">{missingReason[m.reason] ?? m.reason}</span>
 									</span>
 									{#if m.ingredientId && m.reason === 'noFdcFood'}

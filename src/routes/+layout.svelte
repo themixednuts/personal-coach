@@ -22,9 +22,10 @@
 	// A workout hides the tab bar and + on a phone and keeps the side bar on desktop (StSession).
 	const workout = $derived(path === '/train/workout');
 	const lens = $derived(lensFor(path));
-	const subs = $derived(subTabs[lens] ?? []);
+	const area = $derived(lens ? tabById(lens) : undefined);
+	const subs = $derived((lens && subTabs[lens]) || []);
 	// Tab roots get the large title (and sub-tabs); deeper screens bring their own navbar.
-	const root = $derived(path === '/' || path === tabById(lens)?.href || subs.some((s) => s.href === path));
+	const root = $derived(path === '/' || path === area?.href || subs.some((s) => s.href === path));
 	// On phones an open Today item (`?item=`), lead (`?lead=`) or workout (`?session=`) is its own screen with a back link.
 	const itemOpen = $derived(
 		(path === '/' && page.url.searchParams.has('item')) ||
@@ -171,10 +172,10 @@
 						{#if data.sample && lens === 'today'}<span class="pc-tag sample">Sample day</span>{/if}
 						{@render tools()}
 					</div>
-					<h1 class="pc-large-title">{tabById(lens)?.label}</h1>
+					<h1 class="pc-large-title">{area?.label}</h1>
 				</header>
 				{#if subs.length}
-					<nav class="pc-toptabs" aria-label="{tabById(lens)?.label} sections">
+					<nav class="pc-toptabs" aria-label="{area?.label} sections">
 						{#each subs as sub (sub.href)}
 							{@const count = (page.data.subCounts as Record<string, number> | null | undefined)?.[sub.href]}
 							<a href={sub.href} aria-current={path === sub.href ? 'page' : undefined}

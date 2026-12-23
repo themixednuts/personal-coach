@@ -4,6 +4,7 @@
 	 * none is applied until the owner picks it. "Not this" rejects a food for good.
 	 */
 	import { enhance } from '$app/forms';
+	import { capital } from '#lib/text.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import type { PageProps } from './$types.js';
 
@@ -12,10 +13,10 @@
 	const dataset = (id: string) => (id === 'fdcFoundation' ? 'Foundation' : id === 'fdcSrLegacy' ? 'SR Legacy' : id);
 </script>
 
-<svelte:head><title>{item.name} · Ingredient matches</title></svelte:head>
+<svelte:head><title>{capital(item.name)} · Ingredient matches</title></svelte:head>
 
 <div class="page ingredient">
-	<PageHeader title={item.name} back={{ href: '/food/ingredients', label: 'Matches' }} />
+	<PageHeader title={capital(item.name)} back={{ href: '/food/ingredients', label: 'Matches' }} />
 	<p class="pc-row__meta">Used in {item.recipeCount} {item.recipeCount === 1 ? 'recipe' : 'recipes'}</p>
 
 	<section aria-labelledby="match-h">

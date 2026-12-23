@@ -4,6 +4,7 @@
 	import { ChevronLeft, ChevronRight, Minus, Package, Plus, Refrigerator, ScanBarcode, Search, ShoppingCart, Snowflake, X } from '@lucide/svelte';
 	import { monthDay, noon } from '#lib/dates.js';
 	import type { PantryItem } from '#lib/server/pantry.js';
+	import { capital } from '#lib/text.js';
 	import { postAction } from '#lib/ui/action.js';
 	import BarcodeScanner from '#lib/ui/BarcodeScanner.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
@@ -180,7 +181,7 @@
 										<Icon size={22} strokeWidth={1.7} aria-hidden="true" />
 										{#if exp?.soon}<span class="pc-dot pc-dot--soon"></span>{/if}
 									</span>
-									<span class="pc-product__name">{it.name}</span>
+									<span class="pc-product__name" class:is-long={/\S{13}/.test(it.name)} title={capital(it.name)}>{capital(it.name)}</span>
 									<span class="pc-product__qty">{amount(it)}{exp?.soon ? ` · ${exp.text.toLowerCase()}` : ''}</span>
 								</a>
 							</li>

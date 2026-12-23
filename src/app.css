@@ -2023,6 +2023,12 @@ button.pc-tick::after {
 	-webkit-box-orient: vertical;
 }
 .pc-product__qty {
+/* A word wider than the tile: one line with an ellipsis, as the clamp only ends whole words. */
+.pc-product__name.is-long {
+	display: block;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
 	color: var(--ink-3);
 	font-size: 12px;
 	font-weight: 500;

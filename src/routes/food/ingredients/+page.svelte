@@ -5,6 +5,7 @@
 	 */
 	import { enhance } from '$app/forms';
 	import { ChevronRight } from '@lucide/svelte';
+	import { capital } from '#lib/text.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import type { PageProps } from './$types.js';
 
@@ -98,7 +99,7 @@
 					<li>
 						<a class="pc-row" href="/food/ingredients/{encodeURIComponent(item.id)}">
 							<span class="pc-row__body">
-								<span class="pc-row__title">{item.name}</span>
+								<span class="pc-row__title">{capital(item.name)}</span>
 								<span class="pc-row__meta">
 									{item.link ? `${item.link.food.description}${item.link.origin === 'owner' ? ' · chosen by you' : ''}` : 'No USDA food'} ·
 									{item.recipeCount}

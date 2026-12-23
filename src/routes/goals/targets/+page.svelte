@@ -20,13 +20,13 @@
 	<PageHeader title="Targets" back={{ href: '/goals', label: 'Goals' }} />
 	<SettingsForm failure="Couldn't save goals. Try again." version={data.profile.version} message={form?.message}>
 		<div class="pc-card is-flush pc-list">
-			<FieldRow name="calories" label="Calories" unit="kcal" min={1} step={1} value={value('calories')} />
-			<FieldRow name="proteinG" label="Protein" unit="g" min={1} step={1} value={value('proteinG')} />
-			<FieldRow name="fatG" label="Fat" unit="g" min={1} step={1} value={value('fatG')} />
+			<FieldRow name="calories" label="Calories" unit="kcal" grouped value={value('calories')} />
+			<FieldRow name="proteinG" label="Protein" unit="g" grouped value={value('proteinG')} />
+			<FieldRow name="fatG" label="Fat" unit="g" grouped value={value('fatG')} />
 			<div class="carbs">
 				<span class="label">Carbs</span>
 				<span class="value">
-					<output class="pc-num" class:none={data.profile.carbsG === null}>{data.profile.carbsG ?? '—'}</output>
+					<output class="pc-num" class:none={data.profile.carbsG === null}>{data.profile.carbsG?.toLocaleString('en-US') ?? '—'}</output>
 					<span class="unit" aria-hidden="true">g</span>
 				</span>
 			</div>
@@ -48,6 +48,8 @@
 		padding: 0 var(--space-4);
 	}
 	.label {
+		color: var(--ink-2);
+		font-size: 14px;
 		font-weight: var(--weight-medium);
 	}
 	.value {

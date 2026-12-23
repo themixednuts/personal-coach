@@ -10,6 +10,7 @@
 	import { fly } from 'svelte/transition';
 	import { nutritionGap } from '#lib/recipes.js';
 	import type { CookReceipt, CookRecipe } from '#lib/server/cooking.js';
+	import { capital } from '#lib/text.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 
@@ -126,7 +127,7 @@
 					{#if i.pantry.status === 'have' || i.pantry.status === 'amountUnknown'}<Check size={14} strokeWidth={3} />{/if}
 				</span>
 				<span class="pc-row__body">
-					<span class="pc-row__title">{i.item ?? i.line}</span>
+					<span class="pc-row__title">{capital(i.item ?? i.line)}</span>
 					{#if note}<span class="pc-row__meta" class:hot={i.pantry.status === 'none' || i.pantry.status === 'short'}>{note}</span>{/if}
 				</span>
 				{#if i.item && i.quantity !== null}<span class="pc-row__trail">{i.line.replace(i.item, '').trim()}</span>{/if}
