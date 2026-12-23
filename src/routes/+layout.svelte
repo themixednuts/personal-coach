@@ -6,6 +6,7 @@
 	import { Check, Moon, Play, Plus, SlidersHorizontal, Sun } from '@lucide/svelte';
 	import Customize from '#lib/shell/Customize.svelte';
 	import WhatHappened from '#lib/shell/WhatHappened.svelte';
+	import { keepQuery } from '#lib/ui/action.js';
 	import Toaster from '#lib/ui/Toaster.svelte';
 	import { globalToolNames, useWebMcp } from '#lib/webmcp/use.svelte.js';
 	import { lensFor, subTabs, tabById } from '#lib/workspaces.js';
@@ -48,7 +49,7 @@
 				: { kind: 'form' as const, action: '/train?/start', label: 'Start workout', icon: Play, fields: {} };
 		if (path === '/food' || path === '/food/cook') return { kind: 'link' as const, href: '/food#log-food', label: 'Log food', icon: Plus };
 		if (path === '/food/pantry') return { kind: 'link' as const, href: '#add-item', label: 'Add to pantry', icon: Plus };
-		if (path === '/money') return { kind: 'link' as const, href: '#add-h', label: 'Add a cash entry', icon: Plus };
+		if (path === '/money') return { kind: 'link' as const, href: '#cash-amount', label: 'Add a cash entry', icon: Plus };
 		if (path === '/career')
 			return data.primary.careerStep
 				? {
@@ -76,6 +77,15 @@
 		scrolledDown = false;
 		lastY = window.scrollY;
 	});
+
+	/** A button that leads to a field puts you in it, with the keyboard up. */
+	function focusField(event: MouseEvent) {
+		const field = document.getElementById((event.currentTarget as HTMLAnchorElement).hash.slice(1));
+		if (!(field instanceof HTMLInputElement)) return;
+		event.preventDefault();
+		field.focus();
+		field.scrollIntoView({ block: 'center' });
+	}
 
 	// Theme: the cookie when set, else the system's. JavaScript switches without a reload.
 	let systemDark = $state(false);
@@ -123,6 +133,7 @@
 </svelte:head>
 
 <svelte:window {onscroll} />
+<svelte:document onsubmitcapture={keepQuery} />
 
 <a class="skip-link" href="#main">Skip to content</a>
 
@@ -209,7 +220,7 @@
 				<button class="pc-fab" aria-label={primary.label}><primary.icon size={26} strokeWidth={2.2} aria-hidden="true" /></button>
 			</form>
 		{:else if primary}
-			<a class="pc-fab" href={primary.href} aria-label={primary.label}><primary.icon size={26} strokeWidth={2.2} aria-hidden="true" /></a>
+			<a class="pc-fab" href={primary.href} aria-label={primary.label} onclick={focusField}><primary.icon size={26} strokeWidth={2.2} aria-hidden="true" /></a>
 		{/if}
 	</div>
 	<WhatHappened expected={data.expected} bind:open={happenedOpen} />

@@ -56,7 +56,7 @@
 <div class="page tell">
 	<PageHeader title="Tell the coach" back={{ href: '/', label: 'Today' }} />
 
-	<TellField value={heard} id="tell-page-text" />
+	<TellField value={heard} id="tell-page-text" titled />
 
 	{#if form?.message}<p class="error" role="alert">{form.message}</p>{/if}
 

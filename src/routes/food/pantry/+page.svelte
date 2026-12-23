@@ -4,7 +4,7 @@
 	import { ChevronLeft, ChevronRight, Minus, Package, Plus, Refrigerator, ScanBarcode, Search, ShoppingCart, Snowflake, X } from '@lucide/svelte';
 	import { monthDay, noon } from '#lib/dates.js';
 	import type { PantryItem } from '#lib/server/pantry.js';
-	import { capital } from '#lib/text.js';
+	import { capital, unitFor } from '#lib/text.js';
 	import { postAction } from '#lib/ui/action.js';
 	import BarcodeScanner from '#lib/ui/BarcodeScanner.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
@@ -32,7 +32,7 @@
 	const amount = (item: { quantity: number; unit: string }) =>
 		bare(item.unit)
 			? qty(item.quantity)
-			: `${qty(item.quantity)} ${measured.has(item.unit.toLowerCase()) || item.quantity === 1 || item.unit.endsWith('s') ? item.unit : `${item.unit}s`}`;
+			: `${qty(item.quantity)} ${measured.has(item.unit.toLowerCase()) || item.quantity === 1 || item.unit.endsWith('s') ? unitFor(item.quantity, item.unit) : `${item.unit}s`}`;
 
 	const dayMs = 86_400_000;
 	function expiry(on: string | null) {

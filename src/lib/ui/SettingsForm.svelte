@@ -12,6 +12,8 @@
 		message,
 		failure = "Couldn't save. Try again.",
 		action = '?/save',
+		check,
+		held = $bindable(''),
 		children
 	}: {
 		version: number;
@@ -19,6 +21,10 @@
 		/** Toast text when a save fails without a server message. */
 		failure?: string;
 		action?: string;
+		/** What is still missing before these choices can be saved together; '' when nothing is. */
+		check?: (form: FormData) => string;
+		/** That answer, for the screen to show where it applies. Nothing is sent meanwhile. */
+		held?: string;
 		children: Snippet;
 	} = $props();
 
@@ -33,7 +39,9 @@
 	function changed(event: Event) {
 		if (!hydrated || !form) return;
 		if ((event.target as HTMLElement).closest('[data-no-autosave]')) return;
-		if (saving) queued = true;
+		held = check?.(new FormData(form)) ?? '';
+		if (held) queued = false;
+		else if (saving) queued = true;
 		else form.requestSubmit();
 	}
 </script>

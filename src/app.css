@@ -67,6 +67,8 @@
 	--tabbar: 84px;
 
 	--font-sans: 'DM Sans Variable', 'DM Sans', system-ui, -apple-system, sans-serif;
+	/* The status bar's room when opened from an iPhone's Home Screen. */
+	--safe-top: env(safe-area-inset-top, 0px);
 	--font-mono:
 		ui-monospace, 'SF Mono', SFMono-Regular, 'Cascadia Mono', Consolas, 'Roboto Mono', monospace;
 	--fs-large-title: 32px;
@@ -295,7 +297,7 @@ summary {
 
 /* ---------- Screen scaffolding ---------- */
 .pc-top {
-	padding: var(--space-3) var(--space-5) var(--space-2);
+	padding: calc(var(--space-3) + var(--safe-top)) var(--space-5) var(--space-2);
 	background: var(--bg);
 }
 .pc-top__row {
@@ -322,8 +324,8 @@ summary {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
 	align-items: center;
-	height: 56px;
-	padding: 0 var(--space-2);
+	height: calc(56px + var(--safe-top));
+	padding: var(--safe-top) var(--space-2) 0;
 	background: var(--bg);
 }
 .pc-navbar.is-surface {
@@ -1717,8 +1719,8 @@ textarea.pc-input {
 	display: flex;
 	align-items: center;
 	gap: var(--space-3);
-	height: 56px;
-	padding: 0 var(--space-3) 0 var(--space-2);
+	height: calc(56px + var(--safe-top));
+	padding: var(--safe-top) var(--space-3) 0 var(--space-2);
 	background: var(--surface);
 }
 .pc-sesbar__clock {

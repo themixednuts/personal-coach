@@ -100,7 +100,7 @@
 	/* A phone on its side: the pad takes the right half, the sets keep the left. */
 	@media (min-width: 36rem) and (max-height: 32rem) {
 		.pc-keypad {
-			top: 56px;
+			top: calc(56px + var(--safe-top));
 			left: auto;
 			align-content: start;
 			width: 50%;

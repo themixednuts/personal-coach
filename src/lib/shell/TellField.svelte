@@ -8,7 +8,8 @@
 	import { page } from '$app/state';
 	import MicButton from '#lib/voice/MicButton.svelte';
 
-	let { value = '', id = 'tell-text' }: { value?: string; id?: string } = $props();
+	/** `titled`: the screen already says "Tell the coach" above. */
+	let { value = '', id = 'tell-text', titled = false }: { value?: string; id?: string; titled?: boolean } = $props();
 	let text = $state('');
 	$effect.pre(() => {
 		text = value;
@@ -16,7 +17,7 @@
 </script>
 
 <form class="tell" method="GET" action="/tell">
-	<label class="pc-caption" for={id}>Tell the coach</label>
+	<label class={titled ? 'pc-sr' : 'pc-caption'} for={id}>Tell the coach</label>
 	<div class="row">
 		<div class="pc-field">
 			<input

@@ -9,6 +9,15 @@
 	let { data, form }: PageProps = $props();
 	const plan = $derived(data.plan);
 	const errors = $derived((form?.errors ?? {}) as Record<string, string>);
+	let held = $state('');
+	// The server only takes as many days as days per week, or none.
+	function check(form: FormData) {
+		const want = Number(form.get('daysPerWeek'));
+		const more = want - form.getAll('preferredDays').length;
+		if (!want || !more || more === want) return '';
+		const n = Math.abs(more);
+		return `${more > 0 ? 'Pick' : 'Clear'} ${n} ${more > 0 ? 'more ' : ''}${n === 1 ? 'day' : 'days'}, or clear them all. It saves once they match.`;
+	}
 	const errorFor = (prefix: string) =>
 		Object.entries(errors).find(([field]) => field.startsWith(prefix))?.[1];
 </script>
@@ -17,7 +26,7 @@
 
 <div class="page narrow">
 	<PageHeader title="Schedule" back={{ href: '/train/plan', label: 'My plan' }} />
-	<SettingsForm failure="Couldn't save your plan. Try again." version={plan.version} message={form?.message}>
+	<SettingsForm failure="Couldn't save your plan. Try again." version={plan.version} message={form?.message} {check} bind:held>
 		<div class="pc-card is-flush group">
 			<Choices
 				name="daysPerWeek"
@@ -33,7 +42,7 @@
 				options={weekDays.map((d) => [d, dayName[d]] as const)}
 				current={plan.preferredDays}
 				multiple
-				error={errorFor('preferredDays')}
+				error={held || errorFor('preferredDays')}
 			/>
 		</div>
 		<div class="pc-card is-flush group">

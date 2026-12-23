@@ -120,7 +120,7 @@
 				<span class="pc-ag__dot" aria-hidden="true"></span>
 				<div class="fold">
 					<a class="pc-ag__hit" href={hrefFor(block)}><span class="pc-ag__title">{text.title}</span></a>
-					<span class="pc-pill pc-pill--done">Done</span>
+					{#if block.kind !== 'block'}<span class="pc-pill pc-pill--done">Done</span>{/if}
 				</div>
 				{@render tick(block, text.title)}
 			</li>

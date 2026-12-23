@@ -273,7 +273,7 @@
 			<div class="pc-fields">
 				<label class="pc-field">
 					<span>Amount ($)</span>
-					<input class="pc-num" name="amount" inputmode="decimal" placeholder="0.00" autocomplete="off" required value={expenseDraft?.amount ?? ''} />
+					<input class="pc-num" id="cash-amount" name="amount" inputmode="decimal" placeholder="0.00" autocomplete="off" required value={expenseDraft?.amount ?? ''} />
 				</label>
 				<label class="pc-field">
 					<span>What</span>

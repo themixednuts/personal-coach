@@ -10,7 +10,7 @@
 	import { fly } from 'svelte/transition';
 	import { nutritionGap } from '#lib/recipes.js';
 	import type { CookReceipt, CookRecipe } from '#lib/server/cooking.js';
-	import { capital } from '#lib/text.js';
+	import { capital, unitFor } from '#lib/text.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 
@@ -40,7 +40,7 @@
 		if (p.status === 'have') return null;
 		if (p.status === 'amountUnknown') return 'On hand · amount unknown';
 		if (p.status === 'notCounted') return `${p.notCountedReason ? notCountedText[p.notCountedReason] : 'Not counted'} · not counted`;
-		const amount = p.short !== null ? ` ${qty(p.short)}${p.shortUnit && p.shortUnit !== 'each' ? ` ${p.shortUnit}` : ''}` : '';
+		const amount = p.short !== null ? ` ${qty(p.short)}${p.shortUnit && p.shortUnit !== 'each' ? ` ${unitFor(p.short, p.shortUnit)}` : ''}` : '';
 		const label = p.status === 'short' ? 'Short' : 'Missing';
 		return amount ? `${label} · buy${amount}` : label;
 	};
@@ -196,7 +196,7 @@
 								<p class="cue"><CircleCheck size={18} aria-hidden="true" /><span><b>Cue</b> {current.cue}</span></p>
 							{/if}
 							{#if current.clip}
-								<a class="pc-btn pc-btn--sm clip" href={current.clip.url} rel="noreferrer"><Play size={14} aria-hidden="true" />{current.clip.title} · {current.clip.publisher}</a>
+								<a class="pc-btn pc-btn--sm clip" href={current.clip.url} rel="noreferrer"><Play size={14} aria-hidden="true" /><span>{current.clip.title} · {current.clip.publisher}</span></a>
 							{/if}
 						{:else}
 							<h2 class="pc-title" id="step-h">No steps</h2>
@@ -205,8 +205,8 @@
 					</div>
 				{/key}
 
-				{#if recipe.clip}
-					<a class="pc-btn pc-btn--sm clip" href={recipe.clip.url} rel="noreferrer"><Play size={14} aria-hidden="true" />{recipe.clip.title} · {recipe.clip.publisher}</a>
+				{#if recipe.clip && recipe.clip.url !== current?.clip?.url}
+					<a class="pc-btn pc-btn--sm clip" href={recipe.clip.url} rel="noreferrer"><Play size={14} aria-hidden="true" /><span>{recipe.clip.title} · {recipe.clip.publisher}</span></a>
 				{/if}
 
 				<div class="controls">
@@ -435,10 +435,11 @@
 		color: var(--done);
 	}
 	.clip {
-		/* It clips its long title, and with it any larger tap area. */
 		height: var(--tap);
 		margin-top: var(--space-3);
 		max-width: 100%;
+	}
+	.clip span {
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}

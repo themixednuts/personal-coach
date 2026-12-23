@@ -376,6 +376,10 @@
 	.big {
 		min-height: 64px;
 	}
+	/* The last weight, as a hint: it must not pass for a typed one. */
+	.big input::placeholder {
+		font-weight: 400;
+	}
 	.big input {
 		font-size: 28px;
 		font-weight: 700;

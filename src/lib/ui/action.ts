@@ -1,5 +1,21 @@
 import { deserialize, type ActionResult } from '$app/forms';
 
+/**
+ * Keeps the page's query on a form's `?/action`. An enhanced form ends on its action's address, so
+ * `/career?lead=…` would close the lead, and `/money?month=…` go back to this month.
+ */
+export function keepQuery({ target }: SubmitEvent) {
+	const form = target as HTMLFormElement;
+	const action = form.getAttribute('action');
+	if (!action?.startsWith('?/')) return;
+	const to = new URL(action, location.href);
+	for (const [key, value] of new URLSearchParams(location.search))
+		if (!key.startsWith('/') && !to.searchParams.has(key)) to.searchParams.append(key, value);
+	form.setAttribute('action', to.search.replace(/^\?%2F([^=&]*)=?/, '?/$1') + to.hash);
+	// Read by now, by `use:enhance` and by the browser; the page's query may differ next time.
+	setTimeout(() => form.setAttribute('action', action));
+}
+
 /** Calls a SvelteKit form action from script (e.g. for Undo), exactly as `use:enhance` would. */
 export async function postAction(
 	action: string,
