@@ -1,10 +1,10 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import CueToggle from '#lib/cues/CueToggle.svelte';
 	import { say } from '#lib/cues/speaker.svelte.js';
 	import { cookStepCue, cueText } from '#lib/cues/templates.js';
 	import { enhance, type SubmitFunction } from '$app/forms';
-	import { goto } from '$app/navigation';
+	import { afterNavigate, goto } from '$app/navigation';
 	import { ArrowLeft, ArrowRight, Check, CircleCheck, CookingPot, Play, ShoppingBasket, Timer, X } from '@lucide/svelte';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { fly } from 'svelte/transition';
@@ -93,14 +93,32 @@
 		event.preventDefault();
 		goto(stepUrl(target), { replaceState: true });
 	}
+	// Next stays under the keyboard from step to step; on the last one "I cooked this" takes over.
+	let controls = $state<HTMLElement>();
+	function focusNext() {
+		if (document.activeElement && document.activeElement !== document.body) return;
+		controls?.querySelector<HTMLElement>('.pc-btn--primary')?.focus({ preventScroll: true });
+	}
+	afterNavigate(({ from, to }) => {
+		if (from?.url.pathname === to?.url.pathname) focusNext();
+	});
+	async function stopTimer() {
+		timerEnd = null;
+		await tick();
+		focusNext();
+	}
 
 	let saving = $state(false);
+	let toDiary = $state<HTMLElement>();
 	const complete: SubmitFunction = () => {
 		saving = true;
 		return async ({ result, update }) => {
 			await update({ reset: false });
 			saving = false;
-			if (result.type === 'success') showToast('Saved. Enjoy.');
+			if (result.type !== 'success') return;
+			showToast('Saved. Enjoy.');
+			await tick();
+			toDiary?.focus();
 		};
 	};
 	const skipText: Record<string, string> = {
@@ -171,6 +189,7 @@
 							aria-current={s.number === recipe.step ? 'step' : undefined}
 							class:is-done={s.number < recipe.step}
 							data-sveltekit-noscroll
+							data-sveltekit-keepfocus
 							aria-label="Step {s.number}{s.number < recipe.step ? ', done' : ''}"
 							><span class="pc-num">{s.number}</span></a
 						>
@@ -179,6 +198,7 @@
 			{/if}
 
 			<section id="cook-step" class="pc-card step" aria-labelledby="step-h">
+				<div aria-live="polite">
 				{#key `${recipe.id}:${recipe.step}`}
 					<div in:fly={{ x: prefersReducedMotion.current ? 0 : 8, duration: prefersReducedMotion.current ? 0 : 160 }}>
 						{#if current}
@@ -204,17 +224,18 @@
 						{/if}
 					</div>
 				{/key}
+				</div>
 
 				{#if recipe.clip && recipe.clip.url !== current?.clip?.url}
 					<a class="pc-btn pc-btn--sm clip" href={recipe.clip.url} rel="noreferrer"><Play size={14} aria-hidden="true" /><span>{recipe.clip.title} · {recipe.clip.publisher}</span></a>
 				{/if}
 
-				<div class="controls">
+				<div class="controls" bind:this={controls}>
 					{#if recipe.back}
-						<a class="pc-btn pc-btn--lg" href={stepUrl(recipe.back)} data-sveltekit-noscroll><ArrowLeft size={16} aria-hidden="true" />Back</a>
+						<a class="pc-btn pc-btn--lg" href={stepUrl(recipe.back)} data-sveltekit-noscroll data-sveltekit-keepfocus><ArrowLeft size={16} aria-hidden="true" />Back</a>
 					{/if}
 					{#if !last && recipe.next}
-						<a class="pc-btn pc-btn--lg pc-btn--primary" href={stepUrl(recipe.next)} data-sveltekit-noscroll>Next<ArrowRight size={16} aria-hidden="true" /></a>
+						<a class="pc-btn pc-btn--lg pc-btn--primary" href={stepUrl(recipe.next)} data-sveltekit-noscroll data-sveltekit-keepfocus>Next<ArrowRight size={16} aria-hidden="true" /></a>
 					{:else}
 						<a
 							class="pc-btn pc-btn--lg pc-btn--primary"
@@ -266,7 +287,7 @@
 		{#if receipt.pantrySkipped.length}
 			<p class="pc-section-note">Not taken from the pantry: {receipt.pantrySkipped.map((s) => `${s.line} (${skipText[s.reason] ?? s.reason})`).join(', ')}.</p>
 		{/if}
-		<a class="pc-btn pc-btn--lg pc-btn--primary" href="/food">Open the diary</a>
+		<a class="pc-btn pc-btn--lg pc-btn--primary" bind:this={toDiary} href="/food">Open the diary</a>
 	{:else}
 		<form class="done-form" method="POST" action="?/complete" use:enhance={complete}>
 			<input type="hidden" name="requestId" value={requestId} />
@@ -306,7 +327,7 @@
 	<div class="cook-timer" role="timer" aria-label={`Timer${timerFor ? `, ${timerFor}` : ''}`} class:done={left === 0}>
 		<span class="pc-caption">{left === 0 ? 'Time' : (timerFor ?? 'Timer')}</span>
 		<span class="clock pc-num">{clock(left)}</span>
-		<button type="button" class="pc-iconbtn" onclick={() => (timerEnd = null)} aria-label="Stop timer"><X size={18} aria-hidden="true" /></button>
+		<button type="button" class="pc-iconbtn" onclick={stopTimer} aria-label="Stop timer"><X size={18} aria-hidden="true" /></button>
 	</div>
 {/if}
 
