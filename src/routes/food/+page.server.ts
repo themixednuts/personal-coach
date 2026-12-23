@@ -4,7 +4,7 @@ import { invokeAction, owner } from '#lib/actions/handlers.server.js';
 import { decodeRequest, textField } from '#lib/server/effect/form.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
 import { lookupBarcode } from '#lib/server/foods.js';
-import { readDiary, today, type DiaryEntryInput } from '#lib/server/nutrition.js';
+import { readDiary, today, unlogFood, type DiaryEntryInput } from '#lib/server/nutrition.js';
 import type { Actions, PageServerLoad } from './$types.js';
 
 function dayParam(url: URL) {
@@ -50,7 +50,20 @@ const amount = (raw: string) => {
 };
 
 export const actions: Actions = {
-	default: (event) => {
+	/** The toast's Undo. */
+	undo: (event) =>
+		runAction(
+			event,
+			Effect.gen(function* () {
+				const { requestId } = yield* decodeRequest(Schema.Struct({ requestId: textField }))(
+					event.request
+				);
+				yield* unlogFood(dayParam(event.url), requestId);
+				return { undone: true as const };
+			}),
+			{ failure: () => ({ input: null, message: "Couldn't undo. Try again." }) }
+		),
+	log: (event) => {
 		const day = dayParam(event.url);
 		let input: DiaryEntryInput | null = null;
 		return runAction(

@@ -14,8 +14,9 @@
 					<button
 						type="button"
 						onclick={() => {
-							current.action?.run();
+							const { action } = current;
 							dismissToast();
+							action?.run();
 						}}>{current.action.label}</button
 					>
 				{/if}
@@ -55,7 +56,9 @@
 		box-shadow: var(--shadow-float);
 		pointer-events: auto;
 	}
+	/* Nothing to press: a tap goes through to the way back underneath. */
 	.toast:not(:has(button)) {
+		pointer-events: none;
 		padding-inline-end: var(--space-6);
 	}
 	button {

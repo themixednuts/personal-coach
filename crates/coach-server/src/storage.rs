@@ -10,7 +10,7 @@ use coach_core::sync::{EntityType, SINGLETON_ID};
 use drizzle::{
     core::{
         desc,
-        expr::{Nullability, eq},
+        expr::{Nullability, and, eq},
         types::DataType,
     },
     error::DrizzleError,
@@ -259,6 +259,21 @@ impl CoachDb {
             Ok(receipt.is_some_and(|receipt| {
                 receipt.day == day && serde_json::to_value(&receipt.payload).ok() == Some(payload)
             }))
+        })
+        .await
+    }
+
+    pub async fn remove_food(&self, request_id: String, day: String) -> Result<(), StorageError> {
+        self.write(move |tx, s| {
+            let food = s.food_log;
+            let removed = tx
+                .delete(food)
+                .r#where(and(eq(food.request_id, &request_id), eq(food.day, &day)))
+                .execute()?;
+            if removed == 1 {
+                touch(tx, s, EntityType::FoodLog, &request_id)?;
+            }
+            Ok(())
         })
         .await
     }

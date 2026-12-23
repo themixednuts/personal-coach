@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { goto } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
 	import { Apple, ChevronLeft, ChevronRight, CookingPot, ScanBarcode, Search } from '@lucide/svelte';
 	import { dateLabel } from '#lib/dates.js';
+	import { postAction } from '#lib/ui/action.js';
 	import BarcodeScanner from '#lib/ui/BarcodeScanner.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
@@ -236,17 +237,26 @@
 	<form
 		class="composer"
 		method="POST"
-		action={`?day=${data.day}`}
+		action={`?/log&day=${data.day}`}
 		use:enhance={({ cancel: stop, formData }) => {
 			if (saving) return stop();
 			saving = true;
 			const name = String(formData.get('name') ?? '');
+			const requestId = String(formData.get('requestId') ?? '');
+			const undo = `/food?/undo&day=${data.day}`;
 			return async ({ result, update }) => {
 				try {
 					await update();
 					if (result.type === 'redirect') {
 						composing = false;
-						showToast(`Logged ${name}.`);
+						showToast(`Logged ${name}.`, {
+							label: 'Undo',
+							run: async () => {
+								const undone = await postAction(undo, { requestId });
+								await invalidateAll();
+								showToast(undone.type === 'success' ? `Removed ${name}.` : "Couldn't undo. Try again.");
+							}
+						});
 					}
 				} finally {
 					saving = false;

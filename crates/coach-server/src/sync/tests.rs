@@ -320,6 +320,17 @@ fn every_mirrored_domain_is_in_the_feed() {
         );
         assert_eq!(record["proteinG"], Value::Null, "unknown stays unknown");
 
+        // Undo takes the entry back, on every device; asking twice changes nothing more.
+        let diary = format!("/v1/nutrition/diary/{DAY}");
+        let entry = format!("{diary}/{food_id}");
+        world.ok("DELETE", &entry, None).await;
+        let change = world.next(since).await;
+        expect(&change, EntityType::FoodLog, &food_id, ChangeOp::Delete);
+        assert_eq!(change.record, None);
+        let left = world.ok("GET", &diary, None).await;
+        assert_eq!(left["entries"], json!([]));
+        world.ok("DELETE", &entry, None).await;
+
         let prefs = world
             .ok(
                 "PUT",

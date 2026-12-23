@@ -2,18 +2,20 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::StatusCode,
-    routing::get,
+    routing::{delete, get},
 };
 use coach_core::nutrition::{FoodEntry, FoodInput, Nutrient, totals};
 use drizzle::core::expr::eq;
 use serde::Serialize;
 use time::{Date, macros::format_description};
+use uuid::Uuid;
 
 use crate::storage::{CoachDb, DbResult, Schema, SelectFoodLog, Tx};
 
 pub fn routes(db: CoachDb) -> Router {
     Router::new()
         .route("/diary/{day}", get(diary).post(log_food))
+        .route("/diary/{day}/{request_id}", delete(remove_food))
         .with_state(db)
 }
 
@@ -71,6 +73,20 @@ async fn diary(
         })?;
     let nutrients = totals(&entries, &goal);
     Ok(Json(Diary { entries, nutrients }))
+}
+
+/// Takes back what one `requestId` logged that day. Already gone counts as done, so a retry is safe.
+async fn remove_food(
+    State(db): State<CoachDb>,
+    Path((day, request_id)): Path<(String, Uuid)>,
+) -> StatusCode {
+    match db.remove_food(request_id.to_string(), day).await {
+        Ok(()) => StatusCode::NO_CONTENT,
+        Err(error) => {
+            eprintln!("Unable to remove diary entry: {error}");
+            StatusCode::SERVICE_UNAVAILABLE
+        }
+    }
 }
 
 async fn log_food(

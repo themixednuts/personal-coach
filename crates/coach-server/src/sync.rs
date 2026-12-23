@@ -96,7 +96,7 @@ pub fn touch(tx: &Tx<'_>, s: Schema, entity: EntityType, id: &str) -> DbResult<(
     Ok(())
 }
 
-/// Only soft-deletable entities and the two whose rows are really removed can be gone.
+/// Only soft-deletable entities and the three whose rows are really removed can be gone.
 fn deleted(tx: &Tx<'_>, s: Schema, entity: EntityType, id: &str) -> DbResult<bool> {
     Ok(match entity {
         EntityType::PantryItem => {
@@ -129,10 +129,10 @@ fn deleted(tx: &Tx<'_>, s: Schema, entity: EntityType, id: &str) -> DbResult<boo
         }
         EntityType::WorkoutSession => plan::session_missing(tx, s, id)?,
         EntityType::ScheduleDone => schedule::sync_record(tx, s, id)?.is_none(),
+        EntityType::FoodLog => nutrition::sync_record(tx, s, id)?.is_none(),
         EntityType::TrainingPlan
         | EntityType::TrainingSet
         | EntityType::PersonalGoal
-        | EntityType::FoodLog
         | EntityType::HealthDevice
         | EntityType::AppPreferences => false,
     })
