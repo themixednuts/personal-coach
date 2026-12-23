@@ -228,7 +228,7 @@
 				</div>
 			</div>
 			{#if !health?.linked}
-				<a class="pc-btn pc-btn--lg pc-btn--primary" href="/more/health">{data.weightReceivedAt ? 'Apple Health settings' : 'Set it up'}</a>
+				<a class="pc-btn pc-btn--lg" href="/more/health">{data.weightReceivedAt ? 'Apple Health settings' : 'Set it up'}</a>
 			{/if}
 			{#if health}
 				<a class={['pc-btn pc-btn--lg', health.linked ? 'pc-btn--primary' : 'later']} href="#health">

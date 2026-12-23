@@ -285,7 +285,7 @@
 				</label>
 			</div>
 			{@render problem('expense')}
-			<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>{saving ? 'Saving…' : 'Save cash entry'}</button>
+			<button class="pc-btn pc-btn--lg" class:pc-btn--primary={!view.gate} disabled={saving}>{saving ? 'Saving…' : 'Save cash entry'}</button>
 			<p class="pc-row__meta">It isn't in your budget or any balance until you pick its account, payee and category.</p>
 		</form>
 	</section>
