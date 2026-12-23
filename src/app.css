@@ -2163,6 +2163,10 @@ button.pc-tick::after {
 		.pc-tile,
 		.pc-glance,
 		.pc-side__item
+.pc-chart__dot.is-fill {
+	stroke: var(--surface);
+	stroke-width: 6;
+}
 	) {
 		transition:
 			background-color 0.15s ease,

@@ -29,7 +29,8 @@
 	const short = day;
 	const recent = $derived(entries.filter((e) => Date.now() - Date.parse(e.measuredAt) <= 14 * 86_400_000).length);
 
-	// The trend chart: dots for readings, a line for the rolling 7-day average.
+	// The trend chart: dots for readings, a line for the rolling 7-day average, each at its own
+	// time, so a gap between readings shows as a gap.
 	const chart = $derived.by(() => {
 		const points = trend?.points ?? [];
 		if (points.length < 2) return null;
@@ -37,7 +38,9 @@
 		const min = Math.min(...values);
 		const max = Math.max(...values);
 		const span = Math.max(max - min, 1);
-		const x = (i: number) => (i / (points.length - 1)) * 300;
+		const from = Date.parse(points[0].measuredAt);
+		const time = Math.max(Date.parse(points[points.length - 1].measuredAt) - from, 1);
+		const x = (i: number) => ((Date.parse(points[i].measuredAt) - from) / time) * 300;
 		const y = (v: number) => 100 - ((v - min) / span) * 80;
 		const line = points
 			.map((p, i) => (p.rolling7dLb === null ? null : `${x(i).toFixed(1)},${y(p.rolling7dLb).toFixed(1)}`))
@@ -154,7 +157,8 @@
 				<line class="pc-chart__grid" x1="0" x2="300" y1="20" y2="20" />
 				<line class="pc-chart__grid" x1="0" x2="300" y1="100" y2="100" />
 				{#if chart.line}<polyline class="pc-chart__trend" points={chart.line} />{/if}
-				{#each chart.dots as d (d.id)}<circle class="pc-chart__dot" cx={d.cx} cy={d.cy} r="3.5" />{/each}
+				<!-- Zero-length round strokes: the chart stretches with its card, the dots stay round. -->
+				{#each chart.dots as d (d.id)}{@const at = `M${d.cx.toFixed(1)} ${d.cy.toFixed(1)}h0`}<path class="pc-chart__dot" d={at} /><path class="pc-chart__dot is-fill" d={at} />{/each}
 			</svg>
 			<p class="axis pc-footnote"><span>{short(chart.first)}</span><span class="pc-num">{lb(chart.max)} / {lb(chart.min)} lb</span><span>{short(chart.last)}</span></p>
 		{:else}
