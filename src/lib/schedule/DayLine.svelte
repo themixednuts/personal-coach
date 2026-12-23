@@ -272,6 +272,8 @@
 		min-width: 0;
 	}
 	.fold .pc-ag__hit {
+		margin-block: calc(var(--space-2) * -1);
+		padding-block: 11px;
 		flex: 0 1 auto;
 		min-width: 0;
 	}

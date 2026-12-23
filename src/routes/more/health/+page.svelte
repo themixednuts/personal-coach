@@ -279,7 +279,8 @@
 		border-top: 1px solid var(--hairline);
 	}
 	summary {
-		min-height: 32px;
+		min-height: var(--tap);
+		align-content: center;
 		cursor: pointer;
 	}
 	summary .pc-headline {

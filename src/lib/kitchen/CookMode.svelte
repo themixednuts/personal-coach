@@ -383,8 +383,8 @@
 		margin-bottom: var(--space-3);
 	}
 	.steps > a {
-		width: 40px;
-		height: 40px;
+		width: var(--tap);
+		height: var(--tap);
 		border-radius: var(--radius-full);
 		background: var(--surface);
 		box-shadow: var(--shadow-card);
@@ -434,6 +434,8 @@
 		color: var(--done);
 	}
 	.clip {
+		/* It clips its long title, and with it any larger tap area. */
+		height: var(--tap);
 		margin-top: var(--space-3);
 		max-width: 100%;
 		overflow: hidden;

@@ -447,7 +447,13 @@
 		gap: var(--space-2);
 	}
 	.co {
+		position: relative;
 		text-decoration: none;
+	}
+	.co::after {
+		content: '';
+		position: absolute;
+		inset: -15px -8px;
 	}
 	.step-text {
 		margin-top: 6px;

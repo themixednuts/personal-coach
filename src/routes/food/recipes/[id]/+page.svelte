@@ -229,9 +229,14 @@
 <style>
 	.uncounted {
 		margin-top: var(--space-3);
-		padding: var(--space-3) var(--space-4);
+		padding: 4px var(--space-4);
+	}
+	.uncounted[open] {
+		padding-bottom: var(--space-3);
 	}
 	.uncounted summary {
+		min-height: var(--tap);
+		align-content: center;
 		cursor: pointer;
 		font-weight: 600;
 	}

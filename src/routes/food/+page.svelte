@@ -344,14 +344,12 @@
 	.week {
 		display: flex;
 		align-items: center;
-		gap: var(--space-1);
-		margin: 0 calc(-1 * var(--space-2)) var(--space-3);
+		margin: 0 calc(-1 * var(--space-4)) var(--space-3);
 	}
 	.week ol {
 		flex: 1;
 		display: grid;
 		grid-template-columns: repeat(7, minmax(0, 1fr));
-		gap: 2px;
 	}
 	.week ol a {
 		display: grid;
