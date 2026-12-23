@@ -172,7 +172,7 @@
 		</div>
 		{#if lacking || !data.diary.nutrients.some((n) => n.target !== null)}
 			<div class="pc-tags notes">
-				{#if lacking}<span class="pc-pill">{foods(lacking)} {lacking === 1 ? 'lacks' : 'lack'} data · totals count known values</span>{/if}
+				{#if lacking}<span class="pc-pill is-note">{foods(lacking)} {lacking === 1 ? 'lacks' : 'lack'} data · totals count known values</span>{/if}
 				{#if !data.diary.nutrients.some((n) => n.target !== null)}<a class="pc-pill pc-pill--energy" href="/goals/targets">No targets · set them</a>{/if}
 			</div>
 		{/if}

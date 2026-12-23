@@ -213,14 +213,18 @@
 				{/if}
 			{/each}
 		</nav>
-		{#if primary?.kind === 'form'}
+		{#if primary}
+		<section aria-label="Quick action">
+		{#if primary.kind === 'form'}
 			<form class="fab-form" method="POST" action={primary.action}>
 				{#each Object.entries(primary.fields) as [name, value] (name)}<input type="hidden" {name} {value} />{/each}
 				<input type="hidden" name="requestId" value={crypto.randomUUID()} />
 				<button class="pc-fab" aria-label={primary.label}><primary.icon size={26} strokeWidth={2.2} aria-hidden="true" /></button>
 			</form>
-		{:else if primary}
+		{:else}
 			<a class="pc-fab" href={primary.href} aria-label={primary.label} onclick={focusField}><primary.icon size={26} strokeWidth={2.2} aria-hidden="true" /></a>
+		{/if}
+		</section>
 		{/if}
 	</div>
 	<WhatHappened expected={data.expected} bind:open={happenedOpen} />

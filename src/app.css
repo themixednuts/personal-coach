@@ -322,7 +322,8 @@ summary {
 	top: 0;
 	z-index: 5;
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+	/* The way back keeps its words; a long title gives way. */
+	grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(0, 1fr);
 	align-items: center;
 	height: calc(56px + var(--safe-top));
 	padding: var(--safe-top) var(--space-2) 0;
@@ -855,6 +856,15 @@ summary {
 	padding: 0 14px;
 	font-size: 14px;
 }
+/* Wraps rather than runs out of a narrow card or with large text. */
+.pc-hero .pc-btn {
+	max-width: 100%;
+	height: auto;
+	min-height: var(--control);
+	padding-block: 6px;
+	text-align: start;
+	white-space: normal;
+}
 .pc-btn--sm::after {
 	content: '';
 	position: absolute;
@@ -972,6 +982,13 @@ summary {
 	font-weight: 700;
 	white-space: nowrap;
 	font-variant-numeric: tabular-nums;
+}
+.pc-pill.is-note {
+	height: auto;
+	min-height: 22px;
+	padding-block: 3px;
+	border-radius: var(--radius-sm);
+	white-space: normal;
 }
 .pc-pill--soon {
 	background: var(--accent-tint);

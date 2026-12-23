@@ -78,16 +78,19 @@
 <style>
 	.settings-form {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-6);
 	}
 	.settings-form :global(.group) {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 	}
 	.settings-form :global(.group > * + *) {
 		box-shadow: inset 0 1px 0 var(--hairline);
 	}
 	.settings-form :global(.choice-field) {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-2);
 		padding: var(--space-3) var(--space-4) var(--space-4);
 	}
