@@ -61,7 +61,7 @@
 			<section class="pc-empty" aria-labelledby="none-h">
 				<h2 class="pc-empty__title" id="none-h">Choose your grocery categories</h2>
 				<p class="pc-empty__body">{live.message ?? 'Pick the categories your groceries go in; their transactions show up here.'}</p>
-				<div class="pc-actions"><a class="pc-btn pc-btn--primary" href="/more/budget#groceries-h">Settings › Budget</a></div>
+				<div class="pc-actions"><a class="pc-btn pc-btn--primary" href="/more/budget#groceries-h">Choose categories</a></div>
 			</section>
 		{:else}
 			<p class="pc-row__meta intro">Grocery transactions from the last 180 days that aren't itemised yet. Prices you add feed recipe costs; package size and unit are needed, nothing is guessed.</p>

@@ -63,7 +63,7 @@ pub async fn discover(http: &Http, base: &str) -> Result<Endpoints, OauthError> 
     }
     if !server.ok() || !resource.ok() {
         return Err(OauthError::NotBudget(
-            "That address doesn't offer the budget API. Check COACH_BUDGET_URL.",
+            "That address doesn't offer the budget API. Check the budget address on your coach server.",
         ));
     }
     let scopes_ok = resource.body["scopes_supported"]

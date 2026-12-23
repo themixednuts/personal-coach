@@ -132,6 +132,7 @@ impl From<NoReply> for Down {
     }
 }
 
+const NO_ADDRESS: &str = "Your coach server doesn't have your budget's address. Add it to the server's settings and restart it, then connect in Settings › Budget.";
 const RECONNECT: &str = "Your budget connection expired. Reconnect in Settings › Budget.";
 
 impl Down {
@@ -429,9 +430,12 @@ impl Money {
                 Down::NotConnected("Connect your budget in Settings › Budget.".into()).into(),
             );
         };
+        if self.base_url().is_none() {
+            return Err(Down::ReauthRequired(NO_ADDRESS.into()).into());
+        }
         if self.base_url().as_deref() != Some(conn.base_url.as_str()) {
             return Err(Down::ReauthRequired(
-                "Your budget's address changed (COACH_BUDGET_URL). Reconnect in Settings › Budget."
+                "Your budget's address changed on the coach server. Reconnect in Settings › Budget."
                     .into(),
             )
             .into());
@@ -810,7 +814,7 @@ async fn status_body(money: &Money, refresh: bool) -> Result<Value, Fail> {
         let message = if configured.is_some() {
             "Connect your budget in Settings › Budget."
         } else {
-            "Set COACH_BUDGET_URL to your budget's https address, then connect it in Settings › Budget."
+            NO_ADDRESS
         };
         body["status"] = json!("notConnected");
         body["message"] = json!(message);
@@ -945,7 +949,7 @@ async fn start_connect(money: &Money, input: StartInput) -> Result<String, Fail>
         return Err(Fail::Invalid(
             StatusCode::CONFLICT,
             "notConfigured",
-            "Set COACH_BUDGET_URL to your budget's https address (http only on this computer)."
+            "The budget address on your coach server is missing or isn't https. Correct it in the server's settings and restart it."
                 .into(),
         ));
     };

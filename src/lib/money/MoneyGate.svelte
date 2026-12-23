@@ -8,9 +8,12 @@
 	import { ago, gateTitle, gateWord } from './labels.js';
 
 	let { gate, glance = true }: { gate: Gate; glance?: boolean } = $props();
-	const key = $derived(!gate.configured && gate.status === 'notConnected' ? 'notConfigured' : gate.status);
+	const key = $derived(!gate.configured ? 'notConfigured' : gate.status);
 	const transient = $derived(gate.status === 'maintenance' || gate.status === 'unreachable');
 	const checked = $derived(ago(gate.checkedAt));
+	const action = $derived(
+		key === 'notConfigured' ? 'Open budget settings' : key === 'notConnected' ? 'Connect budget' : key === 'budgetNotChosen' ? 'Choose a budget' : 'Reconnect'
+	);
 </script>
 
 <section class="pc-empty gate" aria-labelledby="gate-h" data-gate={key}>
@@ -23,7 +26,7 @@
 		{#if transient}
 			<a class="pc-btn pc-btn--primary" href="?" data-sveltekit-reload>Try again</a>
 		{:else}
-			<a class="pc-btn pc-btn--primary" href="/more/budget">Settings › Budget</a>
+			<a class="pc-btn pc-btn--primary" href="/more/budget">{action}</a>
 		{/if}
 	</div>
 </section>

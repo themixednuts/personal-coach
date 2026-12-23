@@ -61,7 +61,7 @@
 			</div>
 		</div>
 
-		{#if status.message}<p class="pc-body">{status.message}</p>{/if}
+		{#if status.message}<p class="pc-body">{status.message.replace(' in Settings › Budget', ' here')}</p>{/if}
 
 		{#if key === 'connected'}
 			<dl class="facts">
@@ -74,7 +74,7 @@
 				{@render connectButton('Reconnect to allow changes')}
 			{/if}
 		{:else if key === 'notConfigured'}
-			<p class="pc-row__meta">Your coach server needs your budget's address before it can connect. Nothing is shown in Money until then.</p>
+			<p class="pc-row__meta">Money shows nothing from your budget until then. Cash entries still work and are kept here.</p>
 		{:else if key === 'notConnected'}
 			{@render connectButton('Connect your budget')}
 		{:else if key === 'reauthRequired' || key === 'scopeInsufficient'}
