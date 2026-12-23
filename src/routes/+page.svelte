@@ -199,8 +199,13 @@
 		display: flex;
 		gap: var(--space-2);
 	}
+	/* One height, so a taller card off screen doesn't push the next section away. */
 	.glance {
+		align-items: stretch;
 		margin-bottom: calc(var(--space-3) * -1);
+	}
+	.glance .pc-glance {
+		height: 100%;
 	}
 	.is-word {
 		font-size: 18px;

@@ -43,7 +43,8 @@
 	/**
 	 * The day's schedule (v2 agenda): one row per block with the Now rule where the server's
 	 * states put it. Past/now/next and done come from the server; this never compares clocks.
-	 * Done blocks fold to one line; planned blocks can be checked off (`/?/done`).
+	 * Done blocks fold to one line; planned blocks have a check circle that sets and clears
+	 * (`/?/done`).
 	 */
 	let {
 		agenda,
@@ -57,10 +58,16 @@
 		hrefFor?: (block: LineBlock) => string;
 	} = $props();
 
-	const blocks = $derived(agenda.blocks);
+	// All-day items lead the day, open ones first; the rest keep the server's order.
+	const allDay = (b: LineBlock) => !/^\d/.test(b.start);
+	const blocks = $derived([
+		...agenda.blocks.filter((b) => allDay(b) && !b.done),
+		...agenda.blocks.filter((b) => allDay(b) && b.done),
+		...agenda.blocks.filter((b) => !allDay(b))
+	]);
 	const nowIndex = $derived.by(() => {
 		if (agenda.hasCurrent) return -1;
-		const at = blocks.findIndex((b) => b.state === 'next' || b.state === 'later' || b.state === 'now');
+		const at = blocks.findIndex((b) => !allDay(b) && (b.state === 'next' || b.state === 'later' || b.state === 'now'));
 		return at < 0 ? blocks.length : at;
 	});
 	const tone = (block: LineBlock) =>
@@ -82,6 +89,18 @@
 			};
 </script>
 
+{#snippet tick(block: LineBlock, title: string)}
+	{#if block.kind === 'block'}
+		<form class="tick" method="POST" action="/?/done" use:enhance={check(block, !block.done)}>
+			<input type="hidden" name="id" value={block.id} />
+			<input type="hidden" name="done" value={block.done ? '0' : '1'} />
+			<button class="pc-tick" class:is-on={block.done} aria-label="Mark {title} {block.done ? 'not done' : 'done'}"
+				><Check size={16} strokeWidth={3} aria-hidden="true" /></button
+			>
+		</form>
+	{/if}
+{/snippet}
+
 {#snippet nowRule()}
 	<li class="pc-now" aria-label="Now, {agenda.clock}">
 		<span class="pc-now__time">{agenda.clock}</span><span class="pc-now__dot"></span><span class="pc-now__rule"></span>
@@ -102,14 +121,8 @@
 				<div class="fold">
 					<a class="pc-ag__hit" href={hrefFor(block)}><span class="pc-ag__title">{text.title}</span></a>
 					<span class="pc-pill pc-pill--done">Done</span>
-					{#if block.kind === 'block'}
-						<form method="POST" action="/?/done" use:enhance={check(block, false)}>
-							<input type="hidden" name="id" value={block.id} />
-							<input type="hidden" name="done" value="0" />
-							<button class="pc-btn pc-btn--sm pc-btn--plain" aria-label="Mark {text.title} not done">Not done</button>
-						</form>
-					{/if}
 				</div>
+				{@render tick(block, text.title)}
 			</li>
 		{:else}
 		<li class="pc-ag {tone(block)}" class:is-sel={selected === block.id} aria-current={block.state === 'now' ? 'time' : undefined}>
@@ -123,7 +136,7 @@
 					{#if block.reason}<span class="pc-ag__reason">{block.reason}</span>{/if}
 					{#if block.kind !== 'block'}<span class="pc-ag__sub">{block.kind === 'reminder' ? 'Reminder' : 'Calendar'} · read-only</span>{/if}
 				</a>
-				{#if when || block.kind === 'block' || (block.action && block.state !== 'past')}
+				{#if when || (block.action && block.state !== 'past')}
 					<div class="pc-ag__meta">
 						{#if when}<span class="pc-pill pc-pill--soon">{when}</span>{/if}
 						{#if block.action && block.state !== 'past'}
@@ -133,16 +146,10 @@
 								href={actionHref(block.action.href)}>{block.action.label}</a
 							>
 						{/if}
-						{#if block.kind === 'block'}
-							<form class="tick" method="POST" action="/?/done" use:enhance={check(block, true)}>
-								<input type="hidden" name="id" value={block.id} />
-								<input type="hidden" name="done" value="1" />
-								<button class="pc-tick" aria-label="Mark {text.title} done"><Check size={16} strokeWidth={3} aria-hidden="true" /></button>
-							</form>
-						{/if}
 					</div>
 				{/if}
 			</div>
+			{@render tick(block, text.title)}
 		</li>
 		{/if}
 	{/each}
@@ -159,7 +166,7 @@
 		position: absolute;
 		top: 28px;
 		bottom: 28px;
-		left: 79px;
+		left: 78px;
 		width: 2px;
 		border-radius: 1px;
 		background: var(--hairline);
@@ -168,7 +175,7 @@
 	.pc-now {
 		position: relative;
 		display: grid;
-		grid-template-columns: 48px 14px minmax(0, 1fr);
+		grid-template-columns: 44px 14px minmax(0, 1fr) auto;
 		column-gap: var(--space-3);
 	}
 	.pc-ag {
@@ -244,19 +251,14 @@
 		line-height: 16px;
 		font-weight: 500;
 	}
-	.tick {
-		margin-left: auto;
-	}
 	.tick .pc-tick {
-		position: relative;
 		border-radius: var(--radius-full);
+		color: transparent;
 	}
-	.tick .pc-tick::after {
-		content: '';
-		position: absolute;
-		inset: -8px;
+	.tick .pc-tick.is-on {
+		color: var(--surface);
 	}
-	.tick .pc-tick:hover {
+	.tick .pc-tick:not(.is-on):hover {
 		box-shadow: inset 0 0 0 2px var(--done);
 		color: var(--done);
 	}
@@ -265,12 +267,12 @@
 	}
 	.fold {
 		display: flex;
-		flex-wrap: wrap;
 		align-items: center;
-		gap: 4px var(--space-2);
+		gap: var(--space-2);
+		min-width: 0;
 	}
 	.fold .pc-ag__hit {
-		flex: 1 1 8rem;
+		flex: 0 1 auto;
 		min-width: 0;
 	}
 	.fold .pc-ag__title {
@@ -279,8 +281,16 @@
 		white-space: nowrap;
 		text-overflow: ellipsis;
 	}
-	.fold .pc-btn {
-		margin: -6px 0;
+	.folded {
+		align-items: center;
+	}
+	.folded .pc-ag__dot {
+		margin-top: 0;
+	}
+	@media (max-width: 22rem) {
+		.fold .pc-pill {
+			display: none;
+		}
 	}
 	.pc-ag.is-past .pc-ag__title,
 	.pc-ag.is-past .pc-ag__time {
