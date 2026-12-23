@@ -142,14 +142,14 @@
 	</div>
 
 	{#if data.pantry === null}
-		<div class="pc-empty">
+		<div class="pc-empty is-row">
 			<span class="pc-empty__icon"><Package size={24} aria-hidden="true" /></span>
 			<p class="pc-empty__title">Couldn't load the pantry</p>
 			<p class="pc-empty__body">The pantry service didn't answer.</p>
 			<div class="pc-actions"><a class="pc-btn" href="/food/pantry">Try again</a></div>
 		</div>
 	{:else if data.pantry.length === 0}
-		<div class="pc-empty">
+		<div class="pc-empty is-row">
 			<span class="pc-empty__icon"><Package size={24} aria-hidden="true" /></span>
 			<p class="pc-empty__title">Nothing in your pantry yet</p>
 			<p class="pc-empty__body">Scan or add what you have. Cook ranks dishes by it.</p>

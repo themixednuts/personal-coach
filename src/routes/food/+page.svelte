@@ -441,8 +441,8 @@
 		color: var(--surface);
 	}
 
-	/* Wider than the drawn 1440: the diary beside its summary. */
-	@media (min-width: 100rem) {
+	/* Desktop: the summary stays beside the day's foods, with Log food on top of them. */
+	@media (min-width: 70rem) {
 		.day {
 			display: grid;
 			grid-template-columns: 25rem minmax(0, 1fr);
@@ -455,7 +455,7 @@
 			top: var(--space-6);
 			grid-row: 1 / 3;
 		}
-		.log-row {
+		.day .log-row {
 			margin-top: 0;
 		}
 	}

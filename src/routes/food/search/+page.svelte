@@ -22,7 +22,7 @@
 	</form>
 
 	{#if data.results === undefined}
-		<div class="pc-empty">
+		<div class="pc-empty is-row">
 			<span class="pc-empty__icon"><Search size={24} aria-hidden="true" /></span>
 			<p class="pc-empty__title">Search is unavailable</p>
 			<p class="pc-empty__body">The recipe service didn't answer. Try again in a moment.</p>
@@ -30,7 +30,7 @@
 	{:else if data.results === null}
 		<p class="pc-section-note">Search names and ingredients across the library. Cook ranks its first page by your pantry.</p>
 	{:else if data.results.length === 0}
-		<div class="pc-empty">
+		<div class="pc-empty is-row">
 			<span class="pc-empty__icon"><CookingPot size={24} aria-hidden="true" /></span>
 			<p class="pc-empty__title">No dishes match</p>
 			<p class="pc-empty__body">Try a shorter word or one ingredient.</p>

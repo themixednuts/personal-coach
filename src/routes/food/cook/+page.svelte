@@ -55,7 +55,7 @@
 		if (fit) out.push(fit);
 		const nc = notCounted(s);
 		if (nc) out.push(nc);
-		if (s.variationCount > 1 && s.variationLabel) out.push(`Best fit: ${s.variationLabel}`);
+		if (s.variationCount > 1) out.push(`Best of ${s.variationCount} versions${s.variationLabel ? `: ${s.variationLabel}` : ''}`);
 		return out;
 	}
 	/**
@@ -151,7 +151,7 @@
 	{/if}
 
 	{#if !suggestions}
-		<div class="pc-empty">
+		<div class="pc-empty is-row">
 			<span class="pc-empty__icon"><CookingPot size={24} aria-hidden="true" /></span>
 			<p class="pc-empty__title">Suggestions are unavailable</p>
 			<p class="pc-empty__body">The recipe service didn't answer.</p>
@@ -159,7 +159,7 @@
 		</div>
 	{:else if !ranked}
 		<!-- Nothing matches the pantry yet, so an order would mean nothing. -->
-		<div class="pc-empty">
+		<div class="pc-empty is-row">
 			<span class="pc-empty__icon"><CookingPot size={24} aria-hidden="true" /></span>
 			<p class="pc-empty__title">{data.pantryCount ? 'Nothing on hand matches yet' : 'Nothing in your pantry yet'}</p>
 			<p class="pc-empty__body">
@@ -178,8 +178,8 @@
 					<h2 class="pc-sh__title" id="unranked-h">{mealLabel[shownMeal ?? 'dinner'] ?? 'Recipe'} ideas</h2>
 					<span class="pc-sh__meta">not ranked yet</span>
 				</div>
-				<ul class="pc-shelf">
-					{#each suggestions.items.slice(0, 3) as s, i (s.dishId)}<li><DishCard {...card(s, i, false)} /></li>{/each}
+				<ul class="pc-shelf is-grid">
+					{#each suggestions.items.slice(0, 4) as s, i (s.dishId)}<li><DishCard {...card(s, i, false)} /></li>{/each}
 				</ul>
 			</section>
 		{/if}
@@ -189,10 +189,9 @@
 				<h2 class="pc-sh__title" id="ranked-h">{shownMeal ? mealLabel[shownMeal] : 'Any meal'} · by what you have</h2>
 				<span class="pc-sh__meta">{suggestions.offset + 1}–{suggestions.offset + suggestions.items.length} of {suggestions.total}</span>
 			</div>
-			<ul class="pc-shelf">
+			<ul class="pc-shelf is-grid">
 				{#each suggestions.items as s, i (s.dishId)}
 					<li>
-						{#if s.variationCount > 1}<p class="pc-caption versions">{s.dishName} · {s.variationCount} versions</p>{/if}
 						<DishCard {...card(s, i, true)} />
 					</li>
 				{/each}
@@ -252,9 +251,6 @@
 	}
 	.pc-empty {
 		margin-top: var(--space-5);
-	}
-	.versions {
-		margin: 0 var(--space-1) var(--space-2);
 	}
 	.pager {
 		justify-content: center;

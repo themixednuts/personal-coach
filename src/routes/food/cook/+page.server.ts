@@ -23,7 +23,7 @@ export const load: PageServerLoad = async (event) => {
 		event,
 		Effect.all(
 			[
-				whenAvailable(suggest({ meal, cookNow, maxMinutes: quick, offset, limit: 6 })),
+				whenAvailable(suggest({ meal, cookNow, maxMinutes: quick, offset, limit: 8 })),
 				whenAvailable(listPantry),
 				whenAvailable(readStaples)
 			],
