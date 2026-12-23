@@ -202,7 +202,6 @@
 	/* One height, so a taller card off screen doesn't push the next section away. */
 	.glance {
 		align-items: stretch;
-		margin-bottom: calc(var(--space-3) * -1);
 	}
 	.glance .pc-glance {
 		height: 100%;

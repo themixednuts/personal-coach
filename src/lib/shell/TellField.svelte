@@ -25,7 +25,8 @@
 				bind:value={text}
 				autocomplete="off"
 				maxlength="500"
-				placeholder="e.g. weighed 182.4 · pushups 12 · +2 limes"
+				placeholder="weighed 182.4"
+				aria-describedby="{id}-examples"
 				enterkeyhint="go"
 			/>
 		</div>
@@ -43,6 +44,7 @@
 		/>
 		<button class="pc-btn pc-btn--primary">Check</button>
 	</div>
+	<p class="pc-footnote" id="{id}-examples">Also "pushups 12" or "+2 limes". You check it before anything is saved.</p>
 </form>
 
 <style>

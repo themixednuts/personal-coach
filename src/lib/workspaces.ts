@@ -39,12 +39,16 @@ export const subTabs: Partial<Record<TabId, { label: string; href: string }[]>> 
 	]
 };
 
-/** The tab a path belongs to (Today for `/` and screens outside every area). */
-export function lensFor(pathname: string): TabId {
+/** Screens that open from Today and lead back to it. */
+const todayPaths = ['/', '/week', '/tell'];
+
+/** The tab a path belongs to; none for Settings, Goals and anything else outside the areas. */
+export function lensFor(pathname: string): TabId | null {
+	if (todayPaths.includes(pathname)) return 'today';
 	const found = allTabs.find(
 		(t) => t.id !== 'today' && (pathname === t.href || pathname.startsWith(`${t.href}/`))
 	);
-	return found?.id ?? 'today';
+	return found?.id ?? null;
 }
 
 /**

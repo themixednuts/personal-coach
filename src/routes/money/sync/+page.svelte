@@ -215,12 +215,6 @@
 </div>
 
 <style>
-	.intro {
-		margin-bottom: var(--space-3);
-	}
-	.sync > section {
-		margin-top: var(--space-4);
-	}
 	.entry {
 		flex-wrap: wrap;
 		gap: var(--space-2);

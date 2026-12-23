@@ -67,6 +67,8 @@
 	--tabbar: 84px;
 
 	--font-sans: 'DM Sans Variable', 'DM Sans', system-ui, -apple-system, sans-serif;
+	--font-mono:
+		ui-monospace, 'SF Mono', SFMono-Regular, 'Cascadia Mono', Consolas, 'Roboto Mono', monospace;
 	--fs-large-title: 32px;
 	--fs-title: 22px;
 	--fs-headline: 16px;
@@ -231,6 +233,10 @@ summary {
 }
 
 /* ---------- Type ---------- */
+:is(code, kbd, pre) {
+	font-family: var(--font-mono);
+	font-size: 0.94em;
+}
 .pc-large-title {
 	font-size: 32px;
 	line-height: 38px;
@@ -574,7 +580,8 @@ summary {
 	display: flex;
 	align-items: flex-start;
 	gap: var(--space-3);
-	margin: 0 calc(var(--space-4) * -1);
+	/* The room under the cards is for their shadows; it doesn't push the next section away. */
+	margin: 0 calc(var(--space-4) * -1) calc(var(--space-3) * -1);
 	padding: 2px var(--space-4) var(--space-3);
 	overflow-x: auto;
 	scrollbar-width: none;
@@ -761,6 +768,10 @@ summary {
 	gap: var(--space-3);
 }
 /* Two columns on wide screens, one on phones. */
+/* The page title already has room under it. */
+.pc-head + section > .pc-sh:first-child {
+	margin-top: var(--space-2);
+}
 .pc-cols {
 	display: block;
 }
@@ -2012,6 +2023,12 @@ button.pc-tick::after {
 	height: 10px;
 	box-shadow: 0 0 0 2px var(--surface);
 }
+/* A word wider than the tile: one line with an ellipsis, as the clamp only ends whole words. */
+.pc-product__name.is-long {
+	display: block;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
 .pc-product__name {
 	display: -webkit-box;
 	overflow: hidden;
@@ -2023,12 +2040,6 @@ button.pc-tick::after {
 	-webkit-box-orient: vertical;
 }
 .pc-product__qty {
-/* A word wider than the tile: one line with an ellipsis, as the clamp only ends whole words. */
-.pc-product__name.is-long {
-	display: block;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
 	color: var(--ink-3);
 	font-size: 12px;
 	font-weight: 500;
@@ -2146,10 +2157,15 @@ button.pc-tick::after {
 	vector-effect: non-scaling-stroke;
 }
 .pc-chart__dot {
-	fill: var(--surface);
+	fill: none;
 	stroke: var(--ink-3);
-	stroke-width: 1.5;
+	stroke-width: 9;
+	stroke-linecap: round;
 	vector-effect: non-scaling-stroke;
+}
+.pc-chart__dot.is-fill {
+	stroke: var(--surface);
+	stroke-width: 6;
 }
 
 /* Lucide's dumbbell is diagonal; the design draws it level (Train). */
@@ -2169,10 +2185,6 @@ button.pc-tick::after {
 		.pc-tile,
 		.pc-glance,
 		.pc-side__item
-.pc-chart__dot.is-fill {
-	stroke: var(--surface);
-	stroke-width: 6;
-}
 	) {
 		transition:
 			background-color 0.15s ease,

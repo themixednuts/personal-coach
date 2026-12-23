@@ -79,7 +79,7 @@
 	<div class="pc-cols">
 		<div>
 			<div class="pc-dish__img hero" class:is-green={!recipe.imageUrl}>
-				<CookingPot size={34} strokeWidth={1.6} aria-hidden="true" />
+				<CookingPot size={recipe.imageUrl ? 34 : 26} strokeWidth={1.6} aria-hidden="true" />
 				{#if recipe.imageUrl}
 					<img src={recipe.imageUrl} alt="" width="1200" height="750" decoding="async" />
 				{:else}
@@ -244,6 +244,17 @@
 	.hero {
 		overflow: hidden;
 		border-radius: var(--radius-lg);
+	}
+	/* No photo: a short strip says so, and the recipe starts where you can see it. */
+	.hero.is-green {
+		display: flex;
+		justify-content: center;
+		gap: var(--space-3);
+		aspect-ratio: auto;
+		height: 72px;
+	}
+	.hero.is-green .pc-dish__badge {
+		position: static;
 	}
 	.hero:not(.is-green) {
 		background: var(--surface-3);

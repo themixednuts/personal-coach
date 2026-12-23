@@ -171,6 +171,7 @@
 	const optionLabel = (clip: MediaItem, index: number) => known(clip) || `Clip ${index + 1} of ${clips.length}`;
 
 	const seconds = $derived(length && Number.isFinite(length) ? length : (current?.durationMs ?? 0) / 1000);
+	const about = $derived(current ? [known(current), seconds ? clock(seconds) : null].filter(Boolean).join(' · ') : '');
 </script>
 
 <section class="local-video" aria-labelledby="{uid}-title">
@@ -218,18 +219,16 @@
 
 	{#if clips.length > 1}
 		<label class="row-field">
-			<span>Clip</span>
+			<span>Show</span>
 			<select value={current?.id ?? ''} onchange={(e) => select(e.currentTarget.value)}>
-				{#each clips as clip (clip.id)}
-					<option value={clip.id}>{optionLabel(clip)}</option>
+				{#each clips as clip, index (clip.id)}
+					<option value={clip.id}>{optionLabel(clip, index)}</option>
 				{/each}
 			</select>
 		</label>
 	{/if}
 
-	{#if status === 'ready' && current}
-		<p class="muted meta">{optionLabel(current)}{seconds ? ` · ${clock(seconds)}` : ''}</p>
-	{/if}
+	{#if status === 'ready' && current && about}<p class="muted meta">{about}</p>{/if}
 
 	{#if timing && status === 'ready'}
 		<fieldset class="timing">

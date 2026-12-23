@@ -134,10 +134,8 @@
 </div>
 
 <style>
-	.tell {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
-		gap: var(--space-4);
+	.tell > :global(.pc-head ~ * + *) {
+		margin-top: var(--space-4);
 	}
 	.result,
 	.agent {

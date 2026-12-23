@@ -122,11 +122,6 @@
 </div>
 
 <style>
-	.ingredients {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
-		gap: var(--space-5);
-	}
 	.source {
 		flex-wrap: wrap;
 		gap: var(--space-2);

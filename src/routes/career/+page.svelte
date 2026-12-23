@@ -529,6 +529,10 @@
 		margin-top: var(--space-1);
 		color: var(--ink-2);
 	}
+	/* The column's gap is part of the room above a section. */
+	.detail section > .pc-sh {
+		margin-top: var(--space-3);
+	}
 	.stage-change {
 		justify-self: start;
 	}
