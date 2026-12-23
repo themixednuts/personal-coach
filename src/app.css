@@ -81,6 +81,8 @@
 	/* App layout and motion */
 	--gutter: var(--space-4);
 	--side-w: 248px;
+	/* A desktop page's column: 980px as drawn at 1440, wider when the window has the room. */
+	--page-w: clamp(980px, 68vw, 1280px);
 	--ease: ease;
 	--ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
 	--dur: 150ms;
@@ -222,7 +224,7 @@ summary {
 }
 @media (min-width: 60rem) {
 	.page {
-		max-width: calc(980px + 2 * var(--space-8));
+		max-width: calc(var(--page-w) + 2 * var(--space-8));
 		margin-inline: 0;
 		padding: 0 var(--space-8) var(--space-10);
 	}
@@ -763,7 +765,11 @@ summary {
 		gap: var(--space-6);
 		align-items: start;
 	}
-	.pc-cols > div > :first-child {
+	.pc-cols:not(:first-child) {
+		margin-top: var(--space-6);
+	}
+	.pc-cols > div > :first-child,
+	.pc-cols > div > section:first-child > .pc-sh:first-child {
 		margin-top: 0;
 	}
 }

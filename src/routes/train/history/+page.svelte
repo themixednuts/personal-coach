@@ -1,7 +1,10 @@
 <script lang="ts">
 	import { enhance, type SubmitFunction } from '$app/forms';
 	import { invalidate } from '$app/navigation';
-	import { ChevronRight, History, X } from '@lucide/svelte';
+	import { page } from '$app/state';
+	import { ChevronLeft, ChevronRight, History, X } from '@lucide/svelte';
+	import { clockTime as time, dateLabel as dayName } from '#lib/dates.js';
+	import SessionDetail from '#lib/fitness/SessionDetail.svelte';
 	import { besideSessions, measures, type HealthWorkout } from '#lib/health.js';
 	import { postAction } from '#lib/ui/action.js';
 	import { showToast } from '#lib/ui/toast.svelte.js';
@@ -14,9 +17,8 @@
 	 */
 	let { data, form }: PageProps = $props();
 
-	const dayName = (iso: string) =>
-		new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date(`${iso}T12:00`));
-	const time = (iso: string) => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
+	/** Phones show the list or one workout; wide screens show both. */
+	const picked = $derived(page.url.searchParams.has('session'));
 	const sessions = $derived(data.history.flatMap((d) => d.sessions.map((s) => ({ ...s, date: d.date }))));
 	const beside = $derived(besideSessions(data.health ?? [], sessions));
 	type Alone = HealthWorkout & { date: string };
@@ -61,7 +63,8 @@
 	Measured by Apple Health{workout.sourceName ? ` · ${workout.sourceName}` : ''}
 {/snippet}
 
-<div class="page history">
+<div class="page history" class:picked>
+<div class="overview">
 	{#if data.active}
 		<div class="pc-card is-flush live">
 		<a class="pc-row" href="/train/workout?session={data.active.id}">
@@ -113,7 +116,7 @@
 					{:else}
 					{@const s = item.session}
 					<li>
-						<a class="pc-row" href="/train/workout?session={s.id}">
+						<a class="pc-row" href="?session={s.id}" data-sveltekit-noscroll aria-current={s.id === data.openId ? 'true' : undefined}>
 							<span class="pc-row__body">
 								<span class="pc-row__title">{s.title}</span>
 								<span class="pc-row__sub">{dayName(s.date)} · finished <span class="pc-num">{time(s.finishedAt)}</span></span>
@@ -144,8 +147,49 @@
 		{/if}
 	</section>
 </div>
+{#if data.openId}
+	<section class="detail" aria-label="Workout">
+		<a class="pc-back back" href="/train/history" data-sveltekit-noscroll><ChevronLeft size={22} aria-hidden="true" />History</a>
+		{#if data.open}
+			<SessionDetail session={data.open} unit={data.unit} />
+		{:else}
+			<p class="pc-section-note">This workout didn't load. Reload to try again.</p>
+		{/if}
+	</section>
+{/if}
+</div>
 
 <style>
+	@media not (min-width: 60rem) {
+		.history:not(.picked) .detail,
+		.history.picked .overview {
+			display: none;
+		}
+	}
+	.back {
+		margin-left: calc(var(--space-2) * -1);
+	}
+	@media (min-width: 60rem) {
+		.history:has(.detail) {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+			align-items: start;
+			gap: var(--space-6);
+		}
+		.detail {
+			position: sticky;
+			top: var(--space-6);
+		}
+		.detail :global(.pc-head) {
+			padding-top: 0;
+		}
+		.back {
+			display: none;
+		}
+		.overview .pc-row[aria-current='true'] {
+			background: var(--surface-2);
+		}
+	}
 	.live {
 		margin-bottom: var(--space-3);
 	}

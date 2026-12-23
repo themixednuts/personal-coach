@@ -76,7 +76,7 @@
 		{#if data.pages > 1}
 			<p class="pc-section-note range pc-num" aria-live="polite">{fmt(first)}–{fmt(last)} of {fmt(data.total)}</p>
 		{/if}
-		<ul class="pc-card is-flush pc-list">
+		<ul class="pc-card is-flush pc-list moves">
 			{#each data.items as exercise (exercise.id)}
 				{@const pref = data.prefs[exercise.id]}
 				<li>
@@ -159,6 +159,63 @@
 	.pc-list :global(.pref) {
 		flex: none;
 		color: var(--ink-3);
+	}
+	/* Wide screens: a grid of pictures instead of a long list. */
+	@media (min-width: 60rem) {
+		.pc-card.moves {
+			display: grid;
+			grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+			gap: var(--space-4);
+			overflow: visible;
+			border-radius: 0;
+			background: none;
+			box-shadow: none;
+		}
+		.moves > li {
+			position: relative;
+			overflow: hidden;
+			border: 0;
+			border-radius: var(--radius-lg);
+			background: var(--surface);
+			box-shadow: var(--shadow-card);
+		}
+		.moves .pc-row {
+			flex-direction: column;
+			align-items: stretch;
+			gap: 0;
+			height: 100%;
+			padding: 0;
+		}
+		.moves .pc-thumb {
+			width: 100%;
+			height: auto;
+			aspect-ratio: 16 / 10;
+			border-radius: 0;
+		}
+		.moves .pc-row__body {
+			padding: var(--space-3) 14px 14px;
+		}
+		.moves .pc-row__title {
+			font-size: 15px;
+			line-height: 20px;
+		}
+		.moves .pc-row__sub {
+			font-size: 13px;
+			line-height: 18px;
+		}
+		.moves :global(.pc-row__chev) {
+			display: none;
+		}
+		.moves :global(.pref) {
+			position: absolute;
+			top: var(--space-2);
+			right: var(--space-2);
+			box-sizing: content-box;
+			padding: 6px;
+			border-radius: var(--radius-full);
+			background: var(--surface);
+			color: var(--ink-2);
+		}
 	}
 	.range {
 		padding: 0 var(--space-1) var(--space-2);

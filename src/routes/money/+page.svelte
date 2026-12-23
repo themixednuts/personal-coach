@@ -179,6 +179,7 @@
 
 		<SyncStrip counts={view.summary.outbox} />
 
+		<div class="pc-cols"><div>
 		{#if overspent.length}
 			<a class="pc-card overspent" href={inspectHref(overspent[0].id)} onclick={(e) => inspect(e, overspent[0].id)}>
 				<span class="pc-dot pc-dot--soon" aria-hidden="true"></span>
@@ -247,6 +248,7 @@
 			</div>
 		{/if}
 
+		</div><div>
 		{#if view.summary.groceryCategoryIds.length}
 			<a class="pc-card grocery" href="/money/groceries">
 				<ShoppingBasket size={18} aria-hidden="true" />
@@ -254,8 +256,16 @@
 				<ChevronRight size={16} aria-hidden="true" />
 			</a>
 		{/if}
+		{@render cashEntry()}
+		</div></div>
 	{/if}
 
+	{#if !plan}
+		<div class="pc-cols"><div>{@render cashEntry()}</div><div class="waiting">{#if view.gate}<SyncStrip counts={view.summary.outbox} />{/if}</div></div>
+	{/if}
+</div>
+
+{#snippet cashEntry()}
 	<section aria-labelledby="add-h">
 		<div class="pc-sh"><h2 class="pc-sh__title" id="add-h">Add a cash entry</h2><span class="pc-sh__meta">kept here until it has details</span></div>
 		<form class="pc-card expense" method="POST" action="?/expense" data-form="expense" use:enhance={submitChange(busy, () => entry?.reset())} bind:this={entry}>
@@ -279,8 +289,7 @@
 			<p class="pc-row__meta">It isn't in your budget or any balance until you pick its account, payee and category.</p>
 		</form>
 	</section>
-	{#if view.gate}<SyncStrip counts={view.summary.outbox} />{/if}
-</div>
+{/snippet}
 
 {#if plan}
 	<Sheet

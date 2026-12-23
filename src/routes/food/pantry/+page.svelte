@@ -130,6 +130,7 @@
 <svelte:head><title>Pantry · Food</title></svelte:head>
 
 <div class="page pantry">
+<div class="pc-cols"><div>
 	<div class="pc-searchrow">
 		<form class="pc-search" method="GET" role="search" data-sveltekit-keepfocus data-sveltekit-replacestate data-sveltekit-noscroll>
 			<Search size={18} aria-hidden="true" />
@@ -190,6 +191,7 @@
 		{/each}
 	{/if}
 
+	</div><div>
 	{#if data.staples}
 		<section id="staples" aria-labelledby="staples-h">
 			<div class="pc-sh">
@@ -228,6 +230,7 @@
 			<p class="pc-callout">A dish's missing ingredients can't be saved to a list yet. Each dish shows what is missing and its known prices.</p>
 		</div>
 	</section>
+	</div></div>
 </div>
 
 <Sheet id="pantry-item" title={item?.name ?? 'Item'} bind:open={itemOpen} initiallyOpen={!!data.item}>

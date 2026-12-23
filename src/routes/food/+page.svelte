@@ -142,6 +142,7 @@
 		<a class="pc-iconbtn" href={`?day=${shift(data.day, 7)}`} data-sveltekit-noscroll aria-label="Next week"><ChevronRight size={20} aria-hidden="true" /></a>
 	</nav>
 
+	<div class="day">
 	<section class="pc-card summary" aria-label="{isToday ? 'Today' : dayLabel}: energy and macros">
 		<div class="top">
 			<div class="pc-ring" style:width="132px" style:height="132px">
@@ -221,6 +222,7 @@
 			</div>
 		{/if}
 	</section>
+	</div>
 </div>
 
 <Sheet id="log-food" title="Log food" bind:open={composing} initiallyOpen={!!form?.message || !!data.lookup}>
@@ -379,6 +381,25 @@
 	.week a[aria-current='date'] .dn {
 		background: var(--ink);
 		color: var(--surface);
+	}
+
+	/* Wider than the drawn 1440: the diary beside its summary. */
+	@media (min-width: 100rem) {
+		.day {
+			display: grid;
+			grid-template-columns: 25rem minmax(0, 1fr);
+			grid-template-rows: auto 1fr;
+			align-items: start;
+			gap: 0 var(--space-6);
+		}
+		.summary {
+			position: sticky;
+			top: var(--space-6);
+			grid-row: 1 / 3;
+		}
+		.log-row {
+			margin-top: 0;
+		}
 	}
 
 	/* ---- Summary ---- */

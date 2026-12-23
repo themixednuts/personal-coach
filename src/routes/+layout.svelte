@@ -25,9 +25,11 @@
 	const subs = $derived(subTabs[lens] ?? []);
 	// Tab roots get the large title (and sub-tabs); deeper screens bring their own navbar.
 	const root = $derived(path === '/' || path === tabById(lens)?.href || subs.some((s) => s.href === path));
-	// On phones an open Today item (`?item=`) or lead (`?lead=`) is its own screen with a back link.
+	// On phones an open Today item (`?item=`), lead (`?lead=`) or workout (`?session=`) is its own screen with a back link.
 	const itemOpen = $derived(
-		(path === '/' && page.url.searchParams.has('item')) || (path === '/career' && page.url.searchParams.has('lead'))
+		(path === '/' && page.url.searchParams.has('item')) ||
+			(path === '/career' && page.url.searchParams.has('lead')) ||
+			(path === '/train/history' && page.url.searchParams.has('session'))
 	);
 	let happenedOpen = $state(false);
 

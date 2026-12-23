@@ -7,7 +7,7 @@ import {
 	removeHealthWorkout,
 	restoreHealthWorkout
 } from '#lib/server/health.js';
-import { activeSession, daySummary } from '#lib/server/plan.js';
+import { activeSession, daySummary, readPlan, readSession } from '#lib/server/plan.js';
 import type { Actions, PageServerLoad } from './$types.js';
 
 const days = 14;
@@ -39,8 +39,37 @@ export const load: PageServerLoad = async (event) => {
 			{ concurrency: 'unbounded' }
 		)
 	);
+	// The workout beside the list: the one asked for, else the newest.
+	const sessions = summaries.flatMap((s) => s?.finishedSessions ?? []);
+	const asked = event.url.searchParams.get('session');
+	const newest = [...sessions].sort(
+		(a, b) => Date.parse(b.finishedAt) - Date.parse(a.finishedAt)
+	)[0];
+	const openId = sessions.some((s) => s.id === asked) ? asked : (newest?.id ?? null);
+	const [open, plan] = openId
+		? await runLoad(
+				event,
+				Effect.all([whenAvailable(readSession(openId)), whenAvailable(readPlan)], {
+					concurrency: 'unbounded'
+				})
+			)
+		: [null, null];
 	return {
 		days,
+		openId,
+		unit: plan?.units ?? 'lb',
+		open:
+			open?.finishedAt && open.summary
+				? {
+						title: open.workout.title,
+						startedAt: open.startedAt,
+						finishedAt: open.finishedAt,
+						sets: open.summary.sets,
+						reps: open.summary.reps,
+						volumeLb: open.summary.volumeLb,
+						logged: open.logged
+					}
+				: null,
 		active: active ? { id: active.id, title: active.workout.title } : null,
 		// Days whose read failed stay unknown rather than looking like rest days.
 		missing: summaries.filter((s) => !s).length,

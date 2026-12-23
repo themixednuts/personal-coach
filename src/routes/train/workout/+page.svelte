@@ -1014,7 +1014,7 @@
 	/* Wide: the demonstration and its cues beside the sets. */
 	@media (min-width: 48rem) {
 		.workout {
-			max-width: calc(980px + 2 * var(--space-8));
+			max-width: calc(var(--page-w) + 2 * var(--space-8));
 			margin-inline: 0;
 			padding-inline: var(--space-8);
 		}

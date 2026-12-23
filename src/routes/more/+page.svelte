@@ -10,20 +10,20 @@
 	const current = $derived(appearance ?? data.appearance);
 	const tabs = $derived(data.tabs.map(tabById).filter((t): t is Tab => !!t));
 
-	const setup = $derived([
+	const setup = [
 		{ name: 'Goals', detail: 'Body, targets, cuisines', href: '/goals', icon: Target },
-		{ name: 'My plan', detail: 'Schedule, places, equipment', href: '/train/plan', icon: SlidersHorizontal },
-		{ name: 'Ingredient matches', detail: 'USDA nutrition for recipe ingredients', href: '/food/ingredients', icon: Apple },
 		{ name: 'Budget', detail: 'Connection for Money', href: '/more/budget', icon: Wallet },
 		{ name: 'Voice', detail: 'Speech in Tell the coach', href: '/more/voice', icon: Mic },
 		{ name: 'Apple Health', detail: 'Weight and workouts from your iPhone', href: '/more/health', icon: HeartPulse },
-		{ name: 'Devices', detail: 'Paired iPhone, Watch and Windows apps', href: '/more/devices', icon: MonitorSmartphone },
-		{ name: 'Tab order', detail: tabs.map((t) => t.label).join(', '), href: '#customize', icon: PanelTop }
-	]);
-	const places = [
+		{ name: 'Devices', detail: 'Paired iPhone, Watch and Windows apps', href: '/more/devices', icon: MonitorSmartphone }
+	];
+	const places = $derived([
+		{ name: 'Tab order', detail: tabs.map((t) => t.label).join(', '), href: '#customize', icon: PanelTop },
+		{ name: 'My plan', detail: 'Schedule, places, equipment', href: '/train/plan', icon: SlidersHorizontal },
+		{ name: 'Ingredient matches', detail: 'USDA nutrition for recipe ingredients', href: '/food/ingredients', icon: Apple },
 		{ name: 'Week', detail: '7-day overview', href: '/week', icon: CalendarDays },
 		{ name: 'Progress', detail: 'Clips and photos', href: '/train/progress', icon: Video }
-	];
+	]);
 
 	// Applies at once; the cookie keeps it for the server-rendered first paint.
 	async function choose(event: Event) {
@@ -66,7 +66,7 @@
 <div class="page narrow">
 	<PageHeader title="Settings" back={{ href: '/', label: 'Today' }} />
 
-	<nav class="group" aria-label="Setup">{@render rows(setup)}</nav>
+	<nav class="group" aria-label="Setup" data-in-split>{@render rows(setup)}</nav>
 
 	<section class="group" id="appearance" aria-labelledby="appearance-title">
 		<h2 class="pc-sh" id="appearance-title">Appearance</h2>

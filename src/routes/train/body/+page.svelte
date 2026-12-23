@@ -122,6 +122,7 @@
 {/snippet}
 
 <div class="page body">
+<div class="pc-cols"><div>
 	<section class="pc-card" aria-labelledby="trend-h">
 		<div class="pc-card__head">
 			<div>
@@ -196,6 +197,7 @@
 		{/if}
 	</section>
 
+	</div><div>
 	<section aria-labelledby="health-h">
 		<div class="pc-sh">
 			<h2 class="pc-sh__title" id="health-h">Apple Health</h2>
@@ -262,6 +264,7 @@
 			</a>
 		</div>
 	</section>
+	</div></div>
 </div>
 
 <!-- StWeigh -->

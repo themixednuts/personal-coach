@@ -53,7 +53,7 @@
 
 {#if back}
 	<header class="pc-navbar">
-		<a class="pc-back" href={back.href}><ChevronLeft size={22} aria-hidden="true" />{back.label}</a>
+		<a class="pc-back" href={back.href} data-to={back.href === '/more' || back.href === '/train/plan' ? 'home' : undefined}><ChevronLeft size={22} aria-hidden="true" />{back.label}</a>
 		<span class="pc-navbar__title" aria-hidden="true">{title}</span>
 		<div class="pc-navbar__end">{@render tools()}</div>
 	</header>
