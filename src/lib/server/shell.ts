@@ -6,13 +6,17 @@
  * its contract fails the shell (502): drift is never shown as "unknown".
  */
 import type { RequestEvent } from '@sveltejs/kit';
-import { Effect } from 'effect';
+import { Duration, Effect } from 'effect';
+import { gateWord } from '#lib/money/labels.js';
+import { money as amount } from '#lib/money.js';
 import type { TabId } from '#lib/workspaces.js';
 import { readAgenda, readExpected, type Agenda } from './agenda.js';
 import { readWeights, type Weights } from './body.js';
 import { readSummary } from './career.js';
 import { whenAvailable } from './effect/errors.js';
 import { runLoad } from './effect/sveltekit.js';
+import { budgetRead } from './money/api.js';
+import { MonthPlan } from './money/contracts.js';
 import { readDiary, today } from './nutrition.js';
 import { daySummary, readPlan, type DaySummary } from './plan.js';
 
@@ -49,6 +53,32 @@ export type Glance = {
 	known: boolean;
 };
 
+/** This month's Ready to assign, or the word for why there is none. */
+type MoneyNow = { value: string; known: boolean };
+
+/**
+ * Asks the budget, which is another server: every page waits for the shell, so after a second and a
+ * half it goes on without the figure.
+ */
+const readMoney = whenAvailable(budgetRead('months/current', MonthPlan)).pipe(
+	Effect.map((read): MoneyNow | null =>
+		read?.kind === 'live'
+			? {
+					value: amount(read.data.readyToAssignMilliunits, {
+						currency: read.data.currencyCode
+					}),
+					known: true
+				}
+			: read?.kind === 'unavailable'
+				? { value: gateWord[read.status] ?? 'Not connected', known: false }
+				: null
+	),
+	Effect.timeoutOrElse({
+		duration: Duration.millis(1500),
+		orElse: () => Effect.succeed(null)
+	})
+);
+
 const fmt = (n: number) => new Intl.NumberFormat('en-US').format(Math.round(n));
 
 function readGlance(input: {
@@ -58,8 +88,9 @@ function readGlance(input: {
 		| { target: number | null; known: number | null; missing: number; remaining: number | null }
 		| undefined;
 	weights: Weights | null;
+	money: MoneyNow | null;
 }): Glance[] {
-	const { agenda, fitness, calories, weights } = input;
+	const { agenda, fitness, calories, weights, money } = input;
 	const cards: Glance[] = [];
 
 	if (calories && calories.target !== null && calories.remaining !== null && !calories.missing)
@@ -161,15 +192,13 @@ function readGlance(input: {
 		known: false
 	});
 
-	// Money comes from the budget (ynab-rs API, owner 20:50). TODO(ynab-rs): not connected yet,
-	// so the card says so instead of showing any figure as current.
 	cards.push({
 		id: 'money',
 		label: 'Money',
-		value: 'Not connected',
-		note: 'Budget not connected',
+		value: money?.value ?? 'Unknown',
+		note: money?.known ? 'to assign' : money ? 'Your budget' : "Your budget didn't answer",
 		href: '/money',
-		known: false
+		known: !!money?.known
 	});
 
 	return cards;
@@ -179,7 +208,7 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 	const day = today();
 	const now = new Date();
 	// Each source is optional (its pill goes quiet); a contract mismatch fails the shell.
-	const [agenda, diary, weights, plan, fitness, career, expected] = await runLoad(
+	const [agenda, diary, weights, plan, fitness, career, expected, money] = await runLoad(
 		event,
 		Effect.all(
 			[
@@ -189,7 +218,8 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 				whenAvailable(readPlan),
 				whenAvailable(daySummary(day)),
 				whenAvailable(readSummary(day)),
-				whenAvailable(readExpected)
+				whenAvailable(readExpected),
+				readMoney
 			],
 			{ concurrency: 'unbounded' }
 		)
@@ -221,7 +251,7 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 			text: diary.entries.length ? `${diary.entries.length} logged` : 'none logged'
 		};
 
-	status.money = { text: 'not connected' };
+	if (money) status.money = { text: money.known ? money.value : money.value.toLowerCase() };
 
 	let nextStep: { leadId: string; text: string } | null = null;
 	if (career) {
@@ -240,7 +270,7 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 		else status.career = { text: career.counts.active ? `${career.counts.active} open` : 'clear' };
 	}
 
-	const glance = readGlance({ agenda, fitness, calories, weights });
+	const glance = readGlance({ agenda, fitness, calories, weights, money });
 
 	return {
 		agenda,

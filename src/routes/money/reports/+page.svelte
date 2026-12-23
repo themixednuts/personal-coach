@@ -34,7 +34,11 @@
 	{#if view.gate}
 		<MoneyGate gate={view.gate} glance={false} />
 	{:else if view.refused}
-		<p class="pc-callout" role="alert">{view.refused.message}</p>
+		<section class="pc-empty" aria-labelledby="refused-h">
+			<h2 class="pc-empty__title" id="refused-h">Your budget refused this</h2>
+			<p class="pc-empty__body">{view.refused.message}</p>
+			<div class="pc-actions"><a class="pc-btn" href="/money/reports">This month</a></div>
+		</section>
 	{:else if spending}
 		<section class="pc-card" aria-labelledby="spend-h">
 			<div class="pc-card__head">

@@ -60,7 +60,7 @@
 		{#if !live.categoryIds.length}
 			<section class="pc-empty" aria-labelledby="none-h">
 				<h2 class="pc-empty__title" id="none-h">Choose your grocery categories</h2>
-				<p class="pc-empty__body">{live.message ?? 'Pick the categories your groceries go in; their transactions show up here.'}</p>
+				<p class="pc-empty__body">Pick the categories your groceries go in; their transactions show up here.</p>
 				<div class="pc-actions"><a class="pc-btn pc-btn--primary" href="/more/budget#groceries-h">Choose categories</a></div>
 			</section>
 		{:else}

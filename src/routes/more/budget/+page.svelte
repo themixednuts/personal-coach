@@ -50,7 +50,7 @@
 <div class="page narrow">
 	<PageHeader title="Budget" back={{ href: '/more', label: 'Settings' }} />
 
-	{#if data.connected && status.status === 'connected'}<p class="pc-callout" role="status">Connected to {status.budget?.name ?? 'your budget'}.</p>{/if}
+	{#if data.connected && status.status === 'connected'}<p class="pc-callout connected" role="status">Connected to {status.budget?.name ?? 'your budget'}.</p>{/if}
 
 	<section class="pc-card state" aria-labelledby="state-h" data-state={key}>
 		<div class="head">
@@ -105,7 +105,7 @@
 
 	{#if waiting}
 		<p class="pc-row__meta outbox">
-			{waiting} {waiting === 1 ? 'change is' : 'changes are'} kept here{status.outbox.outcomeUnknown ? ' until your budget confirms them; some may already be saved' : ', not in your budget'}. <a href="/money/sync">Waiting to sync</a>
+			{waiting} {waiting === 1 ? 'change is' : 'changes are'} kept here{status.outbox.outcomeUnknown ? waiting === 1 ? ' until your budget confirms it; it may already be saved' : ' until your budget confirms them; some may already be saved' : ', not in your budget'}. <a href="/money/sync">Waiting to sync</a>
 		</p>
 	{/if}
 
@@ -154,6 +154,14 @@
 	section + section,
 	.state + * {
 		margin-top: var(--space-4);
+	}
+	.connected {
+		margin: 0 var(--space-1) var(--space-3);
+	}
+	.pc-check-row input {
+		width: 20px;
+		height: 20px;
+		accent-color: var(--ink);
 	}
 	.state,
 	.stack {
