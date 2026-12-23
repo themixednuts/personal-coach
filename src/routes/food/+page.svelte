@@ -67,7 +67,7 @@
 	}
 	let code = $derived(prefill?.code ?? '');
 	// With JavaScript, Look up sends only the barcode, not the half-filled form.
-	function lookUp(event: MouseEvent) {
+	function lookUp(event: Event) {
 		event.preventDefault();
 		if (code.trim()) scanned(code.trim());
 	}
@@ -264,11 +264,13 @@
 			};
 		}}
 	>
+		<!-- Enter presses a form's first button, and that would be Look up. -->
+		<button class="pc-sr" tabindex="-1" aria-hidden="true">Add</button>
 		<div class="panel scan">
 			<BarcodeScanner ondetect={scanned} />
 			<div class="pc-field">
 				<label for="barcode-code">Barcode</label>
-				<input id="barcode-code" name="barcode" inputmode="numeric" autocomplete="off" placeholder="Barcode number" bind:value={code} />
+				<input id="barcode-code" name="barcode" inputmode="numeric" autocomplete="off" placeholder="Barcode number" bind:value={code} onkeydown={(event) => event.key === 'Enter' && lookUp(event)} />
 				<button class="pc-btn pc-btn--sm" formmethod="GET" formaction="#log-food" formnovalidate onclick={lookUp}>Look up</button>
 			</div>
 			{#if lookupMessage}<p class="error" role="alert">{lookupMessage}</p>{/if}

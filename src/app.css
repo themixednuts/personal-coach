@@ -176,6 +176,11 @@ progress {
 	outline: 2.5px solid var(--done);
 	outline-offset: 2px;
 }
+/* The card clips its rows, so their ring goes inside. */
+.is-flush :is(a, button, summary).pc-row:focus-visible {
+	outline-offset: -3px;
+	border-radius: var(--radius-md);
+}
 ::selection {
 	background: var(--done-tint);
 }
@@ -1225,8 +1230,9 @@ summary {
 }
 .pc-fields {
 	display: grid;
+	--fields-radius: var(--radius-lg);
 	overflow: hidden;
-	border-radius: var(--radius-lg);
+	border-radius: var(--fields-radius);
 	background: var(--surface);
 	box-shadow: var(--shadow-card);
 }
@@ -1240,10 +1246,10 @@ summary {
 		inset 0 1px 0 var(--hairline);
 }
 .pc-fields > .pc-field:first-child {
-	border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+	border-radius: var(--fields-radius) var(--fields-radius) 0 0;
 }
 .pc-fields > .pc-field:last-child {
-	border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+	border-radius: 0 0 var(--fields-radius) var(--fields-radius);
 }
 .pc-fields > .pc-field:only-child {
 	border-radius: inherit;

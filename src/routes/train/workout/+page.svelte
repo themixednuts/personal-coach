@@ -197,7 +197,8 @@
 		if (!ex || ex.rows[row].done) return;
 		select(row, field);
 		padOpen = pointer ? pointer !== 'mouse' : matchMedia('(pointer: coarse)').matches;
-		if (!padOpen) requestAnimationFrame(() => input.select());
+		// Selecting also focuses, which would pull a quick Tab back.
+		if (!padOpen) requestAnimationFrame(() => document.activeElement === input && input.select());
 	}
 	function closePad() {
 		padOpen = false;

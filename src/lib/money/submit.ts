@@ -21,6 +21,8 @@ export const submitChange =
 				if (result.type === 'success' && result.data && 'ok' in result.data) {
 					// A form that adds something starts empty next time (`data-clear`).
 					if ('clear' in formElement.dataset) formElement.reset();
+					// An earlier refusal or preview is answered now.
+					await applyAction({ ...result, data: undefined });
 					done();
 					await invalidateAll();
 					showToast(String(result.data.message));

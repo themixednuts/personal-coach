@@ -462,8 +462,11 @@
 		gap: var(--space-3);
 	}
 	.expense .pc-fields {
-		border-radius: var(--radius-md);
+		--fields-radius: var(--radius-md);
 		box-shadow: inset 0 0 0 1.5px var(--line);
+	}
+	.expense .pc-field {
+		background: none;
 	}
 	.hero .pc-card__head {
 		align-items: center;
@@ -553,6 +556,7 @@
 	}
 	.moves .pc-row {
 		min-height: 40px;
+		justify-content: space-between;
 	}
 	.env {
 		display: grid;
