@@ -481,6 +481,20 @@
 		color: var(--ink);
 		text-decoration: none;
 	}
+	/* As many even columns as the pane holds: three at 1440, four at 1920. */
+	@media (min-width: 60rem) {
+		.leads {
+			display: grid;
+			grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+			align-items: stretch;
+		}
+		.leads > li {
+			display: grid;
+		}
+		.lead {
+			width: auto;
+		}
+	}
 	.lead:hover,
 	.lead[aria-current='true'] {
 		background: var(--surface-2);
@@ -494,6 +508,9 @@
 		flex: 1;
 		font-size: 13px;
 		line-height: 17px;
+	}
+	.lead .pc-pill {
+		margin-top: 4px;
 	}
 	.proof-row {
 		align-items: flex-start;

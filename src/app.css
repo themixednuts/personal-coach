@@ -961,6 +961,15 @@ summary {
 	overflow-x: auto;
 	scrollbar-width: none;
 }
+/* A mouse has no swipe: on desktop the chips wrap, so none is cut off. */
+@media (min-width: 60rem) {
+	.pc-chips.is-scroll {
+		flex-wrap: wrap;
+		margin-inline: 0;
+		padding-inline: 0;
+		overflow: visible;
+	}
+}
 .pc-chip {
 	position: relative;
 	flex: none;
