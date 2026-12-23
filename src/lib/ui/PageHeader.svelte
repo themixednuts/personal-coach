@@ -19,7 +19,7 @@
 	 * A screen's heading (design system v2).
 	 * - Tab roots (no `back`): the shell shows the large title and sub-tabs, so this shows only the
 	 *   screen's tools, plus a subject title when `hero` is set.
-	 * - Deeper screens (`back`): the navbar (back to the parent, centred title, tools), then the
+	 * - Deeper screens (`back`): the navbar (back to the parent, title once the page scrolls, tools), then the
 	 *   subject title. Wide screens show the back link above the title.
 	 */
 	type Props = {
@@ -35,6 +35,20 @@
 
 	let { title, subtitle, back, actions, primary, hero = false }: Props = $props();
 	const PrimaryIcon = $derived(primary?.icon);
+
+	// The bar repeats the title only once the title itself has scrolled under it. Without
+	// JavaScript the bar stays bare; it takes the same room either way.
+	let heading = $state<HTMLElement>();
+	let covered = $state(false);
+	$effect(() => {
+		if (!heading) return;
+		const observer = new IntersectionObserver(
+			([entry]) => (covered = !entry.isIntersecting && entry.boundingClientRect.top < 56),
+			{ rootMargin: '-56px 0px 0px' }
+		);
+		observer.observe(heading);
+		return () => observer.disconnect();
+	});
 </script>
 
 {#snippet tools()}
@@ -54,12 +68,12 @@
 {#if back}
 	<header class="pc-navbar">
 		<a class="pc-back" href={back.href} data-to={back.href === '/more' || back.href === '/train/plan' ? 'home' : undefined}><ChevronLeft size={22} aria-hidden="true" />{back.label}</a>
-		<span class="pc-navbar__title" aria-hidden="true">{title}</span>
+		<span class="pc-navbar__title" class:covered aria-hidden="true">{title}</span>
 		<div class="pc-navbar__end">{@render tools()}</div>
 	</header>
 	<div class="pc-head">
 		{#if subtitle}<p class="pc-head__kicker">{subtitle}</p>{/if}
-		<h1 class="pc-title">{title}</h1>
+		<h1 class="pc-title" bind:this={heading}>{title}</h1>
 	</div>
 {:else if hero || subtitle || actions || primary}
 	<div class="lens-head">
@@ -78,6 +92,13 @@
 <style>
 	.pc-navbar {
 		margin: 0 calc(var(--space-4) * -1) var(--space-2);
+	}
+	.pc-navbar__title {
+		opacity: 0;
+		transition: opacity 0.15s var(--ease);
+	}
+	.pc-navbar__title.covered {
+		opacity: 1;
 	}
 	.tools {
 		display: flex;
