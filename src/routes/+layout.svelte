@@ -78,6 +78,22 @@
 		lastY = window.scrollY;
 	});
 
+	/** Money's button leads to a form on the same page: once that is in view it would only cover it. */
+	let formShown = $state(false);
+	$effect(() => {
+		void page.data;
+		formShown = false;
+		if (primary?.kind !== 'link' || !primary.href.startsWith('#')) return;
+		const form = document.getElementById(primary.href.slice(1))?.closest('form');
+		if (!form || form.closest('dialog')) return;
+		const bar = document.querySelector('.pc-tabbar')?.clientHeight ?? 0;
+		const observer = new IntersectionObserver(([entry]) => (formShown = entry.isIntersecting), {
+			rootMargin: `0px 0px -${bar}px 0px`
+		});
+		observer.observe(form);
+		return () => observer.disconnect();
+	});
+
 	/** A button that leads to a field puts you in it, with the keyboard up. */
 	function focusField(event: MouseEvent) {
 		const field = document.getElementById((event.currentTarget as HTMLAnchorElement).hash.slice(1));
@@ -153,7 +169,7 @@
 {#if immersive}
 	<main id="main" tabindex="-1">{@render children()}</main>
 {:else}
-	<div class="app" class:root class:workout class:has-fab={!!primary} class:scrolled-down={scrolledDown}>
+	<div class="app" class:root class:workout class:has-fab={!!primary} class:scrolled-down={scrolledDown || formShown}>
 		<!-- Desktop: the five areas down the side, Capture at the bottom. -->
 		<nav class="side" aria-label="Areas">
 			<a class="brand" href="/"><span class="mark" aria-hidden="true">PC</span>Personal Coach</a>

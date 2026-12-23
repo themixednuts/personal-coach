@@ -541,6 +541,12 @@
 		.pc-empty__body {
 			max-width: 15rem;
 		}
+		#diary .pc-sh {
+			flex-wrap: wrap;
+			justify-content: flex-start;
+			row-gap: 0;
+			padding-inline-end: 72px;
+		}
 		#diary .pc-sh__meta {
 			margin-inline-start: 0;
 		}
