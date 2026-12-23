@@ -321,7 +321,8 @@
 		top: 0;
 		z-index: 15;
 		display: grid;
-		grid-template-columns: auto minmax(0, 1fr) auto;
+		/* Close, spoken cues, the title, the basket: always one line. */
+		grid-template-columns: auto auto minmax(0, 1fr) auto;
 		align-items: center;
 		gap: var(--space-2);
 		margin: 0 calc(var(--space-4) * -1) var(--space-3);
@@ -330,7 +331,6 @@
 	}
 	.cook-title {
 		display: grid;
-		justify-items: center;
 		min-width: 0;
 	}
 	.cook-title h1 {
