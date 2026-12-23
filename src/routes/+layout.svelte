@@ -1,7 +1,7 @@
 <script lang="ts">
 	import '../app.css';
 	import dmSansLatin from '@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2?url';
-	import { invalidate } from '$app/navigation';
+	import { afterNavigate, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { Check, Moon, Play, Plus, SlidersHorizontal, Sun } from '@lucide/svelte';
 	import Customize from '#lib/shell/Customize.svelte';
@@ -25,21 +25,28 @@
 	const subs = $derived(subTabs[lens] ?? []);
 	// Tab roots get the large title (and sub-tabs); deeper screens bring their own navbar.
 	const root = $derived(path === '/' || path === tabById(lens)?.href || subs.some((s) => s.href === path));
+	// On phones an open Today item (`?item=`) or lead (`?lead=`) is its own screen with a back link.
+	const itemOpen = $derived(
+		(path === '/' && page.url.searchParams.has('item')) || (path === '/career' && page.url.searchParams.has('lead'))
+	);
 	let happenedOpen = $state(false);
 
 	/**
 	 * Each area's primary button is its own action (owner, Dec 10): Today asks "What happened?",
-	 * Train starts or continues the workout, Food logs food, Money adds a cash entry (bank review
-	 * comes with the budget), Career marks the next step done.
+	 * Train starts or continues the workout, Food logs food, Pantry adds to the pantry, Money adds
+	 * a cash entry (bank review comes with the budget), Career marks the next step done. Screens
+	 * where that action doesn't belong (Settings, plans, forms, one item) have none.
 	 */
 	const primary = $derived.by(() => {
-		if (lens === 'train')
+		if (itemOpen) return null;
+		if (path === '/train')
 			return data.primary.workout
 				? { kind: 'link' as const, href: '/train/workout', label: 'Continue workout', icon: Play }
 				: { kind: 'form' as const, action: '/train?/start', label: 'Start workout', icon: Play, fields: {} };
-		if (lens === 'food') return { kind: 'link' as const, href: '/food#log-food', label: 'Log food', icon: Plus };
-		if (lens === 'money') return { kind: 'link' as const, href: '/money#add-h', label: 'Add a cash entry', icon: Plus };
-		if (lens === 'career')
+		if (path === '/food' || path === '/food/cook') return { kind: 'link' as const, href: '/food#log-food', label: 'Log food', icon: Plus };
+		if (path === '/food/pantry') return { kind: 'link' as const, href: '#add-item', label: 'Add to pantry', icon: Plus };
+		if (path === '/money') return { kind: 'link' as const, href: '#add-h', label: 'Add a cash entry', icon: Plus };
+		if (path === '/career')
 			return data.primary.careerStep
 				? {
 						kind: 'form' as const,
@@ -49,7 +56,22 @@
 						fields: { id: data.primary.careerStep.leadId, text: data.primary.careerStep.text }
 					}
 				: { kind: 'link' as const, href: '/career#add-lead', label: 'Add a lead', icon: Plus };
-		return { kind: 'link' as const, href: '#what-happened', label: 'What happened?', icon: Plus };
+		if (path === '/') return { kind: 'link' as const, href: '#what-happened', label: 'What happened?', icon: Plus };
+		return null;
+	});
+
+	// The button steps aside while the page scrolls down and comes back on the way up.
+	let scrolledDown = $state(false);
+	let lastY = 0;
+	function onscroll() {
+		const y = Math.max(0, window.scrollY);
+		if (Math.abs(y - lastY) < 8) return;
+		scrolledDown = y > lastY && y > 80;
+		lastY = y;
+	}
+	afterNavigate(() => {
+		scrolledDown = false;
+		lastY = window.scrollY;
 	});
 
 	// Theme: the cookie when set, else the system's. JavaScript switches without a reload.
@@ -97,6 +119,8 @@
 	<link rel="preload" href={dmSansLatin} as="font" type="font/woff2" crossorigin="anonymous" />
 </svelte:head>
 
+<svelte:window {onscroll} />
+
 <a class="skip-link" href="#main">Skip to content</a>
 
 {#snippet tools()}
@@ -115,7 +139,7 @@
 {#if immersive}
 	<main id="main" tabindex="-1">{@render children()}</main>
 {:else}
-	<div class="app" class:root class:workout>
+	<div class="app" class:root class:workout class:has-fab={!!primary} class:scrolled-down={scrolledDown}>
 		<!-- Desktop: the five areas down the side, Capture at the bottom. -->
 		<nav class="side" aria-label="Areas">
 			<a class="brand" href="/"><span class="mark" aria-hidden="true">PC</span>Personal Coach</a>
@@ -135,10 +159,9 @@
 
 		<div class="main">
 			{#if root}
-				<!-- On phones an open Today item (`?item=`) or lead (`?lead=`) is its own screen with a back link. -->
 				<header
 					class="pc-top"
-					class:item-open={(path === '/' && page.url.searchParams.has('item')) || (path === '/career' && page.url.searchParams.has('lead'))}
+					class:item-open={itemOpen}
 				>
 					<div class="pc-top__row">
 						<p class="pc-top__date">{data.clock.date}</p>
@@ -162,7 +185,7 @@
 			<main id="main" tabindex="-1">{@render children()}</main>
 		</div>
 
-		<!-- Phones: five tabs and the floating +. -->
+		<!-- Phones: five tabs and, on the main screens, the floating button. -->
 		<nav class="pc-tabbar" aria-label="Tabs">
 			{#each data.tabs as id (id)}
 				{@const tab = tabById(id)}
@@ -176,13 +199,13 @@
 				{/if}
 			{/each}
 		</nav>
-		{#if primary.kind === 'form'}
+		{#if primary?.kind === 'form'}
 			<form class="fab-form" method="POST" action={primary.action}>
 				{#each Object.entries(primary.fields) as [name, value] (name)}<input type="hidden" {name} {value} />{/each}
 				<input type="hidden" name="requestId" value={crypto.randomUUID()} />
 				<button class="pc-fab" aria-label={primary.label}><primary.icon size={26} strokeWidth={2.2} aria-hidden="true" /></button>
 			</form>
-		{:else}
+		{:else if primary}
 			<a class="pc-fab" href={primary.href} aria-label={primary.label}><primary.icon size={26} strokeWidth={2.2} aria-hidden="true" /></a>
 		{/if}
 	</div>
@@ -198,8 +221,11 @@
 	}
 	main {
 		min-width: 0;
-		/* Room for the tab bar and the floating + under the last row. */
-		padding-bottom: calc(var(--tabbar) + 72px);
+		padding-bottom: var(--tabbar);
+	}
+	/* Room under the last row for the floating button too. */
+	.has-fab main {
+		padding-bottom: calc(var(--tabbar) + 56px);
 	}
 	.sample {
 		height: 24px;
@@ -287,9 +313,28 @@
 		background: var(--ink);
 		box-shadow: var(--shadow-float);
 		color: var(--surface);
+		transition:
+			transform 0.2s var(--ease),
+			opacity 0.2s var(--ease),
+			visibility 0.2s;
 	}
 	.pc-fab:hover {
 		opacity: 0.92;
+	}
+	/* Out of the way while reading on or typing; a keyboard still reaches it. */
+	:is(
+			.scrolled-down,
+			.app:has(:global(main :is(textarea, select, input:not([type='checkbox'], [type='radio'])):focus))
+		)
+		.pc-fab:not(:focus-visible) {
+		opacity: 0;
+		transform: translateY(24px);
+		pointer-events: none;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.pc-fab {
+			transition: none;
+		}
 	}
 
 	/* ---------- Desktop: the side bar replaces the tab bar and the + ---------- */
@@ -303,7 +348,8 @@
 		.pc-fab {
 			display: none;
 		}
-		main {
+		main,
+		.has-fab main {
 			padding-bottom: var(--space-10);
 		}
 		.side {
