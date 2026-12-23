@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { enhance } from '$app/forms';
+	import { enhance, type SubmitFunction } from '$app/forms';
 	import { goto, invalidateAll } from '$app/navigation';
-	import { Apple, ChevronLeft, ChevronRight, CookingPot, ScanBarcode, Search } from '@lucide/svelte';
+	import { tick } from 'svelte';
+	import { Apple, ChevronLeft, ChevronRight, CookingPot, ScanBarcode, Search, X } from '@lucide/svelte';
 	import { dateLabel } from '#lib/dates.js';
 	import { postAction } from '#lib/ui/action.js';
 	import BarcodeScanner from '#lib/ui/BarcodeScanner.svelte';
@@ -17,7 +18,11 @@
 	let { data, form }: PageProps = $props();
 	let saving = $state(false);
 	let composing = $state(false);
-	const draft = $derived(form?.input);
+	const draft = $derived(form && 'input' in form ? form.input : null);
+	const message = $derived(form && 'message' in form ? form.message : null);
+	// Without JavaScript the page itself offers Undo; with it, a toast does.
+	const removed = $derived(form && 'removed' in form ? form.removed : null);
+	const problem = $derived(form && 'problem' in form ? form.problem : null);
 	const sourceLabels = {
 		packageLabel: 'Package label',
 		foodDatabase: 'Database',
@@ -113,6 +118,37 @@
 	$effect(() => {
 		if (location.hash === '#log-food') composing = true;
 	});
+	// ---- Remove, with Undo ----
+	let list = $state<HTMLElement>();
+	/** The Remove button at a place in the list, or the heading when the list is empty. */
+	const buttonAt = (index: number) => {
+		const buttons = list?.querySelectorAll<HTMLElement>('.remove') ?? [];
+		return buttons[Math.min(index, buttons.length - 1)] ?? document.getElementById('diary-title');
+	};
+	/** The toast's Undo for a removed entry. */
+	const putBack = (day: string, requestId: string, name: string, entry: string) => async () => {
+		const result = await postAction(`/food?/restore&day=${day}`, { requestId, entry });
+		await invalidateAll();
+		if (result.type === 'success') return showToast(`${name} is back.`);
+		showToast(result.type === 'failure' && result.data?.problem ? String(result.data.problem) : "Couldn't put the food back. Try again.");
+	};
+	const remove =
+		(requestId: string, name: string, index: number): SubmitFunction =>
+		() => {
+			const day = data.day;
+			return async ({ result }) => {
+				if (result.type !== 'success') return showToast("Couldn't remove the food. Try again.");
+				await invalidateAll();
+				await tick();
+				const gone = result.data?.removed as { entry: string } | null;
+				if (!gone) return showToast(`${name} was already removed.`);
+				showToast(`Removed ${name}.`, {
+					label: 'Undo',
+					run: putBack(day, requestId, name, gone.entry),
+					back: () => buttonAt(index)
+				});
+			};
+		};
 	const R = 52;
 	const C = 2 * Math.PI * R;
 </script>
@@ -164,7 +200,7 @@
 					<div class="pc-macro">
 						<span class="pc-macro__name">{m.name}</span>
 						<span class="pc-macro__val">
-							{#if unknown}<span>unknown</span>{:else}{n.missing ? '≥ ' : ''}{fmt(n.known ?? 0, 1)} g{#if n.target !== null}<span> / {fmt(n.target)} g</span>{/if}{/if}
+							{#if unknown}<span>unknown</span>{:else}{n.missing ? '≥ ' : ''}{fmt(n.known ?? 0, 1)} g{#if n.target !== null}{' '}<span>/ {fmt(n.target)} g</span>{/if}{/if}
 						</span>
 						<span class="pc-bar" class:is-unknown={unknown}>{#if !unknown && n.target}<i class={m.tone} style:width="{share(n.known, n.target) * 100}%"></i>{/if}</span>
 					</div>
@@ -187,12 +223,21 @@
 
 	<section id="diary" aria-labelledby="diary-title">
 		<div class="pc-sh">
-			<h2 class="pc-sh__title" id="diary-title">{isToday ? 'Today' : dayLabel}</h2>
+			<h2 class="pc-sh__title" id="diary-title" tabindex="-1">{isToday ? 'Today' : dayLabel}</h2>
 			<span class="pc-sh__meta">{foods(entries)}{kcalTotal !== null && entries ? ` · ${energy?.missing ? '≥ ' : ''}${fmt(kcalTotal)} kcal` : ''}</span>
 		</div>
+		{#if removed}
+			<form class="pc-card undo-row" method="POST" action={`?/restore&day=${data.day}`} role="status">
+				<span>Removed {removed.name}.</span>
+				<input type="hidden" name="requestId" value={removed.requestId} />
+				<input type="hidden" name="entry" value={removed.entry} />
+				<button class="pc-btn pc-btn--sm">Undo</button>
+			</form>
+		{/if}
+		{#if problem}<p class="error" role="alert">{problem}</p>{/if}
 		{#if entries}
-			<ul class="pc-card is-flush pc-list">
-				{#each data.diary.entries as entry, index (index)}
+			<ul class="pc-card is-flush pc-list" bind:this={list}>
+				{#each data.diary.entries as entry, index (entry.requestId)}
 					{@const none = entry.calories === null && entry.proteinG === null && entry.carbsG === null && entry.fatG === null}
 					<li class="pc-row entry">
 						<span class="pc-thumb"><Apple size={20} aria-hidden="true" /></span>
@@ -210,6 +255,10 @@
 							</span>
 						</span>
 						<span class="pc-row__trail">{entry.calories === null ? '? kcal' : `${fmt(entry.calories)} kcal`}</span>
+						<form method="POST" action={`?/remove&day=${data.day}`} use:enhance={remove(entry.requestId, entry.name, index)}>
+							<input type="hidden" name="requestId" value={entry.requestId} />
+							<button class="pc-iconbtn remove" aria-label="Remove {entry.name}, {entry.portion}"><X size={16} aria-hidden="true" /></button>
+						</form>
 					</li>
 				{/each}
 			</ul>
@@ -225,7 +274,7 @@
 	</div>
 </div>
 
-<Sheet id="log-food" title="Log food" bind:open={composing} initiallyOpen={!!form?.message || !!data.lookup}>
+<Sheet id="log-food" title="Log food" bind:open={composing} initiallyOpen={!!message || !!data.lookup}>
 <div class="logger">
 	<div class="pc-seg tabs" role="radiogroup" aria-label="How to log">
 		{#each [['scan', 'Scan'], ['hand', 'By hand'], ['dish', 'Cooked dish']] as const as [value, label] (value)}
@@ -243,7 +292,7 @@
 			saving = true;
 			const name = String(formData.get('name') ?? '');
 			const requestId = String(formData.get('requestId') ?? '');
-			const undo = `/food?/undo&day=${data.day}`;
+			const undo = `/food?/remove&day=${data.day}`;
 			return async ({ result, update }) => {
 				try {
 					await update();
@@ -344,7 +393,7 @@
 			<p class="pc-section-note">Leave unknown blank. Enter 0 only if stated.</p>
 		</fieldset>
 
-		{#if form?.message}<p class="error" role="alert">{form.message}</p>{/if}
+		{#if message}<p class="error" role="alert">{message}</p>{/if}
 		<button class="pc-btn pc-btn--lg pc-btn--primary" type="submit" disabled={saving}>{saving ? 'Adding…' : 'Add'}</button>
 	</form>
 </div>
@@ -474,6 +523,35 @@
 	}
 	.entry .pc-row__trail {
 		padding-top: 2px;
+	}
+	/* The last column: the + on a phone floats over this one, never over the calories. */
+	.remove {
+		width: 36px;
+		height: 36px;
+		margin-top: -6px;
+		color: var(--ink-3);
+	}
+	@media (max-width: 22rem) {
+		.entry .pc-thumb {
+			display: none;
+		}
+	}
+	/* Clear of the + on a phone. */
+	@media not (min-width: 60rem) {
+		.pc-empty__body {
+			max-width: 15rem;
+		}
+		#diary .pc-sh__meta {
+			margin-inline-start: 0;
+		}
+	}
+	.undo-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3);
+		margin-bottom: var(--space-3);
+		padding-block: var(--space-2);
 	}
 
 	/* ---- Sheet ---- */

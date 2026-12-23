@@ -2,27 +2,38 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::StatusCode,
-    routing::{delete, get},
+    routing::get,
 };
-use coach_core::nutrition::{FoodEntry, FoodInput, Nutrient, totals};
+use coach_core::nutrition::{FoodEntry, FoodInput, Nutrient, RemovedFood, totals};
 use drizzle::core::expr::eq;
 use serde::Serialize;
 use time::{Date, macros::format_description};
-use uuid::Uuid;
 
 use crate::storage::{CoachDb, DbResult, Schema, SelectFoodLog, Tx};
 
 pub fn routes(db: CoachDb) -> Router {
     Router::new()
         .route("/diary/{day}", get(diary).post(log_food))
-        .route("/diary/{day}/{request_id}", delete(remove_food))
+        .route(
+            "/diary/{day}/{request_id}",
+            axum::routing::delete(remove_food).put(restore_food),
+        )
         .with_state(db)
 }
 
 #[derive(Serialize)]
 struct Diary {
-    entries: Vec<FoodEntry>,
+    entries: Vec<DiaryEntry>,
     nutrients: [Nutrient; 4],
+}
+
+/// An entry with its ID: what logged it, a form (a UUID) or a cooked meal (`cook:<uuid>`).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DiaryEntry {
+    request_id: String,
+    #[serde(flatten)]
+    entry: FoodEntry,
 }
 
 #[derive(Serialize)]
@@ -71,20 +82,62 @@ async fn diary(
             eprintln!("Unable to open diary: {error}");
             StatusCode::SERVICE_UNAVAILABLE
         })?;
+    let (ids, entries): (Vec<_>, Vec<_>) = entries.into_iter().unzip();
     let nutrients = totals(&entries, &goal);
+    let entries = ids
+        .into_iter()
+        .zip(entries)
+        .map(|(request_id, entry)| DiaryEntry { request_id, entry })
+        .collect();
     Ok(Json(Diary { entries, nutrients }))
 }
 
-/// Takes back what one `requestId` logged that day. Already gone counts as done, so a retry is safe.
+/// Removes one entry and answers with what `restore_food` needs to put it back. Already gone is
+/// `null`, so a retry is safe.
 async fn remove_food(
     State(db): State<CoachDb>,
-    Path((day, request_id)): Path<(String, Uuid)>,
-) -> StatusCode {
-    match db.remove_food(request_id.to_string(), day).await {
-        Ok(()) => StatusCode::NO_CONTENT,
-        Err(error) => {
+    Path((day, request_id)): Path<(String, String)>,
+) -> Result<Json<Option<RemovedFood>>, StatusCode> {
+    db.remove_food(request_id, day)
+        .await
+        .map(Json)
+        .map_err(|error| {
             eprintln!("Unable to remove diary entry: {error}");
             StatusCode::SERVICE_UNAVAILABLE
+        })
+}
+
+/// Undoes a removal: the same entry, ID and place in the day.
+async fn restore_food(
+    State(db): State<CoachDb>,
+    Path((day, request_id)): Path<(String, String)>,
+    Json(removed): Json<RemovedFood>,
+) -> Result<StatusCode, (StatusCode, &'static str)> {
+    if !valid_day(&day) {
+        return Err((StatusCode::NOT_FOUND, "Choose a valid diary date."));
+    }
+    if removed.position < 1 || request_id.trim().is_empty() || request_id.len() > 100 {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, "Reload and try again."));
+    }
+    let entry = removed
+        .entry
+        .checked()
+        .map_err(|message| (StatusCode::UNPROCESSABLE_ENTITY, message))?;
+    match db
+        .restore_food(request_id, day, removed.position, entry)
+        .await
+    {
+        Ok(true) => Ok(StatusCode::NO_CONTENT),
+        Ok(false) => Err((
+            StatusCode::CONFLICT,
+            "This entry changed since you removed it. Reload to see it.",
+        )),
+        Err(error) => {
+            eprintln!("Unable to restore diary entry: {error}");
+            Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Couldn't put the food back. Try again.",
+            ))
         }
     }
 }

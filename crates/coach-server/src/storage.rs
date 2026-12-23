@@ -5,7 +5,7 @@
 use std::{error::Error, fs, path::Path, sync::Arc, time::Duration};
 
 use coach_core::goals::Goal;
-use coach_core::nutrition::FoodEntry;
+use coach_core::nutrition::{FoodEntry, RemovedFood};
 use coach_core::sync::{EntityType, SINGLETON_ID};
 use drizzle::{
     core::{
@@ -219,7 +219,11 @@ impl CoachDb {
         .await
     }
 
-    pub async fn food_entries(&self, day: String) -> Result<Vec<FoodEntry>, StorageError> {
+    /// A day's entries with their IDs, newest first.
+    pub async fn food_entries(
+        &self,
+        day: String,
+    ) -> Result<Vec<(String, FoodEntry)>, StorageError> {
         self.read(move |tx, s| {
             let entries: Vec<SelectFoodLog> = tx
                 .select(())
@@ -227,7 +231,10 @@ impl CoachDb {
                 .r#where(eq(s.food_log.day, day))
                 .order_by(desc(s.food_log.id))
                 .all()?;
-            Ok(entries.into_iter().map(|entry| entry.payload).collect())
+            Ok(entries
+                .into_iter()
+                .map(|row| (row.request_id, row.payload))
+                .collect())
         })
         .await
     }
@@ -263,17 +270,63 @@ impl CoachDb {
         .await
     }
 
-    pub async fn remove_food(&self, request_id: String, day: String) -> Result<(), StorageError> {
+    pub async fn remove_food(
+        &self,
+        request_id: String,
+        day: String,
+    ) -> Result<Option<RemovedFood>, StorageError> {
         self.write(move |tx, s| {
             let food = s.food_log;
-            let removed = tx
-                .delete(food)
+            let row: Option<SelectFoodLog> = tx
+                .select(())
+                .from(food)
                 .r#where(and(eq(food.request_id, &request_id), eq(food.day, &day)))
-                .execute()?;
-            if removed == 1 {
-                touch(tx, s, EntityType::FoodLog, &request_id)?;
+                .get()?;
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            tx.delete(food).r#where(eq(food.id, row.id)).execute()?;
+            touch(tx, s, EntityType::FoodLog, &request_id)?;
+            Ok(Some(RemovedFood {
+                position: row.id,
+                entry: row.payload,
+            }))
+        })
+        .await
+    }
+
+    /// Puts a removed entry back in its place, or last when a later entry took that place. False
+    /// when its ID now belongs to a different entry.
+    pub async fn restore_food(
+        &self,
+        request_id: String,
+        day: String,
+        position: i64,
+        entry: FoodEntry,
+    ) -> Result<bool, StorageError> {
+        self.write(move |tx, s| {
+            let food = s.food_log;
+            let there: Option<SelectFoodLog> = tx
+                .select(())
+                .from(food)
+                .r#where(eq(food.request_id, &request_id))
+                .get()?;
+            if let Some(row) = there {
+                return Ok(row.day == day && row.payload == entry);
             }
-            Ok(())
+            let row = InsertFoodLog::new(&request_id, &day, entry);
+            let taken: Option<SelectFoodLog> = tx
+                .select(())
+                .from(food)
+                .r#where(eq(food.id, position))
+                .get()?;
+            if taken.is_some() {
+                tx.insert(food).values([row]).execute()?;
+            } else {
+                tx.insert(food).values([row.with_id(position)]).execute()?;
+            }
+            touch(tx, s, EntityType::FoodLog, &request_id)?;
+            Ok(true)
         })
         .await
     }

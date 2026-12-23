@@ -1185,7 +1185,7 @@ mod tests {
         // Verify FoodLog has 1 entry and PantryConsumption has 1 row.
         let entries = db.food_entries("2026-12-03".to_owned()).await.unwrap();
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].calories, Some(390));
+        assert_eq!(entries[0].1.calories, Some(390));
         let consumptions: Vec<SelectPantryConsumption> = db
             .read(|tx, s| tx.select(()).from(s.pantry_consumption).all())
             .await
@@ -1328,7 +1328,7 @@ mod tests {
         );
         let logged = db.food_entries("2026-12-10".into()).await.unwrap();
         assert_eq!(logged.len(), 1);
-        assert_eq!(logged[0].calories, Some(496));
+        assert_eq!(logged[0].1.calories, Some(496));
         drop(db);
         let _ = std::fs::remove_file(path);
     }

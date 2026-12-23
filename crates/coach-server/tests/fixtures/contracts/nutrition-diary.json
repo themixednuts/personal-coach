@@ -7,6 +7,7 @@
       "name": "Something at a party",
       "portion": "1 bowl",
       "proteinG": null,
+      "requestId": "00000000-0000-4000-8000-000000000001",
       "source": "estimate"
     },
     {
@@ -16,6 +17,7 @@
       "name": "Sample porridge",
       "portion": "1 bowl",
       "proteinG": 0,
+      "requestId": "00000000-0000-4000-8000-000000000002",
       "source": "packageLabel"
     }
   ],

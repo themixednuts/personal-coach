@@ -4,7 +4,14 @@ import { invokeAction, owner } from '#lib/actions/handlers.server.js';
 import { decodeRequest, textField } from '#lib/server/effect/form.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
 import { lookupBarcode } from '#lib/server/foods.js';
-import { readDiary, today, unlogFood, type DiaryEntryInput } from '#lib/server/nutrition.js';
+import { RemovedFood } from '#lib/server/contracts/food.js';
+import {
+	readDiary,
+	removeFood,
+	restoreFood,
+	today,
+	type DiaryEntryInput
+} from '#lib/server/nutrition.js';
 import type { Actions, PageServerLoad } from './$types.js';
 
 function dayParam(url: URL) {
@@ -43,6 +50,12 @@ const LogFoodForm = Schema.Struct({
 	fatG: textField
 });
 
+const RemoveForm = Schema.Struct({ requestId: textField });
+const RestoreForm = Schema.Struct({
+	requestId: textField,
+	entry: Schema.fromJsonString(RemovedFood)
+});
+
 /** A typed amount: blank is unknown (left out, never 0); anything else must be a number. */
 const amount = (raw: string) => {
 	const text = raw.trim().replace(',', '.');
@@ -50,19 +63,42 @@ const amount = (raw: string) => {
 };
 
 export const actions: Actions = {
-	/** The toast's Undo. */
-	undo: (event) =>
+	/** Removes an entry; also the Undo of logging one. The page offers to put it back. */
+	remove: (event) =>
 		runAction(
 			event,
 			Effect.gen(function* () {
-				const { requestId } = yield* decodeRequest(Schema.Struct({ requestId: textField }))(
-					event.request
-				);
-				yield* unlogFood(dayParam(event.url), requestId);
-				return { undone: true as const };
+				const { requestId } = yield* decodeRequest(RemoveForm)(event.request);
+				const removed = yield* removeFood(dayParam(event.url), requestId);
+				return {
+					removed: removed && {
+						requestId,
+						name: removed.entry.name,
+						entry: JSON.stringify(removed)
+					}
+				};
 			}),
-			{ failure: () => ({ input: null, message: "Couldn't undo. Try again." }) }
+			{ failure: () => ({ problem: "Couldn't remove the food. Try again." }) }
 		),
+	/** Undo of `remove`. */
+	restore: (event) => {
+		const day = dayParam(event.url);
+		return runAction(
+			event,
+			Effect.gen(function* () {
+				const { requestId, entry } = yield* decodeRequest(RestoreForm)(event.request);
+				yield* restoreFood(day, requestId, entry);
+				return { restored: true as const };
+			}),
+			{
+				redirectTo: () => `/food?day=${day}#diary`,
+				failure: (problem) => ({
+					problem:
+						problem.status === 409 ? problem.message : "Couldn't put the food back. Try again."
+				})
+			}
+		);
+	},
 	log: (event) => {
 		const day = dayParam(event.url);
 		let input: DiaryEntryInput | null = null;

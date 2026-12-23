@@ -4,17 +4,30 @@ import { Schema } from 'effect';
 const num = Schema.NullOr(Schema.Number);
 export const foodSources = ['packageLabel', 'foodDatabase', 'estimate'] as const;
 
+const FoodEntry = Schema.Struct({
+	name: Schema.NonEmptyString,
+	portion: Schema.NonEmptyString,
+	source: Schema.Literals(foodSources),
+	calories: num,
+	proteinG: num,
+	carbsG: num,
+	fatG: num
+});
+
+/**
+ * `DELETE /v1/nutrition/diary/{day}/{requestId}`: what it took out (null when already gone).
+ * `PUT` the same body there to put the entry back in its place.
+ */
+export const RemovedFood = Schema.Struct({ position: Schema.Number, entry: FoodEntry });
+export type RemovedFood = typeof RemovedFood.Type;
+
 /** `GET /v1/nutrition/diary/{day}`. Unknown amounts are null, never zero. */
 export const Diary = Schema.Struct({
 	entries: Schema.Array(
 		Schema.Struct({
-			name: Schema.NonEmptyString,
-			portion: Schema.NonEmptyString,
-			source: Schema.Literals(foodSources),
-			calories: num,
-			proteinG: num,
-			carbsG: num,
-			fatG: num
+			/** What logged it: a form's or an action's id, or `cook:<id>` for a cooked meal. */
+			requestId: Schema.NonEmptyString,
+			...FoodEntry.fields
 		})
 	),
 	nutrients: Schema.Array(

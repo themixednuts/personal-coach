@@ -323,13 +323,23 @@ fn every_mirrored_domain_is_in_the_feed() {
         // Undo takes the entry back, on every device; asking twice changes nothing more.
         let diary = format!("/v1/nutrition/diary/{DAY}");
         let entry = format!("{diary}/{food_id}");
-        world.ok("DELETE", &entry, None).await;
+        let listed = world.ok("GET", &diary, None).await;
+        assert_eq!(listed["entries"][0]["requestId"], json!(food_id));
+        let removed = world.ok("DELETE", &entry, None).await;
+        assert_eq!(removed["entry"]["name"], json!("Oats"));
         let change = world.next(since).await;
         expect(&change, EntityType::FoodLog, &food_id, ChangeOp::Delete);
         assert_eq!(change.record, None);
         let left = world.ok("GET", &diary, None).await;
         assert_eq!(left["entries"], json!([]));
+        assert_eq!(world.ok("DELETE", &entry, None).await, Value::Null);
+        world.ok("PUT", &entry, Some(removed.clone())).await;
+        let change = world.next(since).await;
+        expect(&change, EntityType::FoodLog, &food_id, ChangeOp::Upsert);
+        assert_eq!(world.ok("GET", &diary, None).await, listed);
+        world.ok("PUT", &entry, Some(removed)).await;
         world.ok("DELETE", &entry, None).await;
+        world.next(since).await;
 
         let prefs = world
             .ok(

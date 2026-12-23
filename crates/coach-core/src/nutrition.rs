@@ -36,6 +36,29 @@ pub struct FoodEntry {
     pub fat_g: Option<u16>,
 }
 
+/// What a removal took out of the diary; sent back unchanged, it puts the entry where it was.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct RemovedFood {
+    pub position: i64,
+    pub entry: FoodEntry,
+}
+
+impl FoodEntry {
+    pub fn checked(self) -> Result<Self, &'static str> {
+        Ok(Self {
+            name: required_text(
+                &self.name,
+                "Enter a food or meal name, up to 120 characters.",
+            )?,
+            portion: required_text(
+                &self.portion,
+                "Enter the portion you ate, up to 120 characters.",
+            )?,
+            ..self
+        })
+    }
+}
+
 impl FoodInput {
     pub fn entry(self) -> Result<FoodEntry, &'static str> {
         Ok(FoodEntry {

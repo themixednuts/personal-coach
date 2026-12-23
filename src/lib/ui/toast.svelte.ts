@@ -2,7 +2,8 @@
 type Toast = {
 	id: number;
 	message: string;
-	action?: { label: string; run: () => void };
+	/** `back`: where the keyboard goes on from once the toast that took it is gone. */
+	action?: { label: string; run: () => unknown; back?: () => HTMLElement | null | undefined };
 };
 
 let next = 0;
@@ -13,7 +14,14 @@ export const toast = $state<{ current: Toast | null }>({ current: null });
 export function showToast(message: string, action?: Toast['action']) {
 	clearTimeout(timer);
 	toast.current = { id: ++next, message, action };
-	timer = setTimeout(dismissToast, action ? 8000 : 4000);
+	resumeToast();
+}
+
+/** A toast waits while the keyboard is on its button. */
+export const holdToast = () => clearTimeout(timer);
+export function resumeToast() {
+	clearTimeout(timer);
+	if (toast.current) timer = setTimeout(dismissToast, toast.current.action ? 8000 : 4000);
 }
 
 export function dismissToast() {

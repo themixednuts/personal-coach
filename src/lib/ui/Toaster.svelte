@@ -1,7 +1,34 @@
 <script lang="ts">
 	import { fly } from 'svelte/transition';
 	import { prefersReducedMotion } from 'svelte/motion';
-	import { dismissToast, toast } from './toast.svelte';
+	import { tick } from 'svelte';
+	import { dismissToast, holdToast, resumeToast, toast } from './toast.svelte';
+
+	/**
+	 * Removing a row by keyboard takes the focused button with it, so Undo takes over the focus.
+	 * Only then: a mouse or a finger finds the toast by itself.
+	 */
+	function takeOver(button: HTMLButtonElement) {
+		if (document.activeElement && document.activeElement !== document.body) return;
+		button.focus({ preventScroll: true });
+		if (!button.matches(':focus-visible')) button.blur();
+	}
+	type Action = NonNullable<NonNullable<typeof toast.current>['action']>;
+	async function goBack(action: Action) {
+		await tick();
+		if (!document.activeElement || document.activeElement === document.body) action.back?.()?.focus();
+	}
+	async function run(action: Action) {
+		dismissToast();
+		await action.run();
+		await goBack(action);
+	}
+	function escape(event: KeyboardEvent, action: Action) {
+		if (event.key !== 'Escape') return;
+		(event.currentTarget as HTMLElement).blur();
+		dismissToast();
+		void goBack(action);
+	}
 </script>
 
 <div class="toaster" role="status" aria-live="polite" aria-atomic="true">
@@ -11,13 +38,14 @@
 			<div class="toast" transition:fly={{ y: prefersReducedMotion.current ? 0 : -16, duration: 200 }}>
 				<span>{current.message}</span>
 				{#if current.action}
+					{@const action = current.action}
 					<button
 						type="button"
-						onclick={() => {
-							const { action } = current;
-							dismissToast();
-							action?.run();
-						}}>{current.action.label}</button
+						{@attach takeOver}
+						onfocus={(event) => event.currentTarget.matches(':focus-visible') && holdToast()}
+						onblur={resumeToast}
+						onkeydown={(event) => escape(event, action)}
+						onclick={() => run(action)}>{action.label}</button
 					>
 				{/if}
 			</div>
