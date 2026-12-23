@@ -122,6 +122,19 @@
 	.reports > section + section {
 		margin-top: var(--space-4);
 	}
+	/* Desktop: two up, so a name isn't a page away from its amount. */
+	@media (min-width: 70rem) {
+		.reports:has(> section + section) {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			align-items: start;
+			gap: var(--space-6);
+		}
+		.reports > section + section,
+		.reports > section > .pc-sh {
+			margin-top: 0;
+		}
+	}
 	.pc-card__head {
 		align-items: center;
 	}

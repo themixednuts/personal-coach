@@ -92,6 +92,7 @@
 		</section>
 		<SyncStrip counts={view.summary.outbox} />
 
+		<div class="groups">
 		{#each ['cash', 'credit', 'tracking'] as const as kind (kind)}
 			{@const list = open.filter((a) => a.kind === kind)}
 			{#if list.length}
@@ -100,7 +101,8 @@
 					<ul class="pc-card is-flush pc-list">{#each list as account (account.id)}{@render accountRow(account)}{/each}</ul>
 				</section>
 			{/if}
-		{:else}{/each}
+		{/each}
+		</div>
 		{#if !open.length}<p class="pc-section-note">No open accounts yet.</p>{/if}
 
 		{#if view.summary.canWrite}
@@ -154,6 +156,15 @@
 	}
 	.accounts > section:first-child {
 		margin-top: 0;
+	}
+	/* Desktop: the kinds of account side by side, so a name isn't a page away from its balance. */
+	@media (min-width: 70rem) {
+		.groups:has(> section + section) {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			align-items: start;
+			column-gap: var(--space-6);
+		}
 	}
 	.net .negative,
 	.balance.negative {
