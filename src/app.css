@@ -1256,13 +1256,19 @@ summary {
 	background: var(--surface);
 	box-shadow: var(--shadow-card);
 }
+/* On a card the group needs an outline: a real border, as the fields' dividers paint over a shadow. */
+.pc-card .pc-fields {
+	--fields-radius: var(--radius-md);
+	border: 1.5px solid var(--line);
+	box-shadow: none;
+}
 .pc-fields > .pc-field {
 	border-radius: 0;
 	box-shadow: none;
 }
 .pc-fields > .pc-field + .pc-field {
 	box-shadow:
-		inset var(--space-4) 1px 0 0 var(--surface),
+		inset var(--space-4) 0 0 0 var(--surface),
 		inset 0 1px 0 var(--hairline);
 }
 .pc-fields > .pc-field:first-child {

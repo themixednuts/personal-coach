@@ -461,13 +461,6 @@
 		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-3);
 	}
-	.expense .pc-fields {
-		--fields-radius: var(--radius-md);
-		box-shadow: inset 0 0 0 1.5px var(--line);
-	}
-	.expense .pc-field {
-		background: none;
-	}
 	.hero .pc-card__head {
 		align-items: center;
 	}
