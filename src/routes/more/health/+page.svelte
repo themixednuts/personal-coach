@@ -7,6 +7,7 @@
 	 * field names, and three things to paste.
 	 */
 	import { ChevronRight, Dumbbell, KeyRound, Scale } from '@lucide/svelte';
+	import { dayTime } from '#lib/dates.js';
 	import { lastUsed } from '#lib/devices.js';
 	import { latestProblem, type Received } from '#lib/health.js';
 	import { ago } from '#lib/money/labels.js';
@@ -21,8 +22,6 @@
 		{ kind: 'workout', name: 'Workouts', one: 'workout', many: 'workouts', where: '/train/history', icon: Dumbbell }
 	] as const;
 	const receipt = (kind: Received['kind']) => data.received?.find((r) => r.kind === kind) ?? null;
-	const when = (iso: string) =>
-		new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
 
 	// The browser's own address is the one the phone can reach; behind a proxy the server's may not be.
 	let origin = $state<string | null>(null);
@@ -77,11 +76,11 @@
 							<span class="pc-row__body">
 								<span class="pc-row__title">{name}</span>
 								{#if last}
-									<span class="pc-row__sub">Last received {ago(last.receivedAt, data.now)}, {when(last.receivedAt)}</span>
+									<span class="pc-row__sub">Last received {ago(last.receivedAt, data.now)}, {dayTime(last.receivedAt)}</span>
 									<span class="pc-row__meta">Through {last.sender ?? 'this web app'}{problem ? '' : `: ${last.answer}`}</span>
 									<span class="pc-row__meta">
 										{last.kept
-											? `${last.kept} ${last.kept === 1 ? one : many} here from Apple Health${last.newestAt ? `, newest ${when(last.newestAt)}` : ''}`
+											? `${last.kept} ${last.kept === 1 ? one : many} here from Apple Health${last.newestAt ? `, newest ${dayTime(last.newestAt)}` : ''}`
 											: `No ${many} here from Apple Health`}
 									</span>
 									{#if problem}<span class="warn">Last run: {problem}</span>{/if}

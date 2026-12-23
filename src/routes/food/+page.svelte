@@ -2,6 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { goto } from '$app/navigation';
 	import { Apple, ChevronLeft, ChevronRight, CookingPot, ScanBarcode, Search } from '@lucide/svelte';
+	import { dateLabel } from '#lib/dates.js';
 	import BarcodeScanner from '#lib/ui/BarcodeScanner.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
@@ -35,9 +36,7 @@
 		return date.toISOString().slice(0, 10);
 	}
 	const utcDay = (day: string) => new Date(`${day}T00:00:00Z`);
-	const dayLabel = $derived(
-		new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(utcDay(data.day))
-	);
+	const dayLabel = $derived(dateLabel(data.day));
 	const isToday = $derived(data.day === data.today);
 	// The week (Mon–Sun) around the chosen day, as a strip of tappable days.
 	const week = $derived.by(() => {

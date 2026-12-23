@@ -14,6 +14,7 @@
 		Trash2,
 		X
 	} from '@lucide/svelte';
+	import { clockTime } from '#lib/dates.js';
 	import { validCues } from '#lib/fitness/cues.js';
 	import ClipGuide from '#lib/fitness/ClipGuide.svelte';
 	import Instructions from '#lib/fitness/Instructions.svelte';
@@ -467,7 +468,7 @@
 		<section class="completed" aria-labelledby="done-h">
 			{#if finished}
 				<p class="pc-caption center">
-					Completed {finished.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} · {Math.max(
+					Completed {clockTime(finished)} · {Math.max(
 						1,
 						Math.round((finished.getTime() - startedAt) / 60000)
 					)} min

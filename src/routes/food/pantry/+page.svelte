@@ -2,6 +2,7 @@
 	import { enhance, type SubmitFunction } from '$app/forms';
 	import { invalidate } from '$app/navigation';
 	import { ChevronLeft, ChevronRight, Minus, Package, Plus, Refrigerator, ScanBarcode, Search, ShoppingCart, Snowflake, X } from '@lucide/svelte';
+	import { monthDay, noon } from '#lib/dates.js';
 	import type { PantryItem } from '#lib/server/pantry.js';
 	import { postAction } from '#lib/ui/action.js';
 	import BarcodeScanner from '#lib/ui/BarcodeScanner.svelte';
@@ -33,7 +34,6 @@
 			: `${qty(item.quantity)} ${measured.has(item.unit.toLowerCase()) || item.quantity === 1 || item.unit.endsWith('s') ? item.unit : `${item.unit}s`}`;
 
 	const dayMs = 86_400_000;
-	const shortDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 	function expiry(on: string | null) {
 		if (!on) return null;
 		const days = Math.round((Date.parse(`${on}T00:00:00Z`) - Date.parse(`${data.today}T00:00:00Z`)) / dayMs);
@@ -43,7 +43,7 @@
 		// "Use soon" is within 3 days (and anything expired).
 		if (days <= 3) return { text: `Expires in ${days} days`, soon: true };
 		if (days <= 5) return { text: `Expires in ${days} days`, soon: false };
-		return { text: `Expires ${shortDate.format(new Date(`${on}T00:00:00Z`))}`, soon: false };
+		return { text: `Expires ${monthDay(noon(on))}`, soon: false };
 	}
 
 	// ---- Search (server-side without JavaScript, live with it) ----

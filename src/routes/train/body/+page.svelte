@@ -2,6 +2,7 @@
 	import { enhance, type SubmitFunction } from '$app/forms';
 	import { invalidate } from '$app/navigation';
 	import { ChevronRight, FileHeart, Heart, Plus, Scale, X } from '@lucide/svelte';
+	import { clockTime, dayTime, shortDay as day } from '#lib/dates.js';
 	import { postAction } from '#lib/ui/action.js';
 	import SettingsForm from '#lib/ui/SettingsForm.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
@@ -21,12 +22,6 @@
 
 	const lb = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 	const signed = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : '±'}${lb(Math.abs(n))}`;
-	// "Thu 3", as the design writes dates.
-	const day = (iso: string) => {
-		const d = new Date(iso);
-		return `${new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(d)} ${d.getDate()}`;
-	};
-	const short = day;
 	const recent = $derived(entries.filter((e) => Date.now() - Date.parse(e.measuredAt) <= 14 * 86_400_000).length);
 
 	// The trend chart: dots for readings, a line for the rolling 7-day average, each at its own
@@ -104,7 +99,7 @@
 					}
 				});
 			};
-	const now = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' }).format(new Date());
+	const now = clockTime(new Date());
 </script>
 
 <svelte:head><title>Body · Train</title></svelte:head>
@@ -160,7 +155,7 @@
 				<!-- Zero-length round strokes: the chart stretches with its card, the dots stay round. -->
 				{#each chart.dots as d (d.id)}{@const at = `M${d.cx.toFixed(1)} ${d.cy.toFixed(1)}h0`}<path class="pc-chart__dot" d={at} /><path class="pc-chart__dot is-fill" d={at} />{/each}
 			</svg>
-			<p class="axis pc-footnote"><span>{short(chart.first)}</span><span class="pc-num">{lb(chart.max)} / {lb(chart.min)} lb</span><span>{short(chart.last)}</span></p>
+			<p class="axis pc-footnote"><span>{day(chart.first)}</span><span class="pc-num">{lb(chart.max)} / {lb(chart.min)} lb</span><span>{day(chart.last)}</span></p>
 		{:else}
 			<svg class="pc-chart" viewBox="0 0 300 110" preserveAspectRatio="none" aria-hidden="true">
 				<line class="pc-chart__grid" x1="0" x2="300" y1="20" y2="20" />
@@ -215,13 +210,13 @@
 						<p class="pc-headline">{health.deviceName ?? 'Apple Health'}</p>
 						<p class="pc-callout">
 							Sharing {sharing} {sharing === 1 ? 'type' : 'types'}.{health.lastSyncedAt
-								? ` Last synced ${new Intl.DateTimeFormat('en-US', { weekday: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(health.lastSyncedAt))}.`
+								? ` Last synced ${dayTime(health.lastSyncedAt)}.`
 								: ' Not synced yet.'}
 						</p>
 					{:else if data.weightReceivedAt}
 						<p class="pc-headline">Weight from your iPhone</p>
 						<p class="pc-callout">
-							Last received {new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(data.weightReceivedAt))},
+							Last received {dayTime(data.weightReceivedAt)},
 							through the Shortcuts app.
 						</p>
 					{:else}

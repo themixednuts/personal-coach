@@ -2,6 +2,8 @@
  * Settings > Devices, the parts both sides share: names for the platforms, when a device was
  * paired and last used, and what became of a pairing code. No secret passes through here.
  */
+import { fullDate } from './dates.js';
+
 export const platforms = ['iphone', 'watch', 'windows', 'shortcuts'] as const;
 export type Platform = (typeof platforms)[number];
 
@@ -75,9 +77,8 @@ export function timeLeft(expiresAt: string, now: number) {
 	return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-const dateFormat = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' });
 export const pairedOn = (device: Device) =>
-	`${device.platform === 'shortcuts' ? 'Created' : 'Paired'} ${dateFormat.format(new Date(device.pairedAt))}`;
+	`${device.platform === 'shortcuts' ? 'Created' : 'Paired'} ${fullDate(device.pairedAt)}`;
 
 /** "Last used 5 min ago", a date after a week, or plainly that it hasn't been used. */
 export function lastUsed(device: Device, now: number) {
@@ -90,5 +91,5 @@ export function lastUsed(device: Device, now: number) {
 	if (hours < 24) return `Last used ${hours} h ago`;
 	const days = Math.floor(hours / 24);
 	if (days < 7) return `Last used ${days} ${days === 1 ? 'day' : 'days'} ago`;
-	return `Last used ${dateFormat.format(at)}`;
+	return `Last used ${fullDate(at)}`;
 }

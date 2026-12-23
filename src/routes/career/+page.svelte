@@ -2,6 +2,7 @@
 	import { enhance, type SubmitFunction } from '$app/forms';
 	import { invalidate } from '$app/navigation';
 	import { Briefcase, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Pencil, Plus } from '@lucide/svelte';
+	import { dateLabel, monthDay } from '#lib/dates.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import { useWebMcp } from '#lib/webmcp/use.svelte.js';
@@ -52,8 +53,6 @@
 	const leadHref = (id: string) =>
 		`/career?${data.filter === 'all' ? '' : `stage=${data.filter}&`}lead=${encodeURIComponent(id)}`;
 
-	const dayFmt = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
-	const logFmt = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 	function dueLabel(lead: SummaryLead) {
 		const step = lead.nextStep;
 		if (!step?.dueOn || lead.dueInDays === null) return null;
@@ -64,7 +63,7 @@
 					? 'Today'
 					: lead.dueInDays === 1
 						? 'Tomorrow'
-						: dayFmt.format(new Date(`${step.dueOn}T00:00:00Z`));
+						: dateLabel(step.dueOn);
 		return step.time && lead.dueInDays >= 0 ? `${day} ${step.time}` : day;
 	}
 	const dueTone = (days: number | null) =>
@@ -341,7 +340,7 @@
 							<ol>
 								{#each lead.log.toReversed() as entry, i (`${entry.at}${i}`)}
 									<li>
-										<time class="pc-num when" datetime={entry.at}>{logFmt.format(new Date(entry.at))}</time>
+										<time class="pc-num when" datetime={entry.at}>{monthDay(entry.at)}</time>
 										<span>{entry.text}</span>
 									</li>
 								{/each}

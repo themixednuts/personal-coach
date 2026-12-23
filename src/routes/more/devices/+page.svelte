@@ -22,6 +22,7 @@
 		type Device,
 		type DeviceList
 	} from '#lib/devices.js';
+	import { clockTime } from '#lib/dates.js';
 	import CopyText from '#lib/ui/CopyText.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
@@ -64,7 +65,6 @@
 	const openUntil = $derived(waiting ? (list?.pairing?.expiresAt ?? null) : null);
 	const shown = $derived(code?.kind === 'open' ? (tracked?.code ?? null) : null);
 
-	const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
 	const tries = (left: number) =>
 		`${codeTries - left} wrong ${codeTries - left === 1 ? 'try' : 'tries'}. ${left} left before the code locks.`;
 	const spelled = (text: string) => text.split('-').map((group) => [...group].join(', ')).join(', dash, ');
@@ -249,7 +249,7 @@
 							</span>
 						</p>
 						<p class="pc-callout">
-							Type it on the device before {clock.format(new Date(openUntil))}. 0 and 1 are always numbers: codes never use the letters
+							Type it on the device before {clockTime(openUntil)}. 0 and 1 are always numbers: codes never use the letters
 							O, I, L or U.
 						</p>
 						<p class="pc-callout">
@@ -258,7 +258,7 @@
 					{:else}
 						<p class="pc-callout">
 							{code?.kind === 'replaced' || tracked?.replaced ? 'It was created in another window and replaced the one shown here. ' : ''}It works until
-							{clock.format(new Date(openUntil))}, but a code is shown only once, so it can't come back. If you don't have it, create a
+							{clockTime(openUntil)}, but a code is shown only once, so it can't come back. If you don't have it, create a
 							new one. That replaces it.
 						</p>
 					{/if}

@@ -165,10 +165,10 @@
 		note = 'Timing cleared.';
 	}
 
-	function optionLabel(clip: MediaItem) {
-		const date = clip.takenOn ? shortDate(clip.takenOn) : null;
-		return [clip.label ?? 'Clip', date].filter(Boolean).join(' · ');
-	}
+	const known = (clip: MediaItem) =>
+		[clip.label, clip.takenOn ? shortDate(clip.takenOn) : null].filter(Boolean).join(' · ');
+	/** In the list of clips: what is known about one, else its place in the list. */
+	const optionLabel = (clip: MediaItem, index: number) => known(clip) || `Clip ${index + 1} of ${clips.length}`;
 
 	const seconds = $derived(length && Number.isFinite(length) ? length : (current?.durationMs ?? 0) / 1000);
 </script>

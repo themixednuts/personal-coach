@@ -6,6 +6,7 @@
 	 */
 	import { enhance, type SubmitFunction } from '$app/forms';
 	import { Landmark } from '@lucide/svelte';
+	import { fullDate } from '#lib/dates.js';
 	import { ago, gateTitle } from '#lib/money/labels.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
@@ -33,7 +34,7 @@
 		maintenance: 'Updating',
 		unreachable: 'Unreachable'
 	};
-	const since = $derived(status.connectedAt ? new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' }).format(new Date(status.connectedAt)) : null);
+	const since = $derived(status.connectedAt ? fullDate(status.connectedAt) : null);
 	const waiting = $derived(status.outbox.needsDetails + status.outbox.waiting + status.outbox.review);
 </script>
 

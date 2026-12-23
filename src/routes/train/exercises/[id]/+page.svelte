@@ -2,6 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { page } from '$app/state';
 	import { Dumbbell } from '@lucide/svelte';
+	import { dayLabel } from '#lib/dates.js';
 	import { Clip } from '#lib/fitness/clip.svelte.js';
 	import CueRail from '#lib/fitness/CueRail.svelte';
 	import DemoClip from '#lib/fitness/DemoClip.svelte';
@@ -30,7 +31,6 @@
 			: { href: '/train/exercises', label: 'Exercises' }
 	);
 
-	const day = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 	/** "10", "18 s", "8 × 95 lb" or "18 s × 25 lb", loads in the plan's unit. */
 	function setText(set: { reps: number | null; durationSec: number | null; loadLb: number | null }) {
 		const amount = set.durationSec !== null ? `${set.durationSec} s` : `${set.reps ?? '–'}`;
@@ -111,7 +111,7 @@
 			<section aria-labelledby="progress-h">
 				<div class="pc-sh">
 					<h2 class="pc-sh__title" id="progress-h">Last time</h2>
-					{#if sessions[0]}<span class="pc-sh__meta">{day.format(new Date(sessions[0].at))}</span>{/if}
+					{#if sessions[0]}<span class="pc-sh__meta">{dayLabel(sessions[0].at)}</span>{/if}
 				</div>
 				{#if sessions.length}
 					<div class="pc-card">
@@ -121,7 +121,7 @@
 							<dl class="before">
 								{#each sessions.slice(1) as session (session.key)}
 									<div>
-										<dt class="pc-row__meta">{day.format(new Date(session.at))}</dt>
+										<dt class="pc-row__meta">{dayLabel(session.at)}</dt>
 										<dd class="pc-num">{session.sets.map(setText).join(' · ')}</dd>
 									</div>
 								{/each}
