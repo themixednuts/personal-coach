@@ -2,6 +2,7 @@ use coach_core::nutrition::totals;
 use coach_core::schedule::{
     AppAction, ItemKind, ScheduleDay, ScheduleItem, ScheduleSource, local_block,
 };
+use coach_core::suggest::grouped;
 use drizzle::core::{
     desc,
     expr::{alias, count, eq, gt, is_null},
@@ -111,18 +112,17 @@ impl ScheduleSource for DbPreviewSchedule {
                         .get::<SelectPersonalGoal, _, _>()?
                         .map(|row| row.payload)
                         .unwrap_or_default();
-                    let [kcal, ..] = totals(&entries, &goal);
-                    if let Some(remaining) = kcal.remaining {
-                        Ok(Some(format!("{remaining} kcal remaining")))
-                    } else if !entries.is_empty() {
-                        Ok(Some(if entries.len() == 1 {
-                            "1 item logged".to_owned()
-                        } else {
-                            format!("{} items logged", entries.len())
-                        }))
-                    } else {
-                        Ok(None)
+                    // What is left means something once the day has food in it; before that it
+                    // only repeats the target, on every day of the week.
+                    if entries.is_empty() {
+                        return Ok(None);
                     }
+                    let [kcal, ..] = totals(&entries, &goal);
+                    Ok(Some(match kcal.remaining {
+                        Some(remaining) => format!("{} kcal remaining", grouped(remaining)),
+                        None if entries.len() == 1 => "1 item logged".to_owned(),
+                        None => format!("{} items logged", entries.len()),
+                    }))
                 }
                 PreviewKind::Cooking => {
                     let items = s.pantry_item;

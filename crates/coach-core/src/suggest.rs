@@ -788,17 +788,22 @@ pub fn cuisine_label(id: &str) -> Option<&'static str> {
     })
 }
 
+/// A whole number with thousands commas: "2,300".
+pub fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut out = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
 /// `$` and dollars with two decimals and thousands commas: "$1,204.50".
 pub fn money(cents: u64) -> String {
-    let dollars = (cents / 100).to_string();
-    let mut grouped = String::new();
-    for (index, digit) in dollars.chars().enumerate() {
-        if index > 0 && (dollars.len() - index).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(digit);
-    }
-    format!("${grouped}.{:02}", cents % 100)
+    format!("${}.{:02}", grouped(cents / 100), cents % 100)
 }
 
 /// The factual reasons, in this order, each left out when its fact is unknown or empty:
@@ -826,8 +831,8 @@ pub fn reasons(candidate: &Candidate, facts: &Breakdown, request: &Request<'_>) 
         }
         if let (Some(left), Some(kcal)) = (request.remaining.kcal, fit.kcal) {
             out.push(match fit.fit {
-                Some(Fit::Over) => format!("{} kcal over", u64::from(kcal) - left),
-                _ => format!("Fits {left} kcal left"),
+                Some(Fit::Over) => format!("{} kcal over", grouped(u64::from(kcal) - left)),
+                _ => format!("Fits {} kcal left", grouped(left)),
             });
         }
     }

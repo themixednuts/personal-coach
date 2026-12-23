@@ -1,15 +1,82 @@
 import { error } from '@sveltejs/kit';
+import { Effect } from 'effect';
+import { whenAvailable } from '#lib/server/effect/errors.js';
 import { runLoad } from '#lib/server/effect/sveltekit.js';
+import { readWeights } from '#lib/server/body.js';
+import { readHealthWorkouts } from '#lib/server/health.js';
+import { readDiary } from '#lib/server/nutrition.js';
+import { daySummary } from '#lib/server/plan.js';
 import { readWeek } from '#lib/server/schedule.js';
 import type { PageServerLoad } from './$types.js';
+
+const isoDay = (at: string) => new Intl.DateTimeFormat('sv-SE').format(new Date(at));
+
+/** Weights and Apple Health workouts of the days gone by, read once for the whole week. */
+const readMeasured = (first: string, last: string) =>
+	Effect.all(
+		[
+			whenAvailable(readWeights()),
+			whenAvailable(readHealthWorkouts(new Date(`${first}T00:00`), new Date(`${last}T23:59:59`)))
+		],
+		{ concurrency: 'unbounded' }
+	);
+
+/** What a day gone by has on record: its finished workouts and its food diary. */
+const readDay = (date: string) =>
+	Effect.all([whenAvailable(daySummary(date)), whenAvailable(readDiary(date))], {
+		concurrency: 'unbounded'
+	}).pipe(
+		Effect.map(([summary, diary]) => {
+			// Without both answers "nothing logged" could be wrong, so the day stays unknown.
+			if (!summary || !diary) return null;
+			const energy = diary.nutrients.find((n) => n.unit === 'kcal');
+			const foods = diary.entries.length;
+			const known = energy !== undefined && energy.missing < foods;
+			return {
+				workouts: summary.finishedSessions,
+				foods,
+				kcal: known ? energy.known : null,
+				kcalPartial: known && energy.missing > 0
+			};
+		})
+	);
 
 export const load: PageServerLoad = async (event) => {
 	event.depends('coach:agenda');
 	const start = event.url.searchParams.get('start');
 	if (start !== null && !/^\d{4}-\d{2}-\d{2}$/.test(start)) error(404, 'Week not found.');
-	const week = await runLoad(event, readWeek(start), {
-		notFound: 'Week not found.',
-		unavailable: 'Schedule unavailable. Reload to try again.'
-	});
-	return { week };
+	return runLoad(
+		event,
+		Effect.gen(function* () {
+			const week = yield* readWeek(start);
+			const past = week.days.filter((day) => day.date < week.today).map((day) => day.date);
+			if (!past.length) return { week, logged: {} };
+			const [days, [weights, health]] = yield* Effect.all(
+				[
+					Effect.all(past.map(readDay), { concurrency: 'unbounded' }),
+					readMeasured(past[0], past[past.length - 1])
+				],
+				{ concurrency: 'unbounded' }
+			);
+			const logged = past.map((date, i) => {
+				const day = days[i];
+				return [
+					date,
+					day && weights && health
+						? {
+								...day,
+								health: health.filter((w) => isoDay(w.endedAt) === date),
+								weightLb:
+									weights.entries.find((e) => isoDay(e.measuredAt) === date)?.weightLb ?? null
+							}
+						: null
+				] as const;
+			});
+			return { week, logged: Object.fromEntries(logged) };
+		}),
+		{
+			notFound: 'Week not found.',
+			unavailable: 'Schedule unavailable. Reload to try again.'
+		}
+	);
 };

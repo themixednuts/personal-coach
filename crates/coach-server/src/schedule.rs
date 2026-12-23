@@ -655,7 +655,7 @@ mod tests {
         let by_id =
             |agenda: &Agenda, id: &str| agenda.blocks.iter().find(|block| block.id == id).cloned();
         let lunch = by_id(&initial, "nutrition-preview:2026-12-03:lunch").unwrap();
-        assert_eq!(lunch.reason.as_deref(), Some("1500 kcal remaining"));
+        assert_eq!(lunch.reason.as_deref(), Some("1,500 kcal remaining"));
         assert!(!lunch.done);
 
         let dinner = by_id(&initial, "cooking-preview:2026-12-03:dinner").unwrap();

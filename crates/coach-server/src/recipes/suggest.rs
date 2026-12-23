@@ -993,7 +993,7 @@ mod tests {
                 "Have 0 of 4",
                 "$6.49 to buy + 2 unpriced",
                 "+4 g protein",
-                "Fits 2000 kcal left",
+                "Fits 2,000 kcal left",
                 "30 min"
             ])
         );
