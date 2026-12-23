@@ -768,6 +768,12 @@ summary {
 	gap: var(--space-3);
 }
 /* Two columns on wide screens, one on phones. */
+/* The page behind a sheet stays put under a finger. */
+@media (pointer: coarse) {
+	:root:has(dialog:modal) {
+		overflow: hidden;
+	}
+}
 /* The page title already has room under it. */
 .pc-head + section > .pc-sh:first-child {
 	margin-top: var(--space-2);

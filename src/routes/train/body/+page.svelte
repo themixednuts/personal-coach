@@ -272,12 +272,14 @@
 		<input type="hidden" name="requestId" value={data.requestId} />
 		<label class="pc-field big">
 			<span class="pc-sr">Weight in pounds</span>
+			<!-- svelte-ignore a11y_autofocus (the sheet's only field, focused when the sheet opens) -->
 			<input
 				name="weightLb"
 				inputmode="decimal"
 				placeholder={trend?.latest ? lb(trend.latest.weightLb) : '0.0'}
 				autocomplete="off"
 				required
+				autofocus
 				value={form?.weigh?.value ?? ''}
 			/>
 			<span class="pc-field__affix">lb</span>

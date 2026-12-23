@@ -316,8 +316,8 @@
 				<input name="expiresOn" type="date" value={draft?.expiresOn ?? ''} />
 			</label>
 			<label class="pc-field">
-				<span>Price paid ($, optional)</span>
-				<input class="pc-num" name="price" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="Leave blank if unknown" value={draft?.price ?? ''} />
+				<span>Price paid ($)</span>
+				<input class="pc-num" name="price" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="Optional" value={draft?.price ?? ''} />
 			</label>
 		</div>
 		{#if mounted}
