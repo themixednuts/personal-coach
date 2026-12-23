@@ -118,7 +118,7 @@
 
 {#if view.data && canWrite}
 	<Sheet id="add-bill" title="Add bill" bind:open={sheet} initiallyOpen={failedForm === 'add'}>
-		<form class="sheet-form" method="POST" action="?/add" data-form="add" use:enhance={write}>
+		<form class="sheet-form" method="POST" action="?/add" data-form="add" data-clear use:enhance={write}>
 			<input type="hidden" name="requestId" value={keyFor(form, 'add', data.requestIds.add)} />
 			{#if view.revision !== null}<input type="hidden" name="revision" value={view.revision} />{/if}
 			<label class="pc-field"><span>Payee</span><input name="payee" required maxlength="100" placeholder="Landlord" autocomplete="off" /></label>
@@ -147,8 +147,8 @@
 				<span>How often</span>
 				<select name="frequency">{#each Object.entries(frequencyText) as [value, label] (value)}<option {value} selected={value === 'monthly'}>{label}</option>{/each}</select>
 			</label>
-			<label class="pc-field"><span>Every (1 = each time)</span><input name="interval" type="number" min="1" max="99" value="1" /></label>
-			<label class="pc-field"><span>Next date</span><input name="nextOccurrenceDate" type="date" required value={data.today} /></label>
+			<label class="pc-field"><span>Every (1 = each time)</span><input name="interval" type="number" min="1" max="99" defaultValue="1" /></label>
+			<label class="pc-field"><span>Next date</span><input name="nextOccurrenceDate" type="date" required defaultValue={data.today} /></label>
 			{#if failedForm === 'add'}<p class="error" role="alert">{failure}</p>{/if}
 			<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>Add bill</button>
 		</form>
@@ -182,6 +182,7 @@
 	}
 	.sheet-form {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-3);
 	}
 	.pc-seg.wide {

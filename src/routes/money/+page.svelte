@@ -45,11 +45,9 @@
 
 	let sheet = $state<'inspect' | 'category' | null>(null);
 	let saving = $state(false);
-	let entry = $state<HTMLFormElement>();
 	let chosenId = $state<string | null>(null);
-	const inspectedId = $derived(
-		chosenId ?? data.categoryId ?? (failedForm && /^(assign|move|target):/.test(failedForm) ? failedForm.split(':')[1] : null)
-	);
+	const failedId = $derived(failedForm && /^(assign|move|target):/.test(failedForm) ? failedForm.split(':')[1] : null);
+	const inspectedId = $derived(chosenId ?? data.categoryId ?? failedId);
 	const inspected = $derived(categories.find((c) => c.id === inspectedId) ?? null);
 	const inspectedTarget = $derived(inspected ? (targets.get(inspected.id) ?? null) : null);
 	const inspectedActivity = $derived(inspected ? activity.filter((e) => e.categoryId === inspected.id) : []);
@@ -108,7 +106,7 @@
 		};
 	};
 	const reasonNote = (r: string | null) =>
-		r === 'revision_changed' ? 'The figures below are fresh; check them and try again.' : null;
+		r === 'revision_changed' ? 'Your budget changed since you opened this. These figures are fresh now: check them and try again.' : null;
 </script>
 
 <svelte:head><title>Money · Personal Coach</title></svelte:head>
@@ -121,7 +119,7 @@
 
 {#snippet problem(name: string)}
 	{#if failedForm === name && failure}
-		<p class="error" role="alert">{failure}{reasonNote(reason) ? ` ${reasonNote(reason)}` : ''}</p>
+		<p class="error" role="alert">{reasonNote(reason) ?? failure}</p>
 	{/if}
 {/snippet}
 
@@ -268,20 +266,20 @@
 {#snippet cashEntry()}
 	<section aria-labelledby="add-h">
 		<div class="pc-sh"><h2 class="pc-sh__title" id="add-h">Add a cash entry</h2><span class="pc-sh__meta">kept here until it has details</span></div>
-		<form class="pc-card expense" method="POST" action="?/expense" data-form="expense" use:enhance={submitChange(busy, () => entry?.reset())} bind:this={entry}>
+		<form class="pc-card expense" method="POST" action="?/expense" data-form="expense" data-clear use:enhance={submitChange(busy)}>
 			<input type="hidden" name="requestId" value={keyFor(form, 'expense', data.requestIds.expense)} />
 			<div class="pc-fields">
 				<label class="pc-field">
 					<span>Amount ($)</span>
-					<input class="pc-num" id="cash-amount" name="amount" inputmode="decimal" placeholder="0.00" autocomplete="off" required value={expenseDraft?.amount ?? ''} />
+					<input class="pc-num" id="cash-amount" name="amount" inputmode="decimal" placeholder="0.00" autocomplete="off" required defaultValue={expenseDraft?.amount ?? ''} />
 				</label>
 				<label class="pc-field">
 					<span>What</span>
-					<input name="what" maxlength="120" placeholder="Coffee" autocomplete="off" value={expenseDraft?.what ?? ''} />
+					<input name="what" maxlength="120" placeholder="Coffee" autocomplete="off" defaultValue={expenseDraft?.what ?? ''} />
 				</label>
 				<label class="pc-field">
 					<span>Spent on</span>
-					<input name="spentOn" type="date" max={data.today} value={expenseDraft?.spentOn || data.today} />
+					<input name="spentOn" type="date" max={data.today} defaultValue={expenseDraft?.spentOn || data.today} />
 				</label>
 			</div>
 			{@render problem('expense')}
@@ -296,7 +294,7 @@
 		id="category-sheet"
 		title={inspected?.name ?? 'Category'}
 		bind:open={() => sheet === 'inspect', (v) => (sheet = v ? 'inspect' : null)}
-		initiallyOpen={!!inspected && (!!data.categoryId || !!failedForm)}
+		initiallyOpen={!!inspected && (!!data.categoryId || !!failedId)}
 	>
 		{#if inspected}
 			{@const target = inspectedTarget}
@@ -423,7 +421,7 @@
 	</Sheet>
 
 	<Sheet id="add-category" title="Add category" bind:open={() => sheet === 'category', (v) => (sheet = v ? 'category' : null)} initiallyOpen={failedForm === 'category' || failedForm === 'group'}>
-		<form class="sheet-form" method="POST" action="?/addCategory" data-form="category" use:enhance={write()}>
+		<form class="sheet-form" method="POST" action="?/addCategory" data-form="category" data-clear use:enhance={write()}>
 			{@render hidden('category', plan.month, data.requestIds.category, revision)}
 			<label class="pc-field">
 				<span>Name</span>
@@ -438,7 +436,7 @@
 			{@render problem('category')}
 			<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>Add category</button>
 		</form>
-		<form class="sheet-form group-form" method="POST" action="?/addGroup" data-form="group" use:enhance={write()}>
+		<form class="sheet-form group-form" method="POST" action="?/addGroup" data-form="group" data-clear use:enhance={write()}>
 			{@render hidden('group', plan.month, data.requestIds.group, revision)}
 			<label class="pc-field">
 				<span>New group</span>
@@ -544,10 +542,14 @@
 		gap: var(--space-3);
 	}
 	.auto-pick {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto;
-		align-items: end;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
 		gap: var(--space-2);
+	}
+	.auto-pick .pc-field {
+		flex: 1 1 18rem;
+		min-width: 0;
 	}
 	.moves .pc-row {
 		min-height: 40px;
@@ -618,6 +620,7 @@
 	}
 	.sheet-form {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-3);
 	}
 	.group-form {

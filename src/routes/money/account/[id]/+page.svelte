@@ -5,7 +5,7 @@
 	 * state), approve imported ones, and reconcile against a statement (preview first).
 	 */
 	import { enhance, type SubmitFunction } from '$app/forms';
-	import { ArrowLeftRight, Check, ChevronLeft, ChevronRight, Plus, Scale } from '@lucide/svelte';
+	import { ArrowLeftRight, Check, ChevronLeft, ChevronRight, Plus, Scale, Search } from '@lucide/svelte';
 	import MoneyGate from '#lib/money/MoneyGate.svelte';
 	import SyncStrip from '#lib/money/SyncStrip.svelte';
 	import { ago, dayLabel } from '#lib/money/labels.js';
@@ -112,17 +112,17 @@
 		<input type="hidden" name="mode" value={split ? 'split' : 'single'} />
 	{/if}
 	<div class="pc-seg wide" role="radiogroup" aria-label="Direction">
-		<label><input type="radio" name="direction" value="outflow" checked={outflow} /> Outflow</label>
-		<label><input type="radio" name="direction" value="inflow" checked={!outflow} /> Inflow</label>
+		<label><input type="radio" name="direction" value="outflow" defaultChecked={outflow} /> Outflow</label>
+		<label><input type="radio" name="direction" value="inflow" defaultChecked={!outflow} /> Inflow</label>
 	</div>
 	<label class="pc-field">
 		<span>Amount</span>
 		<span class="pc-field__affix" aria-hidden="true">$</span>
-		<input class="pc-num" name="amount" inputmode="decimal" required placeholder="0.00" autocomplete="off" value={row ? amountInput(Math.abs(row.amountMilliunits)) : ''} />
+		<input class="pc-num" name="amount" inputmode="decimal" required placeholder="0.00" autocomplete="off" defaultValue={row ? amountInput(Math.abs(row.amountMilliunits)) : ''} />
 	</label>
 	<label class="pc-field not-transfer">
 		<span>Payee</span>
-		<input name="payee" maxlength="100" placeholder="Market" autocomplete="off" list="payees" value={row?.payee ?? ''} />
+		<input name="payee" maxlength="100" placeholder="Market" autocomplete="off" list="payees" defaultValue={row?.payee ?? ''} />
 	</label>
 	{#if adding}
 		<label class="pc-field only-transfer">
@@ -144,21 +144,21 @@
 			{#each splitRows(adding ? null : row) as line, i (i)}
 				<div class="line">
 					{@render categorySelect(`line${i}Category`, line ? valueOf(line.categoryKind, line.categoryId) : '', false)}
-					<input class="pc-num" name={`line${i}Amount`} inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label={`Line ${i + 1} amount`} value={line ? amountInput(Math.abs(line.amountMilliunits)) : ''} />
-					<input class="line-memo" name={`line${i}Memo`} maxlength="500" placeholder="Memo" autocomplete="off" aria-label={`Line ${i + 1} memo`} value={line?.memo ?? ''} />
+					<input class="pc-num" name={`line${i}Amount`} inputmode="decimal" placeholder="0.00" autocomplete="off" aria-label={`Line ${i + 1} amount`} defaultValue={line ? amountInput(Math.abs(line.amountMilliunits)) : ''} />
+					<input class="line-memo" name={`line${i}Memo`} maxlength="500" placeholder="Memo" autocomplete="off" aria-label={`Line ${i + 1} memo`} defaultValue={line?.memo ?? ''} />
 				</div>
 			{/each}
 		</fieldset>
 	{/if}
 	<label class="pc-field">
 		<span>Date</span>
-		<input name="date" type="date" required value={row?.date ?? data.today} />
+		<input name="date" type="date" required defaultValue={row?.date ?? data.today} />
 	</label>
 	<label class="pc-field">
 		<span>Memo</span>
-		<input name="memo" maxlength="500" autocomplete="off" value={row?.memo ?? ''} />
+		<input name="memo" maxlength="500" autocomplete="off" defaultValue={row?.memo ?? ''} />
 	</label>
-	<label class="pc-check not-transfer"><input type="checkbox" name="cleared" value="cleared" checked={row ? row.clearedStatus === 'cleared' : false} /> Cleared</label>
+	<label class="check not-transfer"><input type="checkbox" name="cleared" value="cleared" defaultChecked={row ? row.clearedStatus === 'cleared' : false} /> Cleared</label>
 {/snippet}
 
 <div class="page register">
@@ -184,7 +184,8 @@
 		<SyncStrip counts={view.summary.outbox} />
 
 		<form class="filters" method="GET">
-			<label class="pc-field search">
+			<label class="pc-search search">
+				<Search size={18} aria-hidden="true" />
 				<span class="pc-sr">Search</span>
 				<input name="q" type="search" placeholder="Search payee or memo" value={data.filters.search} />
 			</label>
@@ -235,7 +236,7 @@
 
 {#if register && canWrite}
 	<Sheet id="add-tx" title="Add transaction" bind:open={() => sheet === 'add', (v) => (sheet = v ? 'add' : null)} initiallyOpen={failedForm === 'add'}>
-		<form class="sheet-form tx-form" method="POST" action="?/add" data-form="add" use:enhance={write}>
+		<form class="sheet-form tx-form" method="POST" action="?/add" data-form="add" data-clear use:enhance={write}>
 			<input type="hidden" name="requestId" value={keyFor(form, 'add', data.requestIds.add)} />
 			{@render transactionFields(null, true)}
 			{@render problem('add')}
@@ -244,7 +245,7 @@
 	</Sheet>
 
 	<Sheet id="tx-sheet" title={editing ? editing.payee || 'Transaction' : 'Transaction'} bind:open={() => sheet === 'edit', (v) => (sheet = v ? 'edit' : null)} initiallyOpen={!!editing && (!!data.txId || !!failedForm?.startsWith('edit:'))}>
-		{#if editing}
+		{#if editing}{#key editing.id}
 			{#if editing.clearedStatus === 'reconciled' || editing.transferPeerClearedStatus === 'reconciled'}
 				<p class="pc-callout">Reconciled transactions are locked.</p>
 			{:else if editing.transferId && editing.transferPeerClearedStatus}
@@ -260,10 +261,10 @@
 					<label class="pc-field">
 						<span>Amount</span>
 						<span class="pc-field__affix" aria-hidden="true">$</span>
-						<input class="pc-num" name="amount" inputmode="decimal" required value={amountInput(Math.abs(editing.amountMilliunits))} />
+						<input class="pc-num" name="amount" inputmode="decimal" required defaultValue={amountInput(Math.abs(editing.amountMilliunits))} />
 					</label>
-					<label class="pc-field"><span>Date</span><input name="date" type="date" required value={editing.date} /></label>
-					<label class="pc-field"><span>Memo</span><input name="memo" maxlength="500" value={editing.memo ?? ''} /></label>
+					<label class="pc-field"><span>Date</span><input name="date" type="date" required defaultValue={editing.date} /></label>
+					<label class="pc-field"><span>Memo</span><input name="memo" maxlength="500" defaultValue={editing.memo ?? ''} /></label>
 					{@render problem(`edit:${editing.id}`)}
 					<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>Save transfer</button>
 				</form>
@@ -289,7 +290,7 @@
 					<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>Save</button>
 				</form>
 			{/if}
-		{/if}
+		{/key}{/if}
 	</Sheet>
 
 	<Sheet id="reconcile" title="Reconcile" bind:open={() => sheet === 'reconcile', (v) => (sheet = v ? 'reconcile' : null)} initiallyOpen={failedForm === 'reconcile' || !!reconcile}>
@@ -298,10 +299,10 @@
 			<label class="pc-field">
 				<span>Statement balance</span>
 				<span class="pc-field__affix" aria-hidden="true">$</span>
-				<input class="pc-num" name="statementBalance" inputmode="decimal" required autocomplete="off" value={statementBalance !== null ? amountInput(statementBalance) : ''} />
+				<input class="pc-num" name="statementBalance" inputmode="decimal" required autocomplete="off" defaultValue={statementBalance !== null ? amountInput(statementBalance) : ''} />
 			</label>
-			<label class="pc-field"><span>Statement date</span><input name="asOfDate" type="date" required value={reconcile?.asOfDate ?? data.today} /></label>
-			<button class="pc-btn" disabled={saving}>Check</button>
+			<label class="pc-field"><span>Statement date</span><input name="asOfDate" type="date" required defaultValue={reconcile?.asOfDate ?? data.today} /></label>
+			<button class="pc-btn pc-btn--lg" class:pc-btn--primary={!reconcile} disabled={saving}>Check</button>
 		</form>
 		{#if reconcile && statementBalance !== null}
 			<dl class="facts pc-card is-flush">
@@ -385,6 +386,7 @@
 	}
 	.sheet-form {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-3);
 	}
 	.sheet-form + .sheet-form,

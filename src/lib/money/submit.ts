@@ -19,6 +19,8 @@ export const submitChange =
 		return async ({ result, update }) => {
 			try {
 				if (result.type === 'success' && result.data && 'ok' in result.data) {
+					// A form that adds something starts empty next time (`data-clear`).
+					if ('clear' in formElement.dataset) formElement.reset();
 					done();
 					await invalidateAll();
 					showToast(String(result.data.message));

@@ -82,7 +82,7 @@
 					return showToast(String((result as { data?: { message?: string } }).data?.message ?? "Couldn't update the item."));
 				if (!result.data?.removed) return;
 				itemOpen = false;
-				showToast(`Removed ${target.name}.`, {
+				showToast(`Removed ${capital(target.name)}.`, {
 					label: 'Undo',
 					run: async () => {
 						await postAction('?/restore', { id: target.id });
@@ -109,7 +109,7 @@
 					addOpen = false;
 					barcode = '';
 					const added = result.data?.added as { name?: string } | undefined;
-					showToast(`Added ${added?.name ?? name}.`);
+					showToast(`Added ${capital(added?.name ?? name)}.`);
 				}
 			} finally {
 				adding = false;
@@ -234,7 +234,7 @@
 	</div></div>
 </div>
 
-<Sheet id="pantry-item" title={item?.name ?? 'Item'} bind:open={itemOpen} initiallyOpen={!!data.item}>
+<Sheet id="pantry-item" title={item ? capital(item.name) : 'Item'} bind:open={itemOpen} initiallyOpen={!!data.item}>
 	{#if item}
 		{@const exp = expiry(item.expiresOn)}
 		<dl class="pc-card is-flush">
@@ -370,6 +370,7 @@
 	}
 	.staples {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-3);
 	}
 	.add-staple {

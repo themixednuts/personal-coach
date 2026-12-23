@@ -120,7 +120,7 @@
 
 {#if view.data && view.summary.canWrite}
 	<Sheet id="add-account" title="Add account" bind:open={sheet} initiallyOpen={!!failure}>
-		<form class="sheet-form" method="POST" action="?/addAccount" data-form="account" use:enhance={write}>
+		<form class="sheet-form" method="POST" action="?/addAccount" data-form="account" data-clear use:enhance={write}>
 			<input type="hidden" name="requestId" value={keyFor(form, 'account', data.requestIds.account)} />
 			{#if view.revision !== null}<input type="hidden" name="revision" value={view.revision} />{/if}
 			<label class="pc-field">
@@ -139,7 +139,7 @@
 			</label>
 			<label class="pc-field">
 				<span>As of</span>
-				<input name="date" type="date" value={data.today} required />
+				<input name="date" type="date" defaultValue={data.today} required />
 			</label>
 			<p class="pc-section-note credit-hint">Use a minus for card debt (e.g. −420.00).</p>
 			{#if failure}<p class="error" role="alert">{failure}</p>{/if}
@@ -178,6 +178,7 @@
 	}
 	.sheet-form {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-3);
 	}
 	.pc-seg.wide {
