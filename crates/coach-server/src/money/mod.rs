@@ -810,7 +810,8 @@ async fn status_body(money: &Money, refresh: bool) -> Result<Value, Fail> {
         "connectedAt": null,
         "outbox": counts,
     });
-    let Some(conn) = conn else {
+    // Without an address an old connection is no use, so it isn't "expired": there is none.
+    let Some(conn) = conn.filter(|_| configured.is_some()) else {
         let message = if configured.is_some() {
             "Connect your budget in Settings › Budget."
         } else {

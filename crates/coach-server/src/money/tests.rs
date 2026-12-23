@@ -322,6 +322,24 @@ async fn connecting_seals_the_tokens_and_the_browser_only_sees_the_authorize_url
         (StatusCode::CONFLICT, &json!("authorizationExpired"))
     );
 
+    // A server that lost the budget's address has no budget at all; it isn't "expired".
+    let unset = Money::new(
+        world.db.clone(),
+        Config {
+            base_url: None,
+            key: KeySource::file(world.key_dir.join("budget.key")),
+            plan_ttl: Duration::from_secs(30),
+            other_ttl: Duration::from_secs(30),
+            replay_every: Duration::from_secs(3600),
+            answer_within: Duration::from_secs(4),
+        },
+    );
+    let lost = status_body(&unset, false).await.ok().unwrap();
+    assert_eq!(
+        (&lost["status"], &lost["configured"], &lost["message"]),
+        (&json!("notConnected"), &json!(false), &json!(NO_ADDRESS))
+    );
+
     // Another key can't open the tokens: reconnect, never a guess.
     std::fs::write(world.key_dir.join("budget.key"), "ab".repeat(32)).unwrap();
     assert_eq!(world.status().await["status"], "reauthRequired");

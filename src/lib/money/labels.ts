@@ -67,6 +67,13 @@ export const followedText = (item: { ifMatch?: string | null; sentIfMatch?: stri
 export const maySaved =
 	'No answer came back, so this may already be saved. Send it again from here to find out: it is never saved twice.';
 
+/**
+ * The one budget status every screen shows. Without an address on the coach server nothing else
+ * matters: an old sign-in can't be renewed, so it is "not set up", not "expired".
+ */
+export const gateKey = (gate: { status: string; configured: boolean }) =>
+	gate.configured ? gate.status : 'notConfigured';
+
 /** Why nothing is shown, as a title. */
 export const gateTitle: Record<string, string> = {
 	notConfigured: "Budget isn't set up",
@@ -78,8 +85,9 @@ export const gateTitle: Record<string, string> = {
 	unreachable: "Can't reach your budget"
 };
 
-/** The state word in the glance cards (never a figure). */
+/** The same in a word or two: the side bar, Today, Money's cards and Settings (never a figure). */
 export const gateWord: Record<string, string> = {
+	connected: 'Connected',
 	notConfigured: 'Not set up',
 	notConnected: 'Not connected',
 	budgetNotChosen: 'No budget chosen',

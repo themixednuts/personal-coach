@@ -7,7 +7,7 @@
  */
 import type { RequestEvent } from '@sveltejs/kit';
 import { Duration, Effect } from 'effect';
-import { gateWord } from '#lib/money/labels.js';
+import { gateKey, gateWord } from '#lib/money/labels.js';
 import { money as amount } from '#lib/money.js';
 import type { TabId } from '#lib/workspaces.js';
 import { readAgenda, readExpected, type Agenda } from './agenda.js';
@@ -15,7 +15,7 @@ import { readWeights, type Weights } from './body.js';
 import { readSummary } from './career.js';
 import { whenAvailable } from './effect/errors.js';
 import { runLoad } from './effect/sveltekit.js';
-import { budgetRead } from './money/api.js';
+import { budgetRead, moneyStatus } from './money/api.js';
 import { MonthPlan } from './money/contracts.js';
 import { readDiary, today } from './nutrition.js';
 import { daySummary, readPlan, type DaySummary } from './plan.js';
@@ -60,19 +60,22 @@ type MoneyNow = { value: string; known: boolean };
  * Asks the budget, which is another server: every page waits for the shell, so after a second and a
  * half it goes on without the figure.
  */
-const readMoney = whenAvailable(budgetRead('months/current', MonthPlan)).pipe(
-	Effect.map((read): MoneyNow | null =>
-		read?.kind === 'live'
-			? {
-					value: amount(read.data.readyToAssignMilliunits, {
-						currency: read.data.currencyCode
-					}),
-					known: true
-				}
-			: read?.kind === 'unavailable'
-				? { value: gateWord[read.status] ?? 'Not connected', known: false }
-				: null
-	),
+const readMoney = Effect.gen(function* () {
+	const read = yield* whenAvailable(budgetRead('months/current', MonthPlan));
+	if (read?.kind === 'live')
+		return {
+			value: amount(read.data.readyToAssignMilliunits, { currency: read.data.currencyCode }),
+			known: true
+		} as MoneyNow;
+	if (read?.kind !== 'unavailable') return null;
+	// The read can't tell a sign-in that ran out from a budget that was never set up; the status can.
+	const status =
+		read.status === 'reauthRequired' || read.status === 'notConnected'
+			? yield* whenAvailable(moneyStatus())
+			: null;
+	const key = gateKey({ status: read.status, configured: status?.configured ?? true });
+	return { value: gateWord[key] ?? 'Not connected', known: false } as MoneyNow;
+}).pipe(
 	Effect.timeoutOrElse({
 		duration: Duration.millis(1500),
 		orElse: () => Effect.succeed(null)

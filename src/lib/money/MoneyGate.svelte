@@ -5,10 +5,10 @@
 	 */
 	import { Landmark } from '@lucide/svelte';
 	import type { Gate } from '#lib/server/money/view.js';
-	import { ago, gateTitle, gateWord } from './labels.js';
+	import { ago, gateKey, gateTitle, gateWord } from './labels.js';
 
 	let { gate, glance = true }: { gate: Gate; glance?: boolean } = $props();
-	const key = $derived(!gate.configured ? 'notConfigured' : gate.status);
+	const key = $derived(gateKey(gate));
 	const transient = $derived(gate.status === 'maintenance' || gate.status === 'unreachable');
 	const checked = $derived(ago(gate.checkedAt));
 	const action = $derived(

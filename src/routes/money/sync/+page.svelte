@@ -9,7 +9,7 @@
 	import { enhance } from '$app/forms';
 	import { RefreshCw } from '@lucide/svelte';
 	import { cashText } from '#lib/cash.js';
-	import { dayLabel, followedText, gateTitle, operationLabel, reasonText } from '#lib/money/labels.js';
+	import { dayLabel, followedText, gateKey, gateTitle, operationLabel, reasonText } from '#lib/money/labels.js';
 	import { submitChange } from '#lib/money/submit.js';
 	import { money } from '#lib/money.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
@@ -62,6 +62,12 @@
 		maintenance: 'Your budget was updating',
 		reauthRequired: 'Your budget connection expired; reconnect in Settings › Budget'
 	};
+	/** Why it hasn't gone, agreeing with the status above: an old "expired" means nothing without an address. */
+	const waitingOn = (item: Item) => {
+		if (!item.lastError) return '';
+		if (data.gate && gateKey(data.gate) === 'notConfigured') return " · Your budget isn't set up";
+		return ` · ${lastError[item.lastError] ?? item.lastError}`;
+	};
 	const problemOf = (item: Item) => {
 		const p = item.problem && typeof item.problem === 'object' ? (item.problem as { message?: unknown }) : null;
 		return typeof p?.message === 'string' ? p.message : null;
@@ -89,7 +95,7 @@
 	</p>
 
 	{#if data.gate}
-		<p class="pc-callout" role="status"><strong>{gateTitle[!data.gate.configured && data.gate.status === 'notConnected' ? 'notConfigured' : data.gate.status]}.</strong> {data.gate.message}</p>
+		<p class="pc-callout" role="status"><strong>{gateTitle[gateKey(data.gate)]}.</strong> {data.gate.message}</p>
 	{/if}
 
 	<section aria-labelledby="details-h">
@@ -152,7 +158,7 @@
 				<li class="pc-row entry">
 					<span class="pc-row__body">
 						<span class="pc-row__title">{describe(item)}</span>
-						<span class="pc-row__meta">{day(item)}{item.lastError ? ` · ${lastError[item.lastError] ?? item.lastError}` : ''}{item.attempts ? ` · tried ${item.attempts}×` : ''}</span>
+						<span class="pc-row__meta">{day(item)}{waitingOn(item)}{item.attempts ? ` · tried ${item.attempts}×` : ''}</span>
 						{#if item.outcomeUnknown}<span class="reason">It was sent without an answer, so it may already be saved. You can discard it once your budget answers.</span>{/if}
 					</span>
 					{#if !item.outcomeUnknown}{@render discard(item)}{/if}
@@ -215,6 +221,9 @@
 </div>
 
 <style>
+	.intro + .pc-callout {
+		margin-top: var(--space-2);
+	}
 	.entry {
 		flex-wrap: wrap;
 		gap: var(--space-2);

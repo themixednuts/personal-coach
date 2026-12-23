@@ -7,14 +7,14 @@
 	import { enhance, type SubmitFunction } from '$app/forms';
 	import { Landmark } from '@lucide/svelte';
 	import { fullDate } from '#lib/dates.js';
-	import { ago, gateTitle } from '#lib/money/labels.js';
+	import { ago, gateKey, gateTitle, gateWord } from '#lib/money/labels.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
 
 	let { data, form }: PageProps = $props();
 	const status = $derived(data.status);
-	const key = $derived(!status.configured ? 'notConfigured' : status.status);
+	const key = $derived(gateKey(status));
 	const failed = (name: string) => (form && 'form' in form && form.form === name && 'message' in form ? String(form.message) : null);
 	const chosen = $derived(new Set(status.groceryCategoryIds));
 	const writable = $derived(status.scopes.includes('budget:write'));
@@ -24,16 +24,6 @@
 		if (result.type === 'success' && result.data && 'message' in result.data) showToast(String(result.data.message));
 	};
 
-	const stateText: Record<string, string> = {
-		connected: 'Connected',
-		notConfigured: 'Not set up',
-		notConnected: 'Not connected',
-		budgetNotChosen: 'Connected · no budget chosen',
-		reauthRequired: 'Expired',
-		scopeInsufficient: 'Refused',
-		maintenance: 'Updating',
-		unreachable: 'Unreachable'
-	};
 	const since = $derived(status.connectedAt ? fullDate(status.connectedAt) : null);
 	const waiting = $derived(status.outbox.needsDetails + status.outbox.waiting + status.outbox.review);
 </script>
@@ -57,7 +47,7 @@
 			<span class="pc-thumb is-sm"><Landmark size={20} aria-hidden="true" /></span>
 			<div>
 				<h2 class="pc-headline" id="state-h">{key === 'connected' ? (status.budget?.name ?? 'Your budget') : (gateTitle[key] ?? 'Budget')}</h2>
-				<p class="pc-row__meta">{stateText[key] ?? key}{status.baseUrl ? ` · ${status.baseUrl}` : ''}</p>
+				<p class="pc-row__meta">{gateWord[key] ?? key}{status.baseUrl ? ` · ${status.baseUrl}` : ''}</p>
 			</div>
 		</div>
 
