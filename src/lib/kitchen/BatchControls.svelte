@@ -58,7 +58,7 @@
 					</label>
 				{/if}
 				{#if !counted}<input type="hidden" name="approximate" value="1" />{/if}
-				<button class="pc-btn" name="do" value="amount">Save</button>
+				<button class="pc-btn pc-btn--primary" name="do" value="amount">Save</button>
 			</form>
 		{/key}
 	{/if}
@@ -80,7 +80,7 @@
 		</div>
 		<div class="end">
 			<button class="pc-btn pc-btn--lg" name="do" value="threwOut">Threw it out</button>
-			<button class="pc-btn pc-btn--lg pc-btn--primary" name="do" value="gone">All gone</button>
+			<button class="pc-btn pc-btn--lg" name="do" value="gone">All gone</button>
 		</div>
 	</form>
 </div>
@@ -119,13 +119,15 @@
 		gap: var(--space-2);
 	}
 	.amount > .pc-field {
-		flex: 2 1 9rem;
+		flex: 20 1 9rem;
 		min-width: 0;
 	}
 	.amount > .unit {
-		flex: 1 1 7rem;
+		flex: 10 1 7rem;
 	}
+	/* Alone on a line, it fills it. */
 	.amount > .pc-btn {
+		flex: 1 0 auto;
 		height: 52px;
 	}
 	/* Where it is now: pressed, not greyed out. */

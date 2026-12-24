@@ -45,6 +45,11 @@
 		noMatchKey: 'not matched',
 		notInPantry: 'not in the kitchen'
 	};
+	/** A line and why it was left out, unless the line says that itself. */
+	const leftOut = ({ line, reason }: { line: string; reason: string }) => {
+		const because = why[reason] ?? reason;
+		return line.toLowerCase().includes(because) ? line : `${line} (${because})`;
+	};
 	const itemHref = (id: string) => `/food/pantry/${encodeURIComponent(id)}`;
 </script>
 
@@ -90,10 +95,10 @@
 		</ul>
 	{/if}
 	{#each receipt.pantryShort as s, i (i)}
-		<p class="pc-section-note">There was {amountText({ quantity: s.short, unit: s.unit })} too little for “{s.line}”.</p>
+		<p class="pc-section-note">You were {amountText({ quantity: s.short, unit: s.unit })} short of “{s.line}”.</p>
 	{/each}
 	{#if others.length}
-		<p class="pc-section-note">Not taken: {others.map((s) => `${s.line} (${why[s.reason] ?? s.reason})`).join(', ')}.</p>
+		<p class="pc-section-note">Not taken: {others.map(leftOut).join(', ')}.</p>
 	{/if}
 
 	{#if ranOut.length}
