@@ -112,6 +112,12 @@ html {
 	text-size-adjust: 100%;
 	scroll-padding-bottom: calc(var(--tabbar) + var(--space-6));
 }
+/* A phone on its side has little height to give: the tab bar is one low row. */
+@media (max-height: 30rem) and (max-width: 59.999rem) {
+	:root {
+		--tabbar: 48px;
+	}
+}
 body {
 	margin: 0;
 	background: var(--bg);

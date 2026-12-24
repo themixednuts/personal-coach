@@ -2,7 +2,7 @@
 	import '../app.css';
 	import dmSansLatin from '@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2?url';
 	import { enhance } from '$app/forms';
-	import { afterNavigate, beforeNavigate } from '$app/navigation';
+	import { beforeNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { Check, Moon, Play, Plus, SlidersHorizontal, Sun } from '@lucide/svelte';
 	import { finishStep } from '#lib/career/finish.js';
@@ -43,11 +43,11 @@
 	/**
 	 * Each area's primary button is its own action (owner, Dec 10): Today asks "What happened?",
 	 * Train starts or continues the workout, Food logs food, Pantry adds to the pantry, Money adds
-	 * a cash entry (bank review comes with the budget), Career marks the next step done. Screens
-	 * where that action doesn't belong (Settings, plans, forms, one item) have none.
+	 * a cash entry (bank review comes with the budget), Career marks the next step done. Any other
+	 * screen asks "What happened?", as the side bar does. It has its own place in the tab bar: a
+	 * button that floats covers whatever scrolls under it.
 	 */
 	const primary = $derived.by(() => {
-		if (itemOpen) return null;
 		if (path === '/train')
 			return data.primary.workout
 				? { kind: 'link' as const, href: '/train/workout', label: 'Continue workout', icon: Play }
@@ -66,38 +66,7 @@
 						fields: { id: data.primary.careerStep.leadId, text: data.primary.careerStep.text }
 					}
 				: { kind: 'link' as const, href: '/career#add-lead', label: 'Add a lead', icon: Plus };
-		if (path === '/') return { kind: 'link' as const, href: '#what-happened', label: 'What happened?', icon: Plus };
-		return null;
-	});
-
-	// The button steps aside while the page scrolls down and comes back on the way up.
-	let scrolledDown = $state(false);
-	let lastY = 0;
-	function onscroll() {
-		const y = Math.max(0, window.scrollY);
-		if (Math.abs(y - lastY) < 8) return;
-		scrolledDown = y > lastY && y > 80;
-		lastY = y;
-	}
-	afterNavigate(() => {
-		scrolledDown = false;
-		lastY = window.scrollY;
-	});
-
-	/** Money's button leads to a form on the same page: once that is in view it would only cover it. */
-	let formShown = $state(false);
-	$effect(() => {
-		void page.data;
-		formShown = false;
-		if (primary?.kind !== 'link' || !primary.href.startsWith('#')) return;
-		const form = document.getElementById(primary.href.slice(1))?.closest('form');
-		if (!form || form.closest('dialog')) return;
-		const bar = document.querySelector('.pc-tabbar')?.clientHeight ?? 0;
-		const observer = new IntersectionObserver(([entry]) => (formShown = entry.isIntersecting), {
-			rootMargin: `0px 0px -${bar}px 0px`
-		});
-		observer.observe(form);
-		return () => observer.disconnect();
+		return { kind: 'link' as const, href: '#what-happened', label: 'What happened?', icon: Plus };
 	});
 
 	/** A button that leads to a field puts you in it, with the keyboard up. */
@@ -181,7 +150,6 @@
 	<link rel="preload" href={dmSansLatin} as="font" type="font/woff2" crossorigin="anonymous" />
 </svelte:head>
 
-<svelte:window {onscroll} />
 <svelte:document onsubmitcapture={keepQuery} />
 
 <a class="skip-link" href="#main">Skip to content</a>
@@ -202,7 +170,7 @@
 {#if immersive}
 	<main id="main" tabindex="-1">{@render children()}</main>
 {:else}
-	<div class="app" class:root class:workout class:has-fab={!!primary} class:scrolled-down={scrolledDown || formShown}>
+	<div class="app" class:root class:workout>
 		<!-- Desktop: the five areas down the side, Capture at the bottom. -->
 		<nav class="side" aria-label="Areas">
 			<a class="brand" href="/"><span class="mark" aria-hidden="true">PC</span>Personal Coach</a>
@@ -251,8 +219,9 @@
 			<main id="main" tabindex="-1">{@render children()}</main>
 		</div>
 
-		<!-- Phones: five tabs and, on the main screens, the floating button. -->
-		<nav class="pc-tabbar" aria-label="Tabs">
+		<!-- Phones: five tabs and the screen's own action beside them. -->
+		<div class="pc-tabbar">
+		<nav class="tabs" aria-label="Tabs">
 			{#each data.tabs as id (id)}
 				{@const tab = tabById(id)}
 				{@const status = data.status[id]}
@@ -265,27 +234,26 @@
 				{/if}
 			{/each}
 		</nav>
-		{#if primary}
-		<section aria-label="Quick action">
+		<section class="quick" aria-label="Quick action">
 		{#snippet fields(entries: Record<string, string>)}
 			{#each Object.entries(entries) as [name, value] (name)}<input type="hidden" {name} {value} />{/each}
 			<input type="hidden" name="requestId" value={crypto.randomUUID()} />
 		{/snippet}
 		{#if primary.kind === 'step'}
-			<form class="fab-form" method="POST" action={primary.action} use:enhance={finishStep(primary.step, (is) => (finishing = is))}>
+			<form method="POST" action={primary.action} use:enhance={finishStep(primary.step, (is) => (finishing = is))}>
 				{@render fields(primary.fields)}
-				<button class="pc-fab" aria-label={primary.label} disabled={finishing}><primary.icon size={26} strokeWidth={2.2} aria-hidden="true" /></button>
+				<button class="pc-quick" aria-label={primary.label} disabled={finishing}><primary.icon size={24} strokeWidth={2.2} aria-hidden="true" /></button>
 			</form>
 		{:else if primary.kind === 'form'}
-			<form class="fab-form" method="POST" action={primary.action}>
+			<form method="POST" action={primary.action}>
 				{@render fields({})}
-				<button class="pc-fab" aria-label={primary.label}><primary.icon size={26} strokeWidth={2.2} aria-hidden="true" /></button>
+				<button class="pc-quick" aria-label={primary.label}><primary.icon size={24} strokeWidth={2.2} aria-hidden="true" /></button>
 			</form>
 		{:else}
-			<a class="pc-fab" href={primary.href} aria-label={primary.label} onclick={focusField}><primary.icon size={26} strokeWidth={2.2} aria-hidden="true" /></a>
+			<a class="pc-quick" href={primary.href} aria-label={primary.label} onclick={focusField}><primary.icon size={24} strokeWidth={2.2} aria-hidden="true" /></a>
 		{/if}
 		</section>
-		{/if}
+		</div>
 	</div>
 	<WhatHappened expected={data.expected} bind:open={happenedOpen} />
 	<Customize tabs={data.tabs} />
@@ -300,10 +268,6 @@
 	main {
 		min-width: 0;
 		padding-bottom: var(--tabbar);
-	}
-	/* Room under the last row for the floating button too. */
-	.has-fab main {
-		padding-bottom: calc(var(--tabbar) + 56px);
 	}
 	.sample {
 		height: 24px;
@@ -342,13 +306,21 @@
 		left: 0;
 		z-index: 20;
 		display: grid;
-		grid-template-columns: repeat(5, minmax(0, 1fr));
+		grid-template-columns: minmax(0, 1fr) 60px;
 		height: calc(var(--tabbar) - 26px + max(env(safe-area-inset-bottom, 0px), var(--space-3)));
 		padding: 6px var(--space-2) max(env(safe-area-inset-bottom, 0px), var(--space-3));
 		background: var(--surface);
 		box-shadow: var(--shadow-bar);
 	}
-	.workout :is(.pc-tabbar, .pc-fab) {
+	.tabs {
+		display: grid;
+		grid-template-columns: repeat(5, minmax(0, 1fr));
+	}
+	.quick {
+		display: grid;
+		place-items: center end;
+	}
+	.workout .pc-tabbar {
 		display: none;
 	}
 	.workout main {
@@ -387,39 +359,43 @@
 		font-weight: 700;
 		font-variant-numeric: tabular-nums;
 	}
-	.pc-fab {
-		position: fixed;
-		right: var(--space-4);
-		bottom: calc(var(--tabbar) + var(--space-4));
-		z-index: 21;
+	.pc-quick {
 		display: grid;
 		place-items: center;
-		width: 56px;
-		height: 56px;
+		width: 48px;
+		height: 48px;
 		border-radius: var(--radius-full);
 		background: var(--ink);
-		box-shadow: var(--shadow-float);
 		color: var(--surface);
-		transition:
-			transform 0.2s var(--ease),
-			opacity 0.2s var(--ease),
-			visibility 0.2s;
+		transition: transform 0.2s var(--ease);
 	}
-	.pc-fab:hover {
+	.pc-quick:hover {
 		opacity: 0.92;
 	}
-	/* Out of the way while reading on or typing; a keyboard still reaches it. */
-	:is(
-			.scrolled-down,
-			.app:has(:global(main :is(textarea, select, input:not([type='checkbox'], [type='radio'])):focus))
-		)
-		.pc-fab:not(:focus-visible) {
-		opacity: 0;
-		transform: translateY(24px);
-		pointer-events: none;
+	.pc-quick:active {
+		transform: scale(0.94);
+	}
+	/* A phone on its side: one low row, with each label beside its icon. */
+	@media (max-height: 30rem) and (max-width: 59.999rem) {
+		.pc-tabbar {
+			height: calc(48px + env(safe-area-inset-bottom, 0px));
+			padding: 0 max(env(safe-area-inset-right, 0px), var(--space-4)) env(safe-area-inset-bottom, 0px) max(env(safe-area-inset-left, 0px), var(--space-4));
+		}
+		.pc-tab {
+			flex-direction: row;
+			gap: var(--space-2);
+			font-size: 13px;
+		}
+		.pc-tab__badge {
+			position: static;
+		}
+		.pc-quick {
+			width: 40px;
+			height: 40px;
+		}
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.pc-fab {
+		.pc-quick {
 			transition: none;
 		}
 	}
@@ -431,12 +407,10 @@
 			grid-template-columns: var(--side-w) minmax(0, 1fr);
 			min-height: 100dvh;
 		}
-		.pc-tabbar,
-		.pc-fab {
+		.pc-tabbar {
 			display: none;
 		}
-		main,
-		.has-fab main {
+		main {
 			padding-bottom: var(--space-10);
 		}
 		.side {
