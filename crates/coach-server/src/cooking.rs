@@ -23,6 +23,7 @@ use axum::{
 use coach_core::{
     cooking::{CookCompleteReceipt, PantryDeduction, PantrySkip, PantrySkipReason, food_entry},
     ingredient_line::IngredientUsage,
+    lesson::{self, Lesson},
     nutrition::FoodEntry,
     recipe::DeclaredNutrition,
     recipe_nutrition::{NutritionView, RecipeNutrition},
@@ -95,43 +96,18 @@ struct Clip {
     publisher: &'static str,
 }
 
-fn clip(id: &str) -> Option<Clip> {
-    let (title, url, publisher) = match id {
-        "dice" => (
-            "Chopping and slicing an onion",
-            "https://www.youtube.com/watch?v=ZQZtCVkypAo",
-            "Jamie Oliver · YouTube",
-        ),
-        "sear" => (
-            "Searing chicken",
-            "https://www.epicurious.com/video/watch/epicurious-101-the-no-fail-way-to-sear-any-meat-perfectly",
-            "Epicurious 101",
-        ),
-        "temperature" => (
-            "How to use a food thermometer",
-            "https://ask.fsis.usda.gov/article/How-to-use-a-food-thermometer",
-            "USDA Food Safety and Inspection Service",
-        ),
-        _ => return None,
-    };
-    Some(Clip {
-        title,
-        url,
-        publisher,
-    })
-}
-
-/// Verified technique clip mappings for seeded built-in `coach` recipes. Never invented for
-/// arbitrary external recipes.
+/// The verified clip for a step of a built-in `coach` recipe. Never invented for other recipes.
 fn step_clip(sources: &[SelectRecipeSource], position: u16) -> Option<Clip> {
     let coach = sources.iter().find(|src| src.source_id == "coach")?;
-    let clip_id = match (coach.source_key.as_str(), position) {
-        ("pollo-guisado", 0) | ("chicken-rice-skillet", 0) | ("chickpea-shakshuka", 0) => "dice",
-        ("pollo-guisado", 1) | ("chicken-rice-skillet", 2) => "sear",
-        ("pollo-guisado", 4) | ("chicken-rice-skillet", 5) => "temperature",
-        _ => return None,
-    };
-    clip(clip_id)
+    matches!(
+        (coach.source_key.as_str(), position),
+        ("pollo-guisado", 4) | ("chicken-rice-skillet", 5)
+    )
+    .then_some(Clip {
+        title: "How to use a food thermometer",
+        url: "https://ask.fsis.usda.gov/article/How-to-use-a-food-thermometer",
+        publisher: "USDA Food Safety and Inspection Service",
+    })
 }
 
 // ---- GET /v1/cooking/recipes/{id} ----
@@ -184,6 +160,8 @@ struct CookStepView {
     text: String,
     cue: Option<String>,
     minutes: Option<u32>,
+    /// Our own lessons for what this step asks, from its words.
+    lessons: Vec<Lesson>,
     clip: Option<Clip>,
 }
 
@@ -454,6 +432,7 @@ async fn recipe(
             position: s.position,
             number: usize::from(s.position) + 1,
             section: s.section,
+            lessons: lesson::for_step(&s.text),
             text: s.text,
             cue: s.cue,
             minutes: s.minutes,
@@ -993,7 +972,7 @@ mod tests {
         .await
         .unwrap();
 
-        // Built-in coach recipe comes from SQLite with its verified technique clip on step 1.
+        // Built-in coach recipe comes from SQLite with its lessons for step 1 and a verified clip on step 5.
         let (_, Json(coach_view)) = recipe(
             State(db.clone()),
             Path("pollo-guisado".to_owned()),
@@ -1008,7 +987,19 @@ mod tests {
         assert_eq!(coach_view.step_count, 5);
         assert_eq!(coach_view.back, None);
         assert_eq!(coach_view.next, Some(2));
-        assert!(coach_view.clip.is_some());
+        let lessons: Vec<_> = coach_view.steps.iter().map(|s| s.lessons.clone()).collect();
+        assert_eq!(
+            lessons,
+            [
+                vec![Lesson::Dice],
+                vec![Lesson::Sear],
+                vec![Lesson::Simmer],
+                vec![Lesson::Simmer],
+                vec![Lesson::Simmer],
+            ]
+        );
+        assert_eq!(coach_view.clip, None);
+        assert!(coach_view.steps[4].clip.is_some());
         assert!(!coach_view.can_log_food);
 
         // External library recipe (themealdb) works identically with pantry availability and no fake clip.

@@ -219,6 +219,9 @@
     {
       "clip": null,
       "cue": null,
+      "lessons": [
+        "simmer"
+      ],
       "minutes": null,
       "number": 1,
       "position": 0,
@@ -228,6 +231,7 @@
     {
       "clip": null,
       "cue": null,
+      "lessons": [],
       "minutes": null,
       "number": 2,
       "position": 1,

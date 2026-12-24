@@ -3,6 +3,7 @@
  * are these contracts' decoded types.
  */
 import { Schema } from 'effect';
+import { lessonIds } from '#lib/kitchen/lessons/index.js';
 import { meals } from '#lib/recipes.js';
 
 const num = Schema.NullOr(Schema.Number);
@@ -242,6 +243,7 @@ export const CookRecipe = Schema.Struct({
 			text: Schema.String,
 			cue: text,
 			minutes: num,
+			lessons: Schema.Array(Schema.Literals(lessonIds)),
 			clip: Schema.NullOr(Clip)
 		})
 	),
