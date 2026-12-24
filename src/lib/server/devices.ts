@@ -1,10 +1,11 @@
 /**
- * Paired devices through coach-server (`/v1/devices`), for Settings > Devices only. Pairing and
+ * Paired devices through coach-server (`/v1/devices`), for Settings only. Pairing and
  * removing are the owner's own presses: neither is in the action catalog, so no WebMCP tool,
  * voice command or agent can reach them.
  *
- * A pairing code is a secret, and so is a Shortcuts key. Each goes from coach-server's one answer into the page that asked,
- * and nowhere else: never a URL, a cookie, a log line or an error message.
+ * A pairing code is a secret, and so is an Apple Health key. Each goes from coach-server's one
+ * answer into the page that asked, and nowhere else: never a URL, a cookie, a log line or an error
+ * message.
  */
 import { Effect, Schema } from 'effect';
 import { platforms, type DeviceList } from '#lib/devices.js';
@@ -39,7 +40,7 @@ export type DevicesAnswer = { now: number } & (
 	| { kind: 'unavailable' }
 );
 
-const ShortcutsKey = Schema.Struct({ token: Schema.NonEmptyString });
+const HealthKey = Schema.Struct({ token: Schema.NonEmptyString });
 
 export const readDevices = whenAvailable(get('/v1/devices', Devices)).pipe(
 	Effect.map((list): DevicesAnswer => ({
@@ -60,8 +61,8 @@ const create = <A, I>(path: string, contract: Schema.Codec<A, I>) =>
 /** Creates a code, replacing any earlier one. */
 export const createPairingCode = create('/v1/devices/pairing-code', PairingCode);
 
-/** Creates a key for the iPhone's Shortcuts app. It can only add Apple Health data. */
-export const createShortcutsKey = create('/v1/devices/shortcuts', ShortcutsKey);
+/** Creates a key for whatever sends Apple Health data. It can only add that data. */
+export const createHealthKey = create('/v1/devices/apple-health', HealthKey);
 
 export const cancelPairingCode = exec('DELETE', '/v1/devices/pairing-code');
 

@@ -1,7 +1,7 @@
 //! Paired devices: the wire contract between coach-server and the iPhone, Watch and Windows
 //! apps. The owner creates a short-lived code in Settings, and the device exchanges it once
-//! for its own bearer token. Apple's Shortcuts app can't do that exchange, so the owner creates
-//! its token directly and pastes it in; that token can only add Apple Health data.
+//! for its own bearer token. The apps that send Apple Health data can't do that exchange, so the
+//! owner creates a key directly and pastes it in; it can only add Apple Health data.
 //!
 //! `Debug` never prints a code or a token.
 
@@ -25,8 +25,9 @@ pub enum Platform {
     Iphone,
     Watch,
     Windows,
-    /// The iPhone's Shortcuts app: adds Apple Health data and nothing else.
-    Shortcuts,
+    /// Not a paired device but a key for whatever sends Apple Health data: it adds that and
+    /// nothing else.
+    AppleHealth,
 }
 
 impl Platform {
@@ -35,12 +36,12 @@ impl Platform {
             Self::Iphone => "iphone",
             Self::Watch => "watch",
             Self::Windows => "windows",
-            Self::Shortcuts => "shortcuts",
+            Self::AppleHealth => "appleHealth",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        [Self::Iphone, Self::Watch, Self::Windows, Self::Shortcuts]
+        [Self::Iphone, Self::Watch, Self::Windows, Self::AppleHealth]
             .into_iter()
             .find(|platform| platform.as_str() == value)
     }

@@ -1377,7 +1377,7 @@ pub struct DeviceToken {
     pub id: String,
     #[column(check = "length(name) BETWEEN 1 AND 80")]
     pub name: String,
-    #[column(check = "platform IN ('iphone', 'watch', 'windows', 'shortcuts')")]
+    #[column(check = "platform IN ('iphone', 'watch', 'windows', 'appleHealth')")]
     pub platform: String,
     /// SHA-256 hex of the token; the token itself is sent once and never stored.
     #[column(unique, check = "length(token_hash) = 64")]

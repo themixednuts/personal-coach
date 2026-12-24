@@ -6,8 +6,8 @@
 //! - `DELETE /pairing-code`: cancels it.
 //! - `GET /`: the devices and whether a code is open.
 //! - `DELETE /{id}`: revokes a device. Its next request is refused.
-//! - `POST /shortcuts`: a token for the iPhone's Shortcuts app, to paste into a shortcut. It
-//!   can only add Apple Health data (`auth`). Also 409 while `COACH_INTERNAL_TOKEN` is unset.
+//! - `POST /apple-health`: a key to paste into whatever sends Apple Health data. It can only
+//!   add that data (`auth`). Also 409 while `COACH_INTERNAL_TOKEN` is unset.
 //!
 //! Anyone holding a code: `POST /pair {code, name, platform}` answers with the device's token.
 //! A device about itself: `GET /self`, and `DELETE /self` to unpair.
@@ -47,8 +47,8 @@ use crate::storage::{
 const CODE_LIFETIME: SignedDuration = SignedDuration::from_mins(10);
 const MAX_ATTEMPTS: u32 = 5;
 const TOKEN_BYTES: usize = 32;
-/// What Settings calls a Shortcuts token.
-const SHORTCUTS_NAME: &str = "Shortcuts on iPhone";
+/// What Settings calls an Apple Health key.
+const HEALTH_KEY_NAME: &str = "Apple Health key";
 /// `last_used_at` is kept to the minute, so most requests don't write.
 const LAST_USED_STEP: SignedDuration = SignedDuration::from_mins(1);
 
@@ -62,7 +62,7 @@ pub fn routes(db: CoachDb, access: &Access) -> Router {
     let owner = Router::new()
         .route("/", get(list))
         .route("/pairing-code", post(create_code).delete(cancel_code))
-        .route("/shortcuts", post(create_shortcuts))
+        .route("/apple-health", post(create_health_key))
         .route("/{id}", delete(revoke))
         .route_layer(from_fn(owner_only));
     Router::new()
@@ -188,14 +188,14 @@ fn pairing_off() -> Response {
 }
 
 /// The owner is signed in here and copies the token over themselves, so there is no code.
-async fn create_shortcuts(State(state): State<Devices>) -> Response {
+async fn create_health_key(State(state): State<Devices>) -> Response {
     if !state.can_pair {
         return pairing_off();
     }
     let token = random_token(TOKEN_BYTES);
     let device = InsertDevice {
-        name: SHORTCUTS_NAME.to_owned(),
-        platform: Platform::Shortcuts,
+        name: HEALTH_KEY_NAME.to_owned(),
+        platform: Platform::AppleHealth,
         token_hash: sha256_hex(&token),
     };
     let added = state
@@ -330,7 +330,7 @@ async fn pair(
     // The rejection isn't repeated back: it can quote the body.
     let device = input
         .ok()
-        .filter(|Json(input)| input.platform != Platform::Shortcuts);
+        .filter(|Json(input)| input.platform != Platform::AppleHealth);
     let Some(Json(input)) = device else {
         return problem(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -437,7 +437,7 @@ async fn revoke(State(state): State<Devices>, Path(id): Path<String>) -> Respons
 // ---- The calling device ----
 
 async fn own(State(state): State<Devices>, Extension(caller): Extension<Caller>) -> Response {
-    let (Caller::Device(id) | Caller::Shortcuts(id)) = caller else {
+    let (Caller::Device(id) | Caller::HealthKey(id)) = caller else {
         return unknown_device();
     };
     let found = state
@@ -461,7 +461,7 @@ async fn own(State(state): State<Devices>, Extension(caller): Extension<Caller>)
 async fn unpair(State(state): State<Devices>, Extension(caller): Extension<Caller>) -> Response {
     match caller {
         Caller::Device(id) => forget(state, id).await,
-        Caller::Owner | Caller::Shortcuts(_) => unknown_device(),
+        Caller::Owner | Caller::HealthKey(_) => unknown_device(),
     }
 }
 

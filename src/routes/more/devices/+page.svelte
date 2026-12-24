@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * Settings > Devices: pair an iPhone, Watch or Windows app with a short-lived code, see what's
-	 * paired, and remove one. Also creates the key a shortcut uses to add Apple Health data, shown
+	 * paired, and remove one. Also creates the key that adds Apple Health data, shown
 	 * once in the same way. The code is a secret that coach-server sends once: it stays in this
 	 * component, out of the URL, the title and every tool, and is dropped once it stops working.
 	 *
@@ -9,7 +9,7 @@
 	 * what became of it.
 	 */
 	import { enhance, type SubmitFunction } from '$app/forms';
-	import { Check, Monitor, MonitorSmartphone, Smartphone, Watch, Workflow } from '@lucide/svelte';
+	import { Check, HeartPulse, Monitor, MonitorSmartphone, Smartphone, Watch } from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
 	import {
 		codeState,
@@ -32,7 +32,7 @@
 	let { data, form }: PageProps = $props();
 
 	type Tracked = { expiresAt: string; code: string | null; lastAttemptsLeft: number | null; replaced?: true };
-	const icons = { iphone: Smartphone, watch: Watch, windows: Monitor, shortcuts: Workflow };
+	const icons = { iphone: Smartphone, watch: Watch, windows: Monitor, appleHealth: HeartPulse };
 
 	// The newest answer: the load's, or one from `./status` or a press. Not an overridden derived:
 	// the shell refreshes itself every minute, which would bring the load's old answer back.
@@ -73,7 +73,7 @@
 	let heading = $state<HTMLElement>();
 	let devicesHeading = $state<HTMLElement>();
 	let busy = $state(false);
-	type Failure = { form: 'code' | 'shortcuts' | 'remove'; id?: string; message: string };
+	type Failure = { form: 'code' | 'key' | 'remove'; id?: string; message: string };
 	let failure = $state<Failure | null>(untrack(() => (form?.message ? { form: form.form, id: 'id' in form ? form.id : undefined, message: form.message } : null)));
 
 	// ---- Waiting for the device ----
@@ -163,10 +163,10 @@
 		await tick();
 		heading?.focus();
 	});
-	// The Shortcuts key, for as long as this page is open.
+	// The Apple Health key, for as long as this page is open.
 	let key = $state<string | null>(untrack(() => form?.key ?? null));
 	let keyHeading = $state<HTMLElement>();
-	const keyCreated = press({ form: 'shortcuts' }, async (result) => {
+	const keyCreated = press({ form: 'key' }, async (result) => {
 		key = String(result.key);
 		await refreshQuietly('coach:devices');
 		await tick();
@@ -300,25 +300,25 @@
 				{/if}
 				{#if failure?.form === 'code'}<p class="pc-error" role="alert">{failure.message}</p>{/if}
 			</section>
-			<section class="pc-card stack" id="shortcuts" aria-labelledby="key-h">
-				<h2 class="pc-headline" id="key-h" tabindex="-1" bind:this={keyHeading}>{key ? 'Your Shortcuts key' : 'Shortcuts key'}</h2>
+			<section class="pc-card stack" id="key" aria-labelledby="key-h">
+				<h2 class="pc-headline" id="key-h" tabindex="-1" bind:this={keyHeading}>{key ? 'Your Apple Health key' : 'Apple Health key'}</h2>
 				{#if key}
 					<p class="pc-callout">
 						Copy it into the <b>Authorization</b> header of your shortcut, with the word Bearer. It's shown only now: if you lose it,
 						remove it below and create another.
 					</p>
-					<CopyText label="Shortcuts key" text="Bearer {key}" secret />
+					<CopyText label="Apple Health key" text="Bearer {key}" secret />
 					<a class="pc-btn pc-btn--lg" href="/more/health#weight">Back to the steps</a>
 				{:else}
 					<p class="pc-callout">
 						Lets the Shortcuts app on your iPhone send Apple Health data here. The key can only add data. It can't read or change
 						anything. <a href="/more/health">How to set it up</a>
 					</p>
-					<form method="POST" action="?/shortcuts#shortcuts" use:enhance={keyCreated}>
-						<button class="pc-btn pc-btn--lg" disabled={busy}>Create Shortcuts key</button>
+					<form method="POST" action="?/key#key" use:enhance={keyCreated}>
+						<button class="pc-btn pc-btn--lg" disabled={busy}>Create Apple Health key</button>
 					</form>
 				{/if}
-				{#if failure?.form === 'shortcuts'}<p class="pc-error" role="alert">{failure.message}</p>{/if}
+				{#if failure?.form === 'key'}<p class="pc-error" role="alert">{failure.message}</p>{/if}
 			</section>
 		{/if}
 
@@ -349,7 +349,7 @@
 									<input type="hidden" name="id" value={device.id} />
 									<p class="pc-callout">
 										Its next request to your coach is refused. This can't be undone:
-										{device.platform === 'shortcuts' ? 'your shortcuts then need a new key.' : 'to use it again, pair it with a new code.'}
+										{device.platform === 'appleHealth' ? 'whatever sends your Apple Health data then needs a new key.' : 'to use it again, pair it with a new code.'}
 									</p>
 									{#if failure?.form === 'remove' && failure.id === device.id}<p class="pc-error" role="alert">{failure.message}</p>{/if}
 									<button class="pc-btn pc-btn--accent" disabled={busy}>Remove this device</button>

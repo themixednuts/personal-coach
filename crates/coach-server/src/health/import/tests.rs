@@ -92,9 +92,9 @@ impl World {
     }
 
     async fn key(&self) -> String {
-        let (status, body) = self.owner("POST", "/v1/devices/shortcuts", None).await;
+        let (status, body) = self.owner("POST", "/v1/devices/apple-health", None).await;
         assert_eq!(status, 201, "{body}");
-        assert_eq!(body["device"]["platform"], "shortcuts");
+        assert_eq!(body["device"]["platform"], "appleHealth");
         body["token"].as_str().unwrap().to_owned()
     }
 
@@ -251,7 +251,7 @@ fn requests_that_cant_be_read_get_plain_words() {
 }
 
 #[test]
-fn a_shortcuts_key_reaches_nothing_else() {
+fn an_apple_health_key_reaches_nothing_else() {
     on_a_big_stack(|| async {
         let world = world("scope").await;
         let key = world.key().await;
@@ -261,7 +261,7 @@ fn a_shortcuts_key_reaches_nothing_else() {
         );
         let (status, own) = world.shortcut(&key, "GET", "/v1/devices/self", "").await;
         assert_eq!(status, 200);
-        assert!(own.contains("Shortcuts on iPhone"));
+        assert!(own.contains("Apple Health key"));
         for (method, path) in [
             ("GET", "/v1/body/weight"),
             ("POST", "/v1/body/weight"),
@@ -277,7 +277,7 @@ fn a_shortcuts_key_reaches_nothing_else() {
             ("GET", "/v1/health/import/../../body/weight"),
             ("DELETE", "/v1/devices/self"),
             ("GET", "/v1/devices"),
-            ("POST", "/v1/devices/shortcuts"),
+            ("POST", "/v1/devices/apple-health"),
             ("GET", "/v1/money/summary"),
             ("GET", "/v1/sync/changes"),
             ("GET", "/v1/nope"),
@@ -288,7 +288,7 @@ fn a_shortcuts_key_reaches_nothing_else() {
         }
         // A pairing code can't make one, and removing it ends it.
         let (_, code) = world.owner("POST", "/v1/devices/pairing-code", None).await;
-        let pair = json!({ "code": code["code"], "name": "x", "platform": "shortcuts" });
+        let pair = json!({ "code": code["code"], "name": "x", "platform": "appleHealth" });
         assert_eq!(
             world.owner("POST", "/v1/devices/pair", Some(pair)).await.0,
             422
@@ -401,7 +401,7 @@ fn settings_shows_the_latest_import_and_keeps_the_last_problem() {
         let (_, body) = received().await;
         let weight = &body["received"][0];
         assert_eq!(weight["kind"], "weight");
-        assert_eq!(weight["sender"], "Shortcuts on iPhone");
+        assert_eq!(weight["sender"], "Apple Health key");
         assert_eq!(weight["answer"], "1 weight already there.");
         assert!(weight["problem"].as_str().unwrap().contains("1,234"));
         assert_eq!(weight["kept"], 1);

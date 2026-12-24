@@ -160,6 +160,23 @@ const REPLACED: [(&str, &str, Columns); 2] = [
     ),
 ];
 
+/// Values a later version writes differently: the table, the column, the old value and the new.
+const REWORDED: [(&str, &str, &str, &str); 1] =
+    [("device_token", "platform", "shortcuts", "appleHealth")];
+
+fn reworded(table: &str, rows: &[Row]) -> Vec<Row> {
+    let mut rows = rows.to_vec();
+    for (_, column, old, new) in REWORDED.iter().filter(|(of, ..)| *of == table) {
+        for value in rows.iter_mut().filter_map(|row| row.get_mut(*column)) {
+            if *value == format!("{old:?}") {
+                *value = format!("{new:?}");
+            }
+        }
+    }
+    rows.sort();
+    rows
+}
+
 fn renamed<'a>(
     rows: &[Row],
     columns: &'a [(&'a str, &'a str)],
@@ -200,7 +217,7 @@ fn assert_kept(old: &Rows, new: &Rows) {
         if table == "sqlite_sequence" || table == Tracking::SQLITE.table.as_ref() {
             after.retain(|row| before.contains(row));
         }
-        assert_eq!(before, &after, "{table} changed");
+        assert_eq!(reworded(table, before), after, "{table} changed");
     }
 }
 

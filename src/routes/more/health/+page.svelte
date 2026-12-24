@@ -108,7 +108,7 @@
 	<section aria-labelledby="key-h">
 		<div class="pc-sh"><h2 class="pc-sh__title" id="key-h">Key</h2></div>
 		<div class="pc-card is-flush">
-			<a class="pc-row" href="/more/devices#shortcuts">
+			<a class="pc-row" href="/more/devices#key">
 				<span class="pc-row__lead"><KeyRound size={20} aria-hidden="true" /></span>
 				<span class="pc-row__body">
 					{#if !data.keys}
@@ -153,7 +153,7 @@
 					<li>
 						Open that action's details with its arrow. Set Method to <b>POST</b>. Under Headers, add one. Its key is:
 						<CopyText label="header name" text="Authorization" />
-						For its value, <a href="/more/devices#shortcuts">create a Shortcuts key</a> and paste it.
+						For its value, <a href="/more/devices#key">create a key</a> and paste it.
 					</li>
 					<li>
 						Set Request Body to <b>JSON</b> and add these as Text fields. To fill one, tap it and pick <b>Health Samples</b> above the
@@ -228,7 +228,7 @@
 					<div>
 						<dt>“Personal Coach doesn't know this key”</dt>
 						<dd>
-							The key was removed or not pasted whole. <a href="/more/devices#shortcuts">Create a new one</a> and paste it in, with the word Bearer.
+							The key was removed or not pasted whole. <a href="/more/devices#key">Create a new one</a> and paste it in, with the word Bearer.
 						</dd>
 					</div>
 					<div>

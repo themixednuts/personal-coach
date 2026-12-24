@@ -1070,15 +1070,15 @@ async fn body(world: &World) {
 /// What Shortcuts sent from Apple Health: weights with a paired key, one of them unreadable,
 /// and workouts from this machine, one of them the session logged in Train.
 async fn apple_health(world: &World) {
-    const KEY: &str = "example-shortcuts-key";
+    const KEY: &str = "example-health-key";
     world
         .db
         .write(|tx, s| {
             tx.insert(s.device_token)
                 .values([InsertDeviceToken::new(
                     "example-device",
-                    "Shortcuts",
-                    "shortcuts",
+                    "Apple Health key",
+                    "appleHealth",
                     crate::recipes::store::sha256_hex(KEY),
                     now(),
                 )])

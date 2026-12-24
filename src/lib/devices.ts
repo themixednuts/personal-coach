@@ -4,7 +4,7 @@
  */
 import { fullDate } from './dates.js';
 
-export const platforms = ['iphone', 'watch', 'windows', 'shortcuts'] as const;
+export const platforms = ['iphone', 'watch', 'windows', 'appleHealth'] as const;
 export type Platform = (typeof platforms)[number];
 
 export type Device = {
@@ -27,7 +27,7 @@ export const platformLabel: Record<Platform, string> = {
 	iphone: 'iPhone',
 	watch: 'Apple Watch',
 	windows: 'Windows PC',
-	shortcuts: 'Can only add Apple Health data'
+	appleHealth: 'Can only add Apple Health data'
 };
 
 /** coach-server's limits: a code lasts 10 minutes, and five wrong tries lock it. */
@@ -58,8 +58,8 @@ export function codeState(
 	const expires = Date.parse(expiresAt);
 	const created = expires - codeLifetimeMs;
 	const device = list.devices.findLast((d) => {
-		// A Shortcuts key is created here, not paired with a code.
-		if (d.platform === 'shortcuts') return false;
+		// An Apple Health key is created in Settings, not paired with a code.
+		if (d.platform === 'appleHealth') return false;
 		const paired = Date.parse(d.pairedAt);
 		return paired >= created && paired <= expires;
 	});
@@ -78,7 +78,7 @@ export function timeLeft(expiresAt: string, now: number) {
 }
 
 export const pairedOn = (device: Device) =>
-	`${device.platform === 'shortcuts' ? 'Created' : 'Paired'} ${fullDate(device.pairedAt)}`;
+	`${device.platform === 'appleHealth' ? 'Created' : 'Paired'} ${fullDate(device.pairedAt)}`;
 
 /** "Last used 5 min ago", a date after a week, or plainly that it hasn't been used. */
 export function lastUsed(device: Device, now: number) {

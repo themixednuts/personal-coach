@@ -7,7 +7,7 @@ import { globalToolNames } from '#lib/webmcp/use.svelte.js';
 import {
 	cancelPairingCode,
 	createPairingCode,
-	createShortcutsKey,
+	createHealthKey,
 	readDevices,
 	removeDevice
 } from './devices.js';
@@ -79,14 +79,14 @@ describe('calls to /v1/devices', () => {
 		})
 	);
 
-	it.effect('creates a Shortcuts key once, and never reports it', () =>
+	it.effect('creates an Apple Health key once, and never reports it', () =>
 		Effect.gen(function* () {
 			const down = fakeCoachApi(() => json({ message: 'down' }, 503));
-			yield* Effect.flip(Effect.provide(createShortcutsKey, down.layer));
+			yield* Effect.flip(Effect.provide(createHealthKey, down.layer));
 			assert.strictEqual(down.seen.length, 1);
-			assert.strictEqual(new URL(down.seen[0].url).pathname, '/v1/devices/shortcuts');
+			assert.strictEqual(new URL(down.seen[0].url).pathname, '/v1/devices/apple-health');
 			const odd = fakeCoachApi(() => json({ token: { text: 'SECRET' } }, 201));
-			const error = yield* Effect.flip(Effect.provide(createShortcutsKey, odd.layer));
+			const error = yield* Effect.flip(Effect.provide(createHealthKey, odd.layer));
 			assert.notInclude(JSON.stringify(error) + String(error), 'SECRET');
 		})
 	);
@@ -120,11 +120,11 @@ describe('what became of a code', () => {
 			kind: 'paired',
 			device: phone
 		}));
-	it('a Shortcuts key created meanwhile did not use it', () =>
+	it('an Apple Health key created meanwhile did not use it', () =>
 		assert.strictEqual(
 			codeState(
 				expiresAt,
-				list({ devices: [{ ...phone, platform: 'shortcuts' }], pairing: open }),
+				list({ devices: [{ ...phone, platform: 'appleHealth' }], pairing: open }),
 				at('10:05:00')
 			).kind,
 			'open'

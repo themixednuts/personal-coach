@@ -18,7 +18,7 @@ export const load: PageServerLoad = async (event) => {
 		received,
 		keys:
 			devices.kind === 'ready'
-				? devices.list.devices.filter((device) => device.platform === 'shortcuts')
+				? devices.list.devices.filter((device) => device.platform === 'appleHealth')
 				: null,
 		now: devices.now,
 		origin: event.url.origin

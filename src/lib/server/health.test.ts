@@ -19,7 +19,7 @@ const run: HealthWorkout = {
 const receipt = {
 	kind: 'workout' as const,
 	receivedAt: '2026-12-05T18:10:00.000Z',
-	sender: 'Shortcuts on iPhone',
+	sender: 'Apple Health key',
 	answer: '1 workout added.',
 	problem: '1 workout refused.',
 	problemAt: '2026-12-05T18:09:58.000Z',

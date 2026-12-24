@@ -167,7 +167,7 @@ async fn receive(
     };
     let sender = match caller {
         Caller::Owner => None,
-        Caller::Device(id) | Caller::Shortcuts(id) => Some(id),
+        Caller::Device(id) | Caller::HealthKey(id) => Some(id),
     };
     let batch = match health_import::read(&body, crate::clock::now()) {
         Ok(batch) => batch,

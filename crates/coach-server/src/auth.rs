@@ -9,8 +9,8 @@
 //!   (`tailscale serve` keeps the tailnet name in `Host` and adds `X-Forwarded-*`) and not sent
 //!   by a browser, where any open page can post to a loopback address.
 //!
-//! Devices reach the whole personal API, except that a Shortcuts token reaches only
-//! `SHORTCUTS_ROUTES`: it adds Apple Health data and can't read any. Pairing codes and the
+//! Devices reach the whole personal API, except that an Apple Health key reaches only
+//! `HEALTH_KEY_ROUTES`: it adds Apple Health data and can't read any. Pairing codes and the
 //! device list are the owner's (`owner_only`). `POST /v1/devices/pair` is the one route that needs no credential: the
 //! pairing code is the credential.
 
@@ -31,8 +31,8 @@ pub const INTERNAL_TOKEN_HEADER: &str = "x-coach-internal-token";
 pub const PAIR_PATH: &str = "/v1/devices/pair";
 pub const HEALTH_IMPORT_PATH: &str = "/v1/health/import";
 
-/// Everything a Shortcuts token may call. A route that isn't here is refused, whatever it is.
-const SHORTCUTS_ROUTES: [(Method, &str); 3] = [
+/// Everything an Apple Health key may call. A route that isn't here is refused, whatever it is.
+const HEALTH_KEY_ROUTES: [(Method, &str); 3] = [
     (Method::POST, HEALTH_IMPORT_PATH),
     (Method::GET, HEALTH_IMPORT_PATH),
     (Method::GET, "/v1/devices/self"),
@@ -57,8 +57,8 @@ pub enum Caller {
     Owner,
     /// The device's id.
     Device(String),
-    /// The id of a Shortcuts token.
-    Shortcuts(String),
+    /// The id of an Apple Health key.
+    HealthKey(String),
 }
 
 #[derive(Clone)]
@@ -136,14 +136,14 @@ fn refused(status: StatusCode, code: &str, message: &str) -> Response {
     response
 }
 
-/// The answer to a caller that isn't let in. On the import path it is plain text, because a
-/// shortcut shows an answer as it is.
+/// The answer to a caller that isn't let in. On the import path it is plain text, because the
+/// phone shows an answer as it is.
 fn turned_away(path: &str, status: StatusCode, code: &str, message: &str) -> Response {
     if path != HEALTH_IMPORT_PATH {
         return refused(status, code, message);
     }
     let words = if status == StatusCode::UNAUTHORIZED {
-        "Personal Coach doesn't know this key. Create a new one in Settings > Devices and paste it into the shortcut."
+        "Personal Coach doesn't know this key. Create a new one in Settings > Apple Health and paste it in."
     } else {
         message
     };
@@ -184,8 +184,8 @@ pub async fn authenticate(
             return unauthorized(path);
         };
         match devices::authenticate(&access.db, token).await {
-            Ok(Some((id, Platform::Shortcuts))) => {
-                if !SHORTCUTS_ROUTES
+            Ok(Some((id, Platform::AppleHealth))) => {
+                if !HEALTH_KEY_ROUTES
                     .iter()
                     .any(|(method, route)| request.method() == method && path == *route)
                 {
@@ -195,7 +195,7 @@ pub async fn authenticate(
                         "This key can only add Apple Health data.",
                     );
                 }
-                Caller::Shortcuts(id)
+                Caller::HealthKey(id)
             }
             Ok(Some((id, _))) => Caller::Device(id),
             Ok(None) => return unauthorized(path),
