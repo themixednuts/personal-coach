@@ -1,7 +1,14 @@
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
 import { beforeEach, expect, test, vi } from 'vite-plus/test';
-import { chooseInSheet, closeSheet, isOpen, openSheet, sheetAbout } from './sheet.svelte.js';
+import {
+	chooseInSheet,
+	closeSheet,
+	isOpen,
+	openSheet,
+	sheetAbout,
+	showSent
+} from './sheet.svelte.js';
 
 /** A browser with a history: `goto` adds or replaces a step, `history.back()` goes one back. */
 const browser = vi.hoisted(() => {
@@ -69,6 +76,15 @@ test('a sheet is one step that a reload keeps, and closing it takes the step bac
 	await closeSheet();
 	expect(isOpen('category')).toBe(false);
 	expect(browser.at).toBe(0);
+});
+
+test('a reload the server answers with the sheet open: Back closes it all the same', async () => {
+	await openSheet('receipt');
+	showSent('receipt');
+	await openSheet('receipt');
+	expect(browser.steps).toHaveLength(2);
+	browser.back();
+	expect(isOpen('receipt')).toBe(false);
 });
 
 test('quick taps, and one sheet opened from another, never pile up steps', async () => {

@@ -65,7 +65,12 @@ export const dropHash = () => inTurn(() => setState(page.state, true));
 export const openSheet = (id: string, about?: string) =>
 	inTurn(async () => {
 		const open = page.state.sheet;
-		if (about === undefined ? isOpen(id) : open?.id === id && open.about === about) return;
+		if (open?.id === id && (about === undefined || open.about === about)) {
+			// Sent open again by a reload, but it has its step: Back closes it.
+			sent.id = null;
+			return;
+		}
+		if (about === undefined && sent.id === id) return;
 		sent.id = null;
 		const sheet = { id, about, opened: Date.now().toString(36) };
 		await setState({ ...page.state, sheet }, !!open);
