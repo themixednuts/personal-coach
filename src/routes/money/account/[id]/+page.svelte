@@ -9,6 +9,7 @@
 	import MoneyGate from '#lib/money/MoneyGate.svelte';
 	import SyncStrip from '#lib/money/SyncStrip.svelte';
 	import { dayLabel } from '#lib/dates.js';
+	import { registerCategories } from '#lib/money/categories.js';
 	import { ago } from '#lib/money/labels.js';
 	import { keyFor, submitChange } from '#lib/money/submit.js';
 	import { amountInput, money as format } from '#lib/money.js';
@@ -25,14 +26,13 @@
 	const canWrite = $derived(view.summary.canWrite);
 	const rows = $derived(register?.transactions ?? []);
 	const otherAccounts = $derived((register?.accounts ?? []).filter((a) => a.id !== register?.selectedAccountId && a.status !== 'closed'));
-	const categoryGroups = $derived.by(() => {
-		const by = new Map<string, { id: string; name: string }[]>();
-		for (const c of register?.categories ?? []) {
-			if (c.hidden) continue;
-			by.set(c.groupName, [...(by.get(c.groupName) ?? []), { id: c.id, name: c.name }]);
-		}
-		return [...by.entries()];
-	});
+	const categoryGroups = $derived(registerCategories(register?.categories ?? []));
+	/** An entry may keep a category that can't be chosen any more, so it stays in its own list. */
+	const kept = (value: string) => {
+		const id = value.replace(/^category:/, '');
+		if (id === value || categoryGroups.some((g) => g.categories.some((c) => c.id === id))) return null;
+		return { value, name: register?.categories.find((c) => c.id === id)?.name ?? 'Its category now' };
+	};
 	const payees = $derived(view.data?.payees.payees ?? []);
 
 	const failedForm = $derived(form && 'form' in form && 'message' in form ? String(form.form) : null);
@@ -82,12 +82,14 @@
 <svelte:head><title>{data.account?.name ?? 'Account'} · Money</title></svelte:head>
 
 {#snippet categorySelect(name: string, value: string, required = true)}
+	{@const old = kept(value)}
 	<select {name} {required} aria-label="Category">
 		<option value="" disabled selected={!value}>Choose…</option>
 		<option value="rta" selected={value === 'rta'}>Ready to assign (income)</option>
-		{#each categoryGroups as [group, list] (group)}
-			<optgroup label={group}>
-				{#each list as c (c.id)}<option value={`category:${c.id}`} selected={value === `category:${c.id}`}>{c.name}</option>{/each}
+		{#if old}<option value={old.value} selected>{old.name}</option>{/if}
+		{#each categoryGroups as group (group.name)}
+			<optgroup label={group.name}>
+				{#each group.categories as c (c.id)}<option value={`category:${c.id}`} selected={value === `category:${c.id}`}>{c.name}</option>{/each}
 			</optgroup>
 		{/each}
 	</select>
@@ -278,6 +280,8 @@
 				</details>
 			{:else if editing.transferId || editing.splitLines.some((l) => l.categoryKind === 'transfer')}
 				<p class="pc-callout">This includes a transfer; edit it in your budget.</p>
+			{:else if !['category', 'ready-to-assign', 'split'].includes(editing.categoryKind)}
+				<p class="pc-callout">This has no category to choose here; edit it in your budget.</p>
 			{:else}
 				<form class="sheet-form tx-form" method="POST" action="?/edit" data-form={`edit:${editing.id}`} use:enhance={write}>
 					<input type="hidden" name="requestId" value={keyFor(form, `edit:${editing.id}`, data.requestIds.edit)} />

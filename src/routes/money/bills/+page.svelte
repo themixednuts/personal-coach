@@ -9,6 +9,7 @@
 	import MoneyGate from '#lib/money/MoneyGate.svelte';
 	import SyncStrip from '#lib/money/SyncStrip.svelte';
 	import { dayLabel } from '#lib/dates.js';
+	import { entryCategories } from '#lib/money/categories.js';
 	import { ago, frequencyText } from '#lib/money/labels.js';
 	import { billsThrough, incomeThrough } from '#lib/money/bills.js';
 	import { keyFor, submitChange } from '#lib/money/submit.js';
@@ -28,7 +29,7 @@
 	const upcoming = $derived(bills.filter((b) => !b.dueOccurrenceDates.some((d) => d <= today)));
 	const accounts = $derived((view.data?.accounts.accounts ?? []).filter((a) => a.status !== 'closed'));
 	const accountName = (id: string) => accounts.find((a) => a.id === id)?.name ?? 'an account';
-	const groups = $derived((view.data?.plan.groups ?? []).filter((g) => !g.hidden));
+	const groups = $derived(entryCategories(view.data?.plan.groups ?? []));
 	const failedForm = $derived(form && 'form' in form && 'message' in form ? String(form.form) : null);
 	const failure = $derived(form && 'message' in form ? String(form.message) : null);
 	const owed = $derived(billsThrough(bills, today));
@@ -152,7 +153,7 @@
 				<select name="category" required>
 					<option value="" disabled selected>Choose…</option>
 					<option value="rta">Ready to assign (income)</option>
-					{#each groups as g (g.id)}<optgroup label={g.name}>{#each g.categories.filter((c) => !c.hidden) as c (c.id)}<option value={`category:${c.id}`}>{c.name}</option>{/each}</optgroup>{/each}
+					{#each groups as g (g.name)}<optgroup label={g.name}>{#each g.categories as c (c.id)}<option value={`category:${c.id}`}>{c.name}</option>{/each}</optgroup>{/each}
 				</select>
 			</label>
 			<label class="pc-field">

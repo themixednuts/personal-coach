@@ -237,6 +237,7 @@ describe('what the pages say', () => {
 					outbox: { items, counts },
 					accounts: [{ id: 'checking', name: 'Checking' }],
 					groups: [{ name: 'Needs', categories: [{ id: 'groceries', name: 'Groceries' }] }],
+					setAside: ['visa-payment'],
 					requestIds: {}
 				},
 				form: null
@@ -368,6 +369,25 @@ describe('what the pages say', () => {
 		assert.include(uncertain, key);
 		assert.notInclude(uncertain, 'fresh-key-0001');
 	});
+
+	it('an entry can’t be filed under what is set aside for a card, but may keep it', () => {
+		const card = {
+			id: 'visa',
+			groupName: 'Cards',
+			name: 'Visa',
+			kind: 'credit-payment',
+			hidden: false,
+			availableMilliunits: 0
+		};
+		register.categories.push(card);
+		const row = { id: 't1', transferId: null, transferAccountId: null, clearedStatus: 'uncleared' };
+		const other = accountPage({ ...row, categoryKind: 'ready-to-assign', categoryId: null });
+		assert.notInclude(other, 'category:visa');
+		const old = accountPage({ ...row, categoryKind: 'category', categoryId: 'visa' });
+		assert.match(old, /value="category:visa" selected/);
+		register.categories.pop();
+	});
+
 	it('an account of a kind it doesn’t know is still listed', () => {
 		const accounts = [
 			{

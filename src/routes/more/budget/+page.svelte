@@ -104,9 +104,9 @@
 			<div class="pc-sh"><h2 class="pc-sh__title" id="groceries-h">Grocery categories</h2><span class="pc-sh__meta">{chosen.size} chosen</span></div>
 			<form class="pc-card stack" method="POST" action="?/groceries" use:enhance={saved}>
 				<p class="pc-row__meta">Their spending shows on Today's grocery block, and their transactions come up in Log grocery prices.</p>
-				{#each data.categories as group (group.group)}
+				{#each data.categories as group (group.name)}
 					<fieldset>
-						<legend class="pc-caption">{group.group}</legend>
+						<legend class="pc-caption">{group.name}</legend>
 						{#each group.categories as category (category.id)}
 							<label class="pc-check-row"><input type="checkbox" name="categoryId" value={category.id} defaultChecked={chosen.has(category.id)} /> {category.name}</label>
 						{/each}

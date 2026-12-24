@@ -3,6 +3,7 @@ import { Effect } from 'effect';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
 import { failed as isActionFailure } from '#lib/server/money/forms.js';
 import { budgetRead, disconnect, moneyStatus, updateConnection } from '#lib/server/money/api.js';
+import { entryCategories } from '#lib/money/categories.js';
 import { MonthPlan } from '#lib/server/money/contracts.js';
 import type { Actions, PageServerLoad } from './$types.js';
 
@@ -20,18 +21,7 @@ export const load: PageServerLoad = async (event) => {
 		status.status === 'connected'
 			? await runLoad(event, budgetRead('months/current', MonthPlan))
 			: null;
-	const categories =
-		plan?.kind === 'live'
-			? plan.data.groups
-					.filter((g) => !g.hidden)
-					.map((g) => ({
-						group: g.name,
-						categories: g.categories
-							.filter((c) => !c.hidden && c.kind === 'spending')
-							.map((c) => ({ id: c.id, name: c.name }))
-					}))
-					.filter((g) => g.categories.length)
-			: null;
+	const categories = plan?.kind === 'live' ? entryCategories(plan.data.groups) : null;
 	return {
 		status,
 		categories,

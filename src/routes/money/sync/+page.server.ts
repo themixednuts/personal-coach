@@ -4,6 +4,7 @@ import { invokeAction, owner } from '#lib/actions/handlers.server.js';
 import { requestIdOf } from '#lib/server/effect/form.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
 import { budgetRead, moneyStatus, readOutbox, syncOutbox } from '#lib/server/money/api.js';
+import { entryCategories } from '#lib/money/categories.js';
 import { Accounts, MonthPlan } from '#lib/server/money/contracts.js';
 import { failed, failureOf, field } from '#lib/server/money/forms.js';
 import { gateOf, summaryOf } from '#lib/server/money/view.js';
@@ -23,10 +24,12 @@ export const load: PageServerLoad = async (event) => {
 		Effect.all([moneyStatus(), readOutbox(true)], { concurrency: 2 })
 	);
 	const connected = status.status === 'connected';
-	const needsDetails = outbox.items.some((i) => i.state === 'needsDetails' && !i.discardedAt);
-	// Pickers for completing cash entries, only when they can be sent.
+	const kept = outbox.items.some(
+		(i) => (i.state === 'needsDetails' || i.state === 'review') && !i.discardedAt
+	);
+	// Pickers for completing cash entries, and what a refused entry was filed under.
 	const [accounts, plan] =
-		connected && needsDetails
+		connected && kept
 			? await runLoad(
 					event,
 					Effect.all([budgetRead('accounts', Accounts), budgetRead('months/current', MonthPlan)], {
@@ -44,18 +47,15 @@ export const load: PageServerLoad = async (event) => {
 						.filter((a) => a.status !== 'closed')
 						.map((a) => ({ id: a.id, name: a.name }))
 				: null,
-		groups:
+		groups: plan?.kind === 'live' ? entryCategories(plan.data.groups) : null,
+		// What is set aside for a card or a loan: an entry kept here from before may still name one.
+		setAside:
 			plan?.kind === 'live'
 				? plan.data.groups
-						.filter((g) => !g.hidden)
-						.map((g) => ({
-							name: g.name,
-							categories: g.categories
-								.filter((c) => !c.hidden)
-								.map((c) => ({ id: c.id, name: c.name }))
-						}))
-						.filter((g) => g.categories.length)
-				: null,
+						.flatMap((g) => g.categories)
+						.filter((c) => c.linkedAccountId !== null)
+						.map((c) => c.id)
+				: [],
 		requestIds: Object.fromEntries(outbox.items.map((i) => [i.id, crypto.randomUUID()])) as Record<
 			string,
 			string

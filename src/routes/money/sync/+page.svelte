@@ -71,6 +71,14 @@
 		if (data.gate && gateKey(data.gate) === 'notConfigured') return " · Your budget isn't set up";
 		return ` · ${lastError[item.lastError] ?? item.lastError}`;
 	};
+	/** Filed under what is set aside for a card or a loan, which the budget doesn't take. */
+	function setAside(item: Item) {
+		const b = body(item);
+		const lines = Array.isArray(b.splitLines) ? (b.splitLines as Record<string, unknown>[]) : [];
+		return [b, ...lines].some((line) => data.setAside.includes(String(line.categoryId)));
+	}
+	const payCard =
+		'Here, paying a card is a transfer: open the account that pays it, then Add, then Transfer. For anything else, choose another category.';
 	const problemOf = (item: Item) => {
 		const p = item.problem && typeof item.problem === 'object' ? (item.problem as { message?: unknown }) : null;
 		return typeof p?.message === 'string' ? p.message : null;
@@ -110,7 +118,10 @@
 					<span class="pc-row__body">
 						<span class="pc-row__title">{describe(item)}</span>
 						<span class="pc-row__meta">Spent {day(item)} · needs account, payee and category</span>
-						{#if problemOf(item)}<span class="reason">Your budget refused it: {problemOf(item)}</span>{/if}
+						{#if problemOf(item)}
+							<span class="reason">Your budget refused it: {problemOf(item)}</span>
+							{#if setAside(item)}<span class="reason quiet">{payCard}</span>{/if}
+						{/if}
 					</span>
 					{#if canSend}
 						<details class="complete" {...unfolded(failedForm === `item:${item.id}`)}>
