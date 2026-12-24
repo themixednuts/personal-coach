@@ -152,7 +152,7 @@ async fn cook_view_loads_any_sqlite_recipe_with_pantry_availability_and_verified
             vec![Lesson::Sear],
             vec![Lesson::Simmer],
             vec![Lesson::Simmer],
-            vec![Lesson::Simmer],
+            vec![Lesson::Done, Lesson::Simmer],
         ]
     );
     assert_eq!(coach_view.clip, None);

@@ -4,6 +4,7 @@
 	import { prefersReducedMotion, Tween } from 'svelte/motion';
 	import { readOil, readSear, sear, type SearHeat } from './model.js';
 	import Pan from './Pan.svelte';
+	import SafeTemperatures from './SafeTemperatures.svelte';
 	import Scene from './Scene.svelte';
 	import Scrub from './Scrub.svelte';
 
@@ -118,12 +119,7 @@
 <section class="pc-card safe">
 	<svelte:element this={`h${level}`} class="pc-headline">Brown outside doesn’t mean done inside</svelte:element>
 	<p class="pc-callout">Color and texture can’t tell you it’s safe. Check the thickest part with a food thermometer. These are the FDA’s safe minimums:</p>
-	<dl>
-		<div><dt>Chicken and other poultry</dt><dd>165 °F</dd></div>
-		<div><dt>Ground beef or pork</dt><dd>160 °F</dd></div>
-		<div><dt>Steaks, chops and roasts</dt><dd>145 °F, then rest 3 min</dd></div>
-		<div><dt>Fish</dt><dd>145 °F</dd></div>
-	</dl>
+	<SafeTemperatures />
 </section>
 
 <style>
@@ -194,25 +190,5 @@
 	}
 	.safe p {
 		margin-top: 4px;
-	}
-	dl {
-		margin-top: var(--space-2);
-	}
-	dl div {
-		display: flex;
-		flex-wrap: wrap;
-		justify-content: space-between;
-		gap: 0 var(--space-3);
-		padding: 8px 0;
-		border-top: 1px solid var(--hairline);
-		font-size: 14px;
-		line-height: 20px;
-	}
-	dl div:last-child {
-		padding-bottom: 0;
-	}
-	dd {
-		margin: 0;
-		font-weight: 600;
 	}
 </style>

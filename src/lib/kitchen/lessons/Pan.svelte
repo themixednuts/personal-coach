@@ -2,12 +2,14 @@
 	/**
 	 * A skillet on a gas burner. `heat` drives the flame and, before the food goes in, the oil:
 	 * a small pool, a thin film, a shimmer, then smoke. With `meat`, it shows a piece of chicken
-	 * cooking, and `lift` raises its near edge to show the underside.
+	 * cooking, and `lift` raises its near edge to show the underside. Other food is drawn by whoever
+	 * puts it in, around `middle`.
 	 */
+	import type { Snippet } from 'svelte';
 	import { blend, browning, clamp, lerp, noise, ramp, round } from './geometry.js';
 
 	type Meat = { brown: number; wet: number; grips: boolean; cooked: number; lift: number };
-	let { heat, meat = null, time = 0, label }: { heat: number; meat?: Meat | null; time?: number; label: string } = $props();
+	let { heat, meat = null, time = 0, label, children }: { heat: number; meat?: Meat | null; time?: number; label: string; children?: Snippet } = $props();
 	const uid = $props.id();
 
 	const cx = 170;
@@ -48,10 +50,11 @@
 	const flameSize = $derived(lerp(9, 46, heat));
 
 	// ---- Oil ----
-	const spread = $derived(meat ? 1 : ramp(heat, 0.08, 0.5));
+	const full = $derived(!!meat || !!children);
+	const spread = $derived(full ? 1 : ramp(heat, 0.08, 0.5));
 	const film = $derived(blob(lerp(27, 95, spread), lerp(0.34, 0.13, spread), 23, flat, [cx, cy + 5]));
-	const shimmer = $derived(meat ? 0 : ramp(heat, 0.5, 0.62) * (1 - 0.55 * ramp(heat, 0.82, 0.95)));
-	const smoke = $derived(meat ? ramp(meat.brown, 0.66, 0.9) : ramp(heat, 0.8, 0.95));
+	const shimmer = $derived(full ? 0 : ramp(heat, 0.5, 0.62) * (1 - 0.55 * ramp(heat, 0.82, 0.95)));
+	const smoke = $derived(meat ? ramp(meat.brown, 0.66, 0.9) : children ? 0 : ramp(heat, 0.8, 0.95));
 	/** Slivers of light on the thin oil: each a lens along a ring around the middle. */
 	const glints = Array.from({ length: 26 }, (_, i) => {
 		const r = [24, 40, 40, 56, 56, 72, 72, 86][i % 8] + noise(i * 7) * 8;
@@ -150,9 +153,9 @@
 
 	<g clip-path="url(#{uid}in)">
 		<path d={film} fill="#120b02" opacity={0.4 * (1 - spread)} transform="translate(1.5 2.5)" />
-		<path d={film} fill="url(#{uid}oil)" opacity={meat ? 0.7 : 1} />
-		<path d={film} fill="none" stroke="url(#{uid}rim)" stroke-width={lerp(1.8, 1.2, spread)} opacity={meat ? 0.4 : 1} />
-		{#if !meat}
+		<path d={film} fill="url(#{uid}oil)" opacity={full ? 0.7 : 1} />
+		<path d={film} fill="none" stroke="url(#{uid}rim)" stroke-width={lerp(1.8, 1.2, spread)} opacity={full ? 0.4 : 1} />
+		{#if !full}
 			<!-- The ceiling light, mirrored: tight on a pool, stretched as the film thins. -->
 			<g fill="none" stroke="#fffbea" stroke-linecap="round" opacity={0.85 - 0.35 * spread}>
 				<path d="M{cx - lerp(23, 66, spread)} {cy + 2 - lerp(3, 18, spread)}Q{cx - lerp(17, 46, spread)} {cy + 2 - lerp(12, 40, spread)} {cx - lerp(3, 10, spread)} {cy + 2 - lerp(14, 46, spread)}" stroke-width={lerp(3.2, 2.2, spread)} />
@@ -186,6 +189,7 @@
 			{/each}
 		{/if}
 	</g>
+	{@render children?.()}
 	<path d="M{cx - 103} {cy + 1}A104 {104 * flat} 0 0 1 {cx - 20} {cy - 56}" class="edge" />
 
 	{#if meat}

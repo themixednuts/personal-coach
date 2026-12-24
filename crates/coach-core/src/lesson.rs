@@ -9,6 +9,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Lesson {
+    /// What low, medium and high heat do to vegetables in a pan.
+    Heat,
+    /// Slices, sticks and cubes of a firm vegetable.
+    Cut,
+    /// Checking meat with a thermometer.
+    Done,
     /// Hot oil, then a brown crust on meat or fish in a pan.
     Sear,
     /// Cutting an onion or a shallot into dice.
@@ -43,8 +49,20 @@ pub fn for_step(text: &str) -> Vec<Lesson> {
                 add(Lesson::Dice);
             } else if sentence.simmers() {
                 add(Lesson::Simmer);
+            } else if sentence.checks_meat() {
+                add(Lesson::Done);
+            } else if sentence.sautes() {
+                add(Lesson::Heat);
+            }
+            // The same "dice" can be about an onion and a carrot.
+            if sentence.cuts() {
+                add(Lesson::Cut);
             }
         }
+    }
+    // Those two say how hot it has to be themselves.
+    if found.contains(&Lesson::Sear) || found.contains(&Lesson::Simmer) {
+        found.retain(|lesson| *lesson != Lesson::Heat);
     }
     found
 }
@@ -164,6 +182,98 @@ const ONION: &[&str] = &["onion", "onions", "shallot", "shallots"];
 const NOT_BULB: &[&str] = &["cocktail", "green", "pearl", "pickled", "spring"];
 const OTHER_CUTS: &[&str] = &["half", "halves", "rings", "slices", "strips", "wedges"];
 
+/// Firm enough to give a flat side and cut into sticks. Peppers and leaves are cut another way.
+const FIRM: &[&str] = &[
+    "aubergine",
+    "aubergines",
+    "beetroot",
+    "beetroots",
+    "beets",
+    "carrot",
+    "carrots",
+    "celeriac",
+    "courgette",
+    "courgettes",
+    "cucumber",
+    "cucumbers",
+    "daikon",
+    "eggplant",
+    "eggplants",
+    "parsnip",
+    "parsnips",
+    "potato",
+    "potatoes",
+    "pumpkin",
+    "rutabaga",
+    "squash",
+    "swede",
+    "turnip",
+    "turnips",
+    "zucchini",
+    "zucchinis",
+];
+const SHAPES: &[&str] = &[
+    "batons",
+    "chunks",
+    "cubes",
+    "dice",
+    "julienne",
+    "matchsticks",
+    "pieces",
+    "slices",
+    "sticks",
+    "strips",
+];
+const SAUTEED: &[&str] = &[
+    "carrot",
+    "carrots",
+    "celery",
+    "courgette",
+    "courgettes",
+    "leek",
+    "leeks",
+    "mushroom",
+    "mushrooms",
+    "onion",
+    "onions",
+    "peppers",
+    "shallot",
+    "shallots",
+    "vegetables",
+    "veg",
+    "zucchini",
+];
+const SOFT: &[&str] = &[
+    "caramelise",
+    "caramelised",
+    "caramelize",
+    "caramelized",
+    "golden",
+    "soft",
+    "soften",
+    "softened",
+    "softens",
+    "translucent",
+    "transparent",
+];
+const COOKED_MEAT: &[&str] = &[
+    "burger",
+    "burgers",
+    "meatballs",
+    "mince",
+    "patties",
+    "sausagemeat",
+];
+
+/// Whether the words name meat; "roast" at the start of an instruction is what to do, not what to eat.
+fn names_meat(words: &[&str]) -> bool {
+    words.iter().enumerate().any(|(i, word)| {
+        COOKED_MEAT.contains(word)
+            || (MEAT.contains(word)
+                && !(*word == "roast" && (i == 0 || BEFORE_VERB.contains(&words[i - 1]))))
+    })
+}
+
 struct Sentence<'a> {
     /// The step's earlier sentences.
     before: &'a [Vec<&'a str>],
@@ -248,6 +358,98 @@ impl Sentence<'_> {
         })
     }
 
+    fn cuts(&self) -> bool {
+        if !matches!(self.word(), "chop" | "cut" | "dice" | "julienne" | "slice")
+            || !self.starts_instruction()
+            || self.told_not_to()
+        {
+            return false;
+        }
+        let object: Vec<&str> = self.object().collect();
+        // "Cut the potatoes" could be in half.
+        if object
+            .iter()
+            .any(|word| matches!(*word, "half" | "halves" | "rounds" | "wedges" | "ribbons"))
+            || (self.word() == "cut" && !object.iter().any(|word| SHAPES.contains(word)))
+        {
+            return false;
+        }
+        object.iter().enumerate().any(|(i, word)| {
+            FIRM.contains(word)
+                && !(i > 0 && matches!(object[i - 1], "boiled" | "cooked" | "roasted" | "sliced"))
+                && !matches!(
+                    object.get(i + 1),
+                    Some(&("flour" | "peel" | "seeds" | "skins" | "starch"))
+                )
+        })
+    }
+
+    /// The step asks whether meat is cooked, by thermometer or by eye.
+    fn checks_meat(&self) -> bool {
+        let rest = &self.words[self.at..];
+        let asks = match self.word() {
+            "thermometer" => true,
+            "cooked" => rest.starts_with(&["cooked", "through"]),
+            "no" => rest.starts_with(&["no", "longer", "pink"]),
+            "juices" => rest.starts_with(&["juices", "run", "clear"]),
+            _ => false,
+        };
+        // "Roast the potatoes until cooked through", with chicken elsewhere in the step.
+        let here = names_meat(self.words);
+        if !here && (self.has(FIRM) || self.has(SAUTEED)) {
+            return false;
+        }
+        let mut so_far = self.before.iter().flatten().chain(self.words);
+        asks && (here || self.before.iter().any(|words| names_meat(words)))
+            && !so_far.any(|w| matches!(*w, "candy" | "caramel" | "dough" | "sugar" | "syrup"))
+    }
+
+    /// Vegetables in a pan, with a heat level or "until soft".
+    fn sautes(&self) -> bool {
+        let mut earlier = self.before.iter().flatten().chain(&self.words[..self.at]);
+        if self.has(OTHER_HEAT)
+            || self.has(&["deep"])
+            || !self.starts_instruction()
+            || earlier.any(|w| LIQUID.contains(w))
+        {
+            return false;
+        }
+        let words = &self.words[self.at..];
+        let stir_fry = words.starts_with(&["stir", "fry"]);
+        if !stir_fry
+            && !matches!(
+                self.word(),
+                "caramelise"
+                    | "caramelize"
+                    | "cook"
+                    | "fry"
+                    | "saute"
+                    | "sauté"
+                    | "soften"
+                    | "sweat"
+            )
+        {
+            return false;
+        }
+        let vegetables = words.iter().enumerate().any(|(i, word)| {
+            SAUTEED.contains(word) && !(i > 0 && matches!(words[i - 1], "chilli" | "chili"))
+        });
+        // The recipe wants it fast and dark, which the lesson calls too hot for an onion.
+        let on_high = self
+            .words
+            .windows(3)
+            .any(|w| w[1..] == ["high", "heat"] && w[0] != "medium");
+        let level = words.windows(2).any(|pair| {
+            matches!(pair[0], "gentle" | "high" | "low" | "medium" | "moderate")
+                && pair[1] == "heat"
+        });
+        let soft = matches!(
+            self.word(),
+            "soften" | "sweat" | "caramelise" | "caramelize"
+        ) || words.iter().any(|word| SOFT.contains(word));
+        vegetables && (stir_fry || (!on_high && (level || soft))) && !self.told_not_to()
+    }
+
     fn simmers(&self) -> bool {
         if self.has(&["instant", "kettle", "microwave", "pressure"]) {
             return false;
@@ -268,7 +470,7 @@ impl Sentence<'_> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Lesson::{self, Dice, Sear, Simmer},
+        Lesson::{self, Cut, Dice, Done, Heat, Sear, Simmer},
         for_step,
     };
 
@@ -310,7 +512,7 @@ mod tests {
             ("Cook until golden brown.", &[]),
             (
                 "Fry until a medium brown and the chicken is cooked through.",
-                &[],
+                &[Done],
             ),
             ("Cook the chicken until brown.", &[]),
             ("Scrape up the browned bits.", &[]),
@@ -347,7 +549,7 @@ mod tests {
             ),
             ("Peel and finely chop 2 red onions.", &[Dice]),
             ("Halve, peel, and medium dice onion.", &[Dice]),
-            ("Dice the carrots, celery, and onion.", &[Dice]),
+            ("Dice the celery and onion.", &[Dice]),
             ("Meanwhile dice 1.5 shallots.", &[Dice]),
         ]);
     }
@@ -356,8 +558,8 @@ mod tests {
     fn other_knife_work_and_cut_onions_get_no_dice() {
         check(&[
             ("Add the diced onion.", &[]),
-            ("Dice the carrots.", &[]),
-            ("Dice the carrots and slice the onion.", &[]),
+            ("Dice the celery.", &[]),
+            ("Dice the celery and slice the onion.", &[]),
             ("Dice the tomatoes. Add the onion.", &[]),
             ("Roughly chop the onion.", &[]),
             ("Chop 1 onion in 4 big wedges.", &[]),
@@ -366,7 +568,107 @@ mod tests {
             ("Dice the pork, onion powder on top.", &[]),
             ("Add a pork chop and the onion.", &[]),
             ("Don't chop the onion yet.", &[]),
-            ("Dice the carrots with the onion.", &[]),
+            ("Dice the celery with the onion.", &[]),
+        ]);
+    }
+
+    #[test]
+    fn cutting_is_a_firm_vegetable_into_a_shape() {
+        check(&[
+            ("Peel and cut the potatoes into 2 cm cubes.", &[Cut]),
+            ("Dice the carrots, celery, and onion.", &[Dice, Cut]),
+            ("Slice the courgettes.", &[Cut]),
+            ("Julienne the carrot and cucumber.", &[Cut]),
+            ("Cut the carrot into matchsticks.", &[Cut]),
+        ]);
+    }
+
+    #[test]
+    fn other_cuts_get_no_cutting_lesson() {
+        check(&[
+            ("Cut the potatoes in half.", &[]),
+            ("Cut the potatoes into wedges.", &[]),
+            ("Add the sliced carrots.", &[]),
+            ("Slice the bread and serve with the potatoes.", &[]),
+            ("Slice the peppers.", &[]),
+            ("Chop the cooked eggplant.", &[]),
+            ("Cut the chicken into strips.", &[]),
+            ("Dice the ham, add potato starch.", &[]),
+            ("Don't cut the potatoes into pieces yet.", &[]),
+        ]);
+    }
+
+    #[test]
+    fn checking_is_meat_and_a_question_whether_it_is_cooked() {
+        check(&[
+            (
+                "Check each thigh with a thermometer in the thickest part.",
+                &[Done],
+            ),
+            ("Fry the sausages. Turn until cooked through.", &[Done]),
+            ("Roast until the chicken juices run clear.", &[Done]),
+            ("Cook the turkey mince until no longer pink.", &[Done]),
+        ]);
+    }
+
+    #[test]
+    fn other_things_cooked_through_get_no_thermometer() {
+        check(&[
+            ("Bake until the potatoes are cooked through.", &[]),
+            (
+                "Brown the chicken. Roast the potatoes until golden and cooked through.",
+                &[Sear],
+            ),
+            (
+                "Boil the sugar to 118 °C on a candy thermometer.",
+                &[Simmer],
+            ),
+            ("Return the cooked chicken to the bowl.", &[]),
+            ("Cook until the shrimp are no longer pink.", &[]),
+        ]);
+    }
+
+    #[test]
+    fn heat_is_vegetables_softening_or_browning_in_a_pan() {
+        check(&[
+            ("Fry the onion until soft and translucent.", &[Heat]),
+            ("Cook the onions over low heat for 10 minutes.", &[Heat]),
+            (
+                "Soften onion and pepper over medium for 4 minutes.",
+                &[Heat],
+            ),
+            ("Stir-fry the vegetables for 2 minutes.", &[Heat]),
+            ("Stir-fry the vegetables over high heat.", &[Heat]),
+            ("Cook the onions over medium-high heat.", &[Heat]),
+            (
+                "Heat the oil, then sauté the mushrooms until golden.",
+                &[Heat],
+            ),
+        ]);
+    }
+
+    #[test]
+    fn other_heat_gets_no_heat_lesson() {
+        check(&[
+            ("Melt the chocolate over low heat.", &[]),
+            ("Roast the onions in the oven until golden.", &[]),
+            ("Cook the pancakes until golden.", &[]),
+            ("Cook the eggs with black pepper over medium heat.", &[]),
+            ("Add the softened onions.", &[]),
+            ("Cook the mushrooms over a high heat until golden.", &[]),
+            (
+                "Cook the chicken with salt and pepper over medium heat.",
+                &[],
+            ),
+            (
+                "Pour in the stock. Cook until the vegetables are soft.",
+                &[],
+            ),
+            (
+                "Cook the onions without letting them turn golden, then simmer.",
+                &[Simmer],
+            ),
+            ("Deep fry the onions until golden.", &[]),
         ]);
     }
 

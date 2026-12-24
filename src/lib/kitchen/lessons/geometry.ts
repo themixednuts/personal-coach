@@ -105,6 +105,27 @@ export function box(view: Camera, corner: Vec3, size: Vec3) {
 	};
 }
 
+/**
+ * The faces of a turned box that this camera sees. `corner(i, j, k)` gives its corners, i, j and k
+ * each 0 or 1; `side` is 0, 1 or 2 for the axis a face looks along.
+ */
+export function solid(view: Camera, corner: (i: number, j: number, k: number) => Vec3) {
+	const at = (i: number, j: number, k: number) => view(corner(i, j, k));
+	const faces = [
+		[0, at(1, 0, 0), at(1, 1, 0), at(1, 1, 1), at(1, 0, 1)],
+		[0, at(0, 1, 0), at(0, 0, 0), at(0, 0, 1), at(0, 1, 1)],
+		[1, at(0, 0, 0), at(1, 0, 0), at(1, 0, 1), at(0, 0, 1)],
+		[1, at(1, 1, 0), at(0, 1, 0), at(0, 1, 1), at(1, 1, 1)],
+		[2, at(0, 0, 1), at(1, 0, 1), at(1, 1, 1), at(0, 1, 1)],
+		[2, at(0, 1, 0), at(1, 1, 0), at(1, 0, 0), at(0, 0, 0)]
+	] as const;
+	return faces.flatMap(([side, a, b, c, d]) => {
+		// Counterclockwise from outside, so on screen (y down) a face towards us has this sign.
+		const area = (c[0] - a[0]) * (d[1] - b[1]) - (d[0] - b[0]) * (c[1] - a[1]);
+		return area < -0.01 ? [{ side, d: path([a, b, c, d]) }] : [];
+	});
+}
+
 type Rgb = readonly [number, number, number];
 const rgb = (hex: string): Rgb => [
 	parseInt(hex.slice(1, 3), 16),

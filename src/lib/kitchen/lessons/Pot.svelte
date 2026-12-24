@@ -68,17 +68,10 @@
 		return `M${x} ${232 - h}C${x + w * 0.4} ${232 - h * 0.55} ${x + w} ${232 - h * 0.35} ${x + w * 0.8} 232Q${x} 236 ${x - w * 0.8} 232C${x - w} ${232 - h * 0.35} ${x - w * 0.4} ${232 - h * 0.55} ${x} ${232 - h}Z`;
 	};
 
-	/** Under a lid on high the steam lifts it: it rattles, and drops spit out from under the rim. */
+	/** Under a lid on high the steam lifts it. */
 	const over = $derived(lid ? ramp(heat, 0.9, 1) : 0);
 	const lidLift = $derived(over * (2 + Math.abs(Math.sin(time * 16)) * 5));
 	const rim = (dx: number) => top + ry * Math.sqrt(Math.max(0, 1 - (dx / 99) ** 2));
-	const spits = Array.from({ length: 12 }, (_, i) => ({ side: i % 2 ? 1 : -1, phase: noise(i * 3), up: 8 + noise(i * 5) * 20, far: 16 + noise(i * 7) * 34, r: 1.6 + noise(i * 11) * 1.8 }));
-	const spat = $derived(
-		spits.map((s) => {
-			const life = (s.phase + time * 1.3) % 1;
-			return { x: round(cx + s.side * (96 + s.far * life)), y: round(top + 4 - s.up * 4 * life * (1 - life) + 26 * life * life), r: s.r, on: 1 - life * 0.6 };
-		})
-	);
 	/** Drops that ran down the glass. */
 	const runs = [-70, -38, 12, 46, 78].map((dx, i) => ({ x: cx + dx, y: rim(dx) + 2, l: 12 + noise(i * 7 + 3) * 26 }));
 
@@ -94,16 +87,15 @@
 		turn: noise(i * 5) * 50 - 25,
 		up: noise(i * 7)
 	}));
-	const crumbs = Array.from({ length: 22 }, (_, i) => ({ x: lerp(left + 14, right - 14, noise(i * 3 + 7)), y: lerp(116, 190, noise(i * 5 + 2)), r: 1.6 + noise(i * 7) * 2.8 }));
 	const pasta = Array.from({ length: 13 }, (_, i) => ({ clump: [cx - 44 + (i % 7) * 14.5, 189 - Math.floor(i / 7) * 10] as const, free: [lerp(left + 26, right - 26, noise(i * 3 + 2)), lerp(124, 184, noise(i * 5 + 1))] as const, turn: noise(i * 7) * 180 }));
-	const loose = $derived(ramp(heat, 0.35, 0.72));
+	const loose = $derived(ramp(heat, 0.26, 0.5));
 	const shreds = Array.from({ length: 26 }, (_, i) => {
 		const angle = noise(i * 3) * Math.PI * 2;
 		const r = 26 + noise(i * 5) * 46;
 		return { x: Math.cos(angle) * r * 1.15, y: Math.sin(angle) * r * 0.62 - 8, turn: noise(i * 7) * 180, l: 7 + noise(i * 11) * 12, w: 2 + noise(i * 13) * 4 };
 	});
 	const fray = $derived(ramp(heat, 0.3, 0.9));
-	const cloudy = $derived(food === 'potatoes' ? rolling * 0.6 : food === 'pasta' ? 0.2 + rolling * 0.12 : food === 'egg' ? fray * 0.3 : 0);
+	const cloudy = $derived(food === 'pasta' ? 0.2 + rolling * 0.12 : food === 'egg' ? fray * 0.3 : 0);
 	const waft = (i: number) => `${round(Math.sin(time * 0.9 + i * 1.7) * 5)} ${round(-4 + Math.cos(time * 0.7 + i * 2.1) * 5)}`;
 	const steam = $derived(ramp(heat, 0.08, 0.7));
 </script>
@@ -147,16 +139,7 @@
 					<g stroke-width="5" stroke-linejoin="round">
 						<path d="M-14 -5L1 1L1 13L-14 7Z" fill="#e9cc78" stroke="#e9cc78" /><path d="M1 1L15 -5L15 7L1 13Z" fill="#d3b058" stroke="#d3b058" /><path d="M-14 -5L1 -11L15 -5L1 1Z" fill="#fbeeb8" stroke="#fbeeb8" />
 					</g>
-					{#if level > 0.1}
-						<g fill="#fdf3cf" opacity={ramp(level, 0.1, 0.7)}>
-							<path d="M-17 -8L-9 -12L-7 -6L-13 -1L-18 -2Z" /><path d="M6 -11L15 -8L18 0L10 -3Z" /><path d="M16 2L16 11L6 14L9 6Z" /><path d="M-17 3L-10 6L-6 13L-14 10Z" />
-						</g>
-					{/if}
 				</g>
-			{/each}
-			{#each crumbs as c, i (i)}
-				{@const d = drift(i + 40, 12)}
-				<circle cx={c.x + d[0]} cy={c.y + d[1]} r={c.r} fill="#fdf3cf" stroke="#d9bd72" stroke-width=".6" opacity={ramp(level, 0.15, 0.7)} />
 			{/each}
 		{:else if food === 'pasta'}
 			{#each pasta as p, i (i)}
@@ -217,7 +200,6 @@
 		{#if over > 0.02}
 			<g opacity={over}>
 				{#each runs as r, i (i)}<path d="M{r.x} {r.y}V{r.y + r.l}" class="run" /><ellipse cx={r.x} cy={r.y + r.l + 2} rx="3.4" ry="4.6" class="drop" />{/each}
-				{#each spat as d, i (i)}<circle cx={d.x} cy={d.y} r={d.r} class="drop" opacity={d.on} />{/each}
 				<g filter="url(#{uid}haze)" class="steam jet">
 					<path d="M{left - 2} {top - 4}Q{left - 26} {top - 14} {left - 46} {top - 38}" transform="translate({waft(3)})" />
 					<path d="M{right + 2} {top - 4}Q{right + 26} {top - 14} {right + 46} {top - 38}" transform="translate({waft(4)})" />
