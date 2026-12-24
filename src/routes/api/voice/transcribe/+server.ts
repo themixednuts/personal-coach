@@ -10,7 +10,7 @@ import type { RequestHandler } from './$types.js';
  * One clip from the mic: `audio/wav`, ≤ 1 MiB, same origin. The body streams straight through
  * to coach-server (`/v1/voice/transcribe?parse=true`) and is never written anywhere. Answers
  * `{ ok: true, transcript, parse }` (parse is what `/v1/coach/parse` returns for the text; nothing
- * is saved) or `{ ok: false, code, message }` with the server's own message.
+ * is saved), with `?for=cook` `{ ok: true, command }` and nothing of what else was said, or `{ ok: false, code, message }` with the server's own message.
  */
 const answer = (status: number, body: Record<string, unknown>) =>
 	json(body, { status, headers: { 'cache-control': 'private, no-store' } });
@@ -38,12 +38,14 @@ export const POST: RequestHandler = (event) => {
 	const body = request.body;
 	const exerciseId = url.searchParams.get('exerciseId') ?? undefined;
 	const zone = url.searchParams.get('zone') ?? undefined;
+	const cook = url.searchParams.get('for') === 'cook';
 	return runEndpoint(
 		event,
 		Effect.gen(function* () {
 			const response = yield* transcribe(body, {
 				...(exerciseId ? { exerciseId } : {}),
-				...(zone ? { zone } : {})
+				...(zone ? { zone } : {}),
+				cook
 			});
 			const reply: unknown = yield* Effect.promise(() => response.json().catch(() => null));
 			if (!response.ok) {
@@ -64,6 +66,7 @@ export const POST: RequestHandler = (event) => {
 					code: 'contract_mismatch',
 					message: "The speech engine's answer couldn't be read."
 				});
+			if (cook) return answer(200, { ok: true, command: decoded.value.cook });
 			const parsed = decoded.value.parse === null ? null : decodeParse(decoded.value.parse);
 			return answer(200, {
 				ok: true,

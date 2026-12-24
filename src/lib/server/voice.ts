@@ -100,14 +100,14 @@ export const prepareModel = (id: string, language: string) =>
 	);
 
 /**
- * Sends one WAV clip (≤ 1 MiB) with `parse=true`. No retry (a retry would upload the audio
- * again); 25 s at most (the server gives up at 20 s). Any status comes back for the endpoint.
+ * Sends one WAV clip (≤ 1 MiB), read as something told to the coach, or as said in cook mode. No
+ * retry (a retry would upload the audio again); 25 s at most (the server gives up at 20 s). Any status comes back for the endpoint.
  */
 export const transcribe = (
 	body: ReadableStream<Uint8Array>,
-	query: { exerciseId?: string; zone?: string } = {}
+	query: { exerciseId?: string; zone?: string; cook?: boolean } = {}
 ) => {
-	const params = new URLSearchParams({ parse: 'true' });
+	const params = new URLSearchParams({ parse: query.cook ? 'cook' : 'true' });
 	if (query.exerciseId) params.set('exerciseId', query.exerciseId);
 	if (query.zone) params.set('zone', query.zone);
 	return stream('POST', `/v1/voice/transcribe?${params}`, {
@@ -127,6 +127,16 @@ export const transcribe = (
 	);
 };
 
+/** What can be said in cook mode with messy hands. `name` is the timer meant, as said. */
+export const CookCommand = Schema.Union([
+	Schema.Struct({ kind: Schema.Literals(['next', 'back', 'repeat']) }),
+	Schema.Struct({
+		kind: Schema.Literals(['startTimer', 'stopTimer']),
+		name: Schema.NullOr(Schema.String)
+	})
+]);
+export type CookCommand = typeof CookCommand.Type;
+
 export const Transcription = Schema.Struct({
 	transcript: Schema.String,
 	durationMs: Schema.Number,
@@ -134,5 +144,6 @@ export const Transcription = Schema.Struct({
 	language: Schema.String,
 	backend: Schema.NullOr(Schema.String),
 	parse: Schema.NullOr(Schema.Unknown),
-	parseError: Schema.NullOr(Schema.Unknown)
+	parseError: Schema.NullOr(Schema.Unknown),
+	cook: Schema.NullOr(CookCommand)
 });

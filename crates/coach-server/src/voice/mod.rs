@@ -29,7 +29,10 @@ use axum::{
     },
     routing::{get, post},
 };
-use coach_core::actions::parse::ParseOutcome;
+use coach_core::{
+    actions::parse::ParseOutcome,
+    cook_command::{self, CookCommand},
+};
 use futures_util::stream;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -491,7 +494,8 @@ async fn prepare(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TranscribeQuery {
-    /// Also run the text through "Tell the coach" (`/v1/coach/parse`).
+    /// `true` also runs the text through "Tell the coach" (`/v1/coach/parse`), `cook` reads it
+    /// as something said in cook mode.
     #[serde(default)]
     parse: Option<String>,
     exercise_id: Option<String>,
@@ -511,6 +515,8 @@ struct TranscribeView {
     /// With `parse=true` and some text: the same outcome `/v1/coach/parse` gives.
     parse: Option<ParseOutcome>,
     parse_error: Option<String>,
+    /// With `parse=cook`: the command, or null for any other talk.
+    cook: Option<CookCommand>,
 }
 
 fn wav_content_type(headers: &HeaderMap) -> bool {
@@ -549,14 +555,15 @@ async fn transcribe(
         millis: Some(started.elapsed().as_millis()),
         ..Default::default()
     };
-    let parse_wanted = match query.parse.as_deref() {
-        None | Some("" | "false" | "0") => false,
-        Some("true" | "1") => true,
+    let (parse_wanted, in_cook_mode) = match query.parse.as_deref() {
+        None | Some("" | "false" | "0") => (false, false),
+        Some("true" | "1") => (true, false),
+        Some("cook") => (false, true),
         Some(_) => {
             return problem(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "invalidRequest",
-                "parse is true or false.",
+                "parse is true, cook or false.",
             );
         }
     };
@@ -708,6 +715,7 @@ async fn transcribe(
         duration_ms: transcript
             .duration_ms
             .unwrap_or(u64::from(clip.duration_ms)),
+        cook: in_cook_mode.then(|| cook_command::parse(&text)).flatten(),
         transcript: text,
         model: prefs.model,
         language: prefs.language,

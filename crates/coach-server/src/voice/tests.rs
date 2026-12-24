@@ -35,6 +35,7 @@ enum Mode {
     NotReady,
     QueueFull,
     Slow,
+    Says(&'static str),
 }
 
 #[derive(Clone)]
@@ -118,6 +119,9 @@ async fn fake_transcribe(
         Mode::Slow => {
             tokio::time::sleep(Duration::from_secs(3)).await;
             axum::Json(json!({"transcript": HEARD, "durationMs": 1000})).into_response()
+        }
+        Mode::Says(said) => {
+            axum::Json(json!({"transcript": said, "durationMs": 700})).into_response()
         }
         Mode::Ready => axum::Json(json!({"transcript": format!(" {HEARD} "), "durationMs": 1000}))
             .into_response(),
@@ -294,6 +298,39 @@ async fn transcribe_returns_text_and_the_same_proposals_as_typing() {
     assert_eq!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
     assert_eq!(fake.seen.lock().unwrap().len(), before);
 
+    drop(voice);
+    drop(db);
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn cook_mode_hears_its_commands_and_no_other_talk() {
+    let (db, path) = temp_db("voice-cook");
+    let (url, fake) = fake_hex(Mode::Ready).await;
+    let dir = scratch("cook");
+    let voice = app_voice(&db, discovery(&dir, &url), Duration::from_secs(10));
+    for (said, command) in [
+        ("Okay, next step.", json!({"kind": "next"})),
+        (
+            "Start the rice timer",
+            json!({"kind": "startTimer", "name": "rice"}),
+        ),
+        ("Can you pass me the salt?", Value::Null),
+    ] {
+        *fake.mode.lock().unwrap() = Mode::Says(said);
+        let query = TranscribeQuery {
+            parse: Some("cook".to_owned()),
+            exercise_id: None,
+            choice: None,
+            zone: None,
+        };
+        let wav = Bytes::from(wav::generate(0.7, 16_000, 1, 16, 440.0));
+        let (status, out) =
+            read(transcribe(State(voice.clone()), Query(query), wav_headers(), wav).await).await;
+        assert_eq!((status, &out["cook"]), (StatusCode::OK, &command), "{said}");
+        assert_eq!(out["parse"], Value::Null);
+    }
     drop(voice);
     drop(db);
     let _ = std::fs::remove_file(path);

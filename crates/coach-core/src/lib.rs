@@ -4,6 +4,7 @@ pub mod actions;
 pub mod barcode;
 pub mod body;
 pub mod calendar;
+pub mod cook_command;
 pub mod cooking;
 pub mod devices;
 pub mod exercises;
