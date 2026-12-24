@@ -3,7 +3,7 @@
 	import dmSansLatin from '@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2?url';
 	import { enhance } from '$app/forms';
 	import { beforeNavigate } from '$app/navigation';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import { Check, Moon, Play, Plus, SlidersHorizontal, Sun } from '@lucide/svelte';
 	import { finishStep } from '#lib/career/finish.js';
 	import Customize from '#lib/shell/Customize.svelte';
@@ -55,7 +55,8 @@
 		if (path === '/food' || path === '/food/cook') return { kind: 'link' as const, href: '/food#log-food', label: 'Log food', icon: Plus };
 		if (path === '/food/pantry') return { kind: 'link' as const, href: '#add-item', label: 'Add to pantry', icon: Plus };
 		if (path === '/money') return { kind: 'link' as const, href: '#cash-amount', label: 'Add a cash entry', icon: Plus };
-		if (path === '/career')
+		// On an open lead it would finish some other lead's step.
+		if (path === '/career' && !itemOpen)
 			return data.primary.careerStep
 				? {
 						kind: 'step' as const,
@@ -134,6 +135,17 @@
 			document.removeEventListener('visibilitychange', refresh);
 			removeEventListener('online', refresh);
 			removeEventListener('offline', lost);
+		};
+	});
+
+	// A screen that takes a while says it is on its way; a quick one shows nothing.
+	let waiting = $state(false);
+	$effect(() => {
+		if (!navigating.to) return;
+		const timer = setTimeout(() => (waiting = true), 400);
+		return () => {
+			clearTimeout(timer);
+			waiting = false;
 		};
 	});
 
@@ -261,6 +273,9 @@
 	<Customize tabs={data.tabs} />
 {/if}
 
+<div role="status">
+	{#if waiting}<div class="waiting"></div><span class="pc-sr">Loading</span>{/if}
+</div>
 <Toaster />
 
 <style>
@@ -270,6 +285,28 @@
 	main {
 		min-width: 0;
 		padding-bottom: var(--tabbar);
+	}
+	.waiting {
+		position: fixed;
+		inset: 0 0 auto;
+		z-index: 45;
+		height: 3px;
+		background: var(--accent);
+		transform-origin: left;
+		animation: waiting 6s cubic-bezier(0.1, 0.7, 0.3, 1) both;
+	}
+	@keyframes waiting {
+		from {
+			transform: scaleX(0);
+		}
+		to {
+			transform: scaleX(0.92);
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.waiting {
+			animation: none;
+		}
 	}
 	.title {
 		display: flex;
