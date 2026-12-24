@@ -56,3 +56,38 @@ test('a run over midnight is on the evening it began', async () => {
 	expect(logged[first]?.health.map((w) => w.id)).toEqual(['run']);
 	expect(logged[second]?.health).toEqual([]);
 });
+
+test("a workout done further east shows on its own day, also when that day hasn't begun here", async () => {
+	const [first, second, third] = week.days.map((day) => day.date);
+	const done = {
+		id: 'tokyo',
+		title: 'Upper',
+		startedAt: `${first}T22:30:00.000Z`,
+		finishedAt: `${first}T23:10:00.000Z`,
+		zone: 'Asia/Tokyo',
+		sets: 12
+	};
+	const coach = async (input: RequestInfo | URL, init?: RequestInit) => {
+		const url = new URL(new Request(input, init).url);
+		if (url.pathname.includes('week')) return Response.json({ ...week, today: first });
+		const date = url.searchParams.get('date');
+		return Response.json({
+			date,
+			setsLogged: 0,
+			exercises: 0,
+			activeSessionId: null,
+			finishedSessions: date === second ? [done] : []
+		});
+	};
+	vi.stubGlobal('fetch', coach);
+	const data = await load({
+		depends: () => {},
+		url: new URL('http://web.test/week'),
+		request: new Request('http://web.test/week'),
+		fetch: coach
+	} as never);
+	const { trained } = data as { trained: Record<string, { id: string }[]> };
+	expect(trained[first]).toEqual([]);
+	expect(trained[second]?.map((w) => w.id)).toEqual(['tokyo']);
+	expect(trained[third]).toBeUndefined();
+});

@@ -1,6 +1,6 @@
 import { error } from '@sveltejs/kit';
 import { Effect } from 'effect';
-import { isCalendarDay, isoDay } from '#lib/dates.js';
+import { isCalendarDay, isoDay, plusDays } from '#lib/dates.js';
 import { whenAvailable } from '#lib/server/effect/errors.js';
 import { runLoad } from '#lib/server/effect/sveltekit.js';
 import { readWeights } from '#lib/server/body.js';
@@ -49,9 +49,22 @@ export const load: PageServerLoad = async (event) => {
 		Effect.gen(function* () {
 			const week = yield* readWeek(start);
 			const past = week.days.filter((day) => day.date < week.today).map((day) => day.date);
-			if (!past.length) return { week, logged: {} };
-			const [days, [weights, health]] = yield* Effect.all(
+			// Today, and tomorrow for a workout done further east, where that day has begun.
+			const next = week.days
+				.map((day) => day.date)
+				.filter((date) => date === week.today || date === plusDays(week.today, 1));
+			const summaries = Effect.all(
+				next.map((date) => whenAvailable(daySummary(date))),
+				{ concurrency: 'unbounded' }
+			).pipe(
+				Effect.map((days) =>
+					Object.fromEntries(next.map((date, i) => [date, days[i]?.finishedSessions ?? []]))
+				)
+			);
+			if (!past.length) return { week, logged: {}, trained: yield* summaries };
+			const [trained, days, [weights, health]] = yield* Effect.all(
 				[
+					summaries,
 					Effect.all(past.map(readDay), { concurrency: 'unbounded' }),
 					readMeasured(past[0], past[past.length - 1])
 				],
@@ -71,7 +84,7 @@ export const load: PageServerLoad = async (event) => {
 						: null
 				] as const;
 			});
-			return { week, logged: Object.fromEntries(logged) };
+			return { week, logged: Object.fromEntries(logged), trained };
 		}),
 		{
 			notFound: 'Week not found.',

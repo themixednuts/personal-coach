@@ -38,8 +38,27 @@
 		href?: string;
 	};
 	type Day = (typeof week.days)[number];
-	const planned = (day: Day): Row[] =>
-		day.blocks.map((block) => {
+	type Finished = NonNullable<(typeof data.trained)[string]>[number];
+	const finished = (w: Finished): Row => ({
+		key: w.id,
+		time: clockTime(clockIn(w.startedAt, w.zone)),
+		area: 'Train',
+		title: w.title,
+		detail: `${w.sets} ${w.sets === 1 ? 'set' : 'sets'}`,
+		note: null,
+		done: true,
+		sample: false,
+		href: `/train/history?session=${w.id}`
+	});
+	/** The day's blocks, with the workout done in place of the one planned. */
+	function planned(day: Day): Row[] {
+		const trained = data.trained[day.date] ?? [];
+		const rows = day.blocks.filter((block) => !(trained.length && block.done && block.source === 'fitness')).map(row);
+		if (!trained.length) return rows;
+		const at = (r: Row) => (r.time === 'All day' ? '' : r.time);
+		return [...rows, ...trained.map(finished)].sort((a, b) => at(a).localeCompare(at(b)));
+	}
+	const row = (block: Day['blocks'][number]): Row => {
 			const text = splitTitle(block.title, block.area);
 			return {
 				key: block.id,
@@ -52,22 +71,12 @@
 				sample: block.sample,
 				href: block.action ? actionHref(block.action.href) : undefined
 			};
-		});
+	};
 	/** Of the whole week: after a trip, Apple Health's copy can be on the day before or after. */
 	const sessions = $derived(Object.values(data.logged).flatMap((log) => log?.workouts ?? []));
 	function logged(day: Day): Row[] {
 		const log = data.logged[day.date];
-		const rows: Row[] = (log?.workouts ?? []).map((w) => ({
-			key: w.id,
-			time: clockTime(clockIn(w.startedAt, w.zone)),
-			area: 'Train',
-			title: w.title,
-			detail: `${w.sets} ${w.sets === 1 ? 'set' : 'sets'}`,
-			note: null,
-			done: true,
-			sample: false,
-			href: `/train/history?session=${w.id}`
-		}));
+		const rows: Row[] = (log?.workouts ?? []).map(finished);
 		for (const w of besideSessions(log?.health ?? [], sessions).alone)
 			rows.push({
 				key: w.id,

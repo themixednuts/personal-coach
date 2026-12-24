@@ -8,6 +8,7 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { Duration, Effect } from 'effect';
 import { plusDays } from '#lib/dates.js';
+import { workoutTimes } from '#lib/fitness/when.js';
 import { billsText, billsThrough, type BillsNow } from '#lib/money/bills.js';
 import { gateKey, gateWord } from '#lib/money/labels.js';
 import { money as amount } from '#lib/money.js';
@@ -181,7 +182,7 @@ function readGlance(input: {
 			id: 'workout',
 			label: 'Workout',
 			value: 'Done',
-			note: `${fitness.setsLogged} ${fitness.setsLogged === 1 ? 'set' : 'sets'} logged`,
+			note: `${fitness.finishedSessions.length === 1 ? `${workoutTimes(fitness.finishedSessions[0])} · ` : ''}${fitness.setsLogged} ${fitness.setsLogged === 1 ? 'set' : 'sets'}`,
 			href: '/train/history',
 			known: true
 		});
