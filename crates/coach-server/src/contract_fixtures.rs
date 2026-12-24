@@ -936,6 +936,10 @@ async fn training(world: &World) {
             "/v1/fitness/plan/sessions?active=true".to_owned(),
         ),
         (
+            "fitness-choices.json",
+            format!("/v1/fitness/plan/sessions/{session}/choices?q=curl"),
+        ),
+        (
             "fitness-sets.json",
             "/v1/fitness/plan/sets?exerciseId=barbell-squat".to_owned(),
         ),

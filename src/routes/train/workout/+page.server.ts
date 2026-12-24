@@ -1,7 +1,5 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { Effect } from 'effect';
-import { toLb } from '#lib/fitness/units.js';
-import { invokeAction, owner } from '#lib/actions/handlers.server.js';
 import { isNotFound, whenAvailable } from '#lib/server/effect/errors.js';
 import { requestIdOf } from '#lib/server/effect/form.js';
 import {
@@ -12,28 +10,52 @@ import {
 } from '#lib/server/effect/sveltekit.js';
 import {
 	activeSession,
-	removeSession,
+	correctSet,
 	editSession,
 	finishSession,
-	listExercises,
 	readExercise,
 	readPlan,
 	readSession,
+	recordSet,
+	removeSession,
+	removeSet,
+	reopenSession,
+	restoreSession,
+	restoreSet,
+	sessionChoices,
 	setHistory,
-	type SessionEdit
+	type SessionEdit,
+	type SetFields
 } from '#lib/server/plan.js';
-import type { Actions, PageServerLoad } from './$types.js';
+import type { Actions, PageServerLoad, RequestEvent } from './$types.js';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const exerciseIdPattern = /^[a-z0-9_-]{1,120}$/i;
 
-/** A typed number field: blank is left out; anything else is passed on as a number (or NaN, which the action schema refuses). */
-const number = (key: string, raw: string) => {
-	const text = raw.trim().replace(',', '.');
-	return text === '' ? {} : { [key]: Number(text) };
-};
-const count = (key: 'reps' | 'durationSec', form: FormData) =>
-	number(key, String(form.get(key) ?? ''));
+/**
+ * What was done in a set, as typed: the API parses the numbers and says which one is wrong. The
+ * load goes in the unit it was typed in, so kilograms stay exact.
+ */
+function setFields(form: FormData): SetFields {
+	const text = (name: string) =>
+		String(form.get(name) ?? '')
+			.trim()
+			.replace(',', '.');
+	const one = <T extends string>(name: string, values: readonly T[]) =>
+		values.find((value) => value === form.get(name));
+	const mode = one('loadMode', ['added', 'assisted']);
+	const side = one('side', ['left', 'right']);
+	// A bodyweight set: whatever stands in the hidden load field doesn't count.
+	const load = form.get('loadMode') === '' ? '' : text('load');
+	return {
+		...(form.has('durationSec') ? { durationSec: text('durationSec') } : { reps: text('reps') }),
+		...(form.get('loadUnit') === 'kg' ? { loadKg: load } : { loadLb: load }),
+		...(mode ? { loadMode: mode } : {}),
+		kind: one('kind', ['work', 'warmup']) ?? 'work',
+		...(side ? { side } : {}),
+		rpe: text('rpe')
+	};
+}
 
 /**
  * Active Workout reads a pinned session (`/v1/fitness/plan/sessions/{id}`): the exercises were
@@ -66,16 +88,15 @@ export const load: PageServerLoad = async (event) => {
 	const extra = url.searchParams.get('extra');
 	const swap = session.workout.exercises.find((e) => e.exerciseId === picker);
 	const query = url.searchParams.get('q')?.trim() ?? '';
-	const searchParams = new URLSearchParams({ limit: '30' });
-	if (query) searchParams.set('q', query);
-	const muscle = swap?.primaryAreas[0];
-	if (muscle && !query) searchParams.set('muscle', muscle);
+	const otherGear = url.searchParams.has('otherGear');
 	const picks = !session.finishedAt && (picker === 'add' || !!swap);
 	const [matches, details] = await runLoad(
 		event,
 		Effect.all(
 			[
-				picks ? whenAvailable(listExercises(searchParams)) : Effect.succeed(undefined),
+				picks
+					? whenAvailable(sessionChoices(id, { q: query, instead: swap?.exerciseId, otherGear }))
+					: Effect.succeed(undefined),
 				Effect.all(
 					(session.finishedAt ? [] : session.workout.exercises).map((planned) =>
 						Effect.all(
@@ -94,8 +115,22 @@ export const load: PageServerLoad = async (event) => {
 			{ concurrency: 'unbounded' }
 		)
 	);
-	const picking = matches === undefined ? null : { swap, query, results: matches?.items ?? null };
+	const picking = matches === undefined ? null : { swap, query, otherGear, found: matches ?? null };
 
+	const inWorkout = new Set(session.workout.exercises.map((e) => e.exerciseId));
+	/** Swapped or taken out after sets of them were logged: the sets stay in the workout. */
+	const takenOut = await runLoad(
+		event,
+		Effect.forEach(
+			session.logged.filter((l) => !inWorkout.has(l.exerciseId)),
+			(l) =>
+				Effect.map(whenAvailable(readExercise(l.exerciseId)), (detail) => ({
+					...l,
+					primaryAreas: detail?.primaryAreas ?? []
+				})),
+			{ concurrency: 'unbounded' }
+		)
+	);
 	const exercises = (session.finishedAt ? [] : session.workout.exercises).map((planned, i) => {
 		const [detail, history] = details[i];
 		const sets = history ?? [];
@@ -121,13 +156,28 @@ export const load: PageServerLoad = async (event) => {
 				: null,
 			logged,
 			previous,
-			requestIds: Array.from({ length: Math.max(planned.sets, logged.length) + 1 }, () =>
-				crypto.randomUUID()
-			)
+			lastDone: last?.performedAt,
+			requestIds: Array.from({ length: 2 * planned.sets + 1 }, () => crypto.randomUUID())
 		};
 	});
 
-	return { plan, session, exercises, picking, selected, extra };
+	/** The logged set to correct without JavaScript (`?set=`), or `new` for one more. */
+	const asked = url.searchParams.get('set');
+	const correcting = session.logged
+		.flatMap((l) => l.sets.map((set) => ({ exerciseId: l.exerciseId, name: l.name, set })))
+		.find((l) => l.set.id === asked);
+	return {
+		plan,
+		session,
+		exercises,
+		takenOut,
+		picking,
+		selected,
+		extra,
+		correcting: correcting ?? null,
+		/** For a set added on the finished workout, so sending the form twice adds one. */
+		requestId: crypto.randomUUID()
+	};
 };
 
 /** Back to the workout, at an exercise when there is one (the no-JavaScript path). */
@@ -150,44 +200,93 @@ const workoutError = (problem: ActionProblem, fallback: string) =>
 		? (Object.values(problem.fields)[0] ?? problem.message)
 		: fallback;
 
+const exerciseFrom = (form: FormData) => {
+	const value = String(form.get('exerciseId') ?? '');
+	return exerciseIdPattern.test(value) ? value : undefined;
+};
+
+/** Removes a set or brings it back. */
+async function changeSet(event: RequestEvent, change: typeof removeSet, fallback: string) {
+	const form = await event.request.formData();
+	const session = sessionFrom(form);
+	const id = String(form.get('id') ?? '');
+	if (!session || !uuid.test(id)) return fail(422, { message: 'Reload and try again.' });
+	const result = await runAction(event, Effect.as(change(id), { changed: id }), {
+		failure: (problem) => ({ message: workoutError(problem, fallback) })
+	});
+	if (!isActionFailure(result)) back(event.request, session, exerciseFrom(form));
+	return result;
+}
+
 export const actions: Actions = {
+	/** Logs a set, in the workout under way or in a finished one. */
 	log: async (event) => {
 		const { request } = event;
 		const form = await request.formData();
 		const exerciseId = String(form.get('exerciseId') ?? '');
 		const session = sessionFrom(form);
+		const { requestId = crypto.randomUUID() } = requestIdOf(form);
 		if (!exerciseIdPattern.test(exerciseId) || !session)
+			return fail(422, { message: 'Reload and try again.' });
+		const before = String(form.get('loggedBefore') ?? '');
+		const result = await runAction(
+			event,
+			Effect.as(
+				recordSet({
+					requestId,
+					exerciseId,
+					...setFields(form),
+					workoutSessionId: session,
+					...(/^\d{1,3}$/.test(before) ? { loggedBefore: Number(before) } : {})
+				}),
+				{ logged: requestId }
+			),
+			{
+				failure: (problem) => {
+					// Another tab logged it first: the page asks instead of doubling it.
+					const elsewhere =
+						problem.error._tag === 'CoachConflictError' &&
+						problem.error.details?.code === 'loggedElsewhere';
+					return {
+						exerciseId,
+						elsewhere,
+						// Else its answer was lost and the numbers were changed since.
+						message:
+							problem.status === 409 && !elsewhere
+								? 'This set was already saved. Check it and correct it if it changed.'
+								: workoutError(problem, "Couldn't log set. Try again.")
+					};
+				}
+			}
+		);
+		if (!isActionFailure(result)) back(request, session, exerciseId);
+		return result;
+	},
+
+	/** Corrects a logged set. */
+	correct: async (event) => {
+		const { request } = event;
+		const form = await request.formData();
+		const session = sessionFrom(form);
+		const id = String(form.get('id') ?? '');
+		const version = Number(form.get('version'));
+		if (!session || !uuid.test(id) || !Number.isInteger(version))
 			return fail(422, { message: 'Reload and try again.' });
 		const result = await runAction(
 			event,
-			// Through the action layer (the same log_training_set voice and agents use). Blank stays
-			// unknown: the API answers which number is missing.
-			invokeAction(
-				'log_training_set',
-				{
-					exerciseId,
-					...count(form.has('durationSec') ? 'durationSec' : 'reps', form),
-					...number(
-						'loadLb',
-						toLb(String(form.get('load') ?? ''), form.get('loadUnit') === 'kg' ? 'kg' : 'lb')
-					),
-					...number('rpe', String(form.get('rpe') ?? '')),
-					workoutSessionId: session,
-					...requestIdOf(form)
-				},
-				{ context: owner }
-			),
+			Effect.map(correctSet(id, { version, ...setFields(form) }), (set) => ({ corrected: set })),
 			{
 				failure: (problem) => ({
-					exerciseId,
-					message: workoutError(problem, "Couldn't log set. Try again.")
+					message: workoutError(problem, "Couldn't save the set. Try again.")
 				})
 			}
 		);
-		if (isActionFailure(result)) return result;
-		back(request, session, exerciseId);
-		return { logged: true };
+		if (!isActionFailure(result)) back(request, session, exerciseFrom(form));
+		return result;
 	},
+
+	removeSet: (event) => changeSet(event, removeSet, "Couldn't remove the set. Try again."),
+	restoreSet: (event) => changeSet(event, restoreSet, "Couldn't bring the set back. Try again."),
 
 	/** Swap, add or remove one exercise in the pinned session. */
 	edit: async (event) => {
@@ -203,14 +302,18 @@ export const actions: Actions = {
 		const from = id('from');
 		const to = id('to');
 		const exerciseId = id('exerciseId');
-		const edit: SessionEdit | null =
+		const edit: Exclude<SessionEdit, { op: 'reorder' }> | null =
 			op === 'swap' && from && to
 				? { op, from, to }
 				: op === 'add' && exerciseId
 					? { op, exerciseId }
 					: op === 'remove' && exerciseId
 						? { op, exerciseId }
-						: null;
+						: op === 'superset'
+							? { op, exerciseIds: form.getAll('exerciseIds').map(String) }
+							: op === 'separate' && exerciseId
+								? { op, exerciseId }
+								: null;
 		if (!session || !edit || !Number.isInteger(version))
 			return fail(422, { message: 'Reload and try again.' });
 		const result = await runAction(event, editSession(session, { ...edit, version }), {
@@ -222,7 +325,13 @@ export const actions: Actions = {
 		back(
 			request,
 			session,
-			edit.op === 'remove' ? undefined : edit.op === 'swap' ? edit.to : edit.exerciseId
+			edit.op === 'swap'
+				? edit.to
+				: edit.op === 'superset'
+					? edit.exerciseIds[0]
+					: edit.op === 'remove'
+						? undefined
+						: edit.exerciseId
 		);
 		return { edited: true };
 	},
@@ -230,25 +339,45 @@ export const actions: Actions = {
 	finish: async (event) => {
 		const session = sessionFrom(await event.request.formData());
 		if (!session) return fail(422, { message: 'Reload and try again.' });
-		return runAction(event, Effect.asVoid(finishSession(session)), {
+		return runAction(event, Effect.as(finishSession(session), { finished: true }), {
 			redirectTo: () => `/train/workout?session=${session}`,
-			redirectEnhanced: true,
 			failure: () => ({ message: "Couldn't finish the workout. Try again." })
 		});
 	},
 
-	/** Only a session with no sets can be discarded; the API answers 409 otherwise. */
-	discard: async (event) => {
+	/** Back in progress, to log more or change its exercises. */
+	reopen: async (event) => {
 		const session = sessionFrom(await event.request.formData());
 		if (!session) return fail(422, { message: 'Reload and try again.' });
-		// Already gone (404) counts as discarded.
-		const program = removeSession(session).pipe(Effect.catchIf(isNotFound, () => Effect.void));
-		return runAction(event, program, {
-			redirectTo: () => '/train',
-			redirectEnhanced: true,
+		return runAction(event, Effect.as(reopenSession(session), { reopened: true }), {
+			redirectTo: () => `/train/workout?session=${session}`,
 			failure: (problem) => ({
-				message:
-					problem.status === 409 ? problem.message : "Couldn't discard the workout. Try again."
+				message: workoutError(problem, "Couldn't reopen the workout. Try again.")
+			})
+		});
+	},
+
+	/** Takes the workout out with its sets. One without any is really gone. */
+	remove: async (event) => {
+		const session = sessionFrom(await event.request.formData());
+		if (!session) return fail(422, { message: 'Reload and try again.' });
+		// Already gone (404) counts as removed.
+		const program = removeSession(session).pipe(Effect.catchIf(isNotFound, () => Effect.void));
+		return runAction(event, Effect.as(program, { removed: session }), {
+			redirectTo: () => '/train',
+			failure: (problem) => ({
+				message: workoutError(problem, "Couldn't remove the workout. Try again.")
+			})
+		});
+	},
+
+	restore: async (event) => {
+		const session = sessionFrom(await event.request.formData());
+		if (!session) return fail(422, { message: 'Reload and try again.' });
+		return runAction(event, Effect.as(restoreSession(session), { restored: session }), {
+			redirectTo: () => `/train/workout?session=${session}`,
+			failure: (problem) => ({
+				message: workoutError(problem, "Couldn't bring the workout back. Try again.")
 			})
 		});
 	}

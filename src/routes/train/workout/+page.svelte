@@ -1,15 +1,20 @@
 <script lang="ts">
-	import { invalidate } from '$app/navigation';
+	import { goto, invalidate, invalidateAll } from '$app/navigation';
+	import type { ActionResult } from '$app/forms';
 	import { page } from '$app/state';
-	import { tick, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import {
 		ArrowLeftRight,
 		BookOpen,
 		Check,
+		ChevronDown,
 		Dumbbell,
 		Ellipsis,
+		Link,
+		Link2Off,
 		Plus,
 		Search,
+		SplitSquareHorizontal,
 		Timer,
 		Trash2,
 		X
@@ -20,8 +25,12 @@
 	import Instructions from '#lib/fitness/Instructions.svelte';
 	import Keypad from '#lib/fitness/Keypad.svelte';
 	import { areaLabel, dose, restLabel } from '#lib/fitness/labels.js';
+	import LoggedSets from '#lib/fitness/LoggedSets.svelte';
 	import MuscleMap from '#lib/fitness/MuscleMap.svelte';
-	import { fromLb, loadUnitName } from '#lib/fitness/units.js';
+	import SetFields, { type SetValues } from '#lib/fitness/SetFields.svelte';
+	import { lastTime, loadText, longAgo, setLabels, setText, workingSets, type SetNumbers } from '#lib/fitness/sets.js';
+	import { fromLb, loadIn, loadUnitName } from '#lib/fitness/units.js';
+	import { BackSheet } from '#lib/sheets/back.svelte.js';
 	import CueToggle from '#lib/cues/CueToggle.svelte';
 	import { say } from '#lib/cues/speaker.svelte.js';
 	import { cueText } from '#lib/cues/templates.js';
@@ -38,79 +47,124 @@
 	 */
 	let { data, form }: PageProps = $props();
 
-	/** `rpe` is the owner's own rating: always blank until they give one. */
-	type Row = { key: string; requestId: string; reps: string; load: string; rpe: string; done: boolean; saving: boolean };
-	type Ex = {
-		exerciseId: string;
-		name: string;
+	/** A logged set, or one to do. `rpe` is the owner's own rating: always blank until they give one. */
+	type Row = SetValues & {
+		/** Sent with the set, and its id once it is logged. */
+		id: string;
+		version: number;
+		/** Added here, on top of the plan's sets. */
+		added: boolean;
+		done: boolean;
+		saving: boolean;
+	};
+	type Move = { exerciseId: string; name: string; timed: boolean; unloaded: boolean };
+	type Ex = Move & {
 		areas: readonly string[];
 		restSec: number;
 		target: string;
-		previous: { reps: number | null; durationSec: number | null; loadLb: number | null }[];
-		timed: boolean;
-		/** Bodyweight moves: the load cell reads BW and sends nothing. */
-		unloaded: boolean;
-		/** Index into data.exercises when the guide was loaded with the page. */
-		guide: number | null;
+		superset: number | undefined;
+		lastDone: string | undefined;
+		previous: readonly SetNumbers[];
+		/** Index into data.exercises. */
+		guide: number;
 		rows: Row[];
 	};
 
-	// Loads show and are typed in the plan's unit; the server action converts back to pounds.
+	// Loads show and are typed in the plan's unit.
 	const unit = $derived(data.plan.units);
-	const fmtLoad = (n: number | null) => (n === null ? '' : String(fromLb(n, unit)));
 	// The workout's own data. Deriveds keep their reference when only the layout reloads (the
 	// minute refresh), so the rows below are rebuilt only when this page's data really changes.
 	const source = $derived(data.exercises);
 	const extraId = $derived(data.extra);
 	const workoutUrl = $derived(`/train/workout?session=${data.session.id}`);
 	const actionUrl = (action: string) => `?/${action}&session=${data.session.id}`;
-	const metric = (set: { reps: number | null; durationSec: number | null } | undefined, timed: boolean) =>
-		timed ? set?.durationSec : set?.reps;
+
+	const typed = (set: SetNumbers): Omit<SetValues, 'rpe'> => ({
+		kind: set.kind,
+		side: set.side,
+		mode: set.loadMode,
+		load: String(loadIn(set, unit) ?? ''),
+		reps: String(set.durationSec ?? set.reps ?? '')
+	});
+	const logged = (set: SetNumbers & { id: string; version: number; rpe: number | null }): Row => ({
+		...typed(set),
+		rpe: String(set.rpe ?? ''),
+		id: set.id,
+		version: set.version,
+		added: false,
+		done: true,
+		saving: false
+	});
+
+	/**
+	 * What was typed and not logged yet, by exercise. Kept for this tab, so a reload or Back loses
+	 * nothing, and a set whose answer got lost is sent again under the same id.
+	 */
+	let drafts: Record<string, Row[]> = {};
 
 	// The same initial state on the server and in the browser: logged sets first, then the rest
 	// of the prescription prefilled from last time (or the low end of the rep range).
 	function initial(): Ex[] {
-		return source.map((e, index) => {
-			const { prescription } = e.planned;
-			const timed = prescription.kind === 'seconds';
-			const lastLoad = e.logged.at(-1)?.loadLb ?? e.previous.at(-1)?.loadLb ?? null;
-			const done = e.logged.map((s, i) => ({
-				key: `${e.planned.exerciseId}-d${i}`,
-				requestId: '',
-				reps: String(metric(s, timed) ?? ''),
-				load: fmtLoad(s.loadLb),
-				rpe: String(s.rpe ?? ''),
-				done: true,
-				saving: false
-			}));
-			const pendingCount = Math.max(e.planned.sets - done.length, 0);
-			const extra = e.planned.exerciseId === extraId;
-			const pending = Array.from({ length: pendingCount + Number(extra) }, (_, j) => {
-				const i = done.length + j;
-				return {
-					key: `${e.planned.exerciseId}-${j < pendingCount ? 'p' : 'a'}${i}`,
-					requestId: e.requestIds[i] ?? '',
-					reps: String(metric(e.previous[i], timed) ?? prescription.low),
-					load: fmtLoad(e.previous[i]?.loadLb ?? lastLoad),
-					rpe: '',
-					done: false,
-					saving: false
-				};
+		return source.map((e, guide) => {
+			const { exerciseId, prescription, sets } = e.planned;
+			const done = e.logged.map(logged);
+			const draft = (id: string, side: Row['side'], added = false): Row => ({
+				kind: 'work', side, mode: null, load: '', reps: '', rpe: '', id, version: 0, added, done: false, saving: false
 			});
+			const kept = (drafts[exerciseId] ?? []).filter((d) => !done.some((r) => r.id === d.id));
+			// Sets logged in another tab take the place of the first ones still to do here.
+			let planned = kept.filter((r) => !r.added);
+			while (planned.length && workingSets([...done, ...planned]) > sets) planned = planned.slice(1);
+			const pending = kept.filter((r) => r.added || planned.includes(r));
+
+			// One side at a time, when that's how it was done today or last time.
+			const pattern = done.some((r) => r.kind === 'work') ? done : e.previous;
+			const work = pattern.filter((r) => r.kind === 'work');
+			const eachSide = work.length > 0 && work.every((r) => r.side);
+			const sideOf = (side: 'left' | 'right') => [...done, ...pending].filter((r) => r.kind === 'work' && r.side === side).length;
+			let next = 0;
+			const fresh: Row[] = [];
+			const add = (side: Row['side'], added = false) => {
+				const row = draft(e.requestIds[next++] ?? crypto.randomUUID(), side, added);
+				fresh.push(row);
+				pending.push(row);
+			};
+			if (eachSide && sideOf('left') !== sideOf('right')) add(sideOf('left') > sideOf('right') ? 'right' : 'left');
+			while (workingSets([...done, ...pending]) < sets) {
+				if (eachSide) add('left');
+				add(eachSide ? 'right' : null);
+			}
+			if (exerciseId === extraId && !kept.length) add(null, true);
+
+			const rows = [...done, ...pending];
+			const before = lastTime(rows, e.previous);
+			const latest = [...e.previous, ...e.logged].findLast((r) => r.kind === 'work' && r.loadLb !== null);
+			for (const row of fresh) {
+				const same = before[rows.indexOf(row)] ?? latest;
+				Object.assign(row, {
+					reps: String((before[rows.indexOf(row)] && typed(before[rows.indexOf(row)]!).reps) || prescription.low),
+					load: (same && typed(same).load) || (latest && latest.loadMode === same?.loadMode ? typed(latest).load : ''),
+					mode: same?.loadMode ?? null
+				});
+			}
 			return {
-				exerciseId: e.planned.exerciseId,
+				exerciseId,
 				name: e.planned.name,
 				areas: e.planned.primaryAreas,
 				restSec: e.planned.restSec,
 				target: dose(prescription),
+				superset: e.planned.superset,
+				lastDone: e.lastDone,
 				previous: e.previous,
-				timed,
-				unloaded: e.planned.prescriptionRule === 'unloaded' || e.planned.prescriptionRule === 'isometric',
-				guide: index,
-				rows: [...done, ...pending]
+				timed: prescription.kind === 'seconds',
+				unloaded: unloaded(e.planned),
+				guide,
+				rows
 			};
 		});
 	}
+	const unloaded = (planned: { prescriptionRule: string }) =>
+		planned.prescriptionRule === 'unloaded' || planned.prescriptionRule === 'isometric';
 
 	let exercises = $state<Ex[]>(initial());
 	const startedAt = $derived(Date.parse(data.session.startedAt));
@@ -120,8 +174,34 @@
 	$effect.pre(() => {
 		exercises = initial();
 	});
-	$effect(() => {
+	const storeKey = $derived(`coach:workout:${data.session.id}`);
+	type Stored = { unit: string; picked: string | null; resting: typeof resting; drafts: typeof drafts };
+	onMount(() => {
 		mounted = true;
+		try {
+			if (data.session.finishedAt) return sessionStorage.removeItem(storeKey);
+			const stored = JSON.parse(sessionStorage.getItem(storeKey) ?? 'null') as Stored | null;
+			if (stored?.unit !== unit) return;
+			drafts = stored.drafts;
+			exercises = initial();
+			if (stored.resting && stored.resting.endsAt > Date.now()) resting = stored.resting;
+			if (!page.url.searchParams.has('ex') && exercises.some((e) => e.exerciseId === stored.picked)) pickedId = stored.picked;
+		} catch {
+			// Storage is off or was changed by hand: the page starts from what is logged.
+		}
+	});
+	$effect(() => {
+		if (!mounted || data.session.finishedAt) return;
+		drafts = Object.fromEntries(
+			exercises.map((e) => [e.exerciseId, e.rows.filter((r) => !r.done).map((r) => ({ ...r, saving: false }))])
+		);
+		try {
+			sessionStorage.setItem(storeKey, JSON.stringify({ unit, picked: pickedId, resting, drafts } satisfies Stored));
+		} catch {
+			// Without storage a reload starts from what is logged.
+		}
+	});
+	$effect(() => {
 		if (data.session.finishedAt) return;
 		now = Date.now();
 		const id = setInterval(() => (now = Date.now()), 500);
@@ -146,7 +226,7 @@
 	// ---- Spoken cues: templates with slots from the plan and this session only ----
 	function sayNextSet(due = Date.now(), afterRest = false) {
 		if (!ex || nextRow < 0) return;
-		const slots = { exercise: ex.name, n: nextRow + 1, total: ex.rows.length, dose: ex.target };
+		const slots = { exercise: ex.name, n: parseInt(labels[nextRow], 10) || nextRow + 1, total: workingSets(ex.rows), dose: ex.target };
 		const text = [afterRest ? cueText('restDone', slots) : null, cueText('nextSet', slots)].filter(Boolean).join(' ');
 		say(afterRest ? 'restDone' : 'nextSet', text || null, due);
 	}
@@ -168,6 +248,13 @@
 	});
 	const ex = $derived(exercises[focus] ?? null);
 	const nextRow = $derived(ex ? ex.rows.findIndex((r) => !r.done) : -1);
+	const labels = $derived(ex ? setLabels(ex.rows) : []);
+	const before = $derived(ex ? lastTime(ex.rows, ex.previous) : []);
+	/** What the page calls a row: "Set 2, left side", "Warm-up". */
+	const rowName = (row: Row, label: string) =>
+		`${row.kind === 'warmup' ? 'Warm-up' : `Set ${parseInt(label, 10)}`}${row.side ? `, ${row.side} side` : ''}`;
+	const partners = $derived(ex ? exercises.filter((e) => e.superset && e.superset === ex.superset && e !== ex) : []);
+	const gap = $derived(ex ? longAgo(ex.lastDone, now ?? startedAt) : null);
 	const nextMove = $derived(exercises.findIndex((e, i) => i !== focus && e.rows.some((r) => !r.done)));
 	function pick(event: MouseEvent, index: number) {
 		event.preventDefault();
@@ -226,7 +313,7 @@
 	const hint = $derived.by(() => {
 		if (!ex || !target) return '';
 		if (target.field === 'rpe') return ' · optional, 1 to 10';
-		return ex.previous[target.row] ? ' · prefilled from last time' : '';
+		return before[target.row] ? ' · prefilled from last time' : '';
 	});
 	/** What − and + change the selected cell by. */
 	const step = $derived(target?.field === 'rpe' ? 0.5 : 1);
@@ -254,7 +341,7 @@
 	}
 	function go() {
 		if (!ex || !target) return;
-		const formEl = document.getElementById(`set-${ex.rows[target.row].key}`) as HTMLFormElement | null;
+		const formEl = document.getElementById(`set-${ex.rows[target.row].id}`) as HTMLFormElement | null;
 		formEl?.requestSubmit();
 	}
 	/** After a typed set: on to the next set's first field, or to what comes after the last one. */
@@ -265,99 +352,330 @@
 	}
 
 	// ---- Logging ----
+	const problem = (result: ActionResult, fallback: string) => {
+		const message = result.type === 'failure' ? result.data?.message : null;
+		return typeof message === 'string' ? message : fallback;
+	};
+	const setPayload = (move: Move, row: SetValues) => ({
+		workoutSessionId: data.session.id,
+		exerciseId: move.exerciseId,
+		[move.timed ? 'durationSec' : 'reps']: row.reps,
+		load: move.unloaded && !row.mode ? '' : row.load,
+		loadUnit: unit,
+		loadMode: row.mode ?? (move.unloaded ? '' : 'plain'),
+		kind: row.kind,
+		side: row.side ?? '',
+		rpe: row.rpe
+	});
+	const rowText = (move: Move, row: SetValues) => {
+		const load = move.unloaded && !row.mode ? '' : row.load.trim().replace(',', '.');
+		const amount = `${row.reps} ${move.timed ? 's' : row.reps === '1' ? 'rep' : 'reps'}`;
+		const how = row.mode === 'added' ? ` with ${load} ${unit} added` : row.mode === 'assisted' ? ` with ${load} ${unit} of help` : ` at ${load} ${unit}`;
+		return `${amount}${load ? how : ''}${row.rpe ? `, RPE ${row.rpe}` : ''}`;
+	};
+
 	async function log(event: SubmitEvent, move: Ex, row: Row) {
 		event.preventDefault();
+		await logRow(move, row);
+	}
+	/** `anyway`: also when another tab logged a set of this exercise meanwhile. */
+	async function logRow(move: Ex, row: Row, anyway = false): Promise<void> {
 		if (row.saving || row.done) return;
 		row.saving = true;
 		const result = await postAction(actionUrl('log'), {
-			requestId: row.requestId || crypto.randomUUID(),
-			exerciseId: move.exerciseId,
-			[move.timed ? 'durationSec' : 'reps']: row.reps,
-			load: move.unloaded ? '' : row.load,
-			loadUnit: unit,
-			rpe: row.rpe,
-			workoutSessionId: data.session.id
+			requestId: row.id,
+			...setPayload(move, row),
+			...(anyway ? {} : { loggedBefore: move.rows.filter((r) => r.done).length })
 		});
 		row.saving = false;
-		if (result.type !== 'success') {
-			const message = result.type === 'failure' ? result.data?.message : null;
-			showToast(typeof message === 'string' ? message : "Couldn't log set. Try again.");
-			return;
+		if (result.type === 'failure' && result.status === 409) {
+			const mine = { ...row };
+			await invalidate('coach:workout');
+			if (!result.data?.elsewhere) return showToast(problem(result, 'This set was already saved.'));
+			return showToast('This exercise already got a set somewhere else, so yours wasn\'t added.', {
+				label: 'Add mine',
+				run: async () => {
+					const same = exercises.find((e) => e.exerciseId === move.exerciseId);
+					if (!same) return;
+					await logRow(same, mine, true);
+					await invalidate('coach:workout');
+				}
+			});
 		}
-		const typed = !padOpen && !!table?.contains(document.activeElement);
+		if (result.type !== 'success')
+			return showToast(
+				problem(result, result.type === 'error' ? 'No connection, so this set isn\'t saved yet. Try again.' : "Couldn't log set. Try again.")
+			);
+		const typedIn = !padOpen && !!table?.contains(document.activeElement);
 		row.done = true;
+		row.version = 1;
 		active = null;
 		fresh = true;
-		if (typed) void focusNext();
-		else if (!move.rows.some((r) => !r.done)) closePad();
-		startRest(move.restSec);
+		const left = move.rows.some((r) => !r.done);
+		// A superset goes on to its next move, resting after the round's last one.
+		const next = inSuperset(move);
+		// The other side of the same set follows without a rest.
+		const at = move.rows.indexOf(row);
+		const names = setLabels(move.rows);
+		const otherSide = !!row.side && move.rows.some((r, i) => !r.done && i > at && r.side && r.side !== row.side && parseInt(names[i], 10) === parseInt(names[at], 10));
+		if (next && !otherSide) pickedId = next.exerciseId;
+		const rest = !otherSide && (!next || exercises.indexOf(next) <= exercises.indexOf(move)) ? move.restSec : 0;
+		if (rest) startRest(rest);
+		await tick();
+		if (typedIn) void focusNext();
+		else if (nextRow < 0) closePad();
 		// The move's last set: say what's next. With no rest, the next set is said now.
-		if (!move.rows.some((r) => !r.done)) sayNextExercise();
-		else if (!move.restSec) sayNextSet();
-		const amount = `${row.reps} ${move.timed ? 's' : 'reps'}`;
-		const load = row.load && !move.unloaded ? ` at ${row.load} ${unit}` : '';
-		showToast(`Logged ${amount}${load}${row.rpe ? `, RPE ${row.rpe}` : ''}.`);
+		if (!left && !next) sayNextExercise();
+		else if (!rest) sayNextSet();
+		showToast(`Logged ${rowText(move, row)}.`, { label: 'Undo', run: () => unlog(row.id) });
+	}
+	/** Takes a set just logged back to its row, with what was typed. */
+	async function unlog(id: string) {
+		const result = await postAction(actionUrl('removeSet'), { workoutSessionId: data.session.id, id });
+		if (result.type !== 'success') return showToast(problem(result, "Couldn't undo it. Try again."));
+		const row = exercises.flatMap((e) => e.rows).find((r) => r.id === id);
+		// A new id: the old one stays the removed set's.
+		if (row) Object.assign(row, { id: crypto.randomUUID(), version: 0, done: false });
+		resting = null;
+		await tick();
+		await invalidate('coach:workout');
+	}
+	/** The next move of this one's superset with a set still to do: after it, then from its first. */
+	function inSuperset(move: Ex) {
+		if (!move.superset) return null;
+		const at = exercises.indexOf(move);
+		const open = exercises.filter((e) => e !== move && e.superset === move.superset && e.rows.some((r) => !r.done));
+		return open.find((e) => exercises.indexOf(e) > at) ?? open[0] ?? null;
 	}
 	function startRest(seconds: number) {
 		now = Date.now();
 		resting = { endsAt: now + seconds * 1000, total: seconds };
 	}
 
+	const blank = (over: Partial<Row>): Row => ({
+		kind: 'work', side: null, mode: null, load: '', reps: '', rpe: '',
+		id: crypto.randomUUID(), version: 0, added: true, done: false, saving: false,
+		...over
+	});
 	function addSet(move: Ex) {
-		const last = move.rows.at(-1);
-		move.rows.push({
-			key: `${move.exerciseId}-a${crypto.randomUUID()}`,
-			requestId: crypto.randomUUID(),
-			reps: last?.reps ?? '',
-			load: last?.load ?? '',
-			rpe: '',
-			done: false,
-			saving: false
+		const last = move.rows.findLast((r) => r.kind === 'work');
+		const like = last ? { load: last.load, reps: last.reps, mode: last.mode } : {};
+		if (last?.side) move.rows.push(blank({ ...like, side: 'left' }), blank({ ...like, side: 'right' }));
+		else move.rows.push(blank(like));
+	}
+	/** Before the sets still to do, as last time's warm-up when there was one. */
+	function addWarmup(move: Ex) {
+		const row = blank({ kind: 'warmup' });
+		const at = move.rows.findIndex((r) => !r.done);
+		move.rows.splice(at < 0 ? move.rows.length : at, 0, row);
+		const same = lastTime(move.rows, move.previous)[at < 0 ? move.rows.length - 1 : at];
+		if (same) Object.assign(move.rows[at < 0 ? move.rows.length - 1 : at], typed(same), { side: null });
+		active = null;
+	}
+	/** The sets still to do, one side at a time or both together again. */
+	const splits = (move: Ex) => move.rows.some((r) => !r.done && r.kind === 'work' && !r.side);
+	function toggleSides(move: Ex) {
+		if (splits(move))
+			move.rows = move.rows.flatMap((r) =>
+				r.done || r.kind === 'warmup' || r.side ? [r] : [{ ...r, side: 'left' as const }, blank({ ...r, id: crypto.randomUUID(), side: 'right' })]
+			);
+		else {
+			const names = setLabels(move.rows);
+			const pair = (i: number) => move.rows.findIndex((r, j) => j !== i && !r.done && r.side && parseInt(names[j], 10) === parseInt(names[i], 10));
+			move.rows = move.rows.flatMap((r, i) => {
+				if (r.done || r.kind === 'warmup' || !r.side) return [r];
+				const other = pair(i);
+				return other < 0 ? [r] : other < i ? [] : [{ ...r, side: null }];
+			});
+		}
+		active = null;
+		actionsSheet.open = false;
+	}
+
+	// ---- One set: correct or remove a logged one, or say more about one still to do ----
+	const setSheet = new BackSheet('set');
+	type Open = Move & { id: string; version: number; done: boolean; name: string; label: string; row: Row | null };
+	const moves = $derived<Move[]>([
+		...data.session.workout.exercises.map((e) => ({
+			exerciseId: e.exerciseId,
+			name: e.name,
+			timed: e.prescription.kind === 'seconds',
+			unloaded: unloaded(e)
+		})),
+		// Not in the workout any more: its own sets say what it was.
+		...data.takenOut.map((e) => ({
+			exerciseId: e.exerciseId,
+			name: e.name,
+			timed: e.sets.some((s) => s.durationSec !== null),
+			unloaded: e.sets.every((s) => s.loadLb === null || s.loadMode !== null)
+		}))
+	]);
+	const setsOf = (exerciseId: string) => data.session.logged.find((l) => l.exerciseId === exerciseId)?.sets ?? [];
+	/** A logged set by its id, else a new one of this exercise. */
+	function setOf(exerciseId: string, id: string | null): { open: Open; values: SetValues } | null {
+		const move = moves.find((m) => m.exerciseId === exerciseId);
+		if (!move) return null;
+		const sets = setsOf(exerciseId);
+		const at = sets.findIndex((s) => s.id === id);
+		if (at >= 0) {
+			const row = logged(sets[at]);
+			return { open: { ...move, id: row.id, version: row.version, done: true, label: setLabels(sets)[at], row: null }, values: row };
+		}
+		const latest = sets.at(-1);
+		return {
+			open: { ...move, id: data.requestId, version: 0, done: false, label: '', row: null },
+			values: { kind: 'work', side: null, mode: latest?.loadMode ?? null, load: latest ? typed(latest).load : '', reps: '', rpe: '' }
+		};
+	}
+	const asked = untrack(() => {
+		const id = page.url.searchParams.get('set');
+		return id ? setOf(data.correcting?.exerciseId ?? page.url.searchParams.get('ex') ?? '', id) : null;
+	});
+	let opened = $state<Open | null>(asked?.open ?? null);
+	let values = $state<SetValues>(asked?.values ?? { kind: 'work', side: null, mode: null, load: '', reps: '', rpe: '' });
+	function show(found: ReturnType<typeof setOf>) {
+		if (!found) return;
+		opened = found.open;
+		values = found.values;
+		closePad();
+		setSheet.open = true;
+	}
+	const setHref = (exerciseId: string, id: string) => `${workoutUrl}&ex=${encodeURIComponent(exerciseId)}&set=${id}#set`;
+	function openLogged(event: MouseEvent, exerciseId: string, id: string) {
+		event.preventDefault();
+		const found = setOf(exerciseId, id);
+		if (found && id === 'new') found.open.id = crypto.randomUUID();
+		show(found);
+	}
+	function openRow(event: MouseEvent, move: Ex, row: Row, label: string) {
+		event.preventDefault();
+		// A set to do is changed in its row as it is typed; a logged one only when it is saved.
+		show({ open: { ...move, id: row.id, version: row.version, done: row.done, label, row }, values: row.done ? { ...row } : row });
+	}
+	const setTitle = $derived(
+		opened ? (opened.label ? `${values.kind === 'warmup' ? 'Warm-up' : `Set ${parseInt(opened.label, 10) || ''}`.trim()} · ${opened.name}` : `Add a set · ${opened.name}`) : 'Set'
+	);
+	let busy = $state(false);
+	async function saveSet(event: SubmitEvent) {
+		event.preventDefault();
+		if (!opened || busy) return;
+		const { row, id, version, done, exerciseId } = opened;
+		if (row && !row.done) {
+			const move = exercises.find((e) => e.exerciseId === exerciseId);
+			await setSheet.close();
+			if (move) await logRow(move, row);
+			return;
+		}
+		busy = true;
+		const result = await postAction(actionUrl(done ? 'correct' : 'log'), {
+			...setPayload(opened, values),
+			...(done ? { id, version } : { requestId: id, loggedBefore: setsOf(exerciseId).length })
+		});
+		busy = false;
+		if (result.type === 'failure' && result.status === 409) {
+			await invalidate('coach:workout');
+			const now = setOf(exerciseId, done ? id : null);
+			if (now && done) ({ open: opened, values } = now);
+			else await setSheet.close();
+			return showToast(result.data?.elsewhere ? 'This exercise already got a set somewhere else. Check it before adding another.' : problem(result, 'This set changed. Check it.'));
+		}
+		if (result.type !== 'success') return showToast(problem(result, 'No connection, so nothing is saved yet. Try again.'));
+		await setSheet.close();
+		await invalidate('coach:workout');
+		showToast(done ? `Corrected: ${rowText(opened, values)}.` : `Added ${rowText(opened, values)}.`);
+	}
+	async function removeSet(event: SubmitEvent) {
+		event.preventDefault();
+		if (!opened || busy) return;
+		const { id, row, exerciseId } = opened;
+		if (row && !row.done) {
+			const move = exercises.find((e) => e.exerciseId === exerciseId);
+			if (move) move.rows = move.rows.filter((r) => r.id !== id);
+			active = null;
+			await setSheet.close();
+			return;
+		}
+		busy = true;
+		const fields = { workoutSessionId: data.session.id, id };
+		const result = await postAction(actionUrl('removeSet'), fields);
+		busy = false;
+		if (result.type !== 'success') return showToast(problem(result, "Couldn't remove the set. Try again."));
+		await setSheet.close();
+		await invalidate('coach:workout');
+		showToast(`Removed ${rowText(opened, values)}.`, {
+			label: 'Undo',
+			run: async () => {
+				const back = await postAction(actionUrl('restoreSet'), fields);
+				if (back.type !== 'success') return showToast(problem(back, "Couldn't bring the set back. Try again."));
+				await invalidate('coach:workout');
+			}
 		});
 	}
-	function removeSet(move: Ex, row: Row) {
-		move.rows = move.rows.filter((r) => r !== row);
-		active = null;
+
+	// ---- Finish, reopen, remove ----
+	const finishSheet = new BackSheet('finish');
+	async function changeWorkout(event: SubmitEvent, action: 'finish' | 'reopen' | 'remove') {
+		event.preventDefault();
+		if (busy) return;
+		busy = true;
+		const fields = { workoutSessionId: data.session.id };
+		const result = await postAction(actionUrl(action), fields);
+		busy = false;
+		if (result.type !== 'success') return showToast(problem(result, 'No connection, so nothing changed. Try again.'));
+		if (action === 'remove') {
+			const { title } = data.session.workout;
+			const restorable = setCount > 0;
+			await goto('/train', { invalidateAll: true });
+			return showToast(`Removed ${title}.`, restorable
+				? {
+						label: 'Undo',
+						run: async () => {
+							const back = await postAction('/train/workout?/restore', fields);
+							if (back.type !== 'success') return showToast(problem(back, "Couldn't bring the workout back. Try again."));
+							await goto(`/train/workout?session=${fields.workoutSessionId}`, { invalidateAll: true });
+						}
+					}
+				: undefined);
+		}
+		await finishSheet.close();
+		resting = null;
+		await invalidateAll();
+		window.scrollTo({ top: 0 });
 	}
 
 	// ---- Guide, add and swap sheets ----
-	let guideOpen = $state(false);
+	const guideSheet = new BackSheet('guide');
 	let guideIndex = $state<number | null>(null);
 	const guide = $derived(guideIndex === null ? null : data.exercises[guideIndex]);
 	function openGuide(event: MouseEvent, move: Ex) {
-		if (move.guide === null) return; // added exercises open their library page instead
 		event.preventDefault();
 		guideIndex = move.guide;
-		guideOpen = true;
+		guideSheet.open = true;
 	}
 
-	// The "…" sheet: guide, swap or remove one exercise. Swap and remove wait until nothing is logged.
-	let actionsOpen = $state(false);
+	// The "…" sheet: guide, sides, superset, swap or remove one exercise.
+	const actionsSheet = new BackSheet('actions');
 	let actionId = $state<string | null>(null);
 	const actionsFor = $derived(exercises.find((e) => e.exerciseId === (actionId ?? data.selected)) ?? null);
-	const actionsLocked = $derived(!!actionsFor?.rows.some((r) => r.done));
+	const actionsDone = $derived(actionsFor?.rows.filter((r) => r.done).length ?? 0);
+	const grouped = $derived(
+		actionsFor?.superset ? exercises.filter((e) => e.superset === actionsFor.superset) : actionsFor ? [actionsFor] : []
+	);
 	function openActions(move: Ex) {
 		actionId = move.exerciseId;
-		actionsOpen = true;
+		actionsSheet.open = true;
 	}
-	function guideFromActions(event: MouseEvent) {
-		if (!actionsFor) return;
-		actionsOpen = false;
-		openGuide(event, actionsFor);
-	}
-	function swapFromActions() {
-		if (!actionsFor) return;
-		actionsOpen = false;
-		openPicker(actionsFor);
-	}
-	type Found = { id: string; name: string; primaryAreas: readonly string[]; thumbnailUrl: string | null };
-	let pickerOpen = $state(false);
+	type Found = NonNullable<NonNullable<typeof data.picking>['found']>;
+	const nothing: Found = { items: [], noGear: 0 };
+	const pickerSheet = new BackSheet('picker');
 	let pickerTarget = $state<string | null>(null);
 	const swapFor = $derived(exercises.find((e) => e.exerciseId === (pickerTarget ?? data.picking?.swap?.exerciseId)) ?? null);
 	let draftQuery = $state<string | null>(null);
 	const query = $derived(draftQuery ?? data.picking?.query ?? '');
-	let foundResults = $state<Found[] | null>(null);
-	const results = $derived(foundResults ?? data.picking?.results ?? []);
+	let foundNow = $state<Found | null>(null);
+	const found = $derived(foundNow ?? data.picking?.found ?? nothing);
+	/** Only what needs none of the swapped exercise's gear: the rack is taken. */
+	let otherGear = $state(untrack(() => data.picking?.otherGear ?? false));
 	let searching = $state(false);
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
 	let searchRequest: AbortController | undefined;
@@ -365,8 +683,9 @@
 	function openPicker(swap: Ex | null) {
 		pickerTarget = swap?.exerciseId ?? 'add';
 		draftQuery = '';
-		foundResults = [];
-		pickerOpen = true;
+		foundNow = nothing;
+		otherGear = false;
+		pickerSheet.open = true;
 		void search();
 	}
 
@@ -375,15 +694,16 @@
 		const controller = new AbortController();
 		searchRequest = controller;
 		searching = true;
-		const params = new URLSearchParams();
+		const params = new URLSearchParams({ session: data.session.id });
 		if (query.trim()) params.set('q', query.trim());
-		else if (swapFor?.areas[0]) params.set('muscle', swapFor.areas[0]);
+		if (swapFor) params.set('instead', swapFor.exerciseId);
+		if (swapFor && otherGear) params.set('otherGear', '');
 		try {
-			const response = await fetch(`/train/exercises/search?${params}`, { signal: controller.signal });
-			const items = response.ok ? ((await response.json()) as Found[]) : [];
-			if (!controller.signal.aborted) foundResults = items;
+			const response = await fetch(`/train/workout/choices?${params}`, { signal: controller.signal });
+			const answer = response.ok ? ((await response.json()) as Found) : nothing;
+			if (!controller.signal.aborted) foundNow = answer;
 		} catch {
-			if (!controller.signal.aborted) foundResults = [];
+			if (!controller.signal.aborted) foundNow = nothing;
 		} finally {
 			if (!controller.signal.aborted) searching = false;
 		}
@@ -401,33 +721,37 @@
 		if (editing) return;
 		editing = true;
 		try {
-			const fields = Object.fromEntries(
-				Array.from(new FormData(event.currentTarget as HTMLFormElement), ([key, value]) => [key, String(value)])
-			);
+			const form = new FormData(event.currentTarget as HTMLFormElement);
+			const fields = Object.fromEntries([...new Set(form.keys())].map((key) => [key, form.getAll(key).map(String)]));
 			const result = await postAction(actionUrl('edit'), fields);
 			if (result.type !== 'success') {
-				const message = result.type === 'failure' ? result.data?.message : null;
 				if (result.type === 'failure' && result.status === 409) await invalidate('coach:workout');
-				showToast(typeof message === 'string' ? message : "Couldn't change the workout. Try again.");
+				showToast(problem(result, "Couldn't change the workout. Try again."));
 				return;
 			}
-			pickerOpen = false;
-			actionsOpen = false;
+			await pickerSheet.close();
+			await actionsSheet.close();
+			if (fields.op[0] === 'swap' && pickedId === fields.from[0]) pickedId = fields.to[0];
 			await invalidate('coach:workout');
 		} finally {
 			editing = false;
 		}
 	}
 
-	const doneRows = $derived(exercises.flatMap((e) => e.rows.filter((r) => r.done)));
+	const setCount = $derived(
+		exercises.reduce((n, e) => n + e.rows.filter((r) => r.done).length, 0) + data.takenOut.reduce((n, e) => n + e.sets.length, 0)
+	);
+	const toDo = $derived(exercises.reduce((n, e) => n + workingSets(e.rows.filter((r) => !r.done && !r.added)), 0));
+	const editSets = { href: setHref, open: openLogged };
+	/** Everything planned, with its sets, for a finished workout. */
+	const doneMoves = $derived(moves.map((m) => ({ ...m, sets: setsOf(m.exerciseId) })));
 	const fmt = (n: number) => new Intl.NumberFormat('en-US').format(Math.round(n));
-	const thumbOf = (move: Ex) => (move.guide !== null ? data.exercises[move.guide]?.guide?.thumbnailUrl : null) ?? null;
-	const prevText = (move: Ex, i: number) => {
-		const prev = move.previous[i];
-		const value = metric(prev, move.timed);
-		if (!prev || value == null) return '—';
-		if (move.timed) return prev.loadLb !== null ? `${value} s × ${fromLb(prev.loadLb, unit)}` : `${value} s`;
-		return prev.loadLb !== null ? `${value} × ${fromLb(prev.loadLb, unit)}` : `${value} reps`;
+	const thumbOf = (move: Ex) => data.exercises[move.guide]?.guide?.thumbnailUrl ?? null;
+	const prevText = (set: SetNumbers | undefined) => {
+		if (!set) return '—';
+		const load = loadText(set, unit);
+		const amount = set.durationSec !== null ? `${set.durationSec} s` : String(set.reps ?? '—');
+		return load ? `${amount} × ${load}` : set.durationSec !== null ? amount : `${amount} reps`;
 	};
 </script>
 
@@ -460,8 +784,7 @@
 	{#if data.session.summary}
 		{@const summary = data.session.summary}
 		{@const finished = data.session.finishedAt ? new Date(data.session.finishedAt) : null}
-		{@const doneIds = new Set(summary.exercises.map((e) => e.exerciseId))}
-		{@const worked = [...new Set(data.session.workout.exercises.filter((e) => doneIds.has(e.exerciseId)).flatMap((e) => e.primaryAreas))]}
+		{@const worked = [...new Set([...data.session.workout.exercises, ...data.takenOut].filter((e) => setsOf(e.exerciseId).length).flatMap((e) => e.primaryAreas))]}
 		<header class="pc-navbar done-bar">
 			<a class="pc-iconbtn" href="/" aria-label="Close"><X size={22} aria-hidden="true" /></a>
 			<span class="pc-navbar__title">Workout complete</span>
@@ -489,23 +812,20 @@
 					<div><dt class="pc-stat__label">Volume</dt><dd class="pc-stat__value">{fmt(fromLb(summary.volumeLb, unit))}<small>{unit}</small></dd></div>
 				{/if}
 			</dl>
-			{#if summary.exercises.length}
-				<ul class="pc-card is-flush pc-list logged" aria-label="Logged">
-					{#each summary.exercises as e (e.exerciseId)}
-						<li class="pc-row">
-							<span class="pc-row__body">
-								<span class="pc-row__title">{e.name}</span>
-								<span class="pc-row__sub pc-num"
-									>{e.sets} {e.sets === 1 ? 'set' : 'sets'}{e.reps ? ` · ${e.reps} reps` : ''}{e.durationSec ? ` · ${e.durationSec} s held` : ''}</span
-								>
-							</span>
-						</li>
-					{/each}
-				</ul>
-			{/if}
+			{#if form?.message}<p class="end-note" role="alert">{form.message}</p>{/if}
+			<h2 class="pc-sr">Sets</h2>
+			<div class="logged"><LoggedSets moves={doneMoves} {unit} edit={editSets} /></div>
 			<div class="done-actions">
 				<a class="pc-btn pc-btn--lg pc-btn--primary" href="/">Done</a>
+				<form method="POST" action={actionUrl('reopen')} onsubmit={(e) => changeWorkout(e, 'reopen')}>
+					{@render sessionFields()}
+					<button class="pc-btn pc-btn--lg" disabled={busy}>Reopen workout</button>
+				</form>
 				<a class="pc-btn pc-btn--lg pc-btn--plain" href="/train/history">History</a>
+				<form method="POST" action={actionUrl('remove')} onsubmit={(e) => changeWorkout(e, 'remove')}>
+					{@render sessionFields()}
+					<button class="pc-btn pc-btn--lg pc-btn--plain danger" disabled={busy}>Remove workout</button>
+				</form>
 			</div>
 		</section>
 	{:else}
@@ -535,8 +855,9 @@
 				<a
 					href="{workoutUrl}&ex={encodeURIComponent(move.exerciseId)}"
 					class:is-done={allDone}
+					class:is-joined={!!move.superset && exercises[i - 1]?.superset === move.superset}
 					aria-current={i === focus ? 'step' : undefined}
-					aria-label="{move.name}{allDone ? ', done' : ''}"
+					aria-label="{move.name}{move.superset ? ', superset' : ''}{allDone ? ', done' : ''}"
 					data-sveltekit-replacestate
 					data-sveltekit-noscroll
 					onclick={(e) => pick(e, i)}
@@ -548,7 +869,7 @@
 		{#if form?.message}<p class="end-note" role="alert">{form.message}</p>{/if}
 
 		{#if ex}
-			{@const g = ex.guide !== null ? data.exercises[ex.guide]?.guide : null}
+			{@const g = data.exercises[ex.guide]?.guide}
 			{@const clip = g?.media.find((m) => m.kind === 'video3d')}
 			{@const photo = g?.media.find((m) => m.kind === 'image')}
 			<section class="move" aria-labelledby="move-h">
@@ -556,10 +877,16 @@
 					<div>
 						<h2 class="pc-title" id="move-h">{ex.name}</h2>
 						<p class="pc-callout">
-							{nextRow >= 0 ? `Set ${nextRow + 1} of ${ex.rows.length}` : 'All sets logged'} · target {ex.target}{ex.timed ? '' : ''}
+							{nextRow < 0
+								? 'All sets logged'
+								: ex.rows[nextRow].kind === 'warmup'
+									? 'Warm-up'
+									: `Set ${parseInt(labels[nextRow], 10)} of ${workingSets(ex.rows)}${ex.rows[nextRow].side ? `, ${ex.rows[nextRow].side} side` : ''}`} · target {ex.target}
 						</p>
-						{#if data.exercises[ex.guide ?? -1]?.planned.lighterLoadNote}
-							<p class="pc-footnote">{data.exercises[ex.guide ?? -1].planned.lighterLoadNote}</p>
+						{#if partners.length}<p class="pc-footnote">Superset with {partners.map((p) => p.name).join(' and ')}</p>{/if}
+						{#if gap}<p class="pc-footnote">{gap}</p>{/if}
+						{#if data.exercises[ex.guide]?.planned.lighterLoadNote}
+							<p class="pc-footnote">{data.exercises[ex.guide].planned.lighterLoadNote}</p>
 						{/if}
 					</div>
 					<a
@@ -601,31 +928,47 @@
 							<span class="pc-settable__h" role="columnheader">RPE</span>
 							<span class="pc-settable__h" role="columnheader"><Check size={14} aria-label="Logged" /></span>
 						</div>
-						{#each ex.rows as row, i (row.key)}
-							{@const formId = `set-${row.key}`}
+						{#each ex.rows as row, i (row.id)}
+							{@const formId = `set-${row.id}`}
+							{@const name = rowName(row, labels[i])}
 							{@const isTarget = entering && target?.row === i}
 							<div class="row" role="row" data-set>
 								<span role="cell"
-									><span class="pc-circle" class:is-done={row.done} class:is-cur={!row.done && i === nextRow}>{i + 1}</span></span
+									><a
+										class="pc-circle"
+										class:is-done={row.done}
+										class:is-cur={!row.done && i === nextRow}
+										class:warmup={row.kind === 'warmup'}
+										href={setHref(ex.exerciseId, row.done ? row.id : 'new')}
+										aria-label="{name}: {row.done ? 'correct or remove' : 'side, warm-up and more'}"
+										onclick={(event) => openRow(event, ex, row, labels[i])}>{labels[i]}</a
+									></span
 								>
-								<span role="cell" class="pc-setprev">{prevText(ex, i)}</span>
+								<span role="cell" class="pc-setprev">{prevText(before[i])}</span>
 								<span role="cell">
-									{#if ex.unloaded}
-										<span class="pc-cell is-muted" aria-label="Bodyweight">BW</span>
+									{#if ex.unloaded && !row.mode}
+										<a
+											class="pc-cell is-muted"
+											href={setHref(ex.exerciseId, row.done ? row.id : 'new')}
+											aria-label="Bodyweight, {name}: change the load"
+											onclick={(event) => openRow(event, ex, row, labels[i])}>BW</a
+										>
 									{:else}
+										{#if row.mode}<span class="sign" aria-hidden="true">{row.mode === 'added' ? '+' : '−'}</span>{/if}
 										<input
 											class="pc-cell"
+											class:signed={row.mode}
 											class:is-active={isTarget && target?.field === 'load'}
 											form={formId}
 											name="load"
 											inputmode={mounted ? 'none' : 'decimal'}
 											placeholder="—"
 											autocomplete="off"
-											aria-label="Load in {loadUnitName(unit)}, set {i + 1}"
+											aria-label="{row.mode === 'added' ? 'Added load' : row.mode === 'assisted' ? 'Help' : 'Load'} in {loadUnitName(unit)}, {name}"
 											bind:value={row.load}
 											readonly={row.done}
 											onfocus={(e) => enter(e.currentTarget, i, 'load')}
-											onclick={(e) => !entering && enter(e.currentTarget, i, 'load')}
+											onclick={(e) => (row.done ? openRow(e, ex, row, labels[i]) : !entering && enter(e.currentTarget, i, 'load'))}
 										/>
 									{/if}
 								</span>
@@ -638,11 +981,11 @@
 										inputmode={mounted ? 'none' : 'numeric'}
 										required
 										autocomplete="off"
-										aria-label="{ex.timed ? 'Seconds' : 'Reps'}, set {i + 1}"
+										aria-label="{ex.timed ? 'Seconds' : 'Reps'}, {name}"
 										bind:value={row.reps}
 										readonly={row.done}
 										onfocus={(e) => enter(e.currentTarget, i, 'reps')}
-										onclick={(e) => !entering && enter(e.currentTarget, i, 'reps')}
+										onclick={(e) => (row.done ? openRow(e, ex, row, labels[i]) : !entering && enter(e.currentTarget, i, 'reps'))}
 									/>
 								</span>
 								<span role="cell">
@@ -654,23 +997,27 @@
 										inputmode={mounted ? 'none' : 'decimal'}
 										placeholder="—"
 										autocomplete="off"
-										aria-label="RPE, set {i + 1}{row.done ? (row.rpe ? '' : ', not recorded') : ', optional'}"
+										aria-label="RPE, {name}{row.done ? (row.rpe ? '' : ', not recorded') : ', optional'}"
 										bind:value={row.rpe}
 										readonly={row.done}
 										onfocus={(e) => enter(e.currentTarget, i, 'rpe')}
-										onclick={(e) => !entering && enter(e.currentTarget, i, 'rpe')}
+										onclick={(e) => (row.done ? openRow(e, ex, row, labels[i]) : !entering && enter(e.currentTarget, i, 'rpe'))}
 									/>
 								</span>
 								<span role="cell">
 									{#if row.done}
-										<span class="pc-tick is-on" role="img" aria-label="Set {i + 1} logged"><Check size={16} strokeWidth={3} aria-hidden="true" /></span>
+										<span class="pc-tick is-on" role="img" aria-label="{name} logged"><Check size={16} strokeWidth={3} aria-hidden="true" /></span>
 									{:else}
 										<form id={formId} method="POST" action={actionUrl('log')} onsubmit={(e) => log(e, ex, row)}>
-											<input type="hidden" name="requestId" value={row.requestId} />
+											<input type="hidden" name="requestId" value={row.id} />
+											<input type="hidden" name="loggedBefore" value={ex.rows.filter((r) => r.done).length} />
+											<input type="hidden" name="kind" value={row.kind} />
+											<input type="hidden" name="side" value={row.side ?? ''} />
+											<input type="hidden" name="loadMode" value={row.mode ?? (ex.unloaded ? '' : 'plain')} />
 											<input type="hidden" name="exerciseId" value={ex.exerciseId} />
 											{@render sessionFields()}
 											<input type="hidden" name="loadUnit" value={unit} />
-											<button class="pc-tick" disabled={row.saving} aria-label="Log set {i + 1}">
+											<button class="pc-tick" disabled={row.saving} aria-label="Log {name.toLowerCase()}">
 												<Check size={16} strokeWidth={3} aria-hidden="true" />
 											</button>
 										</form>
@@ -688,10 +1035,8 @@
 								addSet(ex);
 							}}><Plus size={16} aria-hidden="true" />Add set</a
 						>
-						{#if ex.rows.at(-1) && !ex.rows.at(-1)?.done && ex.rows.at(-1)?.key.startsWith(`${ex.exerciseId}-a`)}
-							<!-- Only sets added in this workout can be removed. -->
-							{@const last = ex.rows.at(-1)!}
-							<button type="button" class="pc-btn pc-btn--sm pc-btn--plain" onclick={() => removeSet(ex, last)}>Remove added set</button>
+						{#if mounted}
+							<button type="button" class="pc-btn pc-btn--sm" onclick={() => addWarmup(ex)}><Plus size={16} aria-hidden="true" />Warm-up</button>
 						{/if}
 					</div>
 				</div>
@@ -713,8 +1058,12 @@
 							openPicker(null);
 						}}><Plus size={16} aria-hidden="true" />Add exercise</a
 					>
-					<a class="pc-btn" id="finish" class:pc-btn--primary={current < 0} href="#summary">Finish</a>
+					<a class="pc-btn" id="finish" class:pc-btn--primary={current < 0} href="#finish-workout">Finish</a>
 				</div>
+				{#if data.takenOut.length}
+					<div class="pc-sh"><h2 class="pc-sh__title">Also done</h2></div>
+					<LoggedSets moves={data.takenOut} {unit} edit={editSets} />
+				{/if}
 				</div>
 			</section>
 		{:else}
@@ -723,7 +1072,7 @@
 				<p class="pc-empty__body">Add an exercise or finish the workout.</p>
 				<div class="pc-actions">
 					<a class="pc-btn" href="{workoutUrl}&picker=add#exercise-picker">Add exercise</a>
-					<a class="pc-btn pc-btn--primary" href="#summary">Finish</a>
+					<a class="pc-btn pc-btn--primary" href="#finish-workout">Finish</a>
 				</div>
 			</div>
 		{/if}
@@ -731,10 +1080,10 @@
 		{#if ex && target && entering}
 			<Keypad
 				bind:height={padHeight}
-				hint="{fieldName(target.field)} for set {target.row + 1}{hint}"
+				hint="{fieldName(target.field)} for {rowName(ex.rows[target.row], labels[target.row]).toLowerCase()}{hint}"
 				{step}
 				decimal={target.field !== 'reps'}
-				logLabel="Log set {target.row + 1}"
+				logLabel="Log {rowName(ex.rows[target.row], labels[target.row]).toLowerCase()}"
 				saving={ex.rows[target.row].saving}
 				onpress={press}
 				onlog={go}
@@ -750,7 +1099,7 @@
 	{/if}
 </div>
 
-<Sheet id="guide" title={guide?.planned.name ?? 'Exercise'} bind:open={guideOpen}>
+<Sheet id="guide" title={guide?.planned.name ?? 'Exercise'} bind:open={guideSheet.open}>
 	{#if guide?.guide}
 		{@const g = guide.guide}
 		{@const clip = g.media.find((m) => m.kind === 'video3d')}
@@ -779,46 +1128,109 @@
 	{/if}
 </Sheet>
 
-<Sheet id="exercise-actions" title={actionsFor?.name ?? 'Exercise'} bind:open={actionsOpen}>
+<Sheet id="exercise-actions" title={actionsFor?.name ?? 'Exercise'} bind:open={actionsSheet.open}>
 	{#if actionsFor}
 		<ul class="pc-card is-flush pc-list actions">
 			<li>
-				<a class="pc-row" href="/train/exercises/{actionsFor.exerciseId}" onclick={guideFromActions}>
+				<a class="pc-row" href="/train/exercises/{actionsFor.exerciseId}" onclick={(event) => openGuide(event, actionsFor)}>
 					<span class="pc-row__lead"><BookOpen size={20} aria-hidden="true" /></span>
 					<span class="pc-row__title">Exercise guide</span>
 				</a>
 			</li>
-			{#if !actionsLocked}
+			{#if mounted}
 				<li>
-					<a
-						class="pc-row"
-						href="{workoutUrl}&picker={actionsFor.exerciseId}#exercise-picker"
-						onclick={(event) => {
-							event.preventDefault();
-							swapFromActions();
-						}}
-					>
-						<span class="pc-row__lead"><ArrowLeftRight size={20} aria-hidden="true" /></span>
-						<span class="pc-row__title">Swap exercise</span>
-					</a>
-				</li>
-				<li>
-					<form method="POST" action={actionUrl('edit')} onsubmit={changeExercise}>
-						{@render editFields('remove')}
-						<input type="hidden" name="exerciseId" value={actionsFor.exerciseId} />
-						<button class="pc-row danger" disabled={editing}>
-							<span class="pc-row__lead"><Trash2 size={20} aria-hidden="true" /></span>
-							<span class="pc-row__title">Remove exercise</span>
-						</button>
-					</form>
+					<button type="button" class="pc-row" onclick={() => toggleSides(actionsFor)}>
+						<span class="pc-row__lead"><SplitSquareHorizontal size={20} aria-hidden="true" /></span>
+						<span class="pc-row__title">{splits(actionsFor) ? 'Log each side' : 'Log both sides together'}</span>
+					</button>
 				</li>
 			{/if}
+			{#if exercises.length > 1}
+				<li>
+					{#if actionsFor.superset}
+						<form method="POST" action={actionUrl('edit')} onsubmit={changeExercise}>
+							{@render editFields('separate')}
+							<input type="hidden" name="exerciseId" value={actionsFor.exerciseId} />
+							<button class="pc-row" disabled={editing}>
+								<span class="pc-row__lead"><Link2Off size={20} aria-hidden="true" /></span>
+								<span class="pc-row__title">Take out of the superset</span>
+							</button>
+						</form>
+					{/if}
+					{#if grouped.length < Math.min(4, exercises.length)}
+						<details>
+							<summary class="pc-row">
+								<span class="pc-row__lead"><Link size={20} aria-hidden="true" /></span>
+								<span class="pc-row__title">{actionsFor.superset ? 'Add to the superset' : 'Superset with…'}</span>
+								<ChevronDown class="pc-row__chev" size={18} aria-hidden="true" />
+							</summary>
+							{#each exercises.filter((e) => !grouped.includes(e)) as other (other.exerciseId)}
+								<form method="POST" action={actionUrl('edit')} onsubmit={changeExercise}>
+									{@render editFields('superset')}
+									{#each [...grouped, other] as e (e.exerciseId)}<input type="hidden" name="exerciseIds" value={e.exerciseId} />{/each}
+									<button class="pc-row partner" disabled={editing}><span class="pc-row__title">{other.name}</span></button>
+								</form>
+							{/each}
+						</details>
+					{/if}
+				</li>
+			{/if}
+			{#if !actionsDone || actionsFor.rows.some((r) => !r.done)}
+			<li>
+				<a
+					class="pc-row"
+					href="{workoutUrl}&picker={actionsFor.exerciseId}#exercise-picker"
+					onclick={(event) => {
+						event.preventDefault();
+						openPicker(actionsFor);
+					}}
+				>
+					<span class="pc-row__lead"><ArrowLeftRight size={20} aria-hidden="true" /></span>
+					<span class="pc-row__title">{actionsDone ? 'Swap for the sets left' : 'Swap exercise'}</span>
+				</a>
+			</li>
+			<li>
+				<form method="POST" action={actionUrl('edit')} onsubmit={changeExercise}>
+					{@render editFields('remove')}
+					<input type="hidden" name="exerciseId" value={actionsFor.exerciseId} />
+					<button class="pc-row danger" disabled={editing}>
+						<span class="pc-row__lead"><Trash2 size={20} aria-hidden="true" /></span>
+						<span class="pc-row__title">{actionsDone ? 'Skip the sets left' : 'Remove exercise'}</span>
+					</button>
+				</form>
+			</li>
+			{/if}
 		</ul>
-		{#if actionsLocked}<p class="pc-section-note">Sets are logged for this exercise, so it stays.</p>{/if}
+		{#if actionsDone}<p class="pc-section-note">The {actionsDone === 1 ? 'set' : `${actionsDone} sets`} you logged {actionsDone === 1 ? 'stays' : 'stay'} in this workout.</p>{/if}
 	{/if}
 </Sheet>
 
-<Sheet id="exercise-picker" title={swapFor ? `Swap ${swapFor.name}` : 'Add exercise'} bind:open={pickerOpen}>
+<Sheet id="set" title={setTitle} bind:open={setSheet.open}>
+	{#if opened}
+		<form class="set-form" method="POST" action={actionUrl(opened.done ? 'correct' : 'log')} onsubmit={saveSet}>
+			{@render sessionFields()}
+			<input type="hidden" name="exerciseId" value={opened.exerciseId} />
+			{#if opened.done}
+				<input type="hidden" name="id" value={opened.id} />
+				<input type="hidden" name="version" value={opened.version} />
+			{:else}
+				<input type="hidden" name="requestId" value={opened.id} />
+			{/if}
+			<SetFields bind:values timed={opened.timed} unloaded={opened.unloaded} {unit} />
+			<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={busy}>{opened.done ? 'Save' : 'Log set'}</button>
+		</form>
+		{#if opened.done || opened.row?.added}
+			<form method="POST" action={actionUrl('removeSet')} onsubmit={removeSet}>
+				{@render sessionFields()}
+				<input type="hidden" name="exerciseId" value={opened.exerciseId} />
+				<input type="hidden" name="id" value={opened.id} />
+				<button class="pc-btn pc-btn--lg pc-btn--plain danger wide" disabled={busy}>Remove set</button>
+			</form>
+		{/if}
+	{/if}
+</Sheet>
+
+<Sheet id="exercise-picker" title={swapFor ? `Swap ${swapFor.name}` : 'Add exercise'} bind:open={pickerSheet.open}>
 	<form
 		method="GET"
 		action="/train/workout#exercise-picker"
@@ -835,19 +1247,32 @@
 			<span class="pc-sr">Search exercises</span>
 			<input type="search" name="q" placeholder="Search" value={query} oninput={onQuery} />
 		</label>
+		{#if swapFor}
+			<label class="pc-chip gear">
+				<input
+					type="checkbox"
+					name="otherGear"
+					checked={otherGear}
+					onchange={(event) => {
+						otherGear = event.currentTarget.checked;
+						void search();
+					}}
+				/>Other equipment
+			</label>
+		{/if}
 	</form>
 	<ul class="pc-card is-flush pc-list results" aria-busy={searching}>
-		{#each results as found (found.id)}
+		{#each found.items as choice (choice.id)}
 			<li>
 				<form method="POST" action="{actionUrl('edit')}&picker={swapFor?.exerciseId ?? 'add'}&q={encodeURIComponent(query)}" onsubmit={changeExercise}>
 					{@render editFields(swapFor ? 'swap' : 'add')}
 					{#if swapFor}<input type="hidden" name="from" value={swapFor.exerciseId} />{/if}
-					<input type="hidden" name={swapFor ? 'to' : 'exerciseId'} value={found.id} />
-					<button class="pc-row" disabled={editing || exercises.some((e) => e.exerciseId === found.id)}>
-						<span class="pc-thumb is-sm">{@render thumb(found.thumbnailUrl, 16)}</span>
+					<input type="hidden" name={swapFor ? 'to' : 'exerciseId'} value={choice.id} />
+					<button class="pc-row" disabled={editing}>
+						<span class="pc-thumb is-sm">{@render thumb(choice.thumbnailUrl, 16)}</span>
 						<span class="pc-row__body">
-							<span class="pc-row__title">{found.name}</span>
-							<span class="pc-row__sub">{found.primaryAreas.map((a) => areaLabel[a] ?? a).join(', ')}</span>
+							<span class="pc-row__title">{choice.name}</span>
+							<span class="pc-row__sub">{choice.primaryAreas.map((a) => areaLabel[a] ?? a).join(', ')}</span>
 						</span>
 					</button>
 				</form>
@@ -856,22 +1281,30 @@
 			<li class="pc-row pc-callout">{searching ? 'Searching…' : 'No exercises found.'}</li>
 		{/each}
 	</ul>
+	{#if found.noGear && query.trim()}
+		<p class="pc-section-note">{found.noGear} more {found.noGear === 1 ? 'needs' : 'need'} equipment {data.session.workout.locationName} doesn't have.</p>
+	{/if}
 </Sheet>
 
-<Sheet id="summary" title={doneRows.length ? 'Finish workout' : 'End workout'}>
-	{#if doneRows.length === 0}
-		<p class="pc-callout">No sets logged yet, so there is nothing to keep.</p>
-		<form method="POST" action={actionUrl('discard')}>
+<Sheet id="finish-workout" title={setCount ? 'Finish workout' : 'End workout'} bind:open={finishSheet.open}>
+	{#if setCount}
+		<p class="pc-callout">
+			{setCount}
+			{setCount === 1 ? 'set' : 'sets'} logged{toDo ? `, ${toDo} not done` : ''}.
+		</p>
+		<form method="POST" action={actionUrl('finish')} onsubmit={(e) => changeWorkout(e, 'finish')}>
 			{@render sessionFields()}
-			<button class="pc-btn pc-btn--lg pc-btn--accent sheet-btn">Discard workout</button>
+			<button class="pc-btn pc-btn--lg pc-btn--primary wide" disabled={busy}>Finish workout</button>
 		</form>
 	{:else}
-		<p class="pc-callout">{doneRows.length} {doneRows.length === 1 ? 'set' : 'sets'} logged.</p>
-		<form method="POST" action={actionUrl('finish')}>
-			{@render sessionFields()}
-			<button class="pc-btn pc-btn--lg pc-btn--primary sheet-btn">Finish workout</button>
-		</form>
+		<p class="pc-callout">No sets logged yet, so there is nothing to keep.</p>
 	{/if}
+	<form method="POST" action={actionUrl('remove')} onsubmit={(e) => changeWorkout(e, 'remove')}>
+		{@render sessionFields()}
+		<button class="pc-btn pc-btn--lg wide {setCount ? 'pc-btn--plain danger' : 'pc-btn--accent'}" disabled={busy}
+			>{setCount ? `Remove workout and its ${setCount === 1 ? 'set' : 'sets'}` : 'Discard workout'}</button
+		>
+	</form>
 </Sheet>
 
 <style>
@@ -961,6 +1394,47 @@
 	}
 	.pc-tick:disabled {
 		opacity: 0.5;
+	}
+	.row [role='cell'] {
+		position: relative;
+		min-width: 0;
+	}
+	/* The set's number opens it; the tap area is a finger's. */
+	a.pc-circle {
+		position: relative;
+		font-size: 12px;
+		text-decoration: none;
+	}
+	a.pc-circle::after {
+		content: '';
+		position: absolute;
+		inset: -8px;
+	}
+	.pc-circle.warmup:not(.is-done, .is-cur) {
+		background: none;
+		box-shadow: inset 0 0 0 1.5px var(--line);
+	}
+	a.pc-cell {
+		text-decoration: none;
+	}
+	.pc-cell[readonly] {
+		cursor: pointer;
+	}
+	.sign {
+		position: absolute;
+		inset: 0 auto 0 7px;
+		display: grid;
+		place-items: center;
+		color: var(--ink-2);
+		font-weight: 700;
+		pointer-events: none;
+	}
+	.pc-cell.signed {
+		padding-left: 14px;
+	}
+	/* Moves of a superset stand together. */
+	.strip a.is-joined {
+		margin-left: -4px;
 	}
 	/* Phones with the keypad up: the clip sits beside the name, so the sets fit above the pad. */
 	@media not (min-width: 48rem) {
@@ -1107,6 +1581,9 @@
 	.logged {
 		margin-top: var(--space-3);
 	}
+	.done-actions form {
+		display: grid;
+	}
 	.done-actions {
 		display: grid;
 		gap: var(--space-2);
@@ -1114,8 +1591,31 @@
 	}
 
 	/* Sheets */
-	.actions .pc-row.danger {
+	.danger {
 		color: var(--danger);
+	}
+	.wide {
+		width: 100%;
+	}
+	.set-form {
+		display: grid;
+		gap: var(--space-3);
+	}
+	.actions summary {
+		list-style: none;
+		cursor: pointer;
+	}
+	.actions summary::-webkit-details-marker {
+		display: none;
+	}
+	.actions summary :global(.pc-row__chev) {
+		margin-left: auto;
+	}
+	.actions details[open] > summary :global(.pc-row__chev) {
+		rotate: 180deg;
+	}
+	.actions .partner {
+		padding-left: 56px;
 	}
 	.actions .pc-row:disabled,
 	.results .pc-row:disabled {
@@ -1126,12 +1626,12 @@
 		margin-block: var(--space-3);
 		padding-inline: var(--space-10);
 	}
+	.gear {
+		margin-top: var(--space-3);
+	}
 	.results {
 		max-height: 50dvh;
 		margin-top: var(--space-3);
 		overflow-y: auto;
-	}
-	.sheet-btn {
-		margin-top: var(--space-4);
 	}
 </style>

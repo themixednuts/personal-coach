@@ -61,6 +61,7 @@ export const load: PageServerLoad = async (event) => {
 		open:
 			open?.finishedAt && open.summary
 				? {
+						id: open.id,
 						title: open.workout.title,
 						startedAt: open.startedAt,
 						finishedAt: open.finishedAt,

@@ -7,7 +7,7 @@
 	import CueRail from '#lib/fitness/CueRail.svelte';
 	import DemoClip from '#lib/fitness/DemoClip.svelte';
 	import Instructions from '#lib/fitness/Instructions.svelte';
-	import { fromLb } from '#lib/fitness/units.js';
+	import { setText } from '#lib/fitness/sets.js';
 	import { areaLabel, equipmentLabel } from '#lib/fitness/labels.js';
 	import MuscleMap from '#lib/fitness/MuscleMap.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
@@ -31,11 +31,7 @@
 			: { href: '/train/exercises', label: 'Exercises' }
 	);
 
-	/** "10", "18 s", "8 × 95 lb" or "18 s × 25 lb", loads in the plan's unit. */
-	function setText(set: { reps: number | null; durationSec: number | null; loadLb: number | null }) {
-		const amount = set.durationSec !== null ? `${set.durationSec} s` : `${set.reps ?? '–'}`;
-		return set.loadLb === null ? amount : `${amount} × ${fromLb(set.loadLb, data.units)} ${data.units}`;
-	}
+	const text = (set: (typeof data.history)[number]) => (set.kind === 'warmup' ? `Warm-up ${setText(set, data.units)}` : setText(set, data.units));
 	// Recent sets grouped by workout (or by day, for sets logged outside one), newest first.
 	const sessions = $derived.by(() => {
 		const groups: { key: string; at: string; sets: typeof data.history }[] = [];
@@ -116,13 +112,13 @@
 				{#if sessions.length}
 					<div class="pc-card">
 						<p class="pc-stat__label">Sets</p>
-						<p class="pc-title pc-num">{sessions[0].sets.map(setText).join(' · ')}</p>
+						<p class="pc-title pc-num">{sessions[0].sets.map(text).join(' · ')}</p>
 						{#if sessions.length > 1}
 							<dl class="before">
 								{#each sessions.slice(1) as session (session.key)}
 									<div>
 										<dt class="pc-row__meta">{dayLabel(session.at)}</dt>
-										<dd class="pc-num">{session.sets.map(setText).join(' · ')}</dd>
+										<dd class="pc-num">{session.sets.map(text).join(' · ')}</dd>
 									</div>
 								{/each}
 							</dl>

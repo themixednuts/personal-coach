@@ -224,9 +224,10 @@ pub fn routes<F: ImageFetcher>(library: Library, cache: ImageCache<F>) -> Router
         .with_state(Arc::new(Exercises { library, cache }))
 }
 
+/// An exercise in a list.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Row<'a> {
+pub(crate) struct Row<'a> {
     id: &'a str,
     name: &'a str,
     primary_areas: &'a [MuscleArea],
@@ -235,6 +236,21 @@ struct Row<'a> {
     level: Level,
     media_kind: MediaKind,
     thumbnail_url: Option<&'a str>,
+}
+
+impl<'a> From<&'a Exercise> for Row<'a> {
+    fn from(exercise: &'a Exercise) -> Self {
+        Self {
+            id: &exercise.id,
+            name: &exercise.name,
+            primary_areas: &exercise.primary_areas,
+            equipment: &exercise.equipment,
+            category: exercise.category,
+            level: exercise.level,
+            media_kind: exercise.media_kind(),
+            thumbnail_url: exercise.thumbnail_url(),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -322,16 +338,7 @@ async fn list<F: ImageFetcher>(
             .into_iter()
             .skip(offset)
             .take(limit)
-            .map(|exercise| Row {
-                id: &exercise.id,
-                name: &exercise.name,
-                primary_areas: &exercise.primary_areas,
-                equipment: &exercise.equipment,
-                category: exercise.category,
-                level: exercise.level,
-                media_kind: exercise.media_kind(),
-                thumbnail_url: exercise.thumbnail_url(),
-            })
+            .map(Row::from)
             .collect(),
     };
     Ok(Json(page).into_response())

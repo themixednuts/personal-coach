@@ -134,6 +134,13 @@ export const ExercisePage = Schema.Struct({
 	items: Schema.Array(ExerciseSummary)
 });
 
+/** `GET /v1/fitness/plan/sessions/{id}/choices?q&instead&otherGear`. */
+export const ExerciseChoices = Schema.Struct({
+	items: Schema.Array(ExerciseSummary),
+	/** Found, but the workout's place doesn't have the gear. */
+	noGear: Schema.Number
+});
+
 const ClipCue = Schema.Struct({ atMs: Schema.Number, label: Schema.String, cue: Schema.String });
 
 export const ExerciseMedia = Schema.Union([

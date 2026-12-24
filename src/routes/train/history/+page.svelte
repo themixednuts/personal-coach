@@ -85,7 +85,7 @@
 		<ol class="strip" aria-label="Days trained, oldest first">
 			{#each strip as d (d.date)}
 				<li class:is-on={days.has(d.date)} class:is-unknown={!d.known && !days.has(d.date)} title={dayName(d.date)}>
-					<span class="pc-sr">{dayName(d.date)}: {days.has(d.date) ? 'trained' : d.known ? 'rest' : 'unknown'}</span>
+					<span class="pc-sr">{dayName(d.date)}: {days.has(d.date) ? 'trained' : d.known ? 'nothing logged' : 'unknown'}</span>
 				</li>
 			{/each}
 		</ol>

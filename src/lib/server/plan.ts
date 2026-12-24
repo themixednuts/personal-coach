@@ -7,6 +7,7 @@ import {
 	ActiveSession,
 	DaySummary,
 	Exercise,
+	ExerciseChoices,
 	ExercisePage,
 	FinishedSession,
 	LocationPreset,
@@ -129,6 +130,23 @@ export const activeSession = get('/v1/fitness/plan/sessions?active=true', Active
 
 /** One session; an unknown id is a 404. */
 export const readSession = (id: string) => get(`/v1/fitness/plan/sessions/${segment(id)}`, Session);
+
+/** What can be added to a workout, or take an exercise's place. */
+export const sessionChoices = (
+	id: string,
+	options: { q?: string; instead?: string; otherGear?: boolean }
+) => {
+	const query = new URLSearchParams();
+	if (options.q) query.set('q', options.q);
+	if (options.instead) query.set('instead', options.instead);
+	if (options.otherGear) query.set('otherGear', 'true');
+	return get(`/v1/fitness/plan/sessions/${segment(id)}/choices?${query}`, ExerciseChoices).pipe(
+		Effect.map((found) => ({
+			...found,
+			items: found.items.map((e) => ({ ...e, thumbnailUrl: proxied(e.thumbnailUrl) }))
+		}))
+	);
+};
 
 export const editSession = (id: string, edit: SessionEdit & { version: number }) =>
 	exec('PATCH', `/v1/fitness/plan/sessions/${segment(id)}`, edit);

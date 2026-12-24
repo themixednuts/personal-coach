@@ -1,0 +1,425 @@
+{
+  "items": [
+    {
+      "category": "strength",
+      "equipment": [
+        "dumbbells"
+      ],
+      "id": "alternate-hammer-curl",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Alternate Hammer Curl",
+      "primaryAreas": [
+        "biceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/alternate-hammer-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "barbell"
+      ],
+      "id": "barbell-curl",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Barbell Curl",
+      "primaryAreas": [
+        "biceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/barbell-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "barbell"
+      ],
+      "id": "close-grip-ez-bar-curl",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Close-Grip EZ Bar Curl",
+      "primaryAreas": [
+        "biceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/close-grip-ez-bar-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "barbell"
+      ],
+      "id": "close-grip-standing-barbell-curl",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Close-Grip Standing Barbell Curl",
+      "primaryAreas": [
+        "biceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/close-grip-standing-barbell-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "dumbbells"
+      ],
+      "id": "concentration-curls",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Concentration Curls",
+      "primaryAreas": [
+        "biceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/concentration-curls/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "dumbbells"
+      ],
+      "id": "cross-body-hammer-curl",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Cross Body Hammer Curl",
+      "primaryAreas": [
+        "biceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/cross-body-hammer-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "barbell"
+      ],
+      "id": "drag-curl",
+      "level": "intermediate",
+      "mediaKind": "images",
+      "name": "Drag Curl",
+      "primaryAreas": [
+        "biceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/drag-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "dumbbells"
+      ],
+      "id": "dumbbell-alternate-bicep-curl",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Dumbbell Alternate Bicep Curl",
+      "primaryAreas": [
+        "biceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/dumbbell-alternate-bicep-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "dumbbells"
+      ],
+      "id": "dumbbell-bicep-curl",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Dumbbell Bicep Curl",
+      "primaryAreas": [
+        "biceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/dumbbell-bicep-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "barbell"
+      ],
+      "id": "finger-curls",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Finger Curls",
+      "primaryAreas": [
+        "forearm"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/finger-curls/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "dumbbells"
+      ],
+      "id": "hammer-curls",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Hammer Curls",
+      "primaryAreas": [
+        "biceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/hammer-curls/image/0"
+    },
+    {
+      "category": "stretching",
+      "equipment": [
+        "bodyOnly"
+      ],
+      "id": "lower-back-curl",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Lower Back Curl",
+      "primaryAreas": [
+        "abs"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/lower-back-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "dumbbells"
+      ],
+      "id": "lying-supine-dumbbell-curl",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Lying Supine Dumbbell Curl",
+      "primaryAreas": [
+        "biceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/lying-supine-dumbbell-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "dumbbells"
+      ],
+      "id": "one-arm-dumbbell-preacher-curl",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "One Arm Dumbbell Preacher Curl",
+      "primaryAreas": [
+        "biceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/one-arm-dumbbell-preacher-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "barbell"
+      ],
+      "id": "preacher-curl",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Preacher Curl",
+      "primaryAreas": [
+        "biceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/preacher-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "dumbbells"
+      ],
+      "id": "preacher-hammer-dumbbell-curl",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Preacher Hammer Dumbbell Curl",
+      "primaryAreas": [
+        "biceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/preacher-hammer-dumbbell-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "barbell"
+      ],
+      "id": "reverse-barbell-curl",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Reverse Barbell Curl",
+      "primaryAreas": [
+        "biceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/reverse-barbell-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "barbell"
+      ],
+      "id": "seated-close-grip-concentration-barbell-curl",
+      "level": "intermediate",
+      "mediaKind": "images",
+      "name": "Seated Close-Grip Concentration Barbell Curl",
+      "primaryAreas": [
+        "biceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/seated-close-grip-concentration-barbell-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "dumbbells"
+      ],
+      "id": "seated-dumbbell-curl",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Seated Dumbbell Curl",
+      "primaryAreas": [
+        "biceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/seated-dumbbell-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "dumbbells"
+      ],
+      "id": "seated-dumbbell-inner-biceps-curl",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Seated Dumbbell Inner Biceps Curl",
+      "primaryAreas": [
+        "biceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/seated-dumbbell-inner-biceps-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "dumbbells"
+      ],
+      "id": "seated-dumbbell-palms-down-wrist-curl",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Seated Dumbbell Palms-Down Wrist Curl",
+      "primaryAreas": [
+        "forearm"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/seated-dumbbell-palms-down-wrist-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "dumbbells"
+      ],
+      "id": "seated-dumbbell-palms-up-wrist-curl",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Seated Dumbbell Palms-Up Wrist Curl",
+      "primaryAreas": [
+        "forearm"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/seated-dumbbell-palms-up-wrist-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "dumbbells"
+      ],
+      "id": "seated-one-arm-dumbbell-palms-down-wrist-curl",
+      "level": "intermediate",
+      "mediaKind": "images",
+      "name": "Seated One-Arm Dumbbell Palms-Down Wrist Curl",
+      "primaryAreas": [
+        "forearm"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/seated-one-arm-dumbbell-palms-down-wrist-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "dumbbells"
+      ],
+      "id": "seated-one-arm-dumbbell-palms-up-wrist-curl",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Seated One-Arm Dumbbell Palms-Up Wrist Curl",
+      "primaryAreas": [
+        "forearm"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/seated-one-arm-dumbbell-palms-up-wrist-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "barbell"
+      ],
+      "id": "seated-palm-up-barbell-wrist-curl",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Seated Palm-Up Barbell Wrist Curl",
+      "primaryAreas": [
+        "forearm"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/seated-palm-up-barbell-wrist-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "barbell"
+      ],
+      "id": "seated-palms-down-barbell-wrist-curl",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Seated Palms-Down Barbell Wrist Curl",
+      "primaryAreas": [
+        "forearm"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/seated-palms-down-barbell-wrist-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "dumbbells"
+      ],
+      "id": "standing-concentration-curl",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Standing Concentration Curl",
+      "primaryAreas": [
+        "biceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/standing-concentration-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "dumbbells"
+      ],
+      "id": "standing-dumbbell-reverse-curl",
+      "level": "intermediate",
+      "mediaKind": "images",
+      "name": "Standing Dumbbell Reverse Curl",
+      "primaryAreas": [
+        "biceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/standing-dumbbell-reverse-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "dumbbells"
+      ],
+      "id": "standing-inner-biceps-curl",
+      "level": "intermediate",
+      "mediaKind": "images",
+      "name": "Standing Inner-Biceps Curl",
+      "primaryAreas": [
+        "biceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/standing-inner-biceps-curl/image/0"
+    },
+    {
+      "category": "strength",
+      "equipment": [
+        "dumbbells"
+      ],
+      "id": "two-arm-dumbbell-preacher-curl",
+      "level": "beginner",
+      "mediaKind": "images",
+      "name": "Two-Arm Dumbbell Preacher Curl",
+      "primaryAreas": [
+        "biceps"
+      ],
+      "thumbnailUrl": "/v1/fitness/exercises/two-arm-dumbbell-preacher-curl/image/0"
+    }
+  ],
+  "noGear": 23
+}

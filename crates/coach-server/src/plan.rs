@@ -86,6 +86,7 @@ pub fn routes(db: CoachDb, library: Arc<[Exercise]>) -> Router {
                 .patch(sessions::edit)
                 .delete(sessions::discard),
         )
+        .route("/sessions/{id}/choices", get(sessions::choices))
         .route("/sessions/{id}/finish", post(sessions::finish))
         .route("/sessions/{id}/reopen", post(sessions::reopen))
         .route("/sessions/{id}/restore", post(sessions::restore))
@@ -1438,6 +1439,63 @@ mod tests {
         let (_, today) = send(addr, "GET", "/v1/fitness/summary", None).await;
         assert_eq!(today["setsLogged"], 3);
         assert_eq!(today["finishedSessions"][0]["sets"], 3);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn a_workout_offers_only_what_its_place_has_the_gear_for() {
+        let (addr, root) = serve("choices").await;
+        let (path, exercises) = start_workout(addr).await;
+        let ask = |query: String| {
+            let path = path.clone();
+            async move { send(addr, "GET", &format!("{path}/choices?{query}"), None).await }
+        };
+        let (status, all) = ask(String::new()).await;
+        assert_eq!(status, 200, "{all}");
+        let gone = &exercises[0];
+        let (_, instead) = ask(format!("instead={gone}")).await;
+        let (_, detail) = send(addr, "GET", &path, None).await;
+        let areas = &detail["workout"]["exercises"][0]["primaryAreas"];
+        let items = instead["items"].as_array().unwrap();
+        assert!(!items.is_empty());
+        for item in items {
+            assert!(!exercises.iter().any(|id| item["id"] == **id), "{item}");
+            assert!(
+                item["primaryAreas"].as_array().unwrap().contains(&areas[0]),
+                "{item}"
+            );
+        }
+        // Every one offered can really be added.
+        let (status, added) = send(
+            addr,
+            "PATCH",
+            &path,
+            Some(&json!({ "version": 1, "op": "swap", "from": gone, "to": items[0]["id"] })),
+        )
+        .await;
+        assert_eq!(status, 200, "{added}");
+        // Its gear is taken: nothing offered needs any of it.
+        let gear: Vec<&Value> = items[0]["equipment"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| **item != "bodyOnly")
+            .collect();
+        assert!(!gear.is_empty());
+        let swapped = items[0]["id"].as_str().unwrap();
+        let (_, other) = ask(format!("instead={swapped}&otherGear=true")).await;
+        let other = other["items"].as_array().unwrap();
+        assert!(!other.is_empty());
+        for item in other {
+            let needs = item["equipment"].as_array().unwrap();
+            assert!(!gear.iter().any(|gear| needs.contains(gear)), "{item}");
+        }
+        // Named, but the place can't do it: counted, not offered.
+        let (_, named) = ask("q=atlas%20stones".into()).await;
+        assert!(named["items"].as_array().unwrap().is_empty(), "{named}");
+        assert!(named["noGear"].as_u64().unwrap() > 0, "{named}");
+        let (status, _) = send(addr, "GET", "/v1/fitness/plan/sessions/nope/choices", None).await;
+        assert_eq!(status, 404);
         let _ = std::fs::remove_dir_all(root);
     }
 

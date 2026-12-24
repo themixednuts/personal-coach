@@ -9,6 +9,9 @@
 //!   `activeSessionId` otherwise).
 //! - `GET /sessions?active=true` → the unfinished session, or `null`.
 //! - `GET /sessions/{id}` → the session with the sets logged against it, grouped by exercise.
+//! - `GET /sessions/{id}/choices?q=&instead=&otherGear=` → exercises that can be added: the
+//!   workout's place has the gear and they aren't in it yet. `instead` offers those for the same
+//!   muscles as one being swapped, `otherGear` only those that need none of its gear.
 //! - `PATCH /sessions/{id} {version, op, …}` — one edit (`swap`, `add`, `remove`, `reorder`,
 //!   `superset`, `separate`). 409 when `version` is stale or the session is finished. Sets
 //!   logged for an exercise that is swapped or removed stay in the workout.
@@ -21,7 +24,7 @@
 //! - `GET /v1/fitness/summary?date=YYYY-MM-DD&zone=` → that day's sets, the unfinished
 //!   session and the sessions finished that day. `zone` (IANA) defaults to the server's.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 
 use axum::{
@@ -32,6 +35,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use coach_core::exercises::{self, ExerciseEquipment, ExerciseQuery};
 use coach_core::fitness::{LibrarySet, SetEffort, SetKind, working_sets};
 use coach_core::plan::DayType;
 use coach_core::schedule::ScheduleDay;
@@ -53,6 +57,7 @@ use super::{
     PlanState, field, message, parse_body, parse_sql_time, read_plan, reply, sql_time, unavailable,
 };
 use crate::clock;
+use crate::exercises::Row;
 use crate::storage::{
     CoachDb, DbResult, InsertWorkoutSession, Schema, SelectTrainingSet, SelectWorkoutSession, Tx,
     UpdateTrainingSet, UpdateWorkoutSession, now, set_nullable, time_text, vanished,
@@ -520,6 +525,74 @@ pub(super) async fn one(State(state): State<Arc<PlanState>>, Path(id): Path<Stri
         Ok(None) => not_found(),
         Err(error) => session_unavailable(error),
     }
+}
+
+// ---- What can be added ----
+
+const CHOICES: usize = 30;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ChoicesQuery {
+    #[serde(default)]
+    q: String,
+    instead: Option<String>,
+    #[serde(default)]
+    other_gear: bool,
+}
+
+pub(super) async fn choices(
+    State(state): State<Arc<PlanState>>,
+    Path(id): Path<String>,
+    Query(query): Query<ChoicesQuery>,
+) -> Response {
+    let row = match state.db.read(move |tx, s| find(tx, s, &id)).await {
+        Ok(Some(row)) => row,
+        Ok(None) => return not_found(),
+        Err(error) => return session_unavailable(error),
+    };
+    let text = Some(query.q.trim())
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned);
+    let swapped = query.instead.as_deref().and_then(|id| state.exercise(id));
+    let search = ExerciseQuery {
+        muscle: swapped
+            .filter(|_| text.is_none())
+            .and_then(|exercise| exercise.primary_areas.first().copied()),
+        // For a lift another lift, not a stretch of the same muscle.
+        category: swapped
+            .filter(|_| text.is_none())
+            .map(|exercise| exercise.category)
+            .into_iter()
+            .collect(),
+        text,
+        ..ExerciseQuery::default()
+    };
+    // Gear in use at the moment. A body needs none.
+    let taken: BTreeSet<ExerciseEquipment> = swapped
+        .filter(|_| query.other_gear)
+        .map(|exercise| {
+            let mut gear = exercise.equipment.clone();
+            gear.remove(&ExerciseEquipment::BodyOnly);
+            gear
+        })
+        .unwrap_or_default();
+    let present: HashSet<String> = planned(&row)
+        .into_iter()
+        .map(|exercise| exercise.exercise_id)
+        .collect();
+    let (items, no_gear): (Vec<_>, Vec<_>) = exercises::search(&state.library, &search)
+        .into_iter()
+        .filter(|exercise| {
+            !present.contains(&exercise.id) && taken.is_disjoint(&exercise.equipment)
+        })
+        .partition(|exercise| row.context.has_equipment(exercise));
+    Json(json!({
+        "items": items.into_iter().take(CHOICES).map(Row::from).collect::<Vec<_>>(),
+        // Found, but this place can't do them.
+        "noGear": no_gear.len(),
+    }))
+    .into_response()
 }
 
 // ---- Edit ----
