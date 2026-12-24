@@ -101,7 +101,7 @@
 				<div class="pc-seg wide" role="radiogroup" aria-labelledby="experience-label">
 					{#each setupExperience as level (level)}
 						<label>
-							<input type="radio" name="experience" value={level} checked={answers.experience === level} />
+							<input type="radio" name="experience" value={level} defaultChecked={answers.experience === level} />
 							{experienceLabel[level]}
 						</label>
 					{/each}

@@ -1,19 +1,18 @@
 <script lang="ts">
 	import { enhance, type SubmitFunction } from '$app/forms';
-	import { invalidate } from '$app/navigation';
 	import { ChevronRight, CookingPot, ListChecks, Package, Plus, Refrigerator, ScanBarcode, Search, ShoppingCart, Snowflake, X } from '@lucide/svelte';
+	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import { monthDay, noon } from '#lib/dates.js';
 	import { amountText } from '#lib/kitchen/amounts.js';
 	import BatchControls from '#lib/kitchen/BatchControls.svelte';
 	import { Changes, refreshKitchen } from '#lib/kitchen/changes.svelte.js';
 	import { due, foods, isGone, leftoverDays, placeLabel, places, sameFood, soonest, totalText, type Food } from '#lib/kitchen/shelf.js';
 	import type { PantryItem, PastItem } from '#lib/server/pantry.js';
-	import { BackSheet } from '#lib/sheets/back.svelte.js';
 	import { capital } from '#lib/text.js';
 	import { postAction, problemText } from '#lib/ui/action.js';
 	import BarcodeScanner from '#lib/ui/BarcodeScanner.svelte';
-	import { keepTyping } from '#lib/sheets/typing.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
+	import { sheetAbout } from '#lib/ui/sheet.svelte.js';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
 
@@ -55,9 +54,7 @@
 	});
 
 	// ---- One food ----
-	let picked = $state<string | null>(null);
-	const itemSheet = new BackSheet('pantry-item');
-	const item = $derived(data.pantry?.find((i) => i.id === (picked ?? data.item)) ?? null);
+	const item = $derived(data.pantry?.find((i) => i.id === (sheetAbout('pantry-item') ?? data.item)) ?? null);
 	const batches = $derived(item && data.pantry ? sameFood(data.pantry, item).filter((batch) => !isGone(batch)) : []);
 	// `bind:open` below: a plain `open` would be written again by every refresh.
 	/** The batch whose controls show: the first one until another is chosen, '' for none. */
@@ -67,38 +64,24 @@
 		if (open) unfolded = id;
 		else if (isUnfolded(id, i)) unfolded = '';
 	}
-	function open(event: MouseEvent, id: string) {
-		event.preventDefault();
-		picked = id;
-		unfolded = null;
-		itemSheet.open = true;
-	}
 	const onList = $derived(!!item?.foodKey && listed.has(item.foodKey));
 	const facts = (batch: PantryItem) => [amountText(batch), placeLabel(batch.location), due(batch, data.today)?.text].filter(Boolean).join(' · ');
 
 	// ---- Add ----
-	const addSheet = new BackSheet('add-item');
-	const draftKey = 'coach:pantry-add';
 	const draft = $derived(form && 'add' in form ? form.add : null);
 	const single = $derived(form && 'item' in form && form.item && 'barcode' in form.item ? form.item : null);
 	/** The form for one item says its own problems. */
 	const oneItem = new Changes();
 	let oneOpen = $derived(!!single);
 	let oneForm = $state<HTMLFormElement>();
-	let lines = $state('');
+	/** Only a new answer counts: any refresh of the page hands over the same one again. */
+	const refused = $derived(draft?.lines ?? '');
+	let lines = $derived(refused);
 	let addedNow = $state<string[]>([]);
 	const added = $derived([...addedNow, ...data.added].flatMap((id) => data.pantry?.find((i) => i.id === id) ?? []));
 	/** A scanned barcode no source knows: it only needs a name. */
 	let unknown = $state<{ code: string; message: string } | null>(null);
 	let scanning = $state(false);
-	// What was typed outlives a reload.
-	$effect(() => {
-		lines = sessionStorage.getItem(draftKey) ?? '';
-	});
-	function keep(event: Event) {
-		lines = (event.currentTarget as HTMLTextAreaElement).value;
-		sessionStorage.setItem(draftKey, lines);
-	}
 	const justAdded = (changed: unknown) => {
 		const items = ((changed as { added?: PantryItem[] }).added ?? []).map((i) => i.id);
 		addedNow = [...items, ...addedNow.filter((id) => !items.includes(id))];
@@ -106,12 +89,10 @@
 	const typedAdded = (changed: unknown) => {
 		justAdded(changed);
 		lines = '';
-		sessionStorage.removeItem(draftKey);
 	};
 	/** The line being typed was added as it was last time; the ones before it stay. */
 	function finishLine() {
 		lines = lines.slice(0, lines.lastIndexOf('\n') + 1);
-		sessionStorage.setItem(draftKey, lines);
 	}
 	async function scanned(code: string) {
 		if (scanning) return;
@@ -141,7 +122,7 @@
 	const staplesSubmit: SubmitFunction = () => async ({ result, update }) => {
 		// A 409 reloads the latest list; the message says why.
 		await update();
-		if (result.type === 'failure' && result.status === 409) await invalidate('coach:kitchen');
+		if (result.type === 'failure' && result.status === 409) await refreshQuietly('coach:kitchen');
 		if (result.type === 'failure') showToast(String((result.data?.staples as { message?: string } | undefined)?.message ?? "Couldn't save staples."));
 	};
 </script>
@@ -153,7 +134,7 @@
 	{@const Icon = icons[first.location]}
 	{@const when = soonest(food.batches, data.today)}
 	<li>
-		<a class="pc-product" href="?item={encodeURIComponent(first.id)}#pantry-item" onclick={(e) => open(e, first.id)}>
+		<a class="pc-product" href="?item={encodeURIComponent(first.id)}#pantry-item" data-about={first.id} onclick={() => (unfolded = null)}>
 			<span class="pc-product__img">
 				<Icon size={22} strokeWidth={1.7} aria-hidden="true" />
 				{#if when?.soon}<span class="pc-dot pc-dot--soon"></span>{/if}
@@ -290,7 +271,7 @@
 	</div></div>
 </div>
 
-<Sheet id="pantry-item" title={item ? capital(item.name) : 'Item'} bind:open={itemSheet.open} initiallyOpen={!!data.item} closeLabel="Done">
+<Sheet id="pantry-item" title={item ? capital(item.name) : 'Item'} initiallyOpen={!!data.item} closeLabel="Done">
 	{#if item && !batches.length}
 		<div class="over" role="status">
 			<p class="pc-callout">None left.{onList ? ' It is on your shopping list.' : ''}</p>
@@ -332,7 +313,7 @@
 	{/if}
 </Sheet>
 
-<Sheet id="add-item" title="Add to pantry" bind:open={addSheet.open} initiallyOpen={!!draft || !!single || data.added.length > 0} closeLabel="Done">
+<Sheet id="add-item" title="Add to pantry" initiallyOpen={!!draft || !!single || data.added.length > 0} closeLabel="Done">
 	<BarcodeScanner ondetect={scanned} />
 	{#if unknown}
 		<form class="named" method="POST" action="?/addItem" use:enhance={changes.submit((changed) => { justAdded(changed); unknown = null; })}>
@@ -343,7 +324,7 @@
 	{/if}
 	<label class="typed">
 		<span>One on each line</span>
-		<textarea name="lines" form="add-lines" rows="3" maxlength="8000" required autocomplete="off" placeholder={'2 cans black beans\n500 g rice\nGarlic'} value={draft?.lines ?? lines} oninput={keep}></textarea>
+		<textarea name="lines" form="add-lines" rows="3" maxlength="8000" required autocomplete="off" placeholder={'2 cans black beans\n500 g rice\nGarlic'} bind:value={lines}></textarea>
 	</label>
 	{#if typing && again.length}
 		<div class="pc-chips matches" role="group" aria-label="Same as last time">
@@ -422,7 +403,7 @@
 	{/if}
 	<details class="one" bind:open={oneOpen}>
 		<summary>One item with a date or a price</summary>
-		<form class="composer" method="POST" action="?/addItem" bind:this={oneForm} {@attach keepTyping('pantry-item')} use:enhance={oneItem.submit((changed) => { justAdded(changed); oneForm?.reset(); })}>
+		<form class="composer" method="POST" action="?/addItem" bind:this={oneForm} use:enhance={oneItem.submit((changed) => { justAdded(changed); oneForm?.reset(); })}>
 			<input type="hidden" name="requestId" value={data.requestId} />
 			<div class="pc-fields">
 				<label class="pc-field"><span>Name</span><input name="name" maxlength="80" autocomplete="off" defaultValue={single?.name ?? ''} /></label>

@@ -1,13 +1,12 @@
 <script lang="ts">
 	import { enhance, type SubmitFunction } from '$app/forms';
-	import { invalidate } from '$app/navigation';
 	import { ChevronRight, FileHeart, Heart, Plus, Scale, X } from '@lucide/svelte';
+	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import { clockTime, dayTime, shortDay as day } from '#lib/dates.js';
 	import { postAction } from '#lib/ui/action.js';
 	import SettingsForm from '#lib/ui/SettingsForm.svelte';
-	import { BackSheet } from '#lib/sheets/back.svelte.js';
-	import { keepTyping } from '#lib/sheets/typing.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
+	import { closeSheet } from '#lib/ui/sheet.svelte.js';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
 
@@ -70,14 +69,12 @@
 	);
 
 	// ---- Log weight ----
-	const weighSheet = new BackSheet('weigh');
-	const healthSheet = new BackSheet('health');
 	let saving = $state(false);
 	const weigh: SubmitFunction = () => {
 		saving = true;
 		return async ({ result, update }) => {
 			try {
-				if (result.type === 'success') await weighSheet.close();
+				if (result.type === 'success') await closeSheet();
 				await update();
 				if (result.type === 'success') {
 					const logged = result.data?.logged as { weightLb?: number } | undefined;
@@ -98,7 +95,7 @@
 					label: 'Undo',
 					run: async () => {
 						await postAction('?/restoreWeight', { id });
-						await invalidate('coach:body');
+						await refreshQuietly('coach:body');
 					}
 				});
 			};
@@ -116,7 +113,7 @@
 					<span class="pc-row__title">{row.name}</span>
 					<span class="pc-row__meta">{row.note ?? 'From your providers'}</span>
 				</span>
-				<input class="pc-switch" type="checkbox" role="switch" name={group} value={row.key} checked={prefs[row.key]} />
+				<input class="pc-switch" type="checkbox" role="switch" name={group} value={row.key} defaultChecked={prefs[row.key]} />
 			</label>
 		{/each}
 	</div>
@@ -166,7 +163,7 @@
 			</svg>
 			<p class="pc-footnote empty-note">{entries.length === 1 ? 'One more reading and the trend starts.' : 'Log a weight and the trend starts here.'}</p>
 		{/if}
-		<a class="pc-btn pc-btn--lg pc-btn--primary" href="#weigh" onclick={(e) => { e.preventDefault(); weighSheet.open = true; }}><Plus size={18} aria-hidden="true" />Log weight</a>
+		<a class="pc-btn pc-btn--lg pc-btn--primary" href="#weigh"><Plus size={18} aria-hidden="true" />Log weight</a>
 	</section>
 
 	<section aria-labelledby="readings-h">
@@ -270,8 +267,8 @@
 </div>
 
 <!-- StWeigh -->
-<Sheet id="weigh" title="Log weight" bind:open={weighSheet.open} initiallyOpen={!!form?.weigh}>
-	<form class="weigh" method="POST" action="?/weigh" use:enhance={weigh} {@attach keepTyping('weigh')}>
+<Sheet id="weigh" title="Log weight" initiallyOpen={!!form?.weigh}>
+	<form class="weigh" method="POST" action="?/weigh" use:enhance={weigh}>
 		<input type="hidden" name="requestId" value={data.requestId} />
 		<label class="pc-field big">
 			<span class="pc-sr">Weight in pounds</span>
@@ -283,7 +280,7 @@
 				autocomplete="off"
 				required
 				autofocus
-				value={form?.weigh?.value ?? ''}
+				defaultValue={form?.weigh?.value ?? ''}
 			/>
 			<span class="pc-field__affix">lb</span>
 		</label>
@@ -301,7 +298,7 @@
 
 <!-- StHealthSheet -->
 {#if health}
-	<Sheet id="health" title="Apple Health" bind:open={healthSheet.open} closeLabel="Done">
+	<Sheet id="health" title="Apple Health" closeLabel="Done">
 		<p class="pc-callout lead">
 			{health.linked
 				? 'Pick what Personal Coach may read and write. iPhone asks once more for each type.'

@@ -6,6 +6,9 @@
 
 	let { data }: PageProps = $props();
 	const href = (page: number) => `/food/search?q=${encodeURIComponent(data.q)}${page > 1 ? `&page=${page}` : ''}`;
+	// What was asked for, until another search is typed.
+	const asked = $derived(data.q);
+	let typed = $derived(asked);
 	const first = $derived((data.page - 1) * data.pageSize + 1);
 </script>
 
@@ -18,7 +21,7 @@
 		<Search size={18} aria-hidden="true" />
 		<label class="pc-sr" for="dish-q">Search recipes</label>
 		<!-- svelte-ignore a11y_autofocus (the search screen exists to type a query) -->
-		<input id="dish-q" type="search" name="q" value={data.q} placeholder="Dish or ingredient" autocomplete="off" autofocus={!data.q} />
+		<input id="dish-q" type="search" name="q" bind:value={typed} placeholder="Dish or ingredient" autocomplete="off" autofocus={!data.q} />
 	</form>
 
 	{#if data.results === undefined}

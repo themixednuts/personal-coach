@@ -38,7 +38,7 @@
 			/>
 			<label class="switch-row">
 				<span>Warm-up</span>
-				<input class="pc-switch" type="checkbox" role="switch" name="includeWarmup" checked={plan.includeWarmup} />
+				<input class="pc-switch" type="checkbox" role="switch" name="includeWarmup" defaultChecked={plan.includeWarmup} />
 			</label>
 		</div>
 	</SettingsForm>

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { goto, invalidate, invalidateAll } from '$app/navigation';
+	import { goto } from '$app/navigation';
 	import type { ActionResult } from '$app/forms';
 	import { page } from '$app/state';
 	import { onMount, tick, untrack } from 'svelte';
@@ -19,6 +19,7 @@
 		Trash2,
 		X
 	} from '@lucide/svelte';
+	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import { clockTime } from '#lib/dates.js';
 	import { validCues } from '#lib/fitness/cues.js';
 	import ClipGuide from '#lib/fitness/ClipGuide.svelte';
@@ -30,12 +31,12 @@
 	import SetFields, { type SetValues } from '#lib/fitness/SetFields.svelte';
 	import { lastTime, loadText, longAgo, setLabels, setText, workingSets, type SetNumbers } from '#lib/fitness/sets.js';
 	import { fromLb, loadIn, loadUnitName } from '#lib/fitness/units.js';
-	import { BackSheet } from '#lib/sheets/back.svelte.js';
 	import CueToggle from '#lib/cues/CueToggle.svelte';
 	import { say } from '#lib/cues/speaker.svelte.js';
 	import { cueText } from '#lib/cues/templates.js';
 	import { postAction } from '#lib/ui/action.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
+	import { closeSheet, openSheet, sheetAbout } from '#lib/ui/sheet.svelte.js';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
 
@@ -390,7 +391,7 @@
 		row.saving = false;
 		if (result.type === 'failure' && result.status === 409) {
 			const mine = { ...row };
-			await invalidate('coach:workout');
+			await refreshQuietly('coach:workout');
 			if (!result.data?.elsewhere) return showToast(problem(result, 'This set was already saved.'));
 			return showToast('This exercise already got a set somewhere else, so yours wasn\'t added.', {
 				label: 'Add mine',
@@ -398,7 +399,7 @@
 					const same = exercises.find((e) => e.exerciseId === move.exerciseId);
 					if (!same) return;
 					await logRow(same, mine, true);
-					await invalidate('coach:workout');
+					await refreshQuietly('coach:workout');
 				}
 			});
 		}
@@ -438,7 +439,7 @@
 		if (row) Object.assign(row, { id: crypto.randomUUID(), version: 0, done: false });
 		resting = null;
 		await tick();
-		await invalidate('coach:workout');
+		await refreshQuietly('coach:workout');
 	}
 	/** The next move of this one's superset with a set still to do: after it, then from its first. */
 	function inSuperset(move: Ex) {
@@ -489,11 +490,10 @@
 			});
 		}
 		active = null;
-		actionsSheet.open = false;
+		void closeSheet();
 	}
 
 	// ---- One set: correct or remove a logged one, or say more about one still to do ----
-	const setSheet = new BackSheet('set');
 	type Open = Move & { id: string; version: number; done: boolean; name: string; label: string; row: Row | null };
 	const moves = $derived<Move[]>([
 		...data.session.workout.exercises.map((e) => ({
@@ -538,7 +538,7 @@
 		opened = found.open;
 		values = found.values;
 		closePad();
-		setSheet.open = true;
+		void openSheet('set');
 	}
 	const setHref = (exerciseId: string, id: string) => `${workoutUrl}&ex=${encodeURIComponent(exerciseId)}&set=${id}#set`;
 	function openLogged(event: MouseEvent, exerciseId: string, id: string) {
@@ -562,7 +562,7 @@
 		const { row, id, version, done, exerciseId } = opened;
 		if (row && !row.done) {
 			const move = exercises.find((e) => e.exerciseId === exerciseId);
-			await setSheet.close();
+			await closeSheet();
 			if (move) await logRow(move, row);
 			return;
 		}
@@ -573,15 +573,15 @@
 		});
 		busy = false;
 		if (result.type === 'failure' && result.status === 409) {
-			await invalidate('coach:workout');
+			await refreshQuietly('coach:workout');
 			const now = setOf(exerciseId, done ? id : null);
 			if (now && done) ({ open: opened, values } = now);
-			else await setSheet.close();
+			else await closeSheet();
 			return showToast(result.data?.elsewhere ? 'This exercise already got a set somewhere else. Check it before adding another.' : problem(result, 'This set changed. Check it.'));
 		}
 		if (result.type !== 'success') return showToast(problem(result, 'No connection, so nothing is saved yet. Try again.'));
-		await setSheet.close();
-		await invalidate('coach:workout');
+		await closeSheet();
+		await refreshQuietly('coach:workout');
 		showToast(done ? `Corrected: ${rowText(opened, values)}.` : `Added ${rowText(opened, values)}.`);
 	}
 	async function removeSet(event: SubmitEvent) {
@@ -592,7 +592,7 @@
 			const move = exercises.find((e) => e.exerciseId === exerciseId);
 			if (move) move.rows = move.rows.filter((r) => r.id !== id);
 			active = null;
-			await setSheet.close();
+			await closeSheet();
 			return;
 		}
 		busy = true;
@@ -600,20 +600,19 @@
 		const result = await postAction(actionUrl('removeSet'), fields);
 		busy = false;
 		if (result.type !== 'success') return showToast(problem(result, "Couldn't remove the set. Try again."));
-		await setSheet.close();
-		await invalidate('coach:workout');
+		await closeSheet();
+		await refreshQuietly('coach:workout');
 		showToast(`Removed ${rowText(opened, values)}.`, {
 			label: 'Undo',
 			run: async () => {
 				const back = await postAction(actionUrl('restoreSet'), fields);
 				if (back.type !== 'success') return showToast(problem(back, "Couldn't bring the set back. Try again."));
-				await invalidate('coach:workout');
+				await refreshQuietly('coach:workout');
 			}
 		});
 	}
 
 	// ---- Finish, reopen, remove ----
-	const finishSheet = new BackSheet('finish');
 	async function changeWorkout(event: SubmitEvent, action: 'finish' | 'reopen' | 'remove') {
 		event.preventDefault();
 		if (busy) return;
@@ -625,49 +624,41 @@
 		if (action === 'remove') {
 			const { title } = data.session.workout;
 			const restorable = setCount > 0;
-			await goto('/train', { invalidateAll: true });
+			await goto('/train', { refreshAll: true });
 			return showToast(`Removed ${title}.`, restorable
 				? {
 						label: 'Undo',
 						run: async () => {
 							const back = await postAction('/train/workout?/restore', fields);
 							if (back.type !== 'success') return showToast(problem(back, "Couldn't bring the workout back. Try again."));
-							await goto(`/train/workout?session=${fields.workoutSessionId}`, { invalidateAll: true });
+							await goto(`/train/workout?session=${fields.workoutSessionId}`, { refreshAll: true });
 						}
 					}
 				: undefined);
 		}
-		await finishSheet.close();
+		await closeSheet();
 		resting = null;
-		await invalidateAll();
+		await refreshQuietly('all');
 		window.scrollTo({ top: 0 });
 	}
 
 	// ---- Guide, add and swap sheets ----
-	const guideSheet = new BackSheet('guide');
-	let guideIndex = $state<number | null>(null);
-	const guide = $derived(guideIndex === null ? null : data.exercises[guideIndex]);
+	const guideIndex = $derived(sheetAbout('guide'));
+	const guide = $derived(guideIndex === undefined ? null : data.exercises[Number(guideIndex)]);
 	function openGuide(event: MouseEvent, move: Ex) {
 		event.preventDefault();
-		guideIndex = move.guide;
-		guideSheet.open = true;
+		void openSheet('guide', String(move.guide));
 	}
 
 	// The "…" sheet: guide, sides, superset, swap or remove one exercise.
-	const actionsSheet = new BackSheet('actions');
-	let actionId = $state<string | null>(null);
-	const actionsFor = $derived(exercises.find((e) => e.exerciseId === (actionId ?? data.selected)) ?? null);
+	const actionsFor = $derived(exercises.find((e) => e.exerciseId === (sheetAbout('exercise-actions') ?? data.selected)) ?? null);
 	const actionsDone = $derived(actionsFor?.rows.filter((r) => r.done).length ?? 0);
 	const grouped = $derived(
 		actionsFor?.superset ? exercises.filter((e) => e.superset === actionsFor.superset) : actionsFor ? [actionsFor] : []
 	);
-	function openActions(move: Ex) {
-		actionId = move.exerciseId;
-		actionsSheet.open = true;
-	}
+	const openActions = (move: Ex) => void openSheet('exercise-actions', move.exerciseId);
 	type Found = NonNullable<NonNullable<typeof data.picking>['found']>;
 	const nothing: Found = { items: [], noGear: 0 };
-	const pickerSheet = new BackSheet('picker');
 	let pickerTarget = $state<string | null>(null);
 	const swapFor = $derived(exercises.find((e) => e.exerciseId === (pickerTarget ?? data.picking?.swap?.exerciseId)) ?? null);
 	let draftQuery = $state<string | null>(null);
@@ -685,7 +676,7 @@
 		draftQuery = '';
 		foundNow = nothing;
 		otherGear = false;
-		pickerSheet.open = true;
+		void openSheet('exercise-picker');
 		void search();
 	}
 
@@ -725,14 +716,13 @@
 			const fields = Object.fromEntries([...new Set(form.keys())].map((key) => [key, form.getAll(key).map(String)]));
 			const result = await postAction(actionUrl('edit'), fields);
 			if (result.type !== 'success') {
-				if (result.type === 'failure' && result.status === 409) await invalidate('coach:workout');
+				if (result.type === 'failure' && result.status === 409) await refreshQuietly('coach:workout');
 				showToast(problem(result, "Couldn't change the workout. Try again."));
 				return;
 			}
-			await pickerSheet.close();
-			await actionsSheet.close();
+			await closeSheet();
 			if (fields.op[0] === 'swap' && pickedId === fields.from[0]) pickedId = fields.to[0];
-			await invalidate('coach:workout');
+			await refreshQuietly('coach:workout');
 		} finally {
 			editing = false;
 		}
@@ -1099,7 +1089,7 @@
 	{/if}
 </div>
 
-<Sheet id="guide" title={guide?.planned.name ?? 'Exercise'} bind:open={guideSheet.open}>
+<Sheet id="guide" title={guide?.planned.name ?? 'Exercise'}>
 	{#if guide?.guide}
 		{@const g = guide.guide}
 		{@const clip = g.media.find((m) => m.kind === 'video3d')}
@@ -1128,7 +1118,7 @@
 	{/if}
 </Sheet>
 
-<Sheet id="exercise-actions" title={actionsFor?.name ?? 'Exercise'} bind:open={actionsSheet.open}>
+<Sheet id="exercise-actions" title={actionsFor?.name ?? 'Exercise'}>
 	{#if actionsFor}
 		<ul class="pc-card is-flush pc-list actions">
 			<li>
@@ -1205,9 +1195,10 @@
 	{/if}
 </Sheet>
 
-<Sheet id="set" title={setTitle} bind:open={setSheet.open}>
+<Sheet id="set" title={setTitle} reopens={false}>
 	{#if opened}
-		<form class="set-form" method="POST" action={actionUrl(opened.done ? 'correct' : 'log')} onsubmit={saveSet}>
+		<!-- A set to do is its own row: what is typed is in it already, and stays. -->
+		<form class="set-form" data-autosave method="POST" action={actionUrl(opened.done ? 'correct' : 'log')} onsubmit={saveSet}>
 			{@render sessionFields()}
 			<input type="hidden" name="exerciseId" value={opened.exerciseId} />
 			{#if opened.done}
@@ -1230,7 +1221,7 @@
 	{/if}
 </Sheet>
 
-<Sheet id="exercise-picker" title={swapFor ? `Swap ${swapFor.name}` : 'Add exercise'} bind:open={pickerSheet.open}>
+<Sheet id="exercise-picker" title={swapFor ? `Swap ${swapFor.name}` : 'Add exercise'} reopens={false}>
 	<form
 		method="GET"
 		action="/train/workout#exercise-picker"
@@ -1286,7 +1277,7 @@
 	{/if}
 </Sheet>
 
-<Sheet id="finish-workout" title={setCount ? 'Finish workout' : 'End workout'} bind:open={finishSheet.open}>
+<Sheet id="finish-workout" title={setCount ? 'Finish workout' : 'End workout'}>
 	{#if setCount}
 		<p class="pc-callout">
 			{setCount}

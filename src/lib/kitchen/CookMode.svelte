@@ -5,6 +5,7 @@
 	import { cookStepCue } from '#lib/cues/templates.js';
 	import { enhance, type SubmitFunction } from '$app/forms';
 	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { ArrowLeft, ArrowRight, Check, ChevronRight, CircleCheck, CookingPot, Play, ShoppingBasket, Timer, X } from '@lucide/svelte';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { fly } from 'svelte/transition';
@@ -19,10 +20,10 @@
 	import type { Cook, CookRecipe } from '#lib/server/cooking.js';
 	import type { PantryItem } from '#lib/server/pantry.js';
 	import { dayTime } from '#lib/dates.js';
-	import { BackSheet, here } from '#lib/sheets/back.svelte.js';
 	import { capital, unitFor } from '#lib/text.js';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
+	import { openSheet } from '#lib/ui/sheet.svelte.js';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 
 	/**
@@ -47,7 +48,7 @@
 		already?: { at: string; href: string } | null;
 	} = $props();
 
-	const step = $derived(here.state.cookStep ?? recipe.step);
+	const step = $derived(page.state.cookStep ?? recipe.step);
 	const current = $derived(recipe.steps[step - 1] ?? null);
 	const recipeHref = $derived(`/food/recipes/${encodeURIComponent(recipe.id)}`);
 	const base = $derived(`${recipeHref}/cook`);
@@ -109,13 +110,7 @@
 	/** A cook left open that long is likelier a new one now. */
 	const old = $derived(cook && Date.now() - Date.parse(cook.startedAt) > 6 * 3_600_000 ? cook : null);
 
-	const pantrySheet = new BackSheet('ingredients-sheet');
-	const doneSheet = new BackSheet('cook-done');
 	const receipt = $derived(done?.cook ?? null);
-	const shownReceipt = $derived(receipt?.id);
-	$effect(() => {
-		if (message || shownReceipt) untrack(() => (doneSheet.open = true));
-	});
 
 	// Spoken cues (off unless the owner turned them on): the step's own text, and the timers.
 	$effect(() => {
@@ -133,8 +128,8 @@
 
 	/** Every step is already here, so changing it needs no answer from anywhere. */
 	function go(to: number, replace = false) {
-		here.enter(stepUrl(to), { cookStep: to }, replace);
-		void tick().then(() => {
+		const state = { ...page.state, cookStep: to };
+		void goto(stepUrl(to), { shallow: true, persistState: true, replace, state }).then(() => {
 			focusNext();
 			const card = document.getElementById('cook-step');
 			if (card && card.getBoundingClientRect().top < 0) card.scrollIntoView();
@@ -175,19 +170,12 @@
 
 	let saving = $state(false);
 	let toDiary = $state<HTMLElement>();
-	// What was filled in outlives a reload, until it is saved.
-	const draftKey = $derived(`coach:cook:${recipe.id}`);
 	let eaten = $state('1');
 	let deduct = $state(true);
-	onMount(() => {
-		const draft = JSON.parse(sessionStorage.getItem(draftKey) ?? 'null');
-		if (draft) ({ eaten, deduct } = draft);
-	});
-	const keepDraft = () => sessionStorage.setItem(draftKey, JSON.stringify({ eaten, deduct }));
 	/** No answer: it may have been saved. The same press again is the same request. */
 	let unanswered = $state(false);
 	/** The receipt takes the place of the open sheet. */
-	const showReceipt = (href: string) => goto(href, { invalidateAll: true, replaceState: true, state: here.state });
+	const showReceipt = (href: string) => goto(href, { refreshAll: true, replace: true, persistState: true, state: page.state });
 	function seeReceipt(event: MouseEvent, href: string) {
 		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
 		event.preventDefault();
@@ -199,7 +187,6 @@
 		unanswered = false;
 		return async ({ result, update }) => {
 			if (result.type === 'redirect') {
-				sessionStorage.removeItem(draftKey);
 				await showReceipt(result.location);
 				showToast('Saved. Enjoy.');
 				await tick();
@@ -243,10 +230,6 @@
 		<a
 			class="pc-iconbtn basket"
 			href="#ingredients-sheet"
-			onclick={(e) => {
-				e.preventDefault();
-				pantrySheet.open = true;
-			}}
 			aria-label="Ingredients, {recipe.ingredients.length} items{toBuy.length ? `, ${toBuy.length} to buy` : ''}"
 		>
 			<ShoppingBasket size={22} aria-hidden="true" />
@@ -273,7 +256,7 @@
 			{/if}
 
 			{#if old}
-				<form class="old" method="POST" action="?/startOver" use:enhance={() => ({ result }) => result.type === 'redirect' ? goto(result.location, { invalidateAll: true }) : showToast("Couldn't start over. Try again.")}>
+				<form class="old" method="POST" action="?/startOver" use:enhance={() => ({ result }) => result.type === 'redirect' ? goto(result.location, { refreshAll: true }) : showToast("Couldn't start over. Try again.")}>
 					<span class="pc-section-note">Started {dayTime(old.startedAt)}</span>
 					<button class="pc-btn pc-btn--sm" name="cook" value={old.id}>Start over</button>
 				</form>
@@ -338,11 +321,7 @@
 					{:else}
 						<a
 							class="pc-btn pc-btn--lg pc-btn--primary"
-							href="#cook-done"
-							onclick={(e) => {
-								e.preventDefault();
-								doneSheet.open = true;
-							}}><CookingPot size={18} aria-hidden="true" />I cooked this</a
+							href="#cook-done"><CookingPot size={18} aria-hidden="true" />I cooked this</a
 						>
 					{/if}
 				</div>
@@ -356,13 +335,13 @@
 	</div>
 </article>
 
-<Sheet id="ingredients-sheet" title="Ingredients" bind:open={pantrySheet.open}>
+<Sheet id="ingredients-sheet" title="Ingredients">
 	<p class="pc-section-note top">{toBuy.length ? `${toBuy.length} to buy · checked lines are on hand` : 'Everything counted is on hand.'}</p>
 	{@render ingredients()}
 </Sheet>
 
 <!-- Cook complete -->
-<Sheet id="cook-done" title={receipt ? (receipt.undoneAt ? 'Undone' : receipt.recipeName) : 'I cooked this'} bind:open={doneSheet.open} initiallyOpen={!!receipt || !!message}>
+<Sheet id="cook-done" title={receipt ? (receipt.undoneAt ? 'Undone' : receipt.recipeName) : 'I cooked this'} initiallyOpen={!!receipt || !!message}>
 	{#if done}
 		<div class="done-form"><Receipt {...done} servings={recipe.servings} {requestId} bind:diaryLink={toDiary} /></div>
 	{:else}
@@ -382,11 +361,11 @@
 			<div class="pc-fields">
 				<label class="pc-field">
 					<span>Servings eaten</span>
-					<input name="servingsEaten" class="pc-num" inputmode="decimal" autocomplete="off" bind:value={eaten} oninput={keepDraft} required />
+					<input name="servingsEaten" class="pc-num" inputmode="decimal" autocomplete="off" bind:value={eaten} required />
 				</label>
 				<label class="pc-field switch-field">
 					<span>Take ingredients out of the pantry</span>
-					<input class="pc-switch" type="checkbox" role="switch" name="deductPantry" bind:checked={deduct} onchange={keepDraft} />
+					<input class="pc-switch" type="checkbox" role="switch" name="deductPantry" bind:checked={deduct} />
 				</label>
 			</div>
 			<p class="pc-section-note">

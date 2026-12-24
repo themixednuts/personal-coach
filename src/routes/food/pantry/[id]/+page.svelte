@@ -38,13 +38,13 @@
 		const result = await postAction('/food/pantry?/remove', { id: batch.id });
 		changes.busy = false;
 		if (result.type !== 'success') return showToast(problemText(result, false, "Couldn't remove it. Try again."));
-		await goto('/food/pantry', { invalidateAll: true });
+		await goto('/food/pantry', { refreshAll: true });
 		showToast(`Removed ${batch.name}.`, {
 			label: 'Undo',
 			run: async () => {
 				const back = await postAction('/food/pantry?/restore', { id: batch.id });
 				if (back.type !== 'success') return showToast(problemText(back, false, "Couldn't bring it back. Try again."));
-				await goto(`/food/pantry/${encodeURIComponent(batch.id)}`, { invalidateAll: true });
+				await goto(`/food/pantry/${encodeURIComponent(batch.id)}`, { refreshAll: true });
 			}
 		});
 	}

@@ -1,14 +1,15 @@
 <script lang="ts">
 	import { enhance, type ActionResult, type SubmitFunction } from '$app/forms';
-	import { goto, invalidateAll } from '$app/navigation';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { tick } from 'svelte';
 	import { Apple, ChevronLeft, ChevronRight, CookingPot, ScanBarcode, Search, X } from '@lucide/svelte';
+	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import { dateLabel } from '#lib/dates.js';
 	import { postAction } from '#lib/ui/action.js';
 	import BarcodeScanner from '#lib/ui/BarcodeScanner.svelte';
-	import { BackSheet, here } from '#lib/sheets/back.svelte.js';
-	import { forgetTyping, keepTyping } from '#lib/sheets/typing.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
+	import { closeSheet, openSheet } from '#lib/ui/sheet.svelte.js';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
 
@@ -19,7 +20,6 @@
 	 */
 	let { data, form }: PageProps = $props();
 	let saving = $state(false);
-	const composing = new BackSheet('log-food');
 	const draft = $derived(form && 'input' in form ? form.input : null);
 	const message = $derived(form && 'message' in form ? form.message : null);
 	// Without JavaScript the page itself offers Undo; with it, a toast does.
@@ -70,12 +70,14 @@
 	);
 	const value = (key: 'name' | 'portion' | 'calories' | 'proteinG' | 'carbsG' | 'fatG') =>
 		draft?.[key] ?? (prefill ? String(prefill[key] ?? '') : '');
+	let logForm = $state<HTMLFormElement>();
 	function scanned(code: string) {
 		// What the barcode says replaces what was typed.
-		forgetTyping('log-food');
-		void goto(`?day=${data.day}&barcode=${encodeURIComponent(code)}`, { replaceState: true, state: here.state });
+		logForm?.reset();
+		void goto(`?day=${data.day}&barcode=${encodeURIComponent(code)}`, { replace: true, reset: false, persistState: true, state: page.state });
 	}
-	let code = $derived(prefill?.code ?? '');
+	const found = $derived(prefill?.code ?? '');
+	let code = $derived(found);
 	// With JavaScript, Look up sends only the barcode, not the half-filled form.
 	function lookUp(event: Event) {
 		event.preventDefault();
@@ -114,10 +116,8 @@
 	// The sheet opens on Scan when a barcode was looked up (also on the server, for no-JS).
 	let picked = $state<'scan' | 'hand' | 'dish' | null>(null);
 	const tab = $derived(picked ?? (data.lookup ? 'scan' : 'hand'));
-	function compose(event: MouseEvent, to: 'scan' | 'hand' | 'dish') {
-		event.preventDefault();
+	function compose(to: 'scan' | 'hand' | 'dish') {
 		picked = to;
-		composing.open = true;
 		if (to === 'hand') requestAnimationFrame(() => nameInput?.focus());
 	}
 	// ---- Remove, with Undo ----
@@ -130,7 +130,7 @@
 	/** The toast's Undo for a removed entry. */
 	const putBack = (day: string, requestId: string, name: string, entry: string) => async () => {
 		const result = await postAction(`/food?/restore&day=${day}`, { requestId, entry });
-		await invalidateAll();
+		await refreshQuietly('all');
 		if (result.type === 'success') return showToast(`${name} is back.`);
 		showToast(result.type === 'failure' && result.data?.problem ? String(result.data.problem) : "Couldn't put the food back. Try again.");
 	};
@@ -142,11 +142,10 @@
 				if (result.type !== 'success') return showToast(notDone(result, "Couldn't remove the food. Try again."));
 				if (result.data?.ask) {
 					asked = { requestId, name, index, kind: result.data.ask.kind };
-					question.open = true;
-					return;
+					return void openSheet('put-back');
 				}
-				await question.close();
-				await invalidateAll();
+				await closeSheet();
+				await refreshQuietly('all');
 				await tick();
 				const gone = result.data?.removed as { entry: string } | null;
 				if (!gone) return showToast(`${name} was already removed.`);
@@ -160,7 +159,6 @@
 
 	// ---- A cooked meal: what it used can go back too. Asked each time, "Put back" first. ----
 	type Asked = { requestId: string; name: string; index: number; kind: 'cook' | 'leftover' };
-	const question = new BackSheet('put-back');
 	let asked = $state.raw<Asked | null>(null);
 	const asking = $derived.by((): Asked | null => {
 		if (asked || !ask) return asked;
@@ -171,8 +169,8 @@
 		result.type === 'failure' && result.status < 500 ? String(result.data?.problem ?? fallback) : fallback;
 	const returnIt: SubmitFunction = () => async ({ result }) => {
 		if (result.type !== 'success') return showToast(notDone(result, "Couldn't put it back. Try again."));
-		await question.close();
-		await invalidateAll();
+		await closeSheet();
+		await refreshQuietly('all');
 		showToast(String(result.data?.putBack));
 	};
 	const R = 52;
@@ -242,9 +240,9 @@
 	</section>
 
 	<div class="pc-searchrow log-row">
-		<a class="pc-search" href="#log-food" onclick={(e) => compose(e, 'hand')}><Search size={18} aria-hidden="true" /><span>Log a food</span></a>
-		<a class="pc-iconbtn is-filled" href="#log-food" onclick={(e) => compose(e, 'scan')} aria-label="Scan a barcode"><ScanBarcode size={20} aria-hidden="true" /></a>
-		<a class="pc-iconbtn is-filled" href="#log-food" onclick={(e) => compose(e, 'dish')} aria-label="Log a cooked dish"><CookingPot size={20} aria-hidden="true" /></a>
+		<a class="pc-search" href="#log-food" onclick={() => compose('hand')}><Search size={18} aria-hidden="true" /><span>Log a food</span></a>
+		<a class="pc-iconbtn is-filled" href="#log-food" onclick={() => compose('scan')} aria-label="Scan a barcode"><ScanBarcode size={20} aria-hidden="true" /></a>
+		<a class="pc-iconbtn is-filled" href="#log-food" onclick={() => compose('dish')} aria-label="Log a cooked dish"><CookingPot size={20} aria-hidden="true" /></a>
 	</div>
 
 	<section id="diary" aria-labelledby="diary-title">
@@ -293,14 +291,14 @@
 				<span class="pc-empty__icon"><Apple size={24} aria-hidden="true" /></span>
 				<p class="pc-empty__title">Nothing logged{isToday ? ' yet' : ''}</p>
 				<p class="pc-empty__body">Scan a barcode or enter a food by hand. Leave unknown values blank.</p>
-				<div class="pc-actions"><a class="pc-btn pc-btn--primary" href="#log-food" onclick={(e) => compose(e, 'hand')}>Log food</a></div>
+				<div class="pc-actions"><a class="pc-btn pc-btn--primary" href="#log-food" onclick={() => compose('hand')}>Log food</a></div>
 			</div>
 		{/if}
 	</section>
 	</div>
 </div>
 
-<Sheet id="put-back" title="Remove {asking?.name ?? 'it'}?" bind:open={question.open} initiallyOpen={!!ask}>
+<Sheet id="put-back" title="Remove {asking?.name ?? 'it'}?" initiallyOpen={!!ask}>
 	{#if asking}
 		<div class="choices">
 			<form method="POST" action={`?/putBack&day=${data.day}`} use:enhance={returnIt}>
@@ -314,7 +312,7 @@
 	{/if}
 </Sheet>
 
-<Sheet id="log-food" title="Log food" bind:open={composing.open} initiallyOpen={!!message || !!data.lookup}>
+<Sheet id="log-food" title="Log food" initiallyOpen={!!message || !!data.lookup}>
 <div class="logger">
 	<div class="pc-seg tabs" role="radiogroup" aria-label="How to log">
 		{#each [['scan', 'Scan'], ['hand', 'By hand'], ['dish', 'Cooked dish']] as const as [value, label] (value)}
@@ -325,7 +323,7 @@
 	<!-- One form. "Look up" is a GET submit of the same form (the server reads `day` and `barcode`), so it works without JavaScript. -->
 	<form
 		class="composer"
-		{@attach keepTyping('log-food')}
+		bind:this={logForm}
 		method="POST"
 		action={`?/log&day=${data.day}`}
 		use:enhance={({ cancel: stop, formData }) => {
@@ -338,14 +336,13 @@
 				try {
 					if (result.type !== 'redirect') await update();
 					else {
-						forgetTyping('log-food');
-						await composing.close();
+						await closeSheet();
 						await update();
 						showToast(`Logged ${name}.`, {
 							label: 'Undo',
 							run: async () => {
 								const undone = await postAction(undo, { requestId });
-								await invalidateAll();
+								await refreshQuietly('all');
 								showToast(undone.type === 'success' ? `Removed ${name}.` : "Couldn't undo. Try again.");
 							}
 						});
@@ -392,11 +389,11 @@
 		<div class="pc-fields">
 			<label class="pc-field">
 				<span>Food</span>
-				<input bind:this={nameInput} name="name" required maxlength={120} placeholder="Greek yogurt" autocomplete="off" value={value('name')} />
+				<input bind:this={nameInput} name="name" required maxlength={120} placeholder="Greek yogurt" autocomplete="off" defaultValue={value('name')} />
 			</label>
 			<label class="pc-field">
 				<span>Portion</span>
-				<input name="portion" required maxlength={120} placeholder="e.g. 170 g, 1 cup" value={value('portion')} />
+				<input name="portion" required maxlength={120} placeholder="e.g. 170 g, 1 cup" defaultValue={value('portion')} />
 			</label>
 		</div>
 
@@ -405,7 +402,7 @@
 			<div class="pc-seg">
 				{#each Object.entries(sourceLabels) as [id, label] (id)}
 					<label>
-						<input type="radio" name="source" value={id} required checked={(draft?.source ?? prefill?.source ?? 'estimate') === id} />
+						<input type="radio" name="source" value={id} required defaultChecked={(draft?.source ?? prefill?.source ?? 'estimate') === id} />
 						{label}
 					</label>
 				{/each}
@@ -427,7 +424,7 @@
 							max="65535"
 							step="1"
 							placeholder="—"
-							value={value(field.id)}
+							defaultValue={value(field.id)}
 						/>
 						<span class="pc-field__affix unit" aria-hidden="true">{field.unit}</span>
 					</label>

@@ -12,7 +12,6 @@
 	} from '@lucide/svelte';
 	import { areaLabel, areas, equipmentLabel } from '#lib/fitness/labels.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
-	import { BackSheet } from '#lib/sheets/back.svelte.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import type { PageProps } from './$types.js';
 
@@ -42,9 +41,6 @@
 	const filtered = $derived(!!(data.q || data.muscle || data.equipment));
 	const fmt = (n: number) => new Intl.NumberFormat('en-US').format(n);
 	const equipmentIds = Object.keys(equipmentLabel);
-
-	const muscles = new BackSheet('muscle-filter');
-	const gear = new BackSheet('equipment-filter');
 </script>
 
 <svelte:head><title>Exercises · Train</title></svelte:head>
@@ -134,7 +130,7 @@
 	{/if}
 </div>
 
-<Sheet id="muscle-filter" title="Muscle" bind:open={muscles.open}>
+<Sheet id="muscle-filter" title="Muscle">
 	<div class="pc-chips">
 		<a class="pc-chip" data-sveltekit-replacestate href={href({ muscle: null })} aria-current={!data.muscle ? 'true' : undefined}>All</a>
 		{#each areas as area (area)}
@@ -143,7 +139,7 @@
 	</div>
 </Sheet>
 
-<Sheet id="equipment-filter" title="Equipment" bind:open={gear.open}>
+<Sheet id="equipment-filter" title="Equipment">
 	<div class="pc-chips">
 		<a class="pc-chip" data-sveltekit-replacestate href={href({ equipment: null })} aria-current={!data.equipment ? 'true' : undefined}>All</a>
 		{#each equipmentIds as id (id)}

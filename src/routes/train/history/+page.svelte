@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { enhance, type SubmitFunction } from '$app/forms';
-	import { invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { ChevronLeft, ChevronRight, History, X } from '@lucide/svelte';
+	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import { clockTime as time, dateLabel as dayName } from '#lib/dates.js';
 	import SessionDetail from '#lib/fitness/SessionDetail.svelte';
 	import { besideSessions, measures, type HealthWorkout } from '#lib/health.js';
@@ -44,7 +44,7 @@
 				label: 'Undo',
 				run: async () => {
 					await postAction('?/restoreHealth', { id: workout.id });
-					await invalidate('coach:history');
+					await refreshQuietly('coach:history');
 				}
 			});
 		};

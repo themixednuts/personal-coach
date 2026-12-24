@@ -10,6 +10,9 @@
 	import type { PageProps } from './$types.js';
 
 	let { data, form }: PageProps = $props();
+	// What was asked for, until another search is typed.
+	const asked = $derived(data.q);
+	let typed = $derived(asked);
 
 	const tabs = [
 		{ id: 'unlinked', label: 'No match' },
@@ -91,7 +94,7 @@
 		<form class="pc-field search" method="GET" role="search">
 			<input type="hidden" name="status" value={data.status} />
 			<label class="pc-sr" for="ingredient-q">Search ingredients</label>
-			<input id="ingredient-q" name="q" value={data.q} placeholder="Search ingredients" autocomplete="off" />
+			<input id="ingredient-q" name="q" bind:value={typed} placeholder="Search ingredients" autocomplete="off" />
 		</form>
 		{#if data.page.items.length}
 			<ul class="pc-card is-flush pc-list">

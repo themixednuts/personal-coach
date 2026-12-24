@@ -5,9 +5,8 @@
 	import DishCard from '#lib/kitchen/DishCard.svelte';
 	import { costText, macroFitText, meals, recipeFacts, type Meal, type Suggestion } from '#lib/recipes.js';
 	import { goto } from '$app/navigation';
-	import { BackSheet, here } from '#lib/sheets/back.svelte.js';
-	import { forgetTyping, keepTyping } from '#lib/sheets/typing.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
+	import { chooseInSheet, closeSheet } from '#lib/ui/sheet.svelte.js';
 	import type { PageProps } from './$types.js';
 
 	/**
@@ -111,22 +110,17 @@
 	function choose(event: MouseEvent, href: string) {
 		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
 		event.preventDefault();
-		void goto(href, { replaceState: true, reset: false, state: here.state });
+		void chooseInSheet(href);
 	}
 
 	// ---- Import ----
 	let importing = $state(false);
-	const filterSheet = new BackSheet('cook-filters');
-	const importSheet = new BackSheet('import-recipe');
 	const importDraft = $derived(form?.import);
 	const importSubmit: SubmitFunction = () => {
 		importing = true;
 		return async ({ result, update }) => {
 			try {
-				if (result.type === 'redirect') {
-					forgetTyping('import-recipe');
-					await importSheet.close();
-				}
+				if (result.type === 'redirect') await closeSheet();
 				await update();
 			} finally {
 				importing = false;
@@ -245,7 +239,7 @@
 	{/if}
 </div>
 
-<Sheet id="cook-filters" title="Filters" bind:open={filterSheet.open}>
+<Sheet id="cook-filters" title="Filters">
 	<p class="pc-caption group">Meal</p>
 	<div class="pc-chips">
 		{@render chip(cookHref({ meal: null, from: 0 }), 'Any meal', !filters.meal)}
@@ -258,12 +252,12 @@
 	</div>
 </Sheet>
 
-<Sheet id="import-recipe" title="Import recipe" bind:open={importSheet.open} initiallyOpen={!!importDraft}>
-	<form class="composer" method="POST" action="?/import" use:enhance={importSubmit} {@attach keepTyping('import-recipe')}>
+<Sheet id="import-recipe" title="Import recipe" initiallyOpen={!!importDraft}>
+	<form class="composer" method="POST" action="?/import" use:enhance={importSubmit}>
 		<input type="hidden" name="requestId" value={data.requestId} />
 		<label class="pc-field">
 			<span>Recipe URL</span>
-			<input name="url" type="url" inputmode="url" required autocomplete="off" placeholder="https://" value={importDraft?.url ?? ''} />
+			<input name="url" type="url" inputmode="url" required autocomplete="off" placeholder="https://" defaultValue={importDraft?.url ?? ''} />
 		</label>
 		{#if importDraft?.message}<p class="error" role="alert">{importDraft.message}</p>{/if}
 		<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={importing}>{importing ? 'Importing…' : 'Import'}</button>

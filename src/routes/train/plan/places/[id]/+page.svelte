@@ -43,7 +43,7 @@
 					type="checkbox"
 					role="switch"
 					name="default"
-					checked={place.isDefault}
+					defaultChecked={place.isDefault}
 					disabled={place.isDefault}
 				/>
 			</label>
