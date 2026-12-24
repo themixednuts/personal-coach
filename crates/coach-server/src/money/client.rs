@@ -1,13 +1,19 @@
 //! HTTP to ynab-rs on a blocking thread (ureq): 3 s to connect, 10 s in all, no redirects (a
-//! bearer token never follows one), and every status comes back as a reply. Transport failures
-//! carry no detail: URLs can hold search text and are never logged.
+//! bearer token never follows one), and every status comes back as a reply. A read that gets no
+//! reply is asked once more within those 10 s; a write never is, because it may have arrived.
+//! Transport failures carry no detail: URLs can hold search text and are never logged.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use ureq::http::Uri;
 
 const MAX_BODY_BYTES: u64 = 8 * 1024 * 1024;
+const CONNECT_WITHIN: Duration = Duration::from_secs(3);
+/// For one call in all, a read's second try included.
+const ANSWER_WITHIN: Duration = Duration::from_secs(10);
+/// Long enough for a dropped connection to be replaced.
+const BEFORE_RETRY: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
@@ -109,19 +115,23 @@ impl From<ureq::Error> for NoReply {
 #[derive(Clone)]
 pub struct Http {
     agent: ureq::Agent,
+    within: Duration,
 }
 
 impl Http {
     pub fn new() -> Self {
+        Self::answering(ANSWER_WITHIN)
+    }
+
+    fn answering(within: Duration) -> Self {
         let agent = ureq::Agent::config_builder()
             .user_agent("personal-coach")
-            .timeout_connect(Some(Duration::from_secs(3)))
-            .timeout_global(Some(Duration::from_secs(10)))
+            .timeout_connect(Some(CONNECT_WITHIN))
             .max_redirects(0)
             .http_status_as_error(false)
             .build()
             .into();
-        Self { agent }
+        Self { agent, within }
     }
 
     pub async fn send(
@@ -131,10 +141,21 @@ impl Http {
         headers: Vec<(&'static str, String)>,
         body: Option<Body>,
     ) -> Result<Reply, NoReply> {
-        let agent = self.agent.clone();
-        tokio::task::spawn_blocking(move || send_blocking(&agent, method, &url, &headers, body))
-            .await
-            .map_err(|_| NoReply::NoAnswer)?
+        let (agent, within) = (self.agent.clone(), self.within);
+        tokio::task::spawn_blocking(move || {
+            let until = Instant::now() + within;
+            let first = send_blocking(&agent, method, &url, &headers, body, within);
+            if method != Method::Get || first.is_ok() {
+                return first;
+            }
+            std::thread::sleep(BEFORE_RETRY);
+            match until.saturating_duration_since(Instant::now()) {
+                Duration::ZERO => first,
+                left => send_blocking(&agent, method, &url, &headers, None, left),
+            }
+        })
+        .await
+        .map_err(|_| NoReply::NoAnswer)?
     }
 }
 
@@ -144,27 +165,30 @@ fn send_blocking(
     url: &str,
     headers: &[(&'static str, String)],
     body: Option<Body>,
+    within: Duration,
 ) -> Result<Reply, NoReply> {
     fn with<B>(
-        mut request: ureq::RequestBuilder<B>,
+        request: ureq::RequestBuilder<B>,
         headers: &[(&'static str, String)],
+        within: Duration,
     ) -> ureq::RequestBuilder<B> {
-        request = request.header("accept", "application/json");
+        let limited = request.config().timeout_global(Some(within)).build();
+        let mut request = limited.header("accept", "application/json");
         for (name, value) in headers {
             request = request.header(*name, value);
         }
         request
     }
     let result = match method {
-        Method::Get => with(agent.get(url), headers).call(),
-        Method::Delete => with(agent.delete(url), headers).call(),
+        Method::Get => with(agent.get(url), headers, within).call(),
+        Method::Delete => with(agent.delete(url), headers, within).call(),
         Method::Post | Method::Put | Method::Patch => {
             let request = match method {
                 Method::Post => agent.post(url),
                 Method::Put => agent.put(url),
                 _ => agent.patch(url),
             };
-            let request = with(request, headers);
+            let request = with(request, headers, within);
             match body {
                 None => request.send_empty(),
                 Some(Body::Json(value)) => request
@@ -263,6 +287,13 @@ pub fn encode(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
     use super::*;
 
     #[tokio::test]
@@ -277,6 +308,63 @@ mod tests {
         assert_eq!(dropped.unwrap_err(), NoReply::NoAnswer);
         drop(listener);
         assert_eq!(post(url).await.unwrap_err(), NoReply::NotSent);
+    }
+
+    /// Drops the first `dropped` connections unanswered, answers the rest, and counts them all.
+    async fn unsteady(dropped: usize) -> (String, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let seen = Arc::new(AtomicUsize::new(0));
+        let count = seen.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                if count.fetch_add(1, Ordering::SeqCst) < dropped {
+                    continue;
+                }
+                let _ = stream.read(&mut [0; 1024]).await;
+                let answer = b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}";
+                stream.write_all(answer).await.unwrap();
+            }
+        });
+        (url, seen)
+    }
+
+    #[tokio::test]
+    async fn a_read_without_a_reply_is_asked_once_more_and_a_write_never_is() {
+        let http = Http::new();
+        let send = |method, url| http.send(method, url, vec![], None);
+        let (url, seen) = unsteady(1).await;
+        assert_eq!(send(Method::Get, url).await.unwrap().status, 200);
+        assert_eq!(seen.load(Ordering::SeqCst), 2);
+
+        let (url, seen) = unsteady(9).await;
+        let lost = send(Method::Get, url).await.unwrap_err();
+        assert_eq!(lost, NoReply::NoAnswer);
+        assert_eq!(seen.load(Ordering::SeqCst), 2, "once more, not for ever");
+
+        for method in [Method::Post, Method::Put, Method::Patch, Method::Delete] {
+            let (url, seen) = unsteady(1).await;
+            assert_eq!(
+                send(method, url).await.unwrap_err(),
+                NoReply::NoAnswer,
+                "{method:?}"
+            );
+            assert_eq!(seen.load(Ordering::SeqCst), 1, "{method:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_read_that_used_up_its_time_is_not_asked_again() {
+        // Connections wait in the listener's queue: made, and never answered.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let http = Http::answering(Duration::from_millis(300));
+        let late = http.send(Method::Get, url, vec![], None).await.unwrap_err();
+        assert_eq!(late, NoReply::NoAnswer);
+        listener.accept().await.unwrap();
+        let second = tokio::time::timeout(Duration::from_millis(100), listener.accept());
+        assert!(second.await.is_err(), "there was no time left for another");
     }
 
     #[test]
