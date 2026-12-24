@@ -175,7 +175,7 @@
 		<!-- svelte-ignore a11y_no_static_element_interactions (a touch shortcut; Close and Escape do the same) -->
 		<header class="pc-sheet__head" onpointerdown={grab} onpointermove={pull} onpointerup={release} onpointercancel={release}>
 			<span class="pc-sheet__grabber" aria-hidden="true"></span>
-			<h2 class="pc-title" id={`${id}-title`}>{title}</h2>
+			<h2 class="pc-title" id={`${id}-title`} tabindex="-1">{title}</h2>
 			{#if closeLabel === 'Close'}
 				<a class="pc-iconbtn is-filled" href="#top" onclick={close} aria-label="Close"><X size={20} aria-hidden="true" /></a>
 			{:else}
@@ -204,7 +204,8 @@
 		overflow: auto;
 		overscroll-behavior: contain;
 	}
-	.pc-sheet:focus-visible {
+	.pc-sheet:focus-visible,
+	.pc-sheet__head > .pc-title:focus-visible {
 		outline: none;
 	}
 	/*

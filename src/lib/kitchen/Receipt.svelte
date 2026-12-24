@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { Check } from '@lucide/svelte';
 	import type { Cook } from '#lib/server/cooking.js';
 	import type { PantryItem } from '#lib/server/pantry.js';
 	import { capital } from '#lib/text.js';
@@ -17,13 +18,13 @@
 		leftovers,
 		ranOut,
 		requestId,
-		diaryLink = $bindable()
+		justSaved
 	}: {
 		cook: Cook;
 		leftovers: readonly PantryItem[];
 		ranOut: readonly { name: string; listed: boolean }[];
 		requestId: string;
-		diaryLink?: HTMLElement;
+		justSaved: boolean;
 	} = $props();
 	const changes = new Changes();
 	const receipt = $derived(cook.receipt!);
@@ -63,6 +64,7 @@
 		</ul>
 	{/if}
 {:else}
+	{#if justSaved}<p class="saved"><Check size={18} strokeWidth={3} aria-hidden="true" />Saved. Enjoy.</p>{/if}
 	<p class="pc-callout">
 		{receipt.foodLogged
 			? `${receipt.servingsEaten} ${receipt.servingsEaten === 1 ? 'serving is' : 'servings are'} in the diary.`
@@ -144,7 +146,7 @@
 				<button class="pc-btn pc-btn--lg" name="cook" value={cook.id}>Undo</button>
 			</form>
 		{/if}
-		<a class="pc-btn pc-btn--lg pc-btn--primary" bind:this={diaryLink} href="/food">Open the diary</a>
+		<a class="pc-btn pc-btn--lg pc-btn--primary" href="/food">Open the diary</a>
 	</div>
 {/if}
 
@@ -154,6 +156,13 @@
 		margin-block: -11px;
 		padding-block: 11px;
 		color: inherit;
+	}
+	.saved {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		color: var(--done);
+		font-weight: 600;
 	}
 	.took {
 		display: grid;

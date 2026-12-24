@@ -275,7 +275,7 @@
 	}
 
 	let saving = $state(false);
-	let toDiary = $state<HTMLElement>();
+	let justSaved = $state(false);
 	let eaten = $state('1');
 	let deduct = $state(true);
 	/** No answer: it may have been saved. The same press again is the same request. */
@@ -295,9 +295,12 @@
 			if (result.type === 'redirect') {
 				sessionStorage.removeItem(`coach:gather:${recipe.id}`);
 				await showReceipt(result.location);
-				showToast('Saved. Enjoy.');
+				justSaved = true;
 				await tick();
-				toDiary?.focus();
+				// The receipt from its top, where a screen reader starts too.
+				const sheet = document.getElementById('cook-done');
+				sheet?.scrollTo(0, 0);
+				sheet?.querySelector('h2')?.focus({ preventScroll: true });
 			} else if (result.type === 'failure' && result.status < 500) await update({ reset: false });
 			else unanswered = true;
 			saving = false;
@@ -465,7 +468,7 @@
 <!-- Cook complete -->
 <Sheet id="cook-done" title={receipt ? (receipt.undoneAt ? 'Undone' : receipt.recipeName) : 'I cooked this'} initiallyOpen={!!receipt || !!message}>
 	{#if done}
-		<div class="done-form"><Receipt {...done} {requestId} bind:diaryLink={toDiary} /></div>
+		<div class="done-form"><Receipt {...done} {requestId} {justSaved} /></div>
 	{:else}
 		<form class="done-form" method="POST" action="?/complete" use:enhance={complete}>
 			<input type="hidden" name="requestId" value={cookId} />
