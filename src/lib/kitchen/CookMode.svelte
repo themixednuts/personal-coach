@@ -5,10 +5,13 @@
 	import { cookStepCue, cueText } from '#lib/cues/templates.js';
 	import { enhance, type SubmitFunction } from '$app/forms';
 	import { afterNavigate, goto } from '$app/navigation';
-	import { ArrowLeft, ArrowRight, Check, CircleCheck, CookingPot, Play, ShoppingBasket, Timer, X } from '@lucide/svelte';
+	import { ArrowLeft, ArrowRight, Check, ChevronRight, CircleCheck, CookingPot, Play, ShoppingBasket, Timer, X } from '@lucide/svelte';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { fly } from 'svelte/transition';
 	import { nutritionGap } from '#lib/recipes.js';
+	import { lessonHref, lessons, type LessonId } from './lessons/index.js';
+	import Lesson from './lessons/Lesson.svelte';
+	import LessonThumb from './lessons/LessonThumb.svelte';
 	import type { CookReceipt, CookRecipe } from '#lib/server/cooking.js';
 	import { capital, unitFor } from '#lib/text.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
@@ -106,6 +109,16 @@
 		timerEnd = null;
 		await tick();
 		focusNext();
+	}
+
+	// A lesson opens over the step, so the place, the timers and what was typed all stay.
+	let lesson = $state<LessonId | null>(null);
+	let lessonOpen = $state(false);
+	function openLesson(event: MouseEvent, id: LessonId) {
+		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+		event.preventDefault();
+		lesson = id;
+		lessonOpen = true;
 	}
 
 	let saving = $state(false);
@@ -215,6 +228,19 @@
 							{#if current.cue}
 								<p class="cue"><CircleCheck size={18} aria-hidden="true" /><span><b>Cue</b> {current.cue}</span></p>
 							{/if}
+							{#if current.lessons.length}
+								<ul class="lessons">
+									{#each current.lessons as id (id)}
+										<li>
+											<a href={lessonHref(id, recipe.id, recipe.step)} onclick={(event) => openLesson(event, id)}>
+												<LessonThumb {id} />
+												<span class="pc-row__body"><span class="pc-row__title">{lessons[id].title}</span><span class="pc-row__meta">{lessons[id].about}</span></span>
+												<ChevronRight size={18} aria-hidden="true" />
+											</a>
+										</li>
+									{/each}
+								</ul>
+							{/if}
 							{#if current.clip}
 								<a class="pc-btn pc-btn--sm clip" href={current.clip.url} rel="noreferrer"><Play size={14} aria-hidden="true" /><span>{current.clip.title} · {current.clip.publisher}</span></a>
 							{/if}
@@ -323,13 +349,24 @@
 	{/if}
 </Sheet>
 
-{#if timerEnd !== null}
+{#snippet timer()}
 	<div class="cook-timer" role="timer" aria-label={`Timer${timerFor ? `, ${timerFor}` : ''}`} class:done={left === 0}>
 		<span class="pc-caption">{left === 0 ? 'Time' : (timerFor ?? 'Timer')}</span>
 		<span class="clock pc-num">{clock(left)}</span>
 		<button type="button" class="pc-iconbtn" onclick={stopTimer} aria-label="Stop timer"><X size={18} aria-hidden="true" /></button>
 	</div>
+{/snippet}
+
+{#if lesson}
+	<Sheet id="lesson" title={lessons[lesson].title} bind:open={lessonOpen}>
+		{#if lessonOpen}
+			<!-- The page under a sheet can't be reached: the running timer comes along, clear of the sliders. -->
+			{#if timerEnd !== null}<div class="on-top">{@render timer()}</div>{/if}
+			{#key lesson}<Lesson id={lesson} level={3} />{/key}
+		{/if}
+	</Sheet>
 {/if}
+{#if timerEnd !== null && !lessonOpen}{@render timer()}{/if}
 
 <style>
 	/* The step numbers stay in view above the step. */
@@ -459,6 +496,30 @@
 		flex: none;
 		color: var(--done);
 	}
+	.lessons {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-2);
+		margin-top: var(--space-4);
+	}
+	.lessons a {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		min-height: 68px;
+		padding: 6px var(--space-3) 6px 6px;
+		border-radius: var(--radius-md);
+		background: var(--surface-2);
+		color: var(--ink);
+		text-decoration: none;
+	}
+	.lessons a:hover {
+		background: var(--surface-3);
+	}
+	.lessons :global(svg.lucide) {
+		flex: none;
+		color: var(--ink-3);
+	}
 	.clip {
 		height: var(--tap);
 		margin-top: var(--space-3);
@@ -540,6 +601,19 @@
 	.cook-timer.done {
 		background: var(--accent);
 		color: var(--on-accent);
+	}
+	.on-top {
+		position: sticky;
+		top: var(--space-2);
+		z-index: 2;
+		display: flex;
+		justify-content: flex-end;
+		pointer-events: none;
+	}
+	.on-top .cook-timer {
+		position: static;
+		padding-block: 0;
+		pointer-events: auto;
 	}
 	.clock {
 		font-size: 20px;
