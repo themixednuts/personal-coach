@@ -13,6 +13,7 @@ import {
 	Goal,
 	Pantry,
 	PantryHistory,
+	MealSource,
 	PantryPast,
 	Preferences,
 	ShoppingList
@@ -63,6 +64,7 @@ const contracts: [Schema.Codec<unknown, unknown>, ...string[]][] = [
 	[Pantry, 'pantry.json'],
 	[PantryHistory, 'pantry-history.json'],
 	[PantryPast, 'pantry-past.json'],
+	[MealSource, 'pantry-meal.json'],
 	[ShoppingList, 'shopping.json'],
 	[Preferences, 'preferences.json', 'preferences-unset.json'],
 	[BarcodeLookup, 'foods-barcode.json', 'foods-barcode-sparse.json', 'foods-barcode-unknown.json'],

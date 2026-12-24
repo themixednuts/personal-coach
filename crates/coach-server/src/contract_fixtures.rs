@@ -784,6 +784,27 @@ async fn recipes(world: &World) {
             &format!("/v1/cooking/cooks/{cook}"),
         )
         .await;
+    let leftovers = world
+        .send(
+            "POST",
+            &format!("/v1/cooking/cooks/{cook}/leftovers"),
+            json!({ "requestId": request_id(24), "servings": 2, "location": "fridge" }),
+        )
+        .await;
+    let meal = request_id(25);
+    world
+        .send(
+            "POST",
+            &format!(
+                "/v1/pantry/{}/eat",
+                leftovers["id"].as_str().expect("leftovers")
+            ),
+            json!({ "requestId": meal, "servings": 1, "day": "2026-11-30" }),
+        )
+        .await;
+    world
+        .keep("pantry-meal.json", 200, &format!("/v1/pantry/meals/{meal}"))
+        .await;
 }
 
 async fn training(world: &World) {

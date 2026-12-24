@@ -58,7 +58,7 @@
       "id": "cooking-preview:2031-03-12:dinner",
       "kind": "block",
       "minutes": 45,
-      "reason": "4 items in pantry",
+      "reason": "5 items in pantry",
       "sample": true,
       "source": "cooking-preview",
       "start": "19:00",
