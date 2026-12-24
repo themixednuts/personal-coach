@@ -3,6 +3,7 @@
 	import LoggedSets from './LoggedSets.svelte';
 	import type { SetNumbers } from './sets.js';
 	import { fromLb } from './units.js';
+	import { clockIn } from './when.js';
 
 	/** What a finished workout logged, set by set (History's detail). */
 	type LoggedSet = SetNumbers & { id: string; rpe: number | null };
@@ -12,6 +13,7 @@
 			title: string;
 			startedAt: string;
 			finishedAt: string;
+			zone?: string | undefined;
 			sets: number;
 			reps: number;
 			volumeLb: number | null;
@@ -25,7 +27,7 @@
 </script>
 
 <div class="pc-head">
-	<p class="pc-head__kicker">{dayTime(session.startedAt)}–{clockTime(session.finishedAt)} · {minutes} min</p>
+	<p class="pc-head__kicker">{dayTime(clockIn(session.startedAt, session.zone))}–{clockTime(clockIn(session.finishedAt, session.zone))} · {minutes} min</p>
 	<h2 class="pc-title">{session.title}</h2>
 </div>
 <dl class="pc-card pc-triad stats">

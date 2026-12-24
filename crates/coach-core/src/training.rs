@@ -1059,6 +1059,10 @@ pub struct SessionContext {
     pub limitations: Vec<Limitation>,
     /// The place's equipment; body-only exercises are always available.
     pub equipment: BTreeSet<ExerciseEquipment>,
+    /// The time zone it was started in ("America/New_York"), so its day stays the same after
+    /// travelling. Workouts from before this was kept have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
 }
 
 impl SessionContext {
@@ -1444,6 +1448,7 @@ pub fn generate(
         volume,
         limitations: active.clone(),
         equipment: location.equipment.clone(),
+        zone: None,
     };
 
     let ranks = staple_ranks();

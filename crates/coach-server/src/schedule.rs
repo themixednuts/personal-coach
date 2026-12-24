@@ -785,6 +785,7 @@ mod tests {
                 volume: coach_core::training::VOLUME_TABLE[0],
                 limitations: vec![],
                 equipment: std::collections::BTreeSet::new(),
+                zone: None,
             };
             tx.insert(s.workout_session)
                 .values([crate::storage::InsertWorkoutSession::new(

@@ -31,7 +31,7 @@ use coach_core::schedule::{
 };
 use coach_core::sync::{EntityType, SINGLETON_ID};
 use coach_core::training::{self, Today, Unavailable};
-use drizzle::core::expr::{eq, gte, is_not_null, is_null, lt};
+use drizzle::core::expr::eq;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
@@ -46,7 +46,7 @@ pub(crate) use sets::set_record;
 use crate::clock;
 use crate::storage::{
     CoachDb, DbResult, InsertTrainingPlan, Schema, SelectTrainingPlan, SelectWorkoutSession,
-    StorageError, Tx, UpdateTrainingPlan, time_text,
+    StorageError, Tx, UpdateTrainingPlan,
 };
 use crate::sync::touch;
 
@@ -345,8 +345,7 @@ impl ScheduleSource for PlannedSessions {
     }
 
     async fn read(&self, day: &ScheduleDay) -> Result<Vec<ScheduleItem>, Self::Error> {
-        let start = time_text(day.start);
-        let end = time_text(day.end);
+        let started_on = day.clone();
         let weekday =
             WEEKDAYS[usize::from(day.date.weekday().to_monday_zero_offset().unsigned_abs())];
         let (doc, finished_count, finished_sets, active_count, active_sets) = self
@@ -356,27 +355,10 @@ impl ScheduleSource for PlannedSessions {
                 if !doc.plan.preferred_days.contains(&weekday) {
                     return Ok((doc, 0, 0, 0, 0));
                 }
-                let sessions = s.workout_session;
-                let finished: Vec<SelectWorkoutSession> = tx
-                    .select(())
-                    .from(sessions)
-                    .r#where((
-                        is_null(sessions.deleted_at),
-                        is_not_null(sessions.finished_at),
-                        gte(sessions.started_at, &start),
-                        lt(sessions.started_at, &end),
-                    ))
-                    .all()?;
-                let active: Vec<SelectWorkoutSession> = tx
-                    .select(())
-                    .from(sessions)
-                    .r#where((
-                        is_null(sessions.deleted_at),
-                        is_null(sessions.finished_at),
-                        gte(sessions.started_at, &start),
-                        lt(sessions.started_at, &end),
-                    ))
-                    .all()?;
+                let (active, finished): (Vec<_>, Vec<_>) =
+                    sessions::started_on(tx, s, &started_on)?
+                        .into_iter()
+                        .partition(|row| row.finished_at.is_none());
                 let logged = |rows: &[SelectWorkoutSession]| -> DbResult<usize> {
                     rows.iter().try_fold(0, |sum, row| {
                         Ok(sum + sets::working(&sessions::session_sets(tx, s, &row.id)?))
@@ -1646,6 +1628,59 @@ mod tests {
                 workouts
             );
         }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn a_workout_stays_on_its_day_after_travelling() {
+        let (addr, root) = serve("travel").await;
+        let (path, _) = start_workout(addr).await;
+        let session = path.rsplit('/').next().unwrap().to_owned();
+        send(addr, "POST", &format!("{path}/finish"), None).await;
+        let db = CoachDb::open(&root.join("coach.sqlite3")).unwrap();
+        // 22:30 on December 1 in Los Angeles is 07:30 the next morning in Berlin.
+        let set = async |zone: Option<&'static str>| {
+            let session = session.clone();
+            db.write(move |tx, s| {
+                use crate::storage::{SelectWorkoutSession, UpdateWorkoutSession};
+                let sessions = s.workout_session;
+                let row: SelectWorkoutSession = tx
+                    .select(())
+                    .from(sessions)
+                    .r#where(eq(sessions.id, &session))
+                    .get()?
+                    .unwrap();
+                let mut context = row.context;
+                context.zone = zone.map(str::to_owned);
+                tx.update(sessions)
+                    .set(
+                        UpdateWorkoutSession::default()
+                            .with_context(context)
+                            .with_started_at("2026-12-02T06:30:00.000Z")
+                            .with_finished_at("2026-12-02T07:15:00.000Z"),
+                    )
+                    .r#where(eq(sessions.id, &session))
+                    .execute()?;
+                touch(tx, s, EntityType::WorkoutSession, &session)?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        };
+        let on = async |day: &str, zone: &str| {
+            let path = format!("/v1/fitness/summary?date={day}&zone={zone}");
+            let (_, summary) = send(addr, "GET", &path, None).await;
+            summary["finishedSessions"].as_array().unwrap().len()
+        };
+        set(Some("America/Los_Angeles")).await;
+        for zone in ["America/Los_Angeles", "Europe/Berlin", "Pacific/Kiritimati"] {
+            assert_eq!(on("2026-12-01", zone).await, 1, "{zone}");
+            assert_eq!(on("2026-12-02", zone).await, 0, "{zone}");
+        }
+        // One from before its zone was kept shows on the day it is where the owner is now.
+        set(None).await;
+        assert_eq!(on("2026-12-01", "America/Los_Angeles").await, 1);
+        assert_eq!(on("2026-12-02", "Europe/Berlin").await, 1);
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -231,6 +231,8 @@ export const Session = Schema.Struct({
 	version: Schema.Number,
 	startedAt: Schema.String,
 	finishedAt: text,
+	/** The time zone it was started in, when that is known. */
+	zone: Schema.optionalKey(Schema.String),
 	workout: Schema.Struct({
 		...Workout.fields,
 		exercises: Schema.Array(
@@ -269,6 +271,7 @@ export const DaySummary = Schema.Struct({
 			title: Schema.String,
 			startedAt: Schema.String,
 			finishedAt: Schema.String,
+			zone: Schema.optionalKey(Schema.String),
 			sets: Schema.Number
 		})
 	)
