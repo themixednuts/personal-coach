@@ -6,7 +6,7 @@
 	 * Antigravity on the owner's server) is shown, disabled, with its reason.
 	 */
 	import { enhance } from '$app/forms';
-	import { goto } from '$app/navigation';
+	import { afterNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { Sparkles } from '@lucide/svelte';
 	import TellField from '#lib/shell/TellField.svelte';
@@ -20,6 +20,11 @@
 	const heard = $derived(spoken?.text ?? data.text);
 	const outcome = $derived(spoken ? (spoken.outcome as typeof data.outcome) : data.outcome);
 	let sending = $state(false);
+
+	// The answer is where you go on, and is read out from there.
+	afterNavigate(() => {
+		if (outcome) document.getElementById('result')?.focus({ preventScroll: true });
+	});
 
 	const choiceHref = (id: string) => `/tell?text=${encodeURIComponent(heard)}&choice=${encodeURIComponent(id)}`;
 	const source = { text: 'said', conversion: 'converted', assumed: 'assumed', stored: 'stored' } as const;
@@ -58,10 +63,11 @@
 
 	<TellField value={heard} id="tell-page-text" titled />
 
-	{#if form?.message}<p class="error" role="alert">{form.message}</p>{/if}
+	{#if form?.message}<p class="error" role="alert">{form.message}</p>
+	{:else if data.unread && !spoken}<p class="error" role="alert">The coach couldn't read that right now. Nothing was saved. Check it again in a moment.</p>{/if}
 
 	{#if outcome}
-		<section class="pc-card result" aria-labelledby="heard-h">
+		<section class="pc-card result" id="result" tabindex="-1" aria-labelledby="heard-h">
 			<p class="pc-stat__label" id="heard-h" data-rule={outcome.rule ?? undefined}>You said</p>
 			<p class="pc-headline heard">“{outcome.transcript}”</p>
 			{#if outcome.status !== 'noMatch' && plain(outcome.reason)}<p class="pc-row__meta">{plain(outcome.reason)}</p>{/if}
@@ -142,6 +148,9 @@
 		display: grid;
 		gap: var(--space-2);
 		padding: var(--space-4);
+	}
+	.result:focus {
+		outline: none;
 	}
 	.heard {
 		overflow-wrap: anywhere;

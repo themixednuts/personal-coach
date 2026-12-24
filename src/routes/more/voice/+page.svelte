@@ -136,7 +136,8 @@
 			<div class="pc-sh"><h2 class="pc-sh__title" id="state-h">Status</h2></div>
 			<dl class="pc-card is-flush facts">
 				<div><dt>Voice</dt><dd data-state={status.state}>{stateLabel[status.state] ?? status.state}</dd></div>
-				{#if status.reason}<div class="reason"><dd>{status.reason}</dd></div>{/if}
+				<!-- Off is this screen's own switch: its reason only points here. -->
+				{#if status.reason && status.state !== 'disabled'}<div class="reason"><dd>{status.reason}</dd></div>{/if}
 				<div><dt>Engine</dt><dd>{status.backend ? (backendLabel[status.backend] ?? status.backend) : 'Not found'}{status.hexVersion ? ` · ${status.hexVersion}` : ''}</dd></div>
 				<div><dt>Model</dt><dd>{selected?.name ?? status.model}{status.modelReady ? ' · downloaded' : ''}</dd></div>
 				<div><dt>Language</dt><dd>{languageName(status.language)}</dd></div>

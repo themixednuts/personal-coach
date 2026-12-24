@@ -2,6 +2,7 @@ import { fail } from '@sveltejs/kit';
 import { Effect } from 'effect';
 import { actions as catalog, type ActionName } from '#lib/actions/catalog.js';
 import { invokeAction, owner } from '#lib/actions/handlers.server.js';
+import { whenAvailable } from '#lib/server/effect/errors.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
 import { tell } from '#lib/server/tell.js';
 import type { Actions, PageServerLoad } from './$types.js';
@@ -14,11 +15,13 @@ import type { Actions, PageServerLoad } from './$types.js';
 export const load: PageServerLoad = async (event) => {
 	const text = (event.url.searchParams.get('text') ?? '').trim().slice(0, 500);
 	const choice = event.url.searchParams.get('choice') ?? undefined;
-	if (!text) return { text, outcome: null };
-	const outcome = await runLoad(event, tell({ text, ...(choice ? { choice } : {}) }), {
-		unavailable: "The coach couldn't read that right now. Try again."
-	});
-	return { text, outcome };
+	if (!text) return { text, outcome: null, unread: false };
+	const outcome = await runLoad(
+		event,
+		whenAvailable(tell({ text, ...(choice ? { choice } : {}) }))
+	);
+	// What was typed stays in its field, to check again.
+	return { text, outcome, unread: !outcome };
 };
 
 const isAction = (name: string): name is ActionName => Object.hasOwn(catalog, name);
