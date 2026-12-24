@@ -1,0 +1,182 @@
+<script lang="ts">
+	import { enhance } from '$app/forms';
+	import type { Cook } from '#lib/server/cooking.js';
+	import type { PantryItem } from '#lib/server/pantry.js';
+	import { capital } from '#lib/text.js';
+	import { showToast } from '#lib/ui/toast.svelte.js';
+	import { amountText } from './amounts.js';
+	import { Changes, sayChange } from './changes.svelte.js';
+	import { isGone } from './shelf.js';
+
+	/**
+	 * What a finished cook did: the diary, each thing it took from the kitchen and what it couldn't,
+	 * what ran out, leftovers to keep, and undoing all of it.
+	 */
+	let {
+		cook,
+		servings,
+		leftovers,
+		ranOut,
+		requestId,
+		diaryLink = $bindable()
+	}: {
+		cook: Cook;
+		/** What the recipe makes. */
+		servings: number | null;
+		leftovers: readonly PantryItem[];
+		ranOut: readonly { name: string; listed: boolean }[];
+		requestId: string;
+		diaryLink?: HTMLElement;
+	} = $props();
+	const changes = new Changes();
+	const receipt = $derived(cook.receipt!);
+	const undone = $derived(cook.undoneAt !== null);
+	const kept = $derived(cook.taken.filter((line) => line.kept));
+	const toLookAt = $derived(receipt.pantrySkipped.filter((s) => s.batches.length));
+	const others = $derived(receipt.pantrySkipped.filter((s) => !s.batches.length));
+	const left = $derived(leftovers.filter((item) => !isGone(item)));
+	const toKeep = $derived(servings ? Math.max(0, servings - receipt.servingsEaten) : 0);
+	const why: Record<string, string> = {
+		optional: 'optional',
+		garnish: 'garnish',
+		toTaste: 'to taste',
+		staple: 'staple',
+		noQuantity: 'no amount',
+		noMatchKey: 'not matched',
+		notInPantry: 'not in the kitchen'
+	};
+	const itemHref = (id: string) => `/food/pantry/${encodeURIComponent(id)}`;
+</script>
+
+{#if undone}
+	<p class="pc-callout">
+		{cook.taken.some((line) => line.returned) ? 'What it took is back in the kitchen.' : 'Nothing went back to the kitchen.'}
+	</p>
+	{#if kept.length}
+		<ul class="pc-card is-flush pc-list">
+			{#each kept as line (line.itemId)}
+				<li class="pc-row"><span class="pc-row__body"><a class="pc-row__title" href={itemHref(line.itemId)}>{capital(line.name)}</a><span class="pc-row__meta">{line.kept}</span></span></li>
+			{/each}
+		</ul>
+	{/if}
+{:else}
+	<p class="pc-callout">
+		{receipt.foodLogged
+			? `${receipt.servingsEaten} ${receipt.servingsEaten === 1 ? 'serving is' : 'servings are'} in the diary.`
+			: `Not in the diary. ${receipt.foodSkippedReason ?? ''}`}
+		{receipt.deductPantry ? '' : 'The kitchen is as it was.'}
+	</p>
+	{#if receipt.pantryDeducted.length || toLookAt.length}
+		<ul class="pc-card is-flush pc-list" aria-label="Taken from the kitchen">
+			{#each receipt.pantryDeducted as d, i (i)}
+				<li class="pc-row">
+					<span class="pc-row__body">
+						<a class="pc-row__title" href={itemHref(d.itemId)}>{capital(d.itemName)}</a>
+						{#if d.basis}<span class="pc-row__meta">{d.basis}</span>{/if}
+						{#if d.lowEnd}<span class="pc-row__meta">The lower amount in “{d.line}”</span>{/if}
+					</span>
+					<span class="took"><b class="pc-num">{amountText({ quantity: d.deducted, unit: d.unit, approximate: d.approximate })}</b><span class="pc-row__meta">{d.remaining ? `${amountText({ quantity: d.remaining, unit: d.unit })} left` : 'none left'}</span></span>
+				</li>
+			{/each}
+			{#each toLookAt as s, i (i)}
+				<li class="pc-row">
+					<span class="pc-row__body">
+						<a class="pc-row__title" href={itemHref(s.batches[0].id)}>{capital(s.batches[0].name)}</a>
+						<span class="pc-row__meta hot">{s.reason === 'amountUnknown' ? 'Not taken: how much you have isn’t known' : `Not taken: the recipe says “${s.line}”`}</span>
+					</span>
+					<a class="pc-btn pc-btn--sm" href={itemHref(s.batches[0].id)} aria-label="Set how much {s.batches[0].name} is left">Set</a>
+				</li>
+			{/each}
+		</ul>
+	{/if}
+	{#each receipt.pantryShort as s, i (i)}
+		<p class="pc-section-note">There was {amountText({ quantity: s.short, unit: s.unit })} too little for “{s.line}”.</p>
+	{/each}
+	{#if others.length}
+		<p class="pc-section-note">Not taken: {others.map((s) => `${s.line} (${why[s.reason] ?? s.reason})`).join(', ')}.</p>
+	{/if}
+
+	{#if ranOut.length}
+		<div class="pc-card is-flush pc-list" role="group" aria-label="Ran out">
+			{#each ranOut as food (food.name)}
+				<div class="pc-row">
+					<span class="pc-row__body"><span class="pc-row__title">{capital(food.name)}</span><span class="pc-row__meta">Ran out</span></span>
+					{#if food.listed}<span class="pc-row__meta">On your list</span>{:else}
+						<form method="POST" action="?/ranOut" use:enhance={changes.submit()}>
+							<input type="hidden" name="requestId" value={requestId} />
+							<button class="pc-btn pc-btn--sm" name="name" value={food.name} aria-label="Add {food.name} to the shopping list">To shopping list</button>
+						</form>
+					{/if}
+				</div>
+			{/each}
+		</div>
+	{/if}
+
+	{#if left.length}
+		{#each left as item (item.id)}
+			<a class="pc-card kept" href={itemHref(item.id)}>Leftovers: {amountText(item)} in the {item.location}</a>
+		{/each}
+	{:else if !leftovers.length}
+		<form class="keep" method="POST" action="?/leftovers" use:enhance={changes.submit()}>
+			<input type="hidden" name="requestId" value={requestId} />
+			<input type="hidden" name="cook" value={cook.id} />
+			<div class="pc-field"><label for="keep">Leftover servings</label><input id="keep" class="pc-num" name="servings" inputmode="decimal" autocomplete="off" required value={toKeep || ''} placeholder="0" /></div>
+			<div class="places">
+				<button class="pc-btn" name="location" value="fridge">To the fridge</button>
+				<button class="pc-btn" name="location" value="freezer">To the freezer</button>
+			</div>
+		</form>
+	{/if}
+	{#if changes.problem}<p class="error" role="alert">{changes.problem}</p>{/if}
+
+	<div class="end">
+		{#if cook.leftoversUsed}
+			<p class="pc-section-note">Some of its leftovers were eaten or thrown out, so it can't be undone.</p>
+		{:else}
+			<form method="POST" action="?/undo" use:enhance={changes.submit(({ message }) => showToast(message ?? 'Undone.'))}>
+				<button class="pc-btn pc-btn--lg" name="cook" value={cook.id}>Undo</button>
+			</form>
+		{/if}
+		<a class="pc-btn pc-btn--lg pc-btn--primary" bind:this={diaryLink} href="/food">Open the diary</a>
+	</div>
+{/if}
+
+<style>
+	a.pc-row__title {
+		color: inherit;
+	}
+	.took {
+		display: grid;
+		justify-items: end;
+		text-align: right;
+	}
+	.hot {
+		color: var(--accent);
+		font-weight: 600;
+	}
+	.kept {
+		display: block;
+		color: inherit;
+		font-weight: 600;
+	}
+	.keep {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-2);
+	}
+	.places,
+	.end {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: var(--space-2);
+	}
+	.end {
+		grid-template-columns: auto minmax(0, 1fr);
+		align-items: center;
+	}
+	.error {
+		color: var(--danger);
+		font-size: 13px;
+		font-weight: 600;
+	}
+</style>

@@ -1,6 +1,6 @@
 import { cueText } from '#lib/cues/templates.js';
 import { say } from '#lib/cues/speaker.svelte.js';
-import type { CookRecipe } from '#lib/server/contracts/recipes.js';
+import type { CookRecipe, CookTimer } from '#lib/server/contracts/recipes.js';
 
 export type StepTimer = CookRecipe['steps'][number]['timers'][number];
 
@@ -34,11 +34,13 @@ export function clock(seconds: number) {
 	return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
 }
 
-type Running = { id: number; name: string; ends: number };
+type Running = { id: string; name: string; ends: number };
+/** A timer started or stopped, for the cook that is saved. */
+export type TimerChange = { start: CookTimer } | { stop: string };
 
 /** The timers running in cook mode. Each keeps its name, so several can run at once. */
 export class CookTimers {
-	#next = 1;
+	#changed: (change: TimerChange) => void;
 	#now = $state(Date.now());
 	#running = $state<Running[]>([]);
 
@@ -49,14 +51,31 @@ export class CookTimers {
 			.sort((a, b) => a.ends - b.ends)
 	);
 
+	constructor(saved: readonly CookTimer[] = [], changed: (change: TimerChange) => void = () => {}) {
+		this.#changed = changed;
+		this.show(saved);
+	}
+
+	/** The timers as they were saved: after a reload, or from another tab. */
+	show(saved: readonly CookTimer[]) {
+		this.#now = Date.now();
+		this.#running = saved.flatMap(({ id, label, endsAt }) =>
+			endsAt ? [{ id, name: label, ends: Date.parse(endsAt) }] : []
+		);
+	}
+
 	start(name: string, seconds: number) {
 		this.#now = Date.now();
-		this.#running.push({ id: this.#next++, name, ends: this.#now + seconds * 1000 });
+		const [id, ends] = [crypto.randomUUID(), this.#now + seconds * 1000];
+		this.#running.push({ id, name, ends });
+		const endsAt = new Date(ends).toISOString();
+		this.#changed({ start: { id, label: name, seconds, endsAt, leftSeconds: null } });
 		say('cookTimerStart', cueText('cookTimerStart', { name, time: duration(seconds) }));
 	}
 
-	stop(id: number) {
+	stop(id: string) {
 		this.#running = this.#running.filter((t) => t.id !== id);
+		this.#changed({ stop: id });
 	}
 
 	/** Runs the clock. Call from an effect: it does nothing while no timer runs. */

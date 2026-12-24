@@ -4,6 +4,8 @@
 	import type { PageProps } from './$types.js';
 
 	let { data, form }: PageProps = $props();
+	const asked = $derived(form && 'complete' in form ? form.complete : null);
+	const problem = $derived(asked?.message ?? (form && 'message' in form && typeof form.message === 'string' ? form.message : null));
 	// WebMCP: "I cooked this" for this recipe (the owner confirms in the app).
 	useWebMcp(
 		() => ['complete_recipe_cook'],
@@ -11,4 +13,4 @@
 	);
 </script>
 
-<CookMode recipe={data.recipe} requestId={data.requestId} receipt={form?.receipt ?? null} message={form?.complete?.message ?? null} />
+<CookMode recipe={data.recipe} requestId={data.requestId} done={data.done} message={problem} already={asked?.already ?? null} />

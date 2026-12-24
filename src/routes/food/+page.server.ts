@@ -4,6 +4,8 @@ import { invokeAction, owner } from '#lib/actions/handlers.server.js';
 import { decodeRequest, textField } from '#lib/server/effect/form.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
 import { lookupBarcode } from '#lib/server/foods.js';
+import { readCook } from '#lib/server/cooking.js';
+import { mealSource } from '#lib/server/pantry.js';
 import { RemovedFood } from '#lib/server/contracts/food.js';
 import {
 	readDiary,
@@ -50,7 +52,37 @@ const LogFoodForm = Schema.Struct({
 	fatG: textField
 });
 
-const RemoveForm = Schema.Struct({ requestId: textField });
+const RemoveForm = Schema.Struct({
+	requestId: textField,
+	/** The answer to being asked: only the diary's entry goes. */
+	only: Schema.optionalKey(Schema.String)
+});
+
+/** The kitchen's side of an entry: a cook's id, or the request that took leftovers. */
+const fromKitchen = (requestId: string) => {
+	const [, kind, id] = /^(cook|leftover):(.+)$/.exec(requestId) ?? [];
+	return id ? { kind: kind as 'cook' | 'leftover', id } : null;
+};
+
+/** What could go back in the kitchen with an entry; null when there is nothing to ask. */
+const couldPutBack = (requestId: string) => {
+	const from = fromKitchen(requestId);
+	if (!from) return Effect.succeed(null);
+	const can =
+		from.kind === 'cook'
+			? Effect.map(
+					readCook(from.id),
+					(cook) =>
+						!cook.undoneAt &&
+						!cook.leftoversUsed &&
+						cook.taken.some((line) => !line.returned && !line.kept)
+				)
+			: Effect.map(mealSource(from.id), (source) => source.kept === null);
+	return can.pipe(
+		Effect.catchTag('CoachHttpError', (e) => (e.status === 404 ? Effect.succeed(false) : e)),
+		Effect.map((ask) => (ask ? { requestId, kind: from.kind } : null))
+	);
+};
 const RestoreForm = Schema.Struct({
 	requestId: textField,
 	entry: Schema.fromJsonString(RemovedFood)
@@ -68,7 +100,9 @@ export const actions: Actions = {
 		runAction(
 			event,
 			Effect.gen(function* () {
-				const { requestId } = yield* decodeRequest(RemoveForm)(event.request);
+				const { requestId, only } = yield* decodeRequest(RemoveForm)(event.request);
+				const ask = only ? null : yield* couldPutBack(requestId);
+				if (ask) return { ask };
 				const removed = yield* removeFood(dayParam(event.url), requestId);
 				return {
 					removed: removed && {
@@ -79,6 +113,26 @@ export const actions: Actions = {
 				};
 			}),
 			{ failure: () => ({ problem: "Couldn't remove the food. Try again." }) }
+		),
+	/** Takes a cooked meal out of the diary and puts what it used back in the kitchen. */
+	putBack: (event) =>
+		runAction(
+			event,
+			Effect.gen(function* () {
+				const { requestId } = yield* decodeRequest(RemoveForm)(event.request);
+				const from = fromKitchen(requestId);
+				const options = { context: owner, confirmed: true };
+				if (from?.kind === 'cook')
+					return yield* invokeAction('undo_recipe_cook', { cookId: from.id }, options);
+				const { seq } = yield* mealSource(from?.id ?? requestId);
+				return yield* invokeAction('undo_pantry_change', { event: seq }, options);
+			}).pipe(Effect.map((result) => ({ putBack: result.message ?? 'Put back.' }))),
+			{
+				redirectTo: () => `/food?day=${dayParam(event.url)}#diary`,
+				failure: (problem) => ({
+					problem: problem.status === 409 ? problem.message : "Couldn't put it back. Try again."
+				})
+			}
 		),
 	/** Undo of `remove`. */
 	restore: (event) => {

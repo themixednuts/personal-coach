@@ -1,11 +1,12 @@
 <script lang="ts">
-	import { enhance, type SubmitFunction } from '$app/forms';
+	import { enhance, type ActionResult, type SubmitFunction } from '$app/forms';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { tick } from 'svelte';
 	import { Apple, ChevronLeft, ChevronRight, CookingPot, ScanBarcode, Search, X } from '@lucide/svelte';
 	import { dateLabel } from '#lib/dates.js';
 	import { postAction } from '#lib/ui/action.js';
 	import BarcodeScanner from '#lib/ui/BarcodeScanner.svelte';
+	import { BackSheet } from '#lib/sheets/back.svelte.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
@@ -22,6 +23,7 @@
 	const message = $derived(form && 'message' in form ? form.message : null);
 	// Without JavaScript the page itself offers Undo; with it, a toast does.
 	const removed = $derived(form && 'removed' in form ? form.removed : null);
+	const ask = $derived(form && 'ask' in form ? form.ask : null);
 	const problem = $derived(form && 'problem' in form ? form.problem : null);
 	const sourceLabels = {
 		packageLabel: 'Package label',
@@ -137,7 +139,13 @@
 		() => {
 			const day = data.day;
 			return async ({ result }) => {
-				if (result.type !== 'success') return showToast("Couldn't remove the food. Try again.");
+				if (result.type !== 'success') return showToast(notDone(result, "Couldn't remove the food. Try again."));
+				if (result.data?.ask) {
+					asked = { requestId, name, index, kind: result.data.ask.kind };
+					question.open = true;
+					return;
+				}
+				await question.close();
 				await invalidateAll();
 				await tick();
 				const gone = result.data?.removed as { entry: string } | null;
@@ -149,6 +157,24 @@
 				});
 			};
 		};
+
+	// ---- A cooked meal: what it used can go back too. Asked each time, "Put back" first. ----
+	type Asked = { requestId: string; name: string; index: number; kind: 'cook' | 'leftover' };
+	const question = new BackSheet('put-back');
+	let asked = $state.raw<Asked | null>(null);
+	const asking = $derived.by((): Asked | null => {
+		if (asked || !ask) return asked;
+		const index = data.diary.entries.findIndex((entry) => entry.requestId === ask.requestId);
+		return index < 0 ? null : { ...ask, name: data.diary.entries[index].name, index };
+	});
+	const notDone = (result: ActionResult, fallback: string) =>
+		result.type === 'failure' && result.status < 500 ? String(result.data?.problem ?? fallback) : fallback;
+	const returnIt: SubmitFunction = () => async ({ result }) => {
+		if (result.type !== 'success') return showToast(notDone(result, "Couldn't put it back. Try again."));
+		await question.close();
+		await invalidateAll();
+		showToast(String(result.data?.putBack));
+	};
 	const R = 52;
 	const C = 2 * Math.PI * R;
 </script>
@@ -273,6 +299,20 @@
 	</section>
 	</div>
 </div>
+
+<Sheet id="put-back" title="Remove {asking?.name ?? 'it'}?" bind:open={question.open} initiallyOpen={!!ask}>
+	{#if asking}
+		<div class="choices">
+			<form method="POST" action={`?/putBack&day=${data.day}`} use:enhance={returnIt}>
+				<button class="pc-btn pc-btn--lg pc-btn--primary" name="requestId" value={asking.requestId}>{asking.kind === 'cook' ? 'Put the ingredients back too' : 'Put the leftovers back too'}</button>
+			</form>
+			<form method="POST" action={`?/remove&day=${data.day}`} use:enhance={remove(asking.requestId, asking.name, asking.index)}>
+				<input type="hidden" name="only" value="1" />
+				<button class="pc-btn pc-btn--lg" name="requestId" value={asking.requestId}>Only take it out of the diary</button>
+			</form>
+		</div>
+	{/if}
+</Sheet>
 
 <Sheet id="log-food" title="Log food" bind:open={composing} initiallyOpen={!!message || !!data.lookup}>
 <div class="logger">
@@ -524,7 +564,6 @@
 	.entry .pc-row__trail {
 		padding-top: 2px;
 	}
-	/* The last column: the + on a phone floats over this one, never over the calories. */
 	.remove {
 		width: 36px;
 		height: 36px;
@@ -536,20 +575,12 @@
 			display: none;
 		}
 	}
-	/* Clear of the + on a phone. */
-	@media not (min-width: 60rem) {
-		.pc-empty__body {
-			max-width: 15rem;
-		}
-		#diary .pc-sh {
-			flex-wrap: wrap;
-			justify-content: flex-start;
-			row-gap: 0;
-			padding-inline-end: 72px;
-		}
-		#diary .pc-sh__meta {
-			margin-inline-start: 0;
-		}
+	.choices {
+		display: grid;
+		gap: var(--space-2);
+	}
+	.choices button {
+		width: 100%;
 	}
 	.undo-row {
 		display: flex;

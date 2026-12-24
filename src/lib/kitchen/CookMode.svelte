@@ -1,10 +1,11 @@
 <script lang="ts">
-	import { tick, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import CueToggle from '#lib/cues/CueToggle.svelte';
 	import { say } from '#lib/cues/speaker.svelte.js';
 	import { cookStepCue } from '#lib/cues/templates.js';
 	import { enhance, type SubmitFunction } from '$app/forms';
-	import { afterNavigate, goto } from '$app/navigation';
+	import { goto, invalidate, pushState, replaceState } from '$app/navigation';
+	import { page } from '$app/state';
 	import { ArrowLeft, ArrowRight, Check, ChevronRight, CircleCheck, CookingPot, Play, ShoppingBasket, Timer, X } from '@lucide/svelte';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { fly } from 'svelte/transition';
@@ -14,7 +15,12 @@
 	import LessonThumb from './lessons/LessonThumb.svelte';
 	import TimerRow from './TimerRow.svelte';
 	import { CookTimers, stated } from './timers.svelte.js';
-	import type { CookReceipt, CookRecipe } from '#lib/server/cooking.js';
+	import { CookProgress } from './progress.svelte.js';
+	import Receipt from './Receipt.svelte';
+	import type { Cook, CookRecipe } from '#lib/server/cooking.js';
+	import type { PantryItem } from '#lib/server/pantry.js';
+	import { dayTime } from '#lib/dates.js';
+	import { BackSheet } from '#lib/sheets/back.svelte.js';
 	import { capital, unitFor } from '#lib/text.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
@@ -22,20 +28,31 @@
 	/**
 	 * Full-screen cook mode (v2): one step at a time, big type, controls in thumb reach, what is on
 	 * hand line by line, and "I cooked this" (cook complete): food is logged only when the recipe
-	 * states its nutrition, and the ingredients come out of the pantry.
+	 * states its nutrition, and the ingredients come out of the pantry. Steps change without the
+	 * server, so a lost connection doesn't stop the cooking; where it is gets saved as it goes.
 	 */
 	let {
 		recipe,
 		requestId,
-		receipt = null,
-		message = null
-	}: { recipe: CookRecipe; requestId: string; receipt?: CookReceipt | null; message?: string | null } = $props();
+		done = null,
+		message = null,
+		already = null
+	}: {
+		recipe: CookRecipe;
+		requestId: string;
+		/** The finished cook the address names. */
+		done?: { cook: Cook; leftovers: readonly PantryItem[]; ranOut: readonly { name: string; listed: boolean }[] } | null;
+		message?: string | null;
+		/** It was cooked just before: when, and that one's receipt. */
+		already?: { at: string; href: string } | null;
+	} = $props();
 
-	const current = $derived(recipe.steps[recipe.step - 1] ?? null);
+	const step = $derived(page.state.cookStep ?? recipe.step);
+	const current = $derived(recipe.steps[step - 1] ?? null);
 	const recipeHref = $derived(`/food/recipes/${encodeURIComponent(recipe.id)}`);
 	const base = $derived(`${recipeHref}/cook`);
-	const stepUrl = (step: number) => `${base}?step=${step}#cook-step`;
-	const last = $derived(recipe.step >= recipe.stepCount);
+	const stepUrl = (to: number) => `${base}?step=${to}`;
+	const last = $derived(step >= recipe.stepCount);
 	const qty = (n: number) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(n);
 
 	const notCountedText = { optional: 'Optional', garnish: 'Garnish', staple: 'Staple', toTaste: 'To taste' } as const;
@@ -50,37 +67,92 @@
 		return amount ? `${label} · buy${amount}` : label;
 	};
 
-	let pantryOpen = $state(false);
-	let doneOpen = $state(false);
-	$effect(() => {
-		if (receipt || message) doneOpen = true;
-	});
-
-	const timers = new CookTimers();
+	// ---- The cook under way: the step and the timers, saved as they change ----
+	let cook = $derived(recipe.cook);
+	const cookId = $derived(cook?.id ?? requestId);
+	const progress = new CookProgress(
+		() => base,
+		() => cookId,
+		(saved) => {
+			cook = saved;
+			timers.show(saved.timers);
+		}
+	);
+	const timers = new CookTimers(untrack(() => recipe.cook?.timers), (change) => progress.save(change));
 	$effect(() => timers.tick());
+	$effect(() => {
+		const saved = recipe.cook?.timers ?? [];
+		untrack(() => {
+			if (!progress.waiting) timers.show(saved);
+		});
+	});
+	$effect(() => {
+		// Looking at the first step isn't cooking yet.
+		const at = step;
+		untrack(() => {
+			if (at !== (cook?.step ?? 1) && !done) progress.save({ step: at });
+		});
+	});
+	onMount(() => {
+		// Back from another app or tab: what was started or stopped there shows here.
+		const onseen = () => {
+			if (document.visibilityState === 'visible' && navigator.onLine && !progress.waiting) void invalidate('coach:kitchen', true);
+		};
+		document.addEventListener('visibilitychange', onseen);
+		return () => {
+			document.removeEventListener('visibilitychange', onseen);
+			progress.stop();
+		};
+	});
+	/** A cook left open that long is likelier a new one now. */
+	const old = $derived(cook && Date.now() - Date.parse(cook.startedAt) > 6 * 3_600_000 ? cook : null);
+
+	const pantrySheet = new BackSheet('ingredients-sheet');
+	const doneSheet = new BackSheet('cook-done');
+	const receipt = $derived(done?.cook ?? null);
+	const shownReceipt = $derived(receipt?.id);
+	$effect(() => {
+		if (message || shownReceipt) untrack(() => (doneSheet.open = true));
+	});
 
 	// Spoken cues (off unless the owner turned them on): the step's own text, and the timers.
 	$effect(() => {
-		const step = current;
+		const shown = current;
 		const count = recipe.stepCount;
-		if (step) untrack(() => say('cookStep', cookStepCue(step, count)));
+		if (shown) untrack(() => say('cookStep', cookStepCue(shown, count)));
 	});
 
 	// With many steps, the current one stays in view among the numbers.
 	let numbers = $state<HTMLElement>();
 	$effect(() => {
-		const here = numbers?.children[recipe.step - 1] as HTMLElement | undefined;
+		const here = numbers?.children[step - 1] as HTMLElement | undefined;
 		if (here && numbers) numbers.scrollTo({ left: here.offsetLeft - (numbers.clientWidth - here.clientWidth) / 2 });
 	});
 
+	/** Every step is already here, so changing it needs no answer from anywhere. */
+	function go(to: number, replace = false) {
+		const state = { ...page.state, cookStep: to };
+		if (replace) replaceState(stepUrl(to), state);
+		else pushState(stepUrl(to), state);
+		void tick().then(() => {
+			focusNext();
+			const card = document.getElementById('cook-step');
+			if (card && card.getBoundingClientRect().top < 0) card.scrollIntoView();
+		});
+	}
+	function onstep(event: MouseEvent, to: number) {
+		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+		event.preventDefault();
+		go(to);
+	}
 	// Arrow keys move between steps unless the person is typing.
 	function onkeydown(event: KeyboardEvent) {
 		if (event.metaKey || event.ctrlKey || event.altKey) return;
 		if ((event.target as HTMLElement | null)?.closest('input, textarea, select, dialog[open]')) return;
-		const target = event.key === 'ArrowRight' ? (last ? null : recipe.next) : event.key === 'ArrowLeft' ? recipe.back : null;
-		if (!target) return;
+		const target = event.key === 'ArrowRight' ? (last ? 0 : step + 1) : event.key === 'ArrowLeft' ? step - 1 : 0;
+		if (target < 1) return;
 		event.preventDefault();
-		goto(stepUrl(target), { replaceState: true });
+		go(target, true);
 	}
 	// Next stays under the keyboard from step to step; on the last one "I cooked this" takes over.
 	let controls = $state<HTMLElement>();
@@ -88,9 +160,6 @@
 		if (document.activeElement && document.activeElement !== document.body) return;
 		controls?.querySelector<HTMLElement>('.pc-btn--primary')?.focus({ preventScroll: true });
 	}
-	afterNavigate(({ from, to }) => {
-		if (from?.url.pathname === to?.url.pathname) focusNext();
-	});
 	async function timerStopped() {
 		await tick();
 		focusNext();
@@ -106,26 +175,32 @@
 
 	let saving = $state(false);
 	let toDiary = $state<HTMLElement>();
-	const complete: SubmitFunction = () => {
+	// What was filled in outlives a reload, until it is saved.
+	const draftKey = $derived(`coach:cook:${recipe.id}`);
+	let eaten = $state('1');
+	let deduct = $state(true);
+	onMount(() => {
+		const draft = JSON.parse(sessionStorage.getItem(draftKey) ?? 'null');
+		if (draft) ({ eaten, deduct } = draft);
+	});
+	const keepDraft = () => sessionStorage.setItem(draftKey, JSON.stringify({ eaten, deduct }));
+	/** No answer: it may have been saved. The same press again is the same request. */
+	let unanswered = $state(false);
+	const complete: SubmitFunction = ({ cancel }) => {
+		if (saving) return cancel();
 		saving = true;
+		unanswered = false;
 		return async ({ result, update }) => {
-			await update({ reset: false });
+			if (result.type === 'redirect') {
+				sessionStorage.removeItem(draftKey);
+				await goto(result.location, { invalidateAll: true, replaceState: true });
+				showToast('Saved. Enjoy.');
+				await tick();
+				toDiary?.focus();
+			} else if (result.type === 'failure' && result.status < 500) await update({ reset: false });
+			else unanswered = true;
 			saving = false;
-			if (result.type !== 'success') return;
-			showToast('Saved. Enjoy.');
-			await tick();
-			toDiary?.focus();
 		};
-	};
-	const skipText: Record<string, string> = {
-		optional: 'optional',
-		garnish: 'garnish',
-		toTaste: 'to taste',
-		staple: 'staple',
-		noQuantity: 'no amount',
-		noMatchKey: 'not matched',
-		notInPantry: 'not in pantry',
-		unitMismatch: 'different unit'
 	};
 </script>
 
@@ -156,14 +231,14 @@
 		<CueToggle />
 		<div class="cook-title">
 			<h1>{recipe.name}</h1>
-			<span class="pc-row__meta">{recipe.stepCount ? `Step ${recipe.step} of ${recipe.stepCount}` : 'No steps'}</span>
+			<span class="pc-row__meta">{recipe.stepCount ? `Step ${step} of ${recipe.stepCount}` : 'No steps'}</span>
 		</div>
 		<a
 			class="pc-iconbtn basket"
 			href="#ingredients-sheet"
 			onclick={(e) => {
 				e.preventDefault();
-				pantryOpen = true;
+				pantrySheet.open = true;
 			}}
 			aria-label="Ingredients, {recipe.ingredients.length} items{toBuy.length ? `, ${toBuy.length} to buy` : ''}"
 		>
@@ -180,29 +255,34 @@
 					{#each recipe.steps as s (s.number)}
 						<a
 							href={stepUrl(s.number)}
-							aria-current={s.number === recipe.step ? 'step' : undefined}
-							class:is-done={s.number < recipe.step}
-							data-sveltekit-noscroll
-							data-sveltekit-keepfocus
-							aria-label="Step {s.number}{s.number < recipe.step ? ', done' : ''}"
-							>{#if s.number < recipe.step}<Check size={18} strokeWidth={3} aria-hidden="true" />{:else}<span class="pc-num">{s.number}</span>{/if}</a
+							onclick={(event) => onstep(event, s.number)}
+							aria-current={s.number === step ? 'step' : undefined}
+							class:is-done={s.number < step}
+							aria-label="Step {s.number}{s.number < step ? ', done' : ''}"
+							>{#if s.number < step}<Check size={18} strokeWidth={3} aria-hidden="true" />{:else}<span class="pc-num">{s.number}</span>{/if}</a
 						>
 					{/each}
 				</nav>
 			{/if}
 
+			{#if old}
+				<form class="old" method="POST" action="?/startOver" use:enhance={() => ({ result }) => result.type === 'redirect' ? goto(result.location, { invalidateAll: true }) : showToast("Couldn't start over. Try again.")}>
+					<span class="pc-section-note">Started {dayTime(old.startedAt)}</span>
+					<button class="pc-btn pc-btn--sm" name="cook" value={old.id}>Start over</button>
+				</form>
+			{/if}
 			<section id="cook-step" class="pc-card step" aria-labelledby="step-h">
 				<div aria-live="polite">
-				{#key `${recipe.id}:${recipe.step}`}
+				{#key `${recipe.id}:${step}`}
 					<div in:fly={{ x: prefersReducedMotion.current ? 0 : 8, duration: prefersReducedMotion.current ? 0 : 160 }}>
 						{#if current}
 							{#if current.section}<p class="pc-caption">{current.section}</p>{/if}
-							<h2 class="pc-sr" id="step-h">Step {recipe.step}</h2>
+							<h2 class="pc-sr" id="step-h">Step {step}</h2>
 							<p class="instruction">{current.text}</p>
 							{#if current.timers.length}
 								<ul class="offers" aria-label="Timers for this step">
 									{#each current.timers as t, i (i)}
-										{@const name = t.label ?? `Step ${recipe.step}`}
+										{@const name = t.label ?? `Step ${step}`}
 										<li>
 											<button type="button" class="pc-btn" onclick={() => timers.start(name, t.seconds)}>
 												<Timer size={16} aria-hidden="true" /><span class="pc-sr">Start timer: </span>{t.label} <span class="pc-num">{stated(t)}</span>
@@ -218,7 +298,7 @@
 								<ul class="lessons">
 									{#each current.lessons as id (id)}
 										<li>
-											<a href={lessonHref(id, recipe.id, recipe.step)} onclick={(event) => openLesson(event, id)}>
+											<a href={lessonHref(id, recipe.id, step)} onclick={(event) => openLesson(event, id)}>
 												<LessonThumb {id} />
 												<span class="pc-row__body"><span class="pc-row__title">{lessons[id].title}</span><span class="pc-row__meta">{lessons[id].about}</span></span>
 												<ChevronRight size={18} aria-hidden="true" />
@@ -243,18 +323,18 @@
 				{/if}
 
 				<div class="controls" bind:this={controls}>
-					{#if recipe.back}
-						<a class="pc-btn pc-btn--lg" href={stepUrl(recipe.back)} data-sveltekit-noscroll data-sveltekit-keepfocus><ArrowLeft size={16} aria-hidden="true" />Back</a>
+					{#if step > 1}
+						<a class="pc-btn pc-btn--lg" href={stepUrl(step - 1)} onclick={(event) => onstep(event, step - 1)}><ArrowLeft size={16} aria-hidden="true" />Back</a>
 					{/if}
-					{#if !last && recipe.next}
-						<a class="pc-btn pc-btn--lg pc-btn--primary" href={stepUrl(recipe.next)} data-sveltekit-noscroll data-sveltekit-keepfocus>Next<ArrowRight size={16} aria-hidden="true" /></a>
+					{#if !last}
+						<a class="pc-btn pc-btn--lg pc-btn--primary" href={stepUrl(step + 1)} onclick={(event) => onstep(event, step + 1)}>Next<ArrowRight size={16} aria-hidden="true" /></a>
 					{:else}
 						<a
 							class="pc-btn pc-btn--lg pc-btn--primary"
 							href="#cook-done"
 							onclick={(e) => {
 								e.preventDefault();
-								doneOpen = true;
+								doneSheet.open = true;
 							}}><CookingPot size={18} aria-hidden="true" />I cooked this</a
 						>
 					{/if}
@@ -269,40 +349,19 @@
 	</div>
 </article>
 
-<Sheet id="ingredients-sheet" title="Ingredients" bind:open={pantryOpen}>
+<Sheet id="ingredients-sheet" title="Ingredients" bind:open={pantrySheet.open}>
 	<p class="pc-section-note top">{toBuy.length ? `${toBuy.length} to buy · checked lines are on hand` : 'Everything counted is on hand.'}</p>
 	{@render ingredients()}
 </Sheet>
 
 <!-- Cook complete -->
-<Sheet id="cook-done" title={receipt ? 'Saved' : 'I cooked this'} bind:open={doneOpen} initiallyOpen={!!receipt || !!message}>
-	{#if receipt}
-		<dl class="pc-card is-flush">
-			<div class="pc-row is-fact">
-				<dt class="pc-row__meta">Food diary</dt>
-				<dd>{receipt.foodLogged ? `Logged ${qty(receipt.servingsEaten)} ${receipt.servingsEaten === 1 ? 'serving' : 'servings'}` : `Not logged · ${receipt.foodSkippedReason ?? 'nutrition unknown'}`}</dd>
-			</div>
-			<div class="pc-row is-fact">
-				<dt class="pc-row__meta">Pantry</dt>
-				<dd>{receipt.deductPantry ? `${receipt.pantryDeducted.length} ${receipt.pantryDeducted.length === 1 ? 'item' : 'items'} used` : 'Left as it was'}</dd>
-			</div>
-		</dl>
-		{#if receipt.pantryDeducted.length}
-			<ul class="pc-card is-flush pc-list">
-				{#each receipt.pantryDeducted as d (d.position)}
-					<li class="pc-row">
-						<span class="pc-row__body"><span class="pc-row__title">{d.itemName}</span><span class="pc-row__meta">−{qty(d.deducted)} {d.unit} · {qty(d.remaining)} left</span></span>
-					</li>
-				{/each}
-			</ul>
-		{/if}
-		{#if receipt.pantrySkipped.length}
-			<p class="pc-section-note">Not taken from the pantry: {receipt.pantrySkipped.map((s) => `${s.line} (${skipText[s.reason] ?? s.reason})`).join(', ')}.</p>
-		{/if}
-		<a class="pc-btn pc-btn--lg pc-btn--primary" bind:this={toDiary} href="/food">Open the diary</a>
+<Sheet id="cook-done" title={receipt ? (receipt.undoneAt ? 'Undone' : receipt.recipeName) : 'I cooked this'} bind:open={doneSheet.open} initiallyOpen={!!receipt || !!message}>
+	{#if done}
+		<div class="done-form"><Receipt {...done} servings={recipe.servings} {requestId} bind:diaryLink={toDiary} /></div>
 	{:else}
 		<form class="done-form" method="POST" action="?/complete" use:enhance={complete}>
-			<input type="hidden" name="requestId" value={requestId} />
+			<input type="hidden" name="requestId" value={cookId} />
+			<input type="hidden" name="step" value={step} />
 			<!-- What the diary will get per serving, and on what basis (or why nothing). -->
 			<p class="pc-callout nutrition">
 				{#if recipe.nutrition.perServing?.kcal != null}
@@ -316,21 +375,28 @@
 			<div class="pc-fields">
 				<label class="pc-field">
 					<span>Servings eaten</span>
-					<input name="servingsEaten" type="number" inputmode="decimal" min="0.05" max="50" step="any" value="1" required />
+					<input name="servingsEaten" class="pc-num" inputmode="decimal" autocomplete="off" bind:value={eaten} oninput={keepDraft} required />
 				</label>
 				<label class="pc-field switch-field">
 					<span>Take ingredients out of the pantry</span>
-					<input class="pc-switch" type="checkbox" role="switch" name="deductPantry" checked />
+					<input class="pc-switch" type="checkbox" role="switch" name="deductPantry" bind:checked={deduct} onchange={keepDraft} />
 				</label>
 			</div>
 			<p class="pc-section-note">
 				{recipe.canLogFood
 					? `Logs to today's diary using the recipe's stated nutrition${recipe.servings ? ` (serves ${recipe.servings})` : ''}.`
 					: "Nothing goes to the diary: this recipe doesn't state its nutrition. Log it by hand in Food if you like."}
-				Only exact amounts come out of the pantry; staples and to-taste lines stay.
+				Staples and to-taste lines stay in the pantry.
 			</p>
-			{#if message}<p class="error" role="alert">{message}</p>{/if}
-			<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+			{#if already}
+				<p class="pc-callout" role="alert">You recorded cooking this {dayTime(already.at)}.</p>
+				<a class="pc-btn pc-btn--lg pc-btn--primary" href={already.href}>See that one</a>
+				<button class="pc-btn pc-btn--lg" name="again" value="1" disabled={saving}>I cooked it again</button>
+			{:else}
+				{#if unanswered}<p class="error" role="alert">No answer. Save again: it won't be recorded twice.</p>
+				{:else if message}<p class="error" role="alert">{message}</p>{/if}
+				<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+			{/if}
 		</form>
 	{/if}
 </Sheet>
@@ -548,17 +614,16 @@
 		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-3);
 	}
-	.done-form input[type='number'] {
-		appearance: textfield;
-		-moz-appearance: textfield;
-	}
 	.switch-field > span {
 		flex: 1;
 		color: var(--ink);
 	}
-	dd {
-		margin: 0;
-		font-weight: 600;
+	.old {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3);
+		margin-bottom: var(--space-3);
 	}
 	.error {
 		color: var(--danger);

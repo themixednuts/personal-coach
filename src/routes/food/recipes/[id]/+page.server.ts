@@ -1,5 +1,6 @@
 import { error } from '@sveltejs/kit';
 import { Effect } from 'effect';
+import { invokeAction, owner } from '#lib/actions/handlers.server.js';
 import { readCookRecipe } from '#lib/server/cooking.js';
 import { whenAvailable } from '#lib/server/effect/errors.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
@@ -27,7 +28,16 @@ export const load: PageServerLoad = async (event) => {
 			suggest({ meal: 'any', q: recipe.dishName || recipe.name, limit: 20 })
 		);
 		const match = page?.items.find((s) => s.id === recipe.id) ?? null;
-		return { recipe, cookable: !!cook, breakdown: match?.breakdown ?? null };
+		return {
+			recipe,
+			cookable: !!cook,
+			/** The step its cook under way is at. */
+			cookingStep: cook?.cook ? Math.min(cook.cook.step, Math.max(1, cook.stepCount)) : null,
+			toBuy:
+				cook?.ingredients.filter((i) => i.pantry.status === 'none' || i.pantry.status === 'short')
+					.length ?? 0,
+			breakdown: match?.breakdown ?? null
+		};
 	});
 	return runLoad(event, program, {
 		notFound: 'Recipe not found.',
@@ -36,6 +46,23 @@ export const load: PageServerLoad = async (event) => {
 };
 
 export const actions: Actions = {
+	/** What it needs and the kitchen lacks goes on the shopping list; doing it again adds nothing. */
+	toList: (event) =>
+		runAction(
+			event,
+			Effect.map(
+				invokeAction(
+					'add_recipe_to_shopping',
+					{ recipeId: event.params.id },
+					{ context: owner, confirmed: true }
+				),
+				(result) => ({ message: result.message ?? '' })
+			),
+			{
+				redirectTo: () => '/food/shopping',
+				failure: () => ({ message: "Couldn't add to your shopping list. Try again." })
+			}
+		),
 	delete: (event) => {
 		const { params } = event;
 		if (!validId(params.id)) error(404, 'Recipe not found.');

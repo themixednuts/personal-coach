@@ -1,8 +1,11 @@
 <script lang="ts">
-	import { Check, CookingPot, ExternalLink, Timer } from '@lucide/svelte';
+	import { enhance } from '$app/forms';
+	import { goto } from '$app/navigation';
+	import { Check, CookingPot, ExternalLink, ShoppingCart, Timer } from '@lucide/svelte';
 	import { macroFitText, nutritionGap, recipeFacts, variationName } from '#lib/recipes.js';
 	import { capital } from '#lib/text.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
+	import { showToast } from '#lib/ui/toast.svelte.js';
 	import { useWebMcp } from '#lib/webmcp/use.svelte.js';
 	import type { PageProps } from './$types.js';
 
@@ -115,7 +118,21 @@
 			<p class="pc-section-note">
 				{macroFitText(b?.macroFit ?? null) ? `${macroFitText(b?.macroFit ?? null)}. ` : ''}Prices and nutrition count only known values.{!b ? ' On-hand marks show once this recipe appears in suggestions.' : ''}
 			</p>
-			{#if data.cookable}<a class="pc-btn pc-btn--lg pc-btn--primary start" href={cookHref}>Start cooking</a>{/if}
+			{#if data.cookable}<a class="pc-btn pc-btn--lg pc-btn--primary start" href={cookHref}>{data.cookingStep ? `Go on cooking, step ${data.cookingStep}` : 'Start cooking'}</a>{/if}
+			{#if data.toBuy}
+				<form
+					class="to-list"
+					method="POST"
+					action="?/toList"
+					use:enhance={() => ({ result }) =>
+						showToast(
+							result.type === 'success' || result.type === 'failure' ? String(result.data?.message) : 'No connection. Try again in a moment.',
+							result.type === 'success' ? { label: 'See it', run: () => goto('/food/shopping') } : undefined
+						)}
+				>
+					<button class="pc-btn pc-btn--lg"><ShoppingCart size={18} aria-hidden="true" />Add {data.toBuy} missing to the shopping list</button>
+				</form>
+			{/if}
 
 			<section aria-labelledby="ingredients-h">
 				<div class="pc-sh">
@@ -331,5 +348,11 @@
 	}
 	.start {
 		margin-top: var(--space-4);
+	}
+	.to-list {
+		margin-top: var(--space-2);
+	}
+	.to-list button {
+		width: 100%;
 	}
 </style>
