@@ -5,6 +5,8 @@
 	import { clockTime, dayTime, shortDay as day } from '#lib/dates.js';
 	import { postAction } from '#lib/ui/action.js';
 	import SettingsForm from '#lib/ui/SettingsForm.svelte';
+	import { BackSheet } from '#lib/sheets/back.svelte.js';
+	import { keepTyping } from '#lib/sheets/typing.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
@@ -68,15 +70,16 @@
 	);
 
 	// ---- Log weight ----
-	let weighOpen = $state(false);
+	const weighSheet = new BackSheet('weigh');
+	const healthSheet = new BackSheet('health');
 	let saving = $state(false);
 	const weigh: SubmitFunction = () => {
 		saving = true;
 		return async ({ result, update }) => {
 			try {
+				if (result.type === 'success') await weighSheet.close();
 				await update();
 				if (result.type === 'success') {
-					weighOpen = false;
 					const logged = result.data?.logged as { weightLb?: number } | undefined;
 					showToast(logged?.weightLb ? `Logged ${lb(logged.weightLb)} lb.` : 'Weight logged.');
 				}
@@ -163,7 +166,7 @@
 			</svg>
 			<p class="pc-footnote empty-note">{entries.length === 1 ? 'One more reading and the trend starts.' : 'Log a weight and the trend starts here.'}</p>
 		{/if}
-		<a class="pc-btn pc-btn--lg pc-btn--primary" href="#weigh" onclick={(e) => { e.preventDefault(); weighOpen = true; }}><Plus size={18} aria-hidden="true" />Log weight</a>
+		<a class="pc-btn pc-btn--lg pc-btn--primary" href="#weigh" onclick={(e) => { e.preventDefault(); weighSheet.open = true; }}><Plus size={18} aria-hidden="true" />Log weight</a>
 	</section>
 
 	<section aria-labelledby="readings-h">
@@ -267,8 +270,8 @@
 </div>
 
 <!-- StWeigh -->
-<Sheet id="weigh" title="Log weight" bind:open={weighOpen} initiallyOpen={!!form?.weigh}>
-	<form class="weigh" method="POST" action="?/weigh" use:enhance={weigh}>
+<Sheet id="weigh" title="Log weight" bind:open={weighSheet.open} initiallyOpen={!!form?.weigh}>
+	<form class="weigh" method="POST" action="?/weigh" use:enhance={weigh} {@attach keepTyping('weigh')}>
 		<input type="hidden" name="requestId" value={data.requestId} />
 		<label class="pc-field big">
 			<span class="pc-sr">Weight in pounds</span>
@@ -298,7 +301,7 @@
 
 <!-- StHealthSheet -->
 {#if health}
-	<Sheet id="health" title="Apple Health" closeLabel="Done">
+	<Sheet id="health" title="Apple Health" bind:open={healthSheet.open} closeLabel="Done">
 		<p class="pc-callout lead">
 			{health.linked
 				? 'Pick what Personal Coach may read and write. iPhone asks once more for each type.'

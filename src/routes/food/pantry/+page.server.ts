@@ -130,9 +130,8 @@ export const actions: Actions = {
 			.filter(Boolean);
 		const place = placeOf(form.get('location'));
 		const draft = { lines: lines.join('\n'), location: place ?? null };
-		if (!lines.length) return fail(422, { add: { ...draft, message: 'Enter what you have.' } });
-		if (lines.length > 50)
-			return fail(422, { add: { ...draft, message: 'Add up to 50 at a time.' } });
+		if (!lines.length) return fail(422, { add: draft, message: 'Enter what you have.' });
+		if (lines.length > 50) return fail(422, { add: draft, message: 'Add up to 50 at a time.' });
 		const program = Effect.map(
 			invokeAction(
 				'add_pantry_lines',
@@ -144,10 +143,8 @@ export const actions: Actions = {
 		return runAction(event, program, {
 			redirectTo: ({ added }) => addedPage(added),
 			failure: (problem) => ({
-				add: {
-					...draft,
-					message: problem.status < 500 ? problem.message : "Couldn't add them. Try again."
-				}
+				add: draft,
+				message: problem.status < 500 ? problem.message : "Couldn't add them. Try again."
 			})
 		});
 	},
@@ -165,8 +162,10 @@ export const actions: Actions = {
 			price: text('price'),
 			location: placeOf(form.get('location')) ?? null
 		};
-		const refuse = (message: string) => fail(422, { item: { ...draft, message } });
+		const refuse = (message: string) => fail(422, { item: draft, message });
 		if (!draft.name && !draft.barcode) return refuse('Name the item or scan its barcode.');
+		if (draft.barcode && !/^\d{6,14}$/.test(draft.barcode))
+			return refuse('A barcode has 6 to 14 digits.');
 		const quantity = typedNumber(draft.quantity);
 		if (quantity === undefined || quantity === 0)
 			return refuse('Enter how much you have, or leave it blank.');
@@ -199,10 +198,8 @@ export const actions: Actions = {
 		return runAction(event, program, {
 			redirectTo: ({ added }) => addedPage(added),
 			failure: (problem) => ({
-				item: {
-					...draft,
-					message: problem.status < 500 ? problem.message : "Couldn't add the item. Try again."
-				}
+				item: draft,
+				message: problem.status < 500 ? problem.message : "Couldn't add the item. Try again."
 			})
 		});
 	},

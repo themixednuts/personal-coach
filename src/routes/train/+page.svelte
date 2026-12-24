@@ -16,6 +16,7 @@
 	import { setupHref, setupTitle } from '#lib/fitness/setup.js';
 	import { focusChoices, minuteChoices, overrideQuery } from '#lib/fitness/overrides.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
+	import { BackSheet } from '#lib/sheets/back.svelte.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import type { PageProps } from './$types.js';
 
@@ -81,6 +82,10 @@
 	$effect(() => {
 		mounted = true;
 	});
+
+	const minutesSheet = new BackSheet('minutes-sheet');
+	const focusSheet = new BackSheet('focus-sheet');
+	const whySheet = new BackSheet('why');
 </script>
 
 <svelte:head>
@@ -277,7 +282,7 @@
 	{/if}
 </div>
 
-<Sheet id="minutes-sheet" title="Length">
+<Sheet id="minutes-sheet" title="Length" bind:open={minutesSheet.open}>
 	<div class="pc-chips" role="group" aria-label="Length">
 		{#each minuteChoices as m (m)}
 			{@render choice(overrideQuery(chosen, { minutes: m }) || '/train', `${m} min`, `${m} min` === minutesText)}
@@ -286,7 +291,7 @@
 	<p class="pc-section-note">Today only.</p>
 </Sheet>
 
-<Sheet id="focus-sheet" title="Focus">
+<Sheet id="focus-sheet" title="Focus" bind:open={focusSheet.open}>
 	<div class="pc-chips" role="group" aria-label="Focus">
 		{@render choice(overrideQuery(chosen, { focus: null }) || '/train', 'Auto', !chosen.focus)}
 		{#each focusChoices as focus (focus)}
@@ -298,7 +303,7 @@
 
 {#if workout}
 	{@const r = workout.rationale}
-	<Sheet id="why" title="Why this">
+	<Sheet id="why" title="Why this" bind:open={whySheet.open}>
 		<dl class="pc-card is-flush facts">
 			<div class="pc-row is-fact"><dt class="pc-row__meta">Day</dt><dd>{dayTypeLabel[workout.dayType]} · {sourceText(r.dayTypeSource)}</dd></div>
 			<div class="pc-row is-fact">

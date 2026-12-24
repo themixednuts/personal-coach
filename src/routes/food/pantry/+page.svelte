@@ -12,6 +12,7 @@
 	import { capital } from '#lib/text.js';
 	import { postAction, problemText } from '#lib/ui/action.js';
 	import BarcodeScanner from '#lib/ui/BarcodeScanner.svelte';
+	import { keepTyping } from '#lib/sheets/typing.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
@@ -58,9 +59,18 @@
 	const itemSheet = new BackSheet('pantry-item');
 	const item = $derived(data.pantry?.find((i) => i.id === (picked ?? data.item)) ?? null);
 	const batches = $derived(item && data.pantry ? sameFood(data.pantry, item).filter((batch) => !isGone(batch)) : []);
+	// `bind:open` below: a plain `open` would be written again by every refresh.
+	/** The batch whose controls show: the first one until another is chosen, '' for none. */
+	let unfolded = $state<string | null>(null);
+	const isUnfolded = (id: string, i: number) => (unfolded === null ? i === 0 : unfolded === id);
+	function unfold(id: string, i: number, open: boolean) {
+		if (open) unfolded = id;
+		else if (isUnfolded(id, i)) unfolded = '';
+	}
 	function open(event: MouseEvent, id: string) {
 		event.preventDefault();
 		picked = id;
+		unfolded = null;
 		itemSheet.open = true;
 	}
 	const onList = $derived(!!item?.foodKey && listed.has(item.foodKey));
@@ -70,7 +80,11 @@
 	const addSheet = new BackSheet('add-item');
 	const draftKey = 'coach:pantry-add';
 	const draft = $derived(form && 'add' in form ? form.add : null);
-	const single = $derived(form && 'item' in form && form.item && 'message' in form.item ? form.item : null);
+	const single = $derived(form && 'item' in form && form.item && 'barcode' in form.item ? form.item : null);
+	/** The form for one item says its own problems. */
+	const oneItem = new Changes();
+	let oneOpen = $derived(!!single);
+	let oneForm = $state<HTMLFormElement>();
 	let lines = $state('');
 	let addedNow = $state<string[]>([]);
 	const added = $derived([...addedNow, ...data.added].flatMap((id) => data.pantry?.find((i) => i.id === id) ?? []));
@@ -107,8 +121,7 @@
 		const refreshed = await refreshKitchen();
 		scanning = false;
 		if (result.type === 'success') return justAdded(result.data);
-		const reason = result.type === 'failure' && (result.data?.item as { message?: string } | undefined)?.message;
-		if (reason) unknown = { code, message: reason };
+		if (result.type === 'failure' && result.status < 500) unknown = { code, message: String(result.data?.message) };
 		else showToast(problemText(result, refreshed, "Couldn't look up that barcode. Try again."));
 	}
 	async function takeOut(id: string, name: string) {
@@ -300,7 +313,7 @@
 				<p class="pc-section-note facts">{facts(batch)}</p>
 				<BatchControls item={batch} requestId={data.requestId} {changes} />
 			{:else}
-				<details class="pc-card batch" name="batch" open={i === 0}>
+				<details class="pc-card batch" name="batch" bind:open={() => isUnfolded(batch.id, i), (open) => unfold(batch.id, i, open)}>
 					<summary>{capital(facts(batch))}</summary>
 					<BatchControls item={batch} requestId={data.requestId} {changes} />
 				</details>
@@ -347,13 +360,13 @@
 		<fieldset class="pc-labelled">
 			<legend>Kept in</legend>
 			<div class="pc-seg">
-				<label><input type="radio" name="location" value="" checked={!draft?.location} />Last place</label>
+				<label><input type="radio" name="location" value="" defaultChecked={!draft?.location} />Last place</label>
 				{#each places as place (place.id)}
-					<label><input type="radio" name="location" value={place.id} checked={draft?.location === place.id} />{place.label}</label>
+					<label><input type="radio" name="location" value={place.id} defaultChecked={draft?.location === place.id} />{place.label}</label>
 				{/each}
 			</div>
 		</fieldset>
-		{#if draft?.message ?? changes.problem}<p class="error" role="alert">{draft?.message ?? changes.problem}</p>{/if}
+		{#if changes.problem ?? (draft && form?.message)}<p class="error" role="alert">{changes.problem ?? form?.message}</p>{/if}
 		<button class="pc-btn pc-btn--lg pc-btn--primary">Add</button>
 	</form>
 	<div aria-live="polite">
@@ -407,25 +420,25 @@
 			</ul>
 		</section>
 	{/if}
-	<details class="one" open={!!single}>
+	<details class="one" bind:open={oneOpen}>
 		<summary>One item with a date or a price</summary>
-		<form class="composer" method="POST" action="?/addItem" use:enhance={changes.submit(justAdded)}>
+		<form class="composer" method="POST" action="?/addItem" bind:this={oneForm} {@attach keepTyping('pantry-item')} use:enhance={oneItem.submit((changed) => { justAdded(changed); oneForm?.reset(); })}>
 			<input type="hidden" name="requestId" value={data.requestId} />
 			<div class="pc-fields">
-				<label class="pc-field"><span>Name</span><input name="name" maxlength="80" autocomplete="off" value={single?.name ?? ''} /></label>
-				<label class="pc-field"><span>Barcode</span><input name="barcode" inputmode="numeric" autocomplete="off" placeholder="Instead of a name" value={single?.barcode ?? ''} /></label>
-				<label class="pc-field"><span>Amount</span><input class="pc-num" name="quantity" inputmode="decimal" autocomplete="off" placeholder="Blank if not known" value={single?.quantity ?? ''} /></label>
-				<label class="pc-field"><span>Unit</span><input name="unit" maxlength="20" autocomplete="off" placeholder="g, can, …" value={single?.unit ?? ''} /></label>
-				<label class="pc-field"><span>Use by</span><input name="expiresOn" type="date" value={single?.expiresOn ?? ''} /></label>
-				<label class="pc-field"><span>Price paid ($)</span><input class="pc-num" name="price" inputmode="decimal" autocomplete="off" placeholder="Optional" value={single?.price ?? ''} /></label>
+				<label class="pc-field"><span>Name</span><input name="name" maxlength="80" autocomplete="off" defaultValue={single?.name ?? ''} /></label>
+				<label class="pc-field"><span>Barcode</span><input name="barcode" inputmode="numeric" autocomplete="off" placeholder="Instead of a name" defaultValue={single?.barcode ?? ''} /></label>
+				<label class="pc-field"><span>Amount</span><input class="pc-num" name="quantity" inputmode="decimal" autocomplete="off" placeholder="Blank if not known" defaultValue={single?.quantity ?? ''} /></label>
+				<label class="pc-field"><span>Unit</span><input name="unit" maxlength="20" autocomplete="off" placeholder="g, can, …" defaultValue={single?.unit ?? ''} /></label>
+				<label class="pc-field"><span>Use by</span><input name="expiresOn" type="date" defaultValue={single?.expiresOn ?? ''} /></label>
+				<label class="pc-field"><span>Price paid ($)</span><input class="pc-num" name="price" inputmode="decimal" autocomplete="off" placeholder="Optional" defaultValue={single?.price ?? ''} /></label>
 			</div>
 			<div class="pc-seg" role="group" aria-label="Kept in">
-				<label><input type="radio" name="location" value="" checked={!single?.location} />Last place</label>
+				<label><input type="radio" name="location" value="" defaultChecked={!single?.location} />Last place</label>
 				{#each places as place (place.id)}
-					<label><input type="radio" name="location" value={place.id} checked={single?.location === place.id} />{place.label}</label>
+					<label><input type="radio" name="location" value={place.id} defaultChecked={single?.location === place.id} />{place.label}</label>
 				{/each}
 			</div>
-			{#if single}<p class="error" role="alert">{single.message}</p>{/if}
+			{#if oneItem.problem ?? (single && form?.message)}<p class="error" role="alert">{oneItem.problem ?? form?.message}</p>{/if}
 			<button class="pc-btn pc-btn--lg">Add item</button>
 		</form>
 	</details>

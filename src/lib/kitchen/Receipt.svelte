@@ -120,7 +120,7 @@
 		<form class="keep" method="POST" action="?/leftovers" use:enhance={changes.submit()}>
 			<input type="hidden" name="requestId" value={requestId} />
 			<input type="hidden" name="cook" value={cook.id} />
-			<div class="pc-field"><label for="keep">Leftover servings</label><input id="keep" class="pc-num" name="servings" inputmode="decimal" autocomplete="off" required value={toKeep || ''} placeholder="0" /></div>
+			<div class="pc-field"><label for="keep">Leftover servings</label><input id="keep" class="pc-num" name="servings" inputmode="decimal" autocomplete="off" required defaultValue={toKeep || ''} placeholder="0" /></div>
 			<div class="places">
 				<button class="pc-btn" name="location" value="fridge">To the fridge</button>
 				<button class="pc-btn" name="location" value="freezer">To the freezer</button>

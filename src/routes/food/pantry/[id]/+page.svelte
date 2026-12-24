@@ -62,7 +62,7 @@
 		<form class="pc-card eat" method="POST" action="?/eat" use:enhance={changes.submit()}>
 			<input type="hidden" name="id" value={left.id} />
 			<input type="hidden" name="requestId" value={data.requestId} />
-			<div class="pc-field"><label for="servings">Servings eaten</label><input id="servings" class="pc-num" name="servings" inputmode="decimal" autocomplete="off" required value={left.quantity !== null && left.quantity < 1 ? left.quantity : 1} /></div>
+			<div class="pc-field"><label for="servings">Servings eaten</label><input id="servings" class="pc-num" name="servings" inputmode="decimal" autocomplete="off" required defaultValue={left.quantity !== null && left.quantity < 1 ? left.quantity : 1} /></div>
 			<button class="pc-btn pc-btn--lg pc-btn--primary">Log it</button>
 		</form>
 	{/if}
@@ -91,14 +91,14 @@
 							<input type="hidden" name="id" value={batch.id} />
 							<input type="hidden" name="version" value={batch.version} />
 							<div class="pc-fields">
-								<label class="pc-field"><span>Name</span><input name="name" maxlength="80" required autocomplete="off" value={batch.name} /></label>
-								<label class="pc-field"><span>Use by</span><input name="expiresOn" type="date" value={batch.expiresOn ?? ''} /></label>
-								<label class="pc-field"><span>Opened</span><input name="openedOn" type="date" max={data.today} value={batch.openedOn ?? ''} /></label>
+								<label class="pc-field"><span>Name</span><input name="name" maxlength="80" required autocomplete="off" defaultValue={batch.name} /></label>
+								<label class="pc-field"><span>Use by</span><input name="expiresOn" type="date" defaultValue={batch.expiresOn ?? ''} /></label>
+								<label class="pc-field"><span>Opened</span><input name="openedOn" type="date" max={data.today} defaultValue={batch.openedOn ?? ''} /></label>
 								{#if !batch.cookId}
 									<div class="pc-field holds">
 										<span aria-hidden="true">One holds</span>
-										<input class="pc-num" name="eachAmount" inputmode="decimal" autocomplete="off" placeholder="400" aria-label="One holds, amount" value={batch.each?.amount ?? ''} />
-										<input name="eachUnit" maxlength="20" autocomplete="off" placeholder="g" aria-label="One holds, unit" value={batch.each?.unit ?? ''} />
+										<input class="pc-num" name="eachAmount" inputmode="decimal" autocomplete="off" placeholder="400" aria-label="One holds, amount" defaultValue={batch.each?.amount ?? ''} />
+										<input name="eachUnit" maxlength="20" autocomplete="off" placeholder="g" aria-label="One holds, unit" defaultValue={batch.each?.unit ?? ''} />
 									</div>
 								{/if}
 							</div>

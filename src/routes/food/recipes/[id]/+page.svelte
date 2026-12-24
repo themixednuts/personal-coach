@@ -72,6 +72,8 @@
 			: [];
 	});
 	const protein = $derived(per?.proteinG ?? null);
+	/** What it makes. An own version keeps the original's words, which no longer say how much. */
+	const madeText = $derived(recipe.derivedFromRecipeId ? (recipe.servings ? `serves ${recipe.servings}` : '') : (recipe.yieldText ?? ''));
 </script>
 
 <svelte:head><title>{recipe.name} · Cook</title></svelte:head>
@@ -137,7 +139,7 @@
 			<section aria-labelledby="ingredients-h">
 				<div class="pc-sh">
 					<h2 class="pc-sh__title" id="ingredients-h">Ingredients</h2>
-					<span class="pc-sh__meta">{b ? `${b.haveCount} of ${b.needCount} on hand` : (recipe.yieldText ?? '')}</span>
+					<span class="pc-sh__meta">{b ? `${b.haveCount} of ${b.needCount} on hand` : madeText}</span>
 				</div>
 				<ul class="pc-card is-flush pc-list">
 					{#each recipe.ingredients as ingredient, index (index)}

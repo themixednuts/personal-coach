@@ -4,6 +4,9 @@
 	import { CookingPot, Link, Search, SlidersHorizontal, X } from '@lucide/svelte';
 	import DishCard from '#lib/kitchen/DishCard.svelte';
 	import { costText, macroFitText, meals, recipeFacts, type Meal, type Suggestion } from '#lib/recipes.js';
+	import { goto } from '$app/navigation';
+	import { BackSheet, here } from '#lib/sheets/back.svelte.js';
+	import { forgetTyping, keepTyping } from '#lib/sheets/typing.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import type { PageProps } from './$types.js';
 
@@ -102,14 +105,26 @@
 		wide: true
 	});
 
+	/** Another filter, with the sheet still open for the next one. */
+	function choose(event: MouseEvent, href: string) {
+		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
+		event.preventDefault();
+		void goto(href, { replaceState: true, reset: false, state: here.state });
+	}
+
 	// ---- Import ----
 	let importing = $state(false);
-	let importOpen = $state(false);
+	const filterSheet = new BackSheet('cook-filters');
+	const importSheet = new BackSheet('import-recipe');
 	const importDraft = $derived(form?.import);
 	const importSubmit: SubmitFunction = () => {
 		importing = true;
-		return async ({ update }) => {
+		return async ({ result, update }) => {
 			try {
+				if (result.type === 'redirect') {
+					forgetTyping('import-recipe');
+					await importSheet.close();
+				}
 				await update();
 			} finally {
 				importing = false;
@@ -121,7 +136,7 @@
 <svelte:head><title>Cook · Food</title></svelte:head>
 
 {#snippet chip(href: string, label: string, on: boolean)}
-	<a class="pc-chip" {href} aria-current={on ? 'true' : undefined} data-sveltekit-noscroll data-sveltekit-replacestate>{label}</a>
+	<a class="pc-chip" {href} aria-current={on ? 'true' : undefined} onclick={(event) => choose(event, href)}>{label}</a>
 {/snippet}
 
 <div class="page cook">
@@ -220,7 +235,7 @@
 	{/if}
 </div>
 
-<Sheet id="cook-filters" title="Filters">
+<Sheet id="cook-filters" title="Filters" bind:open={filterSheet.open}>
 	<p class="pc-caption group">Meal</p>
 	<div class="pc-chips">
 		{@render chip(cookHref({ meal: null, from: 0 }), 'Any meal', !filters.meal)}
@@ -233,8 +248,8 @@
 	</div>
 </Sheet>
 
-<Sheet id="import-recipe" title="Import recipe" bind:open={importOpen} initiallyOpen={!!importDraft}>
-	<form class="composer" method="POST" action="?/import" use:enhance={importSubmit}>
+<Sheet id="import-recipe" title="Import recipe" bind:open={importSheet.open} initiallyOpen={!!importDraft}>
+	<form class="composer" method="POST" action="?/import" use:enhance={importSubmit} {@attach keepTyping('import-recipe')}>
 		<input type="hidden" name="requestId" value={data.requestId} />
 		<label class="pc-field">
 			<span>Recipe URL</span>

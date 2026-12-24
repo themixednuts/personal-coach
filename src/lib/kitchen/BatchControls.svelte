@@ -48,13 +48,13 @@
 				{@render known()}
 				<label class="pc-field">
 					<span>{exact ? 'Amount' : 'There is about'}</span>
-					<input class="pc-num" name="quantity" inputmode="decimal" autocomplete="off" value={item.quantity ?? ''} placeholder="not known" aria-label="How much {item.name} there is{unit ? `, in ${unit}` : ''}" />
+					<input class="pc-num" name="quantity" inputmode="decimal" autocomplete="off" defaultValue={item.quantity ?? ''} placeholder="not known" aria-label="How much {item.name} there is{unit ? `, in ${unit}` : ''}" />
 					{#if unit && !exact}<span class="pc-field__affix">{unit}</span>{/if}
 				</label>
 				{#if exact && !item.cookId}
 					<label class="pc-field unit">
 						<span>Unit</span>
-						<input name="unit" maxlength="20" autocomplete="off" value={item.unit} />
+						<input name="unit" maxlength="20" autocomplete="off" defaultValue={item.unit} />
 					</label>
 				{/if}
 				{#if !counted}<input type="hidden" name="approximate" value="1" />{/if}

@@ -193,7 +193,8 @@
 		return async ({ result, update }) => {
 			if (result.type === 'redirect') {
 				sessionStorage.removeItem(draftKey);
-				await goto(result.location, { invalidateAll: true, replaceState: true });
+				// The receipt takes the place of the open sheet.
+				await goto(result.location, { invalidateAll: true, replaceState: true, state: here.state });
 				showToast('Saved. Enjoy.');
 				await tick();
 				toDiary?.focus();
@@ -385,7 +386,7 @@
 			<p class="pc-section-note">
 				{recipe.canLogFood
 					? `Logs to today's diary using the recipe's stated nutrition${recipe.servings ? ` (serves ${recipe.servings})` : ''}.`
-					: "Nothing goes to the diary: this recipe doesn't state its nutrition. Log it by hand in Food if you like."}
+					: 'You can log it by hand in Food.'}
 				Staples and to-taste lines stay in the pantry.
 			</p>
 			{#if already}

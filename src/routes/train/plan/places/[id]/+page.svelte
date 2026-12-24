@@ -33,7 +33,7 @@
 		<div class="pc-card is-flush group">
 			<label class="name-row">
 				<span>Name</span>
-				<input class="name" name="name" value={place.name} maxlength="40" required autocomplete="off" />
+				<input class="name" name="name" defaultValue={place.name} maxlength="40" required autocomplete="off" />
 			</label>
 			<label class="switch-row">
 				<span>Default place</span>

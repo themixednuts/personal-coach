@@ -6,7 +6,8 @@
 	import { dateLabel } from '#lib/dates.js';
 	import { postAction } from '#lib/ui/action.js';
 	import BarcodeScanner from '#lib/ui/BarcodeScanner.svelte';
-	import { BackSheet } from '#lib/sheets/back.svelte.js';
+	import { BackSheet, here } from '#lib/sheets/back.svelte.js';
+	import { forgetTyping, keepTyping } from '#lib/sheets/typing.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
@@ -18,7 +19,7 @@
 	 */
 	let { data, form }: PageProps = $props();
 	let saving = $state(false);
-	let composing = $state(false);
+	const composing = new BackSheet('log-food');
 	const draft = $derived(form && 'input' in form ? form.input : null);
 	const message = $derived(form && 'message' in form ? form.message : null);
 	// Without JavaScript the page itself offers Undo; with it, a toast does.
@@ -70,7 +71,9 @@
 	const value = (key: 'name' | 'portion' | 'calories' | 'proteinG' | 'carbsG' | 'fatG') =>
 		draft?.[key] ?? (prefill ? String(prefill[key] ?? '') : '');
 	function scanned(code: string) {
-		void goto(`?day=${data.day}&barcode=${encodeURIComponent(code)}#log-food`, { replaceState: true });
+		// What the barcode says replaces what was typed.
+		forgetTyping('log-food');
+		void goto(`?day=${data.day}&barcode=${encodeURIComponent(code)}`, { replaceState: true, state: here.state });
 	}
 	let code = $derived(prefill?.code ?? '');
 	// With JavaScript, Look up sends only the barcode, not the half-filled form.
@@ -114,12 +117,9 @@
 	function compose(event: MouseEvent, to: 'scan' | 'hand' | 'dish') {
 		event.preventDefault();
 		picked = to;
-		composing = true;
+		composing.open = true;
 		if (to === 'hand') requestAnimationFrame(() => nameInput?.focus());
 	}
-	$effect(() => {
-		if (location.hash === '#log-food') composing = true;
-	});
 	// ---- Remove, with Undo ----
 	let list = $state<HTMLElement>();
 	/** The Remove button at a place in the list, or the heading when the list is empty. */
@@ -314,7 +314,7 @@
 	{/if}
 </Sheet>
 
-<Sheet id="log-food" title="Log food" bind:open={composing} initiallyOpen={!!message || !!data.lookup}>
+<Sheet id="log-food" title="Log food" bind:open={composing.open} initiallyOpen={!!message || !!data.lookup}>
 <div class="logger">
 	<div class="pc-seg tabs" role="radiogroup" aria-label="How to log">
 		{#each [['scan', 'Scan'], ['hand', 'By hand'], ['dish', 'Cooked dish']] as const as [value, label] (value)}
@@ -325,6 +325,7 @@
 	<!-- One form. "Look up" is a GET submit of the same form (the server reads `day` and `barcode`), so it works without JavaScript. -->
 	<form
 		class="composer"
+		{@attach keepTyping('log-food')}
 		method="POST"
 		action={`?/log&day=${data.day}`}
 		use:enhance={({ cancel: stop, formData }) => {
@@ -335,9 +336,11 @@
 			const undo = `/food?/remove&day=${data.day}`;
 			return async ({ result, update }) => {
 				try {
-					await update();
-					if (result.type === 'redirect') {
-						composing = false;
+					if (result.type !== 'redirect') await update();
+					else {
+						forgetTyping('log-food');
+						await composing.close();
+						await update();
 						showToast(`Logged ${name}.`, {
 							label: 'Undo',
 							run: async () => {

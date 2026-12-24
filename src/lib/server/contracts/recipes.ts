@@ -175,6 +175,7 @@ export const RecipeDetail = Schema.Struct({
 	cuisine: text,
 	area: text,
 	sample: Schema.Boolean,
+	derivedFromRecipeId: text,
 	yieldText: text,
 	ingredients: Schema.Array(
 		Schema.Struct({

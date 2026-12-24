@@ -12,6 +12,7 @@
 	} from '@lucide/svelte';
 	import { areaLabel, areas, equipmentLabel } from '#lib/fitness/labels.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
+	import { BackSheet } from '#lib/sheets/back.svelte.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import type { PageProps } from './$types.js';
 
@@ -41,6 +42,9 @@
 	const filtered = $derived(!!(data.q || data.muscle || data.equipment));
 	const fmt = (n: number) => new Intl.NumberFormat('en-US').format(n);
 	const equipmentIds = Object.keys(equipmentLabel);
+
+	const muscles = new BackSheet('muscle-filter');
+	const gear = new BackSheet('equipment-filter');
 </script>
 
 <svelte:head><title>Exercises · Train</title></svelte:head>
@@ -130,20 +134,20 @@
 	{/if}
 </div>
 
-<Sheet id="muscle-filter" title="Muscle">
+<Sheet id="muscle-filter" title="Muscle" bind:open={muscles.open}>
 	<div class="pc-chips">
-		<a class="pc-chip" href={href({ muscle: null })} aria-current={!data.muscle ? 'true' : undefined}>All</a>
+		<a class="pc-chip" data-sveltekit-replacestate href={href({ muscle: null })} aria-current={!data.muscle ? 'true' : undefined}>All</a>
 		{#each areas as area (area)}
-			<a class="pc-chip" href={href({ muscle: area })} aria-current={data.muscle === area ? 'true' : undefined}>{areaLabel[area]}</a>
+			<a class="pc-chip" data-sveltekit-replacestate href={href({ muscle: area })} aria-current={data.muscle === area ? 'true' : undefined}>{areaLabel[area]}</a>
 		{/each}
 	</div>
 </Sheet>
 
-<Sheet id="equipment-filter" title="Equipment">
+<Sheet id="equipment-filter" title="Equipment" bind:open={gear.open}>
 	<div class="pc-chips">
-		<a class="pc-chip" href={href({ equipment: null })} aria-current={!data.equipment ? 'true' : undefined}>All</a>
+		<a class="pc-chip" data-sveltekit-replacestate href={href({ equipment: null })} aria-current={!data.equipment ? 'true' : undefined}>All</a>
 		{#each equipmentIds as id (id)}
-			<a class="pc-chip" href={href({ equipment: id })} aria-current={data.equipment === id ? 'true' : undefined}>{equipmentLabel[id]}</a>
+			<a class="pc-chip" data-sveltekit-replacestate href={href({ equipment: id })} aria-current={data.equipment === id ? 'true' : undefined}>{equipmentLabel[id]}</a>
 		{/each}
 	</div>
 </Sheet>

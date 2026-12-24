@@ -1,6 +1,7 @@
 import { browser } from '$app/env';
 import { afterNavigate, pushState, replaceState } from '$app/navigation';
 import { page } from '$app/state';
+import { untrack } from 'svelte';
 
 declare global {
 	namespace App {
@@ -18,6 +19,10 @@ declare global {
  */
 class Here {
 	state = $state.raw<App.PageState>({});
+	/** A step was just added, which `page.state` hasn't heard of yet. */
+	#entering = false;
+	/** Whether the page has arrived: before that the router takes no steps. */
+	ready = false;
 
 	constructor() {
 		// After SvelteKit's own listener.
@@ -27,16 +32,22 @@ class Here {
 	/** Call while a component that reads `state` is being set up. */
 	follow() {
 		afterNavigate(() => {
-			this.state = page.state;
+			// A reload shows no sheet, but the browser's history would still know of the open one.
+			if (!this.ready) replaceState('', {});
+			this.ready = true;
+			// A link to `#id` opened its sheet a moment ago.
+			if (!this.#entering) this.state = page.state;
 		});
 	}
 
-	/** Adds a step, or changes this one. Throws while the router isn't ready. */
+	/** Adds a step, or changes this one. Only once `ready`. */
 	enter(url: string, change: App.PageState, replace = false) {
 		const state = { ...this.state, ...change };
 		if (replace) replaceState(url, state);
 		else pushState(url, state);
 		this.state = state;
+		this.#entering = true;
+		setTimeout(() => (this.#entering = false));
 	}
 }
 export const here = new Here();
@@ -47,7 +58,7 @@ export const here = new Here();
  * takes the first one's place.
  */
 export class BackSheet {
-	/** Opened before the router was ready (a link to `#id` from elsewhere): not in the history. */
+	/** Opened while the page was still arriving (a reload, a typed address): not in the history. */
 	#plain = $state(false);
 	#name: string;
 	constructor(name: string) {
@@ -58,16 +69,18 @@ export class BackSheet {
 		return this.#plain || here.state.sheet === this.#name;
 	}
 	set open(open: boolean) {
-		if (open === this.open) return;
+		// The shared sheet opens itself in an effect, which would run again at every close.
+		if (open === untrack(() => this.open)) return;
 		if (!open) {
+			// The shared sheet closes the server's open dialog to make a modal of it, and hears of
+			// that close when it is open again.
+			const said = window.event;
+			if (said?.type === 'close' && (said.target as HTMLDialogElement).open) return;
 			void this.close();
 			return;
 		}
-		try {
-			here.enter('', { sheet: this.#name }, !!here.state.sheet);
-		} catch {
-			this.#plain = true;
-		}
+		if (here.ready) untrack(() => here.enter('', { sheet: this.#name }, !!here.state.sheet));
+		else this.#plain = true;
 	}
 	/** Done once the page is back at its own step: a refresh started before that is dropped. */
 	close(): Promise<void> {
