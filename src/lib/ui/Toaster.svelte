@@ -13,6 +13,21 @@
 		button.focus({ preventScroll: true });
 		if (!button.matches(':focus-visible')) button.blur();
 	}
+	/** Keeps the message in the sheet that's open, where it can be pressed and is read out. */
+	function followSheet(toaster: HTMLElement) {
+		const home = toaster.parentElement!;
+		$effect(() => {
+			void toast.current;
+			const sheets = document.querySelectorAll<HTMLElement>('dialog:modal');
+			const place = sheets[sheets.length - 1] ?? home;
+			if (toaster.parentElement !== place) place.append(toaster);
+			if (place === home) return;
+			const back = () => home.append(toaster);
+			place.addEventListener('close', back, { once: true });
+			return () => place.removeEventListener('close', back);
+		});
+		return () => home.append(toaster);
+	}
 	type Action = NonNullable<NonNullable<typeof toast.current>['action']>;
 	async function goBack(action: Action) {
 		await tick();
@@ -31,7 +46,11 @@
 	}
 </script>
 
-<div class="toaster" role="status" aria-live="polite" aria-atomic="true">
+<!--
+	A sheet is a modal dialog: everything outside it is under it, inert and unread. As a popover the
+	toaster can be lifted above one, but it stays inert, so with a sheet open it moves into that sheet.
+-->
+<div class="toaster" role="status" aria-live="polite" aria-atomic="true" {@attach followSheet}>
 	{#if toast.current}
 		{@const current = toast.current}
 		{#key current.id}
