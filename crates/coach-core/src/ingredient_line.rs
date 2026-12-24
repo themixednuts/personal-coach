@@ -225,14 +225,14 @@ pub fn parse_parts(measure: &str, item: &str) -> Ingredient {
     if let Some(note) = parsed_measure.note {
         notes.push(note);
     }
-    Ingredient {
+    in_cloves(Ingredient {
         line,
         quantity: parsed_measure.quantity,
         quantity_max: parsed_measure.quantity_max,
         unit: parsed_measure.unit,
         item: (!item.is_empty()).then_some(item),
         note: (!notes.is_empty()).then(|| notes.join("; ")),
-    }
+    })
 }
 
 fn bounded(value: f64) -> Option<Quantity> {
@@ -302,6 +302,35 @@ fn named(mut ingredient: Ingredient, read: Measure<'_>) -> Ingredient {
     ingredient.unit = read.unit;
     ingredient.item = (!item.is_empty()).then_some(item);
     ingredient.note = (!notes.is_empty()).then(|| notes.join("; "));
+    in_cloves(ingredient)
+}
+
+/// "3 large garlic cloves" and "2 medium cloves garlic" are cloves of garlic. Without this they
+/// would be 3 of a food called "large garlic clove", which nobody has.
+fn in_cloves(mut ingredient: Ingredient) -> Ingredient {
+    let Some(item) = ingredient.item.as_deref() else {
+        return ingredient;
+    };
+    let mut garlic = None;
+    let mut cloves = false;
+    for word in item.split(' ') {
+        match word.to_lowercase().as_str() {
+            "garlic" => garlic = Some(word.to_owned()),
+            "clove" | "cloves" => cloves = true,
+            "small" | "medium" | "large" | "big" | "fat" => {}
+            _ => return ingredient,
+        }
+    }
+    let unit = ingredient.unit.as_deref();
+    // "5 chopped cloves" of "Garlic", as TheMealDB splits it.
+    let cloves = cloves
+        || ingredient.note.as_deref().is_some_and(|note| {
+            unit.is_none() && note.to_lowercase().split(' ').any(|word| word == "cloves")
+        });
+    if cloves && garlic.is_some() && unit.is_none_or(|unit| unit == "clove") {
+        ingredient.item = garlic;
+        ingredient.unit = ingredient.quantity.map(|_| "clove".to_owned());
+    }
     ingredient
 }
 
@@ -461,6 +490,47 @@ mod tests {
 
     fn s(value: &str) -> Option<String> {
         Some(value.to_owned())
+    }
+
+    #[test]
+    fn garlic_cloves_are_cloves_of_garlic() {
+        let read = |parsed: Ingredient| (parsed.quantity, parsed.unit, parsed.item);
+        let garlic = |n: f64, item: &str| (q(n), s("clove"), s(item));
+        for (line, n) in [
+            ("3 garlic cloves, minced", 3.0),
+            ("4 large garlic cloves", 4.0),
+            ("2 medium cloves garlic", 2.0),
+            ("1 garlic clove", 1.0),
+        ] {
+            assert_eq!(read(parse(line)), garlic(n, "garlic"), "{line}");
+        }
+        assert_eq!(
+            read(parse_parts("8", "Garlic Clove")),
+            garlic(8.0, "Garlic")
+        );
+        assert_eq!(
+            read(parse_parts("2 cloves", "Garlic Clove")),
+            garlic(2.0, "Garlic")
+        );
+        assert_eq!(
+            read(parse_parts("5 chopped cloves", "Garlic")),
+            garlic(5.0, "Garlic")
+        );
+        // The spice, and garlic measured another way.
+        assert_eq!(read(parse("4 cloves")).1, s("clove"));
+        assert_eq!(
+            read(parse_parts("4", "Cloves")),
+            (q(4.0), None, s("Cloves"))
+        );
+        assert_eq!(
+            read(parse_parts("1 tsp", "Garlic")),
+            (q(1.0), s("tsp"), s("Garlic"))
+        );
+        assert_eq!(read(parse("1 head garlic")).1, None);
+        assert_eq!(
+            read(parse("2 garlic clove skins")).2,
+            s("garlic clove skins")
+        );
     }
 
     #[test]

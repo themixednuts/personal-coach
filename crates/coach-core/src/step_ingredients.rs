@@ -1065,7 +1065,7 @@ mod tests {
         one(
             &["2 onions", "3 garlic cloves", "1 tsp cumin", "500 g rice"],
             "Add the onions, garlic and cumin.",
-            &["onions", "garlic cloves", "cumin"],
+            &["onions", "garlic", "cumin"],
         );
         one(
             &["2 tbsp extra virgin olive oil", "6 bone-in chicken thighs"],
