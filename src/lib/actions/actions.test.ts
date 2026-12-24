@@ -481,6 +481,28 @@ describe('the server applies the tier', () => {
 		})
 	);
 
+	it.effect(
+		'a career step without a day is due today, since the server keeps none without one',
+		() =>
+			Effect.gen(function* () {
+				const api = fakeCoachApi(answer);
+				yield* Effect.all([
+					invokeAction('add_career_lead', {
+						company: 'Pretend Pots',
+						role: 'Potter',
+						next: 'Call'
+					}),
+					invokeAction('set_career_next_step', { leadId: 'northwind', version: 1, text: 'Call' })
+				]).pipe(Effect.provide(api.layer));
+				for (const { body } of api.seen)
+					assert.match(
+						(body as { nextStep: { dueOn: string } }).nextStep.dueOn,
+						/^\d{4}-\d{2}-\d{2}$/
+					);
+				assert.strictEqual(api.seen.length, 2);
+			})
+	);
+
 	it.effect('an unknown action is refused', () =>
 		Effect.gen(function* () {
 			const error = yield* Effect.flip(invokeAction('drop_tables', {}));

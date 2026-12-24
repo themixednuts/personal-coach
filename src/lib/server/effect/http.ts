@@ -104,7 +104,12 @@ const refusedWebApp =
 
 function toError(method: Method, path: string, status: number, raw: string): CoachError {
 	const body = errorBody(raw);
-	const message = text(body.message) ?? text(raw) ?? `The coach service answered ${status}.`;
+	const said = text(body.message) ?? text(raw);
+	// The web framework's own refusal: about a field's type, not for the owner.
+	const message =
+		!said || /^Failed to (deserialize|parse)/.test(said)
+			? "The coach couldn't read that. Reload and try again."
+			: said;
 	if (status === 422) {
 		const fields: Record<string, string> = {};
 		if (Array.isArray(body.errors))

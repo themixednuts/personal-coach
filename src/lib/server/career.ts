@@ -15,12 +15,15 @@ const leadPath = (id: string, suffix = '') => `/v1/career/${segment(id)}${suffix
 
 export const readLead = (id: string) => get(leadPath(id), Lead);
 
+/** The server keeps no step without a day. */
+type NextStep = { text: string; dueOn: string; time: string | null };
+
 export type NewLead = {
 	requestId: string;
 	company: string;
 	role: string;
 	stage: Stage;
-	nextStep?: { text: string; dueOn: string | null; time: string | null };
+	nextStep?: NextStep;
 };
 
 export const createLead = (input: NewLead) => send('POST', '/v1/career', input, LeadRef);
@@ -28,7 +31,7 @@ export const createLead = (input: NewLead) => send('POST', '/v1/career', input, 
 export type LeadChanges = {
 	version: number;
 	stage?: Stage;
-	nextStep?: { text: string; dueOn: string | null; time: string | null } | null;
+	nextStep?: NextStep | null;
 };
 
 /** A stale version is a 409. */

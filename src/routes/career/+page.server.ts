@@ -66,7 +66,7 @@ export const actions: Actions = {
 		const role = text(form, 'role');
 		const next = text(form, 'next');
 		const dueOn = text(form, 'dueOn');
-		const draft = { company, role, next, dueOn };
+		const draft = { company, role, next, dueOn: dueOn || today() };
 		if (!company || !role)
 			return fail(422, { create: { ...draft, message: 'Add the company and the role.' } });
 		return runAction(

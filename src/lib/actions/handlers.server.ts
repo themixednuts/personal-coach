@@ -374,7 +374,7 @@ const handlers = {
 				role: input.role,
 				stage: 'sourced',
 				...(input.next
-					? { nextStep: { text: input.next, dueOn: input.dueOn ?? null, time: null } }
+					? { nextStep: { text: input.next, dueOn: input.dueOn ?? today(), time: null } }
 					: {})
 			}),
 			(lead) => ({
@@ -408,7 +408,7 @@ const handlers = {
 			updateLead(input.leadId, {
 				version: input.version,
 				nextStep: input.text
-					? { text: input.text, dueOn: input.dueOn ?? null, time: input.time ?? null }
+					? { text: input.text, dueOn: input.dueOn ?? today(), time: input.time ?? null }
 					: null
 			}),
 			{

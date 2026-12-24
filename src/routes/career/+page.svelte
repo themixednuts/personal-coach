@@ -416,7 +416,7 @@
 						</label>
 						<label class="pc-field">
 							<span>Due</span>
-							<input name="dueOn" type="date" value={lead.nextStep?.dueOn ?? ''} />
+							<input name="dueOn" type="date" value={lead.nextStep?.dueOn ?? data.today} />
 						</label>
 						<label class="pc-field">
 							<span>Time</span>
@@ -478,7 +478,7 @@
 			</label>
 			<label class="pc-field">
 				<span>Due</span>
-				<input name="dueOn" type="date" value={form && 'create' in form ? form.create?.dueOn : ''} />
+				<input name="dueOn" type="date" value={form && 'create' in form ? form.create?.dueOn : data.today} />
 			</label>
 		</div>
 		{#if form && 'create' in form && form.create?.message}<p class="error" role="alert">{form.create.message}</p>{/if}
