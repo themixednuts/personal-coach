@@ -12,6 +12,7 @@ pub mod fdc;
 pub mod fitness;
 pub mod food;
 pub mod goals;
+pub mod health_facts;
 pub mod health_import;
 pub mod ingredient_line;
 pub mod kitchen;
