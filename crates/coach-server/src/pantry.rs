@@ -7,6 +7,8 @@
 //!   `POST /events/{seq}/undo` takes one back.
 //! - `POST /{id}/consume` takes some or, without an amount, all of it: `used` or `threwOut`.
 //!   `POST /{id}/check` says it is still there as it was.
+//! - `POST /lines` adds several at once, as typed: "2 cans black beans". An add without a
+//!   `location` goes where that food was kept last.
 //! - `GET /past` is what was added before, to add again; `GET /bought` is what Money's grocery
 //!   purchases say was bought and hasn't been put away.
 //! - Leftovers are batches of servings (`leftovers`): `POST /{id}/eat`.
@@ -26,13 +28,14 @@ use axum::{
 };
 use coach_core::{
     barcode::{Scan, Symbology, parse_scan},
+    ingredient_line::{self, Amount},
     kitchen::{self, COUNT_UNIT, EventKind, Snapshot},
     suggest::{compact_key, match_key},
     sync::EntityType,
     units::{Quantity, base_factor, canonical_unit},
 };
 use drizzle::core::{
-    desc,
+    asc, desc,
     expr::{alias, eq, gte, in_array, is_null, max},
 };
 use serde::{Deserialize, Deserializer, Serialize};
@@ -59,6 +62,7 @@ type Reply = (StatusCode, String);
 pub fn routes(foods: Foods) -> Router {
     Router::new()
         .route("/", get(list).post(add))
+        .route("/lines", post(add_lines))
         .route("/past", get(past))
         .route("/bought", get(bought))
         .route("/events/{seq}/undo", post(undo))
@@ -461,7 +465,9 @@ struct NewItem {
     approximate: bool,
     #[serde(default)]
     unit: Option<String>,
-    location: Location,
+    /// Where that food was kept last, when left out.
+    #[serde(default)]
+    location: Option<Location>,
     #[serde(default)]
     expires_on: Option<String>,
     /// What was paid; `amount`/`unit` default to the quantity and unit being added.
@@ -481,7 +487,7 @@ struct AddRequest {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     approximate: bool,
     unit: Option<String>,
-    location: Location,
+    location: Option<Location>,
     expires_on: Option<String>,
     price: Option<PriceInput>,
 }
@@ -663,6 +669,10 @@ async fn add(State(foods): State<Foods>, Json(input): Json<NewItem>) -> Result<R
             if let Some(saved) = receipt(tx, s, &request_id, &body)? {
                 return Ok(saved);
             }
+            let location = match location {
+                Some(location) => location,
+                None => LastPlaces::load(tx, s)?.of(&name, brand.as_deref()),
+            };
             let id = insert(
                 tx,
                 s,
@@ -707,6 +717,165 @@ async fn add(State(foods): State<Foods>, Json(input): Json<NewItem>) -> Result<R
         .await
         .map_err(unavailable)?;
     Ok(respond(saved))
+}
+
+// ---- Several at once ----
+
+/// The most lines added at once.
+const MAX_LINES: usize = 50;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct NewLines {
+    request_id: String,
+    /// "2 cans black beans", or a name alone when it isn't known how much.
+    lines: Vec<String>,
+    /// Where each food was kept last, when left out.
+    #[serde(default)]
+    location: Option<Location>,
+}
+
+/// What a typed line says there is.
+struct Typed {
+    line: String,
+    name: String,
+    quantity: Option<Quantity>,
+    unit: String,
+}
+
+fn read_line(line: &str) -> Result<Typed, Reply> {
+    let about = |(status, message): Reply| (status, format!("“{line}”: {message}"));
+    let Amount {
+        name,
+        quantity,
+        unit,
+    } = ingredient_line::stock(line);
+    let name = clean_name(&name)
+        .map_err(about)?
+        .ok_or_else(|| about(invalid("Name the item.")))?;
+    let unit = clean_unit(unit.as_deref().unwrap_or(COUNT_UNIT)).map_err(about)?;
+    if let Some(quantity) = quantity {
+        if quantity.is_zero() {
+            return Err(about(invalid("Enter how much you have, or only its name.")));
+        }
+        check_amount(quantity, &unit).map_err(about)?;
+    }
+    Ok(Typed {
+        line: line.to_owned(),
+        name,
+        quantity,
+        unit,
+    })
+}
+
+/// Adds every line, or none when one can't be read. Sent again, it answers what it added.
+async fn add_lines(
+    State(foods): State<Foods>,
+    Json(input): Json<NewLines>,
+) -> Result<Json<Vec<Item>>, Reply> {
+    // Each line has its own request id under this one.
+    if !valid_request_id(&input.request_id) || input.request_id.len() > 60 {
+        return Err(invalid("Reload and try again."));
+    }
+    let typed = input
+        .lines
+        .iter()
+        .map(|line| line.trim())
+        .filter(|line| !line.is_empty())
+        .map(read_line)
+        .collect::<Result<Vec<_>, _>>()?;
+    if typed.is_empty() {
+        return Err(invalid("Enter what you have."));
+    }
+    if typed.len() > MAX_LINES {
+        return Err(invalid(format!("Add up to {MAX_LINES} at a time.")));
+    }
+    foods
+        .db()
+        .write(move |tx, s| {
+            let places = LastPlaces::load(tx, s)?;
+            let mut added = Vec::with_capacity(typed.len());
+            for (at, typed) in typed.into_iter().enumerate() {
+                let request_id = format!("{}-{at}", input.request_id);
+                let body =
+                    serde_json::to_string(&(&typed.line, input.location.map(Location::as_str)))?;
+                match receipt(tx, s, &request_id, &body)? {
+                    Some(Saved::Conflict) => return Ok(None),
+                    Some(Saved::Created(item) | Saved::Existing(item)) => {
+                        added.push(item);
+                        continue;
+                    }
+                    None => {}
+                }
+                let location = input
+                    .location
+                    .unwrap_or_else(|| places.of(&typed.name, None));
+                let id = insert(
+                    tx,
+                    s,
+                    NewBatch {
+                        request_id: &request_id,
+                        request_body: &body,
+                        product_id: None,
+                        gtin: None,
+                        cook_id: None,
+                        batch: Snapshot {
+                            name: typed.name,
+                            quantity: typed.quantity,
+                            approximate: false,
+                            unit: typed.unit,
+                            location: location.as_str().to_owned(),
+                            expires_on: None,
+                            opened_on: None,
+                            each: None,
+                            removed: false,
+                        },
+                    },
+                )?;
+                added.push(find(tx, s, &id)?.ok_or_else(|| vanished("the new item"))?);
+            }
+            Ok(Some(added))
+        })
+        .await
+        .map_err(unavailable)?
+        .map(Json)
+        .ok_or((
+            StatusCode::CONFLICT,
+            "These were already added with different details. Reload to add more.".into(),
+        ))
+}
+
+/// Where each food was kept last.
+struct LastPlaces(HashMap<String, Location>);
+
+impl LastPlaces {
+    fn load(tx: &Tx<'_>, s: Schema) -> DbResult<Self> {
+        let products = Products::load(tx, s)?;
+        let rows: Vec<SelectPantryItem> = tx
+            .select(())
+            .from(s.pantry_item)
+            .r#where(is_null(s.pantry_item.cook_id))
+            .order_by((asc(s.pantry_item.added_at), asc(s.pantry_item.id)))
+            .all()?;
+        Ok(Self(
+            rows.into_iter()
+                .filter_map(|row| {
+                    let brand = products
+                        .of(&row)
+                        .and_then(|product| product.payload.brand.as_deref());
+                    let key = compact_key(&match_key(&row.name, brand)?);
+                    Some((key, Location::parse(&row.location)?))
+                })
+                .collect(),
+        ))
+    }
+
+    /// The pantry, for a food that is new.
+    fn of(&self, name: &str, brand: Option<&str>) -> Location {
+        match_key(name, brand)
+            .and_then(|key| self.0.get(&compact_key(&key)).copied())
+            .unwrap_or(Location::Pantry)
+    }
 }
 
 /// A batch to put in the kitchen.
@@ -773,6 +942,25 @@ enum Priced {
     Invalid(&'static str),
 }
 
+/// What was brought in, which is what a price paid is for: some may be used by now.
+fn added(tx: &Tx<'_>, s: Schema, row: &SelectPantryItem) -> DbResult<(Option<Quantity>, String)> {
+    let events = s.pantry_event;
+    let line: Option<SelectPantryEvent> = tx
+        .select(())
+        .from(events)
+        .r#where((
+            eq(events.item_id, &row.id),
+            eq(events.kind, EventKind::Added.as_str()),
+        ))
+        .order_by(asc(events.seq))
+        .get()?;
+    let (milli, unit) = line.map_or_else(
+        || (row.quantity_milli, row.unit.clone()),
+        |line| (line.after_milli, line.unit),
+    );
+    Ok((milli.and_then(Quantity::from_milli), unit))
+}
+
 /// Records what was paid for an item added without a price. One price per item: a second,
 /// different one is 409 (delete the first through `/v1/prices/{id}` to correct it).
 async fn add_price(
@@ -816,11 +1004,8 @@ async fn add_price(
                     "This item already has a price. Delete it to enter a different one.",
                 ));
             }
-            let quantity = row
-                .quantity_milli
-                .and_then(Quantity::from_milli)
-                .unwrap_or_default();
-            let price = match prices::clean(&price_input, quantity, &row.unit) {
+            let (quantity, unit) = added(tx, s, &row)?;
+            let price = match prices::clean(&price_input, quantity.unwrap_or_default(), &unit) {
                 Ok(price) => price,
                 Err(message) => return Ok(Priced::Invalid(message)),
             };
@@ -1329,7 +1514,7 @@ async fn past(State(foods): State<Foods>) -> Result<Json<Vec<Past>>, Reply> {
                 out.push(Past {
                     food_key,
                     name: item.name,
-                    quantity,
+                    quantity: quantity.filter(|quantity| !quantity.is_zero()),
                     unit,
                     location: item.location,
                     product_id: item.product_id,
@@ -1389,7 +1574,7 @@ async fn bought(State(foods): State<Foods>) -> Result<Json<Vec<Bought>>, Reply> 
             Ok(rows
                 .into_iter()
                 .map(|(price, ingredient)| Bought {
-                    request_id: format!("bought-{}", price.id),
+                    request_id: price.id,
                     name: sentence_case(&ingredient.name_key),
                     quantity: Quantity::from_milli(price.package_milli).unwrap_or_default(),
                     unit: price.package_unit,

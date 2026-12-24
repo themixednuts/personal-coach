@@ -259,6 +259,8 @@ pub struct Request<'a> {
     pub cuisine: Option<&'a str>,
     pub max_minutes: Option<u32>,
     pub cook_now: bool,
+    /// Only dishes that use one of these foods (space-folded keys), most of them first.
+    pub uses: &'a [String],
     /// Already folded with `recipe_identity::fold_text`.
     pub q: Option<&'a str>,
     pub remaining: Remaining,
@@ -367,6 +369,8 @@ pub struct Suggestion<'c> {
     /// Non-deleted variations of the dish, including ones this request filtered out.
     pub variation_count: usize,
     pub breakdown: Breakdown,
+    /// Which of the request's `uses` it needs.
+    pub uses: Vec<&'c str>,
     pub reasons: Vec<String>,
 }
 
@@ -444,38 +448,63 @@ pub fn suggest<'c>(
     candidates: &'c [Candidate],
     pantry: &Pantry,
     prices: &[PackagePrice],
-    request: &Request<'_>,
+    request: &Request<'c>,
 ) -> Vec<Suggestion<'c>> {
     let mut variation_counts: HashMap<&str, usize> = HashMap::new();
     for candidate in candidates {
         *variation_counts.entry(&candidate.dish_id).or_default() += 1;
     }
     let staples = Staples::new(request.pantry_staples);
-    let mut ranked: Vec<(&Candidate, Breakdown)> = candidates
+    let mut ranked: Vec<(&Candidate, Breakdown, Vec<&'c str>)> = candidates
         .iter()
         .filter(|candidate| passes_filters(candidate, request))
         .map(|candidate| {
             (
                 candidate,
                 assess(candidate, pantry, prices, request, &staples),
+                uses(candidate, request.uses, &staples),
             )
         })
-        .filter(|(_, breakdown)| {
-            !request.cook_now || (breakdown.need_count > 0 && breakdown.missing.is_empty())
+        .filter(|(_, breakdown, uses)| {
+            (!request.cook_now || (breakdown.need_count > 0 && breakdown.missing.is_empty()))
+                && (request.uses.is_empty() || !uses.is_empty())
         })
         .collect();
-    ranked.sort_by(|a, b| order(a, b, request));
+    ranked.sort_by(|a, b| {
+        (b.2.len().cmp(&a.2.len())).then_with(|| order((a.0, &a.1), (b.0, &b.1), request))
+    });
 
     let mut seen: HashSet<&str> = HashSet::new();
     ranked
         .into_iter()
-        .filter(|(candidate, _)| seen.insert(&candidate.dish_id))
-        .map(|(candidate, breakdown)| Suggestion {
+        .filter(|(candidate, ..)| seen.insert(&candidate.dish_id))
+        .map(|(candidate, breakdown, uses)| Suggestion {
             candidate,
             variation_count: variation_counts[candidate.dish_id.as_str()],
             reasons: reasons(candidate, &breakdown, request),
             breakdown,
+            uses,
         })
+        .collect()
+}
+
+/// Which of the foods a recipe needs. An optional sprinkle of one doesn't use it up.
+fn uses<'c>(candidate: &Candidate, foods: &'c [String], staples: &Staples) -> Vec<&'c str> {
+    if foods.is_empty() {
+        return Vec::new();
+    }
+    let needed: HashSet<String> = candidate
+        .lines
+        .iter()
+        .filter_map(|line| {
+            let key = line.key()?;
+            (staples.not_counted(line, Some(&key)).is_none()).then(|| compact_key(&key))
+        })
+        .collect();
+    foods
+        .iter()
+        .map(String::as_str)
+        .filter(|food| needed.contains(*food))
         .collect()
 }
 
@@ -668,8 +697,8 @@ fn macro_fit(candidate: &Candidate, remaining: Remaining) -> Option<MacroFit> {
 }
 
 fn order(
-    (a, a_facts): &(&Candidate, Breakdown),
-    (b, b_facts): &(&Candidate, Breakdown),
+    (a, a_facts): (&Candidate, &Breakdown),
+    (b, b_facts): (&Candidate, &Breakdown),
     request: &Request<'_>,
 ) -> Ordering {
     let cost = |facts: &Breakdown| (facts.cost_cents.is_none(), facts.cost_cents);

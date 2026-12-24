@@ -21,6 +21,9 @@ export type PantryLocation = (typeof pantryLocations)[number];
 /** Every batch in the kitchen, and those that ran out: soonest expiry first. */
 export const listPantry = get('/v1/pantry', Pantry);
 
+/** The same, with those that were removed. */
+export const listEveryItem = get('/v1/pantry?includeDeleted=true', Pantry);
+
 /** What was added before, to add again. */
 export const pastItems = get('/v1/pantry/past', PantryPast);
 
@@ -29,7 +32,8 @@ export const boughtItems = get('/v1/pantry/bought', PantryBought);
 
 export type NewPantryItem = {
 	requestId: string;
-	location: PantryLocation;
+	/** Left out, where that food was kept last. */
+	location?: PantryLocation;
 	barcode?: string;
 	name?: string;
 	/** Left out when it isn't known how much. */
@@ -43,6 +47,13 @@ export type NewPantryItem = {
 /** The server resolves a barcode to a product; a missing unit or name is a 422. */
 export const addPantryItem = (input: NewPantryItem) =>
 	send('POST', '/v1/pantry', input, PantryItem);
+
+/** Several at once, as typed ("2 cans black beans"). One that can't be read is a 422 and adds none. */
+export const addPantryLines = (input: {
+	requestId: string;
+	lines: readonly string[];
+	location?: PantryLocation;
+}) => send('POST', '/v1/pantry/lines', input, Pantry);
 
 const itemPath = (id: string, suffix = '') => `/v1/pantry/${segment(id)}${suffix}`;
 

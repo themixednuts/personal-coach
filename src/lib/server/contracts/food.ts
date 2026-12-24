@@ -82,6 +82,7 @@ export const PantryItem = Schema.Struct({
 	/** Leftovers: the cook they came from. */
 	cookId: Schema.NullOr(Schema.String),
 	addedAt: Schema.String,
+	updatedAt: Schema.String,
 	/** When the owner last said how much there is, or that it is still there. */
 	seenAt: Schema.String,
 	/** The newest line of its history: after a change, the one to undo. */

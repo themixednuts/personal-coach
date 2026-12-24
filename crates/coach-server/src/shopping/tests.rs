@@ -199,3 +199,29 @@ async fn lines_are_edited_by_version_and_removed_and_restored() {
         assert_eq!(kitchen.send("POST", "/v1/shopping", bad).await.0, 422);
     }
 }
+
+#[tokio::test]
+async fn an_amount_typed_with_the_name_is_read() {
+    let kitchen = Kitchen::new("shopping-typed").await;
+    for (at, (typed, name, quantity, unit)) in [
+        (
+            "2 cans black beans",
+            "black beans",
+            json!(2.0),
+            json!("can"),
+        ),
+        ("2% milk", "2% milk", Value::Null, Value::Null),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let body =
+            json!({"requestId": format!("typed-000{at}"), "name": typed, "reason": "manual"});
+        let (status, line) = kitchen.send("POST", "/v1/shopping", body).await;
+        assert_eq!(status, 201, "{line}");
+        assert_eq!(
+            (&line["name"], &line["quantity"], &line["unit"]),
+            (&json!(name), &quantity, &unit)
+        );
+    }
+}

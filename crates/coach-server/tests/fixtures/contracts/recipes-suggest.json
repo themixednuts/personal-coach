@@ -70,6 +70,7 @@
       "servings": 4,
       "sourceName": "recipes.example.com",
       "totalMinutes": 35,
+      "uses": [],
       "variationCount": 2,
       "variationLabel": "recipes.example.com"
     },
@@ -115,6 +116,7 @@
       "servings": null,
       "sourceName": "recipes.example.com",
       "totalMinutes": null,
+      "uses": [],
       "variationCount": 1,
       "variationLabel": "recipes.example.com"
     }

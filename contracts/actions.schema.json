@@ -636,6 +636,7 @@
             "type": "string"
           },
           "location": {
+            "description": "Left out, where that food was kept last.",
             "enum": [
               "fridge",
               "freezer",
@@ -695,9 +696,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "location"
-        ],
+        "required": [],
         "type": "object"
       },
       "name": "add_pantry_item",
@@ -725,6 +724,78 @@
       "tier": 2,
       "tierName": "log",
       "title": "Add to pantry"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/pantry/lines"
+        }
+      ],
+      "description": "Adds several items at once, one line each: \"2 cans black beans\", or only a name when it isn't known how much. Never guess an amount.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "lines": {
+            "items": {
+              "maxLength": 160,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "location": {
+            "description": "Left out, where each food was kept last.",
+            "enum": [
+              "fridge",
+              "freezer",
+              "pantry"
+            ],
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lines"
+        ],
+        "type": "object"
+      },
+      "name": "add_pantry_lines",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Add several to pantry"
     },
     {
       "annotations": {

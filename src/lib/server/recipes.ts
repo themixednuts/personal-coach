@@ -15,6 +15,8 @@ export type SuggestOptions = {
 	meal?: Meal | 'any' | null;
 	cookNow?: boolean;
 	maxMinutes?: number | null;
+	/** Foods to use up, by the pantry's `foodKey`: the dishes that need most of them first. */
+	uses?: readonly string[];
 	q?: string;
 	limit?: number;
 	offset?: number;
@@ -29,6 +31,7 @@ export function suggest(options: SuggestOptions) {
 	if (options.meal) query.set('meal', options.meal);
 	if (options.cookNow) query.set('cookNow', 'true');
 	if (options.maxMinutes) query.set('maxMinutes', String(options.maxMinutes));
+	if (options.uses?.length) query.set('uses', options.uses.join(','));
 	if (options.q) query.set('q', options.q);
 	query.set('limit', String(options.limit ?? 6));
 	if (options.offset) query.set('offset', String(options.offset));

@@ -21,7 +21,7 @@ use coach_core::{
     recipe_identity::fold_text,
     suggest::{
         Breakdown, Candidate, Line, Meal, PackagePrice, Pantry, PerServing, Remaining, Request,
-        suggest,
+        compact_key, suggest,
     },
     units::Quantity,
 };
@@ -39,6 +39,7 @@ use crate::storage::{
 
 const DEFAULT_LIMIT: usize = 6;
 const MAX_LIMIT: usize = 20;
+const MAX_USES: usize = 20;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,6 +49,8 @@ pub(super) struct SuggestQuery {
     cuisine: Option<String>,
     max_minutes: Option<String>,
     cook_now: Option<String>,
+    /// Foods to use up, by pantry `foodKey`, separated by commas.
+    uses: Option<String>,
     q: Option<String>,
     limit: Option<String>,
     offset: Option<String>,
@@ -78,6 +81,8 @@ pub(super) struct SuggestionView {
     total_minutes: Option<u32>,
     reasons: Vec<String>,
     breakdown: Breakdown,
+    /// Which of the foods asked for it uses.
+    uses: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -272,6 +277,12 @@ pub(super) async fn suggest_dishes(
         Some(_) => return Err(invalid("cookNow is true or false.")),
     };
     let q = text(query.q.as_ref()).map(fold_text);
+    let uses: Vec<String> = text(query.uses.as_ref())
+        .map(|foods| foods.split(',').map(compact_key).collect())
+        .unwrap_or_default();
+    if uses.len() > MAX_USES {
+        return Err(invalid("Ask for up to 20 foods to use."));
+    }
     let limit = whole(query.limit.as_ref(), 1..=MAX_LIMIT)
         .ok_or_else(|| invalid("Ask for 1 to 20 suggestions."))?
         .unwrap_or(DEFAULT_LIMIT);
@@ -290,6 +301,7 @@ pub(super) async fn suggest_dishes(
         cuisine: cuisine.as_deref(),
         max_minutes: max_minutes.and_then(|minutes| u32::try_from(minutes).ok()),
         cook_now,
+        uses: &uses,
         q: q.as_deref(),
         remaining: loaded.remaining,
         preferences: &loaded.preferences,
@@ -324,6 +336,7 @@ pub(super) async fn suggest_dishes(
                 total_minutes: candidate.total_minutes,
                 reasons: suggestion.reasons,
                 breakdown: suggestion.breakdown,
+                uses: suggestion.uses.into_iter().map(str::to_owned).collect(),
             }
         })
         .collect::<Vec<_>>();
@@ -664,6 +677,16 @@ mod tests {
         )
         .await;
         assert_eq!(ids(&ready), ["stew-a"]);
+
+        let (_, using) = get(
+            &recipes,
+            json!({"meal": "any", "day": DAY, "uses": "garlic,chickenthigh,cilantro", "limit": "20"}),
+        )
+        .await;
+        assert_eq!(using["items"][0]["id"], "stew-a", "uses the most of them");
+        assert_eq!(using["items"][0]["uses"], json!(["garlic", "chickenthigh"]));
+        let using = ids(&using);
+        assert!(using.contains(&"garlic-rice") && !using.contains(&"tacos"));
 
         let (_, breakfast) = get(&recipes, json!({"meal": "breakfast", "day": DAY})).await;
         assert_eq!(ids(&breakfast), ["omelette"]);

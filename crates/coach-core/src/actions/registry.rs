@@ -413,9 +413,24 @@ fn build() -> Vec<ActionSpec> {
                 opt("quantity", positive_number(10_000.0))
                     .describe("Leave out when it isn't known."),
                 opt("unit", text(1, 20)).describe("e.g. each, g, ml, can."),
-                req("location", Ty::Enum(PANTRY_LOCATIONS)),
+                opt("location", Ty::Enum(PANTRY_LOCATIONS))
+                    .describe("Left out, where that food was kept last."),
                 opt("expiresOn", day()).describe("A date, YYYY-MM-DD."),
                 opt("price", price()).describe("What was paid, when known."),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "add_pantry_lines",
+            "Add several to pantry",
+            "Adds several items at once, one line each: \"2 cans black beans\", or only a name when it isn't known how much. Never guess an amount.",
+            Log,
+            Agents,
+            &[call("POST", "/v1/pantry/lines")],
+            object(vec![
+                req("lines", array(text(1, 160), Some(50))),
+                opt("location", Ty::Enum(PANTRY_LOCATIONS))
+                    .describe("Left out, where each food was kept last."),
                 request_id(),
             ]),
         ),

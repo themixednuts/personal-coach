@@ -16,6 +16,7 @@ export const globalToolNames = [
 	'log_body_weight',
 	'log_food',
 	'add_pantry_item',
+	'add_pantry_lines',
 	'list_pantry',
 	'set_pantry_amount',
 	'use_pantry_item',

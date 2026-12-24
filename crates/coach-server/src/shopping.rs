@@ -4,6 +4,7 @@
 //! - `GET /` → open lines, oldest first, then lines ticked in the last `TICKED_HOURS`.
 //! - `POST / {requestId, name, quantity?, unit?, reason}` → a line. What ran out isn't added
 //!   again while a line for that food is open.
+//!   An amount in what the owner typed is read: "2 cans black beans".
 //! - `POST /recipes/{id}` → adds what the recipe is missing. Doing it twice adds nothing, and
 //!   lines it added before follow what is missing now.
 //! - `PATCH /{id} {version, name?, quantity?, unit?}` → 409 when `version` is stale.
@@ -20,7 +21,7 @@ use axum::{
     routing::{get, patch, post},
 };
 use coach_core::{
-    ingredient_line::IngredientUsage,
+    ingredient_line::{self, Amount, IngredientUsage},
     kitchen::{COUNT_UNIT, EventKind, Snapshot},
     suggest::{Line as RecipeLine, LineState, Staples, compact_key, line_state, match_key},
     sync::EntityType,
@@ -271,8 +272,20 @@ async fn add(State(db): State<CoachDb>, Json(input): Json<NewLine>) -> Result<Re
     if !valid_request_id(&input.request_id) {
         return Err(invalid("Reload and try again."));
     }
-    let name = pantry::clean_name(&input.name)?.ok_or_else(unnamed)?;
-    let amount = clean_amount(input.quantity, input.unit.as_deref())?;
+    let Amount {
+        name,
+        quantity,
+        unit,
+    } = match input.quantity {
+        None => ingredient_line::stock(&input.name),
+        quantity => Amount {
+            name: input.name,
+            quantity,
+            unit: input.unit,
+        },
+    };
+    let name = pantry::clean_name(&name)?.ok_or_else(unnamed)?;
+    let amount = clean_amount(quantity, unit.as_deref())?;
     let (status, line) = db
         .write(move |tx, s| {
             let sent: Option<SelectShoppingItem> = tx

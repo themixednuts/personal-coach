@@ -27,6 +27,7 @@ import { addCash, completeCash, discardChange, restoreChange } from '#lib/server
 import { logFood, today } from '#lib/server/nutrition.js';
 import {
 	addPantryItem,
+	addPantryLines,
 	checkPantryItem,
 	consumePantryItem,
 	eatLeftovers,
@@ -275,7 +276,7 @@ const handlers = {
 		barcode?: string;
 		quantity?: number;
 		unit?: string;
-		location: PantryLocation;
+		location?: PantryLocation;
 		expiresOn?: string;
 		price?: { cents: number; amount?: number; unit?: string };
 		requestId?: string;
@@ -284,7 +285,7 @@ const handlers = {
 			? Effect.map(
 					addPantryItem({
 						requestId: input.requestId ?? id(),
-						location: input.location,
+						...(input.location ? { location: input.location } : {}),
 						...(input.quantity !== undefined ? { quantity: input.quantity } : {}),
 						...(input.name ? { name: input.name } : {}),
 						...(input.barcode ? { barcode: input.barcode } : {}),
@@ -307,6 +308,37 @@ const handlers = {
 						fields: { name: 'Give a name or a barcode.' }
 					})
 				),
+
+	add_pantry_lines: (input: {
+		lines: readonly string[];
+		location?: PantryLocation;
+		requestId?: string;
+	}) =>
+		Effect.map(
+			addPantryLines({
+				requestId: input.requestId ?? id(),
+				lines: input.lines,
+				...(input.location ? { location: input.location } : {})
+			}),
+			(items) => ({
+				ok: true as const,
+				items,
+				message:
+					items.length === 1
+						? `Added ${clip(items[0].name, 60)} to the ${items[0].location}.`
+						: `Added ${items.length} items.`,
+				href: pantryHref,
+				...(items.length === 1
+					? {
+							undo: {
+								tool: 'remove_pantry_item' as const,
+								input: { id: items[0].id },
+								label: 'Undo'
+							}
+						}
+					: {})
+			})
+		),
 
 	list_pantry: (input: { q?: string; location?: PantryLocation }) =>
 		Effect.map(listPantry, (all) => {
@@ -949,7 +981,7 @@ const handlers = {
 				id: item.id,
 				item,
 				message: `Price saved for ${clip(item.name, 60)}.`,
-				href: `/food/pantry?item=${encodeURIComponent(item.id)}#pantry-item`
+				href: `${pantryHref}/${encodeURIComponent(item.id)}`
 			})
 		),
 

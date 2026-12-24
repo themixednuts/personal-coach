@@ -696,6 +696,31 @@ fn kinds(lines: &[Value]) -> Vec<&str> {
 }
 
 #[tokio::test]
+async fn a_price_is_for_what_was_brought_in() {
+    let kitchen = Kitchen::new("kitchen-price").await;
+    let (_, butter) = kitchen
+        .send(
+            "POST",
+            "/v1/pantry",
+            json!({"requestId": "butter-0001", "name": "Butter", "quantity": 250, "unit": "g", "location": "fridge"}),
+        )
+        .await;
+    let path = format!("/v1/pantry/{}", butter["id"].as_str().unwrap());
+    let (status, _) = kitchen
+        .send("PATCH", &path, json!({"version": 1, "quantity": 100}))
+        .await;
+    assert_eq!(status, 200);
+    let (status, priced) = kitchen
+        .send(
+            "POST",
+            &format!("{path}/price"),
+            json!({"requestId": "butter-price", "cents": 425}),
+        )
+        .await;
+    assert_eq!((status, &priced["price"]["amount"]), (201, &json!(250.0)));
+}
+
+#[tokio::test]
 async fn an_unknown_amount_is_never_zero() {
     let kitchen = Kitchen::new("kitchen-unknown").await;
     let (_, flour) = kitchen
@@ -1041,6 +1066,71 @@ async fn leftovers_are_eaten_by_the_serving_and_hold_their_cook() {
 }
 
 #[tokio::test]
+async fn several_lines_are_added_at_once_and_go_where_each_food_was_kept_last() {
+    let kitchen = Kitchen::new("lines").await;
+    let milk = kitchen.add("milk-first", "Milk", json!(1), "carton").await;
+    let version = kitchen.pantry().await[0]["version"].clone();
+    let (status, moved) = kitchen
+        .send(
+            "PATCH",
+            &format!("/v1/pantry/{milk}"),
+            json!({"version": version, "location": "fridge"}),
+        )
+        .await;
+    assert_eq!(status, 200, "{moved}");
+    let lines = json!({"requestId": "lines-0001",
+        "lines": ["2 cans black beans", " ", "1 l milk", "Rice", "1/2 lb chicken thighs, boneless"]});
+    let (status, added) = kitchen
+        .send("POST", "/v1/pantry/lines", lines.clone())
+        .await;
+    assert_eq!(status, 200, "{added}");
+    let read: Vec<Value> = added
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| {
+            json!([
+                item["name"],
+                item["quantity"],
+                item["unit"],
+                item["location"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        read,
+        [
+            json!(["black beans", 2.0, "can", "pantry"]),
+            json!(["milk", 1.0, "l", "fridge"]),
+            json!(["Rice", null, "each", "pantry"]),
+            json!(["chicken thighs", 0.5, "lb", "pantry"]),
+        ]
+    );
+    // The answer got lost: the same lines again add nothing.
+    let (_, again) = kitchen.send("POST", "/v1/pantry/lines", lines).await;
+    assert_eq!(again, added);
+    assert_eq!(kitchen.pantry().await.len(), 5);
+    let (status, _) = kitchen
+        .send(
+            "POST",
+            "/v1/pantry/lines",
+            json!({"requestId": "lines-0001", "lines": ["Bread"]}),
+        )
+        .await;
+    assert_eq!(status, 409);
+    // One line that can't be right adds none.
+    let (status, _) = kitchen
+        .send(
+            "POST",
+            "/v1/pantry/lines",
+            json!({"requestId": "lines-0002", "lines": ["Bread", "50000 kg flour"]}),
+        )
+        .await;
+    assert_eq!(status, 422);
+    assert_eq!(kitchen.pantry().await.len(), 5);
+}
+
+#[tokio::test]
 async fn what_was_added_before_is_offered_as_it_was_added() {
     let kitchen = Kitchen::new("kitchen-past").await;
     let milk = kitchen.add("milk-00001", "Milk", json!(1), "l").await;
@@ -1087,7 +1177,10 @@ async fn groceries_from_money_are_offered_until_put_away() {
     kitchen
         .db
         .write(move |tx, s| {
-            for (id, name, on) in [("p1", "olive oil", &recent), ("p2", "rice", &old)] {
+            for (id, name, on) in [
+                ("price-oil", "olive oil", &recent),
+                ("price-rice", "rice", &old),
+            ] {
                 let ingredient = ingredients::ensure(tx, s, name)?.unwrap();
                 tx.insert(s.price_observation)
                     .values([crate::storage::InsertPriceObservation::new(

@@ -88,6 +88,8 @@ export const Suggestion = Schema.Struct({
 	area: text,
 	servings: num,
 	totalMinutes: num,
+	/** Which of the foods asked for (`uses`) it needs. */
+	uses: Schema.Array(Schema.String),
 	/** e.g. ["Have 9 of 11", "$3.20 to buy", "+38 g protein", "Dominican", "45 min"]. */
 	reasons: Schema.Array(Schema.String),
 	breakdown: Schema.Struct({

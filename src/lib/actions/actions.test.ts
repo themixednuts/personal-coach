@@ -82,6 +82,12 @@ const samples: Record<
 		path: /^\/v1\/pantry$/,
 		body: ['requestId', 'location', 'quantity', 'name', 'unit']
 	},
+	add_pantry_lines: {
+		input: { lines: ['2 cans black beans', 'Rice'], location: 'pantry' },
+		method: 'POST',
+		path: /^\/v1\/pantry\/lines$/,
+		body: ['requestId', 'lines', 'location']
+	},
 	add_career_log: {
 		input: { leadId: 'northwind', text: 'Sent the follow-up' },
 		method: 'POST',
@@ -349,6 +355,7 @@ const item = {
 	each: null,
 	openedOn: null,
 	cookId: null,
+	updatedAt: '2026-12-10T09:00:00.000Z',
 	addedAt: '2026-12-01T12:00:00.000Z',
 	seenAt: '2026-12-01T12:00:00.000Z',
 	lastEvent: 7,
@@ -456,6 +463,7 @@ const answer = (seen: Seen) => {
 		return json({ id: 'fitness:2026-12-10:workout' });
 	if (path === '/v1/body/weight') return json({ id: 'w1', weightLb: 181.4 }, 201);
 	if (path === '/v1/pantry' && seen.method === 'GET') return json([item]);
+	if (path === '/v1/pantry/lines') return json([item]);
 	if (path.endsWith('/eat')) return json({ item, foodLogged: true });
 	if (path === '/v1/cooking/cooks/cook-1/undo') return json(cook);
 	if (
@@ -582,6 +590,7 @@ describe('action JSON Schemas', () => {
 		assert.deepStrictEqual([...agentActions].sort(), [
 			'add_career_log',
 			'add_pantry_item',
+			'add_pantry_lines',
 			'add_recipe_to_shopping',
 			'add_shopping_item',
 			'complete_recipe_cook',

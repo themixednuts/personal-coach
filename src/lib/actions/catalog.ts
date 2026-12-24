@@ -340,9 +340,31 @@ export const actions = {
 				})
 			),
 			unit: Schema.optionalKey(Text(20, 'e.g. each, g, ml, can.')),
-			location: Schema.Literals(pantryLocations),
+			location: Schema.optionalKey(
+				Schema.Literals(pantryLocations).annotate({
+					description: 'Left out, where that food was kept last.'
+				})
+			),
 			expiresOn: Schema.optionalKey(Day),
 			price: Schema.optionalKey(Schema.Struct(PricePaid)),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	add_pantry_lines: action({
+		name: 'add_pantry_lines',
+		title: 'Add several to pantry',
+		description:
+			'Adds several items at once, one line each: "2 cans black beans", or only a name when it isn\'t known how much. Never guess an amount.',
+		tier: 'log',
+		input: Schema.Struct({
+			lines: Schema.Array(
+				Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(160))
+			).check(Schema.isMaxLength(50)),
+			location: Schema.optionalKey(
+				Schema.Literals(pantryLocations).annotate({
+					description: 'Left out, where each food was kept last.'
+				})
+			),
 			requestId: Schema.optionalKey(RequestId)
 		})
 	}),

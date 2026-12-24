@@ -106,6 +106,68 @@ pub fn parse(line: &str) -> Ingredient {
     finish(ingredient, low, None, rest)
 }
 
+/// How much of what there is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Amount {
+    pub name: String,
+    /// Null when the line doesn't say how much.
+    pub quantity: Option<Quantity>,
+    pub unit: Option<String>,
+}
+
+/// What food is bought or kept in. Recipes don't count these ("1 head garlic" there is one garlic),
+/// so only `stock` reads them.
+const HOLDERS: &[&str] = &[
+    "jar", "tin", "pack", "package", "packet", "bag", "box", "carton", "bottle", "tub", "loaf",
+    "bunch", "head", "bulb", "slice", "stick", "piece",
+];
+
+/// "cartons of milk" as cartons and milk.
+fn held(item: &str) -> Option<(String, &str)> {
+    let (word, food) = item.split_once(' ')?;
+    let unit = canonical_unit(word).filter(|unit| HOLDERS.contains(&unit.as_str()))?;
+    Some((unit, starts_with_word(food, "of ").unwrap_or(food)))
+}
+
+/// Something to have or to buy, as typed: "2 cans black beans", "milk 1 l", or only a name.
+/// "2% milk" and "7up" are names.
+pub fn stock(line: &str) -> Amount {
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let turned = line
+        .match_indices(' ')
+        .map(|(space, _)| (&line[..space], &line[space + 1..]))
+        .find(|(_, tail)| tail.starts_with(|c: char| c.is_ascii_digit()));
+    let read = |text: &str| {
+        let parsed = parse(text);
+        let word = text.split(' ').next().unwrap_or_default();
+        let named = parsed.unit.is_none() && word.chars().any(char::is_alphabetic);
+        match (parsed.item, parsed.quantity) {
+            (Some(item), Some(quantity)) if !named && !item.starts_with('%') => {
+                let (unit, name) = match (parsed.unit, held(&item)) {
+                    (None, Some((unit, food))) => (Some(unit), food.to_owned()),
+                    (unit, _) => (unit, item),
+                };
+                Some(Amount {
+                    name,
+                    quantity: Some(quantity),
+                    unit,
+                })
+            }
+            _ => None,
+        }
+    };
+    read(&line)
+        .or_else(|| {
+            let (name, amount) = turned?;
+            read(&format!("{amount} {name}")).filter(|read| read.name == name)
+        })
+        .unwrap_or(Amount {
+            name: line,
+            quantity: None,
+            unit: None,
+        })
+}
+
 /// Parses a split measure + item pair (as returned by TheMealDB), keeping the item verbatim
 /// when the measure starts with a quantity and leaving non-quantity measures unparsed.
 pub fn parse_parts(measure: &str, item: &str) -> Ingredient {
@@ -375,6 +437,37 @@ mod tests {
 
     fn s(value: &str) -> Option<String> {
         Some(value.to_owned())
+    }
+
+    #[test]
+    fn what_there_is_as_typed() {
+        for (line, name, quantity, unit) in [
+            ("2 cans black beans", "black beans", q(2.0), s("can")),
+            ("whole milk 2 cartons", "whole milk", q(2.0), s("carton")),
+            ("3 bags of rice", "rice", q(3.0), s("bag")),
+            ("1 loaf", "loaf", q(1.0), None),
+            ("12 eggs", "eggs", q(12.0), None),
+            ("eggs 12", "eggs", q(12.0), None),
+            ("oat milk 1.5 l", "oat milk", q(1.5), s("l")),
+            ("500g rice", "rice", q(500.0), s("g")),
+            (
+                "1/2 lb chicken thighs, boneless",
+                "chicken thighs",
+                q(0.5),
+                s("lb"),
+            ),
+            ("Garlic", "Garlic", None, None),
+            ("2% milk", "2% milk", None, None),
+            ("7up", "7up", None, None),
+            ("", "", None, None),
+        ] {
+            let read = stock(line);
+            assert_eq!(
+                (read.name.as_str(), read.quantity, read.unit),
+                (name, quantity, unit),
+                "{line}"
+            );
+        }
     }
 
     #[test]
