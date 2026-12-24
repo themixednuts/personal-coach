@@ -12,7 +12,9 @@
 	 */
 	let { data }: PageProps = $props();
 	const agenda = $derived(data.agenda);
-	const picked = $derived(page.url.searchParams.get('item'));
+	const asked = $derived(page.url.searchParams.get('item'));
+	// A finished step has a new id, so an old link to it opens the day, not some other item.
+	const picked = $derived(agenda?.blocks.some((b) => b.id === asked) ? asked : null);
 	// Done blocks never come up next (the server also leaves them out of nextActionId).
 	const open = $derived(agenda?.blocks.filter((b) => !b.done) ?? []);
 	const upNext = $derived(

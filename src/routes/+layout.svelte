@@ -32,9 +32,11 @@
 	// Tab roots get the large title (and sub-tabs); deeper screens bring their own navbar.
 	const root = $derived(path === '/' || path === area?.href || subs.some((s) => s.href === path));
 	// On phones an open Today item (`?item=`), lead (`?lead=`) or workout (`?session=`) is its own screen with a back link.
+	// One that's gone (a finished step, a deleted lead) leaves the screen itself.
+	const stages = $derived((page.data.summary as { stages?: { leads: { id: string }[] }[] } | undefined)?.stages ?? []);
 	const itemOpen = $derived(
-		(path === '/' && page.url.searchParams.has('item')) ||
-			(path === '/career' && page.url.searchParams.has('lead')) ||
+		(path === '/' && !!data.agenda?.blocks.some((b) => b.id === page.url.searchParams.get('item'))) ||
+			(path === '/career' && stages.some((s) => s.leads.some((l) => l.id === page.url.searchParams.get('lead')))) ||
 			(path === '/train/history' && page.url.searchParams.has('session'))
 	);
 	let happenedOpen = $state(false);
@@ -340,7 +342,16 @@
 		display: none;
 	}
 	@media not (min-width: 60rem) {
+		/* The open item has its own title; the screen's stays for screen readers. */
 		.pc-top.item-open {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			padding: 0;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
+		.pc-top.item-open .pc-top__row {
 			display: none;
 		}
 	}
