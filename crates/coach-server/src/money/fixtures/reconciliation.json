@@ -11,7 +11,7 @@
       "commandId": "api-6e1732204e38d6c0ba9ce43c61198dee80bd7e8f",
       "reconciliationId": "reconciliation-100c2b7e31ca8a859e4eb33dac66cb5a",
       "accountId": "checking",
-      "asOfDate": "2026-12-10",
+      "asOfDate": "2026-12-11",
       "externalBalanceMilliunits": 930000,
       "computedClearedBalanceMilliunits": 932500,
       "differenceMilliunits": -2500,

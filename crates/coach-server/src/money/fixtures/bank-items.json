@@ -14,13 +14,14 @@
           "feedId": "feed-checking",
           "budgetAccountId": "checking",
           "state": "posted",
-          "postedAtMillis": 1796925600000,
+          "postedAtMillis": 1797012000000,
           "transactedAtMillis": null,
           "amountMilliunits": -7500,
           "description": "Coffee Roasters",
           "matchKind": "imported",
           "transactionId": "bank:[\"feed-checking\",\"golden-bank-1\"]",
           "reviewRequired": false,
+          "standing": null,
           "matchCandidates": []
         }
       ]

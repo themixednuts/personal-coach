@@ -126,6 +126,12 @@ pub fn conflict(reason: &str) -> Value {
     }
 }
 
+/// The same error in other words.
+fn saying(mut error: Value, message: &str) -> Value {
+    error["error"]["message"] = json!(message);
+    error
+}
+
 pub const REASONS: &[&str] = &[
     "revision_changed",
     "bank_import_matched",
@@ -165,6 +171,12 @@ pub struct FakeState {
     pub revision: i64,
     /// The revision each changed record was left at, by kind and id.
     pub records: HashMap<String, i64>,
+    /// Bank activity, as `GET bank-items` lists it.
+    pub bank_items: Vec<Value>,
+    /// Why each of these accounts can't be closed, in ynab-rs's words.
+    pub kept_open: HashMap<String, &'static str>,
+    /// What is set aside for a card or a loan: no entry can be filed under it.
+    pub payment_categories: Vec<&'static str>,
     /// What each category has assigned, by month and category.
     pub assigned: HashMap<(String, String), i64>,
     /// What happens to the next new writes, in order: refused (`409 <reason>`, `403`, `404`,
@@ -186,6 +198,98 @@ impl FakeState {
     /// A bank sync commits a budget revision of its own.
     pub fn bank_sync(&mut self) {
         self.revision += 1;
+    }
+
+    /// Answers a question about bank activity as ynab-rs does (docs/budget-api.md, "Bank feeds and
+    /// the review queue"): the receipt, or why not.
+    fn answer_bank_item(
+        &mut self,
+        id: &str,
+        action: &str,
+        sent: &Value,
+    ) -> Result<Value, (u16, Value)> {
+        let changed = |message: &str| (409, saying(conflict("bank_feed_changed"), message));
+        let Some(item) = self.bank_items.iter_mut().find(|i| i["itemId"] == id) else {
+            return Err(response("error-not-found"));
+        };
+        let posted = item["state"] == "posted";
+        let matched = !item["transactionId"].is_null();
+        let undecided = item["reviewRequired"] == true;
+        let (transaction, kind, review) = match action {
+            "match" => {
+                let target = &sent["transactionId"];
+                let kept = matched && item["transactionId"] == *target;
+                let candidate = item["matchCandidates"].as_array().and_then(|candidates| {
+                    candidates
+                        .iter()
+                        .find(|one| one["transactionId"] == *target)
+                });
+                // The amount it was held for is the same purchase, but which amount is right is
+                // still to be said.
+                let other_amount = match candidate {
+                    _ if kept => false,
+                    Some(one) => one["amountMilliunits"] != item["amountMilliunits"],
+                    None => {
+                        let message =
+                            "Choose a transaction in the same account for the same amount.";
+                        return Err((422, saying(response("error-validation").1, message)));
+                    }
+                };
+                (target.clone(), "manual", posted && other_amount)
+            }
+            "add" if !posted => return Err(changed("That bank activity hasn't settled.")),
+            "add" | "leave-out" if matched => {
+                return Err(changed("That bank activity is in your Budget already."));
+            }
+            "add" => (json!(format!("bank:{id}")), "imported", false),
+            "leave-out" if !(posted && undecided) => {
+                return Err(changed(
+                    "That bank activity isn't waiting for an answer any more.",
+                ));
+            }
+            "leave-out" => (Value::Null, "ignored", false),
+            "unmatch" if !matched => return Err(changed("That bank activity is not matched.")),
+            "unmatch" => {
+                let kind = if item["state"] == "pending" {
+                    "none"
+                } else {
+                    "ignored"
+                };
+                (Value::Null, kind, posted)
+            }
+            _ => return Err(response("error-not-found")),
+        };
+        item["transactionId"] = transaction.clone();
+        item["matchKind"] = json!(kind);
+        item["reviewRequired"] = json!(review);
+        let mut receipt = response("bank-item-unmatched").1;
+        receipt["itemId"] = json!(id);
+        receipt["operation"] = json!(action);
+        receipt["transactionId"] = transaction;
+        receipt["matchKind"] = json!(kind);
+        receipt["previousBudgetRevision"] = json!(self.revision);
+        receipt["budgetRevision"] = json!(self.revision + 1);
+        Ok(receipt)
+    }
+
+    /// Why ynab-rs refuses this change for what it is, whatever revision it was made for.
+    fn forbids(&self, rest: &str, sent: &Value) -> Option<(u16, Value)> {
+        let account = rest
+            .strip_prefix("accounts/")
+            .filter(|_| sent["status"] == "closed");
+        if let Some(why) = account.and_then(|account| self.kept_open.get(account)) {
+            return Some((409, saying(conflict("lifecycle"), why)));
+        }
+        let lines = sent["splitLines"].as_array().into_iter().flatten();
+        let mut filed = lines.chain([sent]).map(|line| &line["categoryId"]);
+        let entry = ["transactions", "scheduled-transactions"]
+            .iter()
+            .any(|kind| rest.split('/').next() == Some(kind));
+        if entry && filed.any(|id| self.payment_categories.iter().any(|one| id == one)) {
+            let message = "“Visa” is the money you set aside to pay that card. To pay it, use Move money, from a cash account to the card.";
+            return Some((422, saying(response("error-validation").1, message)));
+        }
+        None
     }
 
     /// Moves the Assigned figures as ynab-rs does, and says so in the receipt: an assigned
@@ -277,6 +381,10 @@ impl Fake {
             base: base.clone(),
             revision: 7,
             user: "owner-user".into(),
+            bank_items: response("bank-items").1["items"]
+                .as_array()
+                .unwrap()
+                .clone(),
             ..FakeState::default()
         }));
         let down = Arc::new(AtomicBool::new(false));
@@ -522,11 +630,17 @@ async fn api(
     method: Method,
     uri: Uri,
     headers: HeaderMap,
-    Query(_query): Query<HashMap<String, String>>,
+    Query(query): Query<HashMap<String, String>>,
     body: Bytes,
 ) -> Response {
     let delay = state.lock().unwrap().api_delay.take();
-    let answer = answer(&mut state.lock().unwrap(), &method, &uri, &headers, &body);
+    let attention = query.get("attention").map_or("review", String::as_str);
+    let answer = answer(
+        &mut state.lock().unwrap(),
+        (&method, &uri, attention),
+        &headers,
+        &body,
+    );
     if let Some(delay) = delay {
         tokio::time::sleep(delay).await;
     }
@@ -623,8 +737,7 @@ fn valid(method: &Method, rest: &str, body: &Value) -> bool {
 
 fn answer(
     state: &mut FakeState,
-    method: &Method,
-    uri: &Uri,
+    (method, uri, attention): (&Method, &Uri, &str),
     headers: &HeaderMap,
     body: &Bytes,
 ) -> Response {
@@ -686,6 +799,14 @@ fn answer(
                 return api_reply(304, Value::Null, Some(revision));
             }
             let (status, mut body) = response(name);
+            if name == "bank-items" {
+                let items = state.bank_items.iter().filter(|item| match attention {
+                    "review" => item["reviewRequired"] == true,
+                    "pending" => item["state"] == "pending",
+                    _ => true,
+                });
+                body["items"] = items.cloned().collect();
+            }
             if let Some(object) = body.as_object_mut().filter(|o| o.contains_key("revision")) {
                 object.insert("revision".into(), json!(revision));
             }
@@ -766,6 +887,20 @@ fn answer(
             response("error-validation")
         }
         None => {
+            let bank_item = rest
+                .strip_prefix("bank-items/")
+                .and_then(|rest| rest.split_once('/'));
+            let outcome = match (state.forbids(rest, &sent), bank_item) {
+                (Some(refusal), _) => Err(refusal),
+                (None, Some((id, action))) => state
+                    .answer_bank_item(&percent_decode(id), action, &sent)
+                    .map(Some),
+                (None, None) => Ok(None),
+            };
+            let bank_receipt = match outcome {
+                Ok(receipt) => receipt,
+                Err((status, body)) => return api_reply(status, body, Some(revision)),
+            };
             state.revision += 1;
             state.records.insert(record, state.revision);
             state.applied.push((
@@ -781,7 +916,10 @@ fn answer(
                 rest if rest.ends_with("/moves") => "move",
                 _ => "assignment",
             };
-            let (status, mut body) = response(name);
+            let (status, mut body) = match bank_receipt {
+                Some(receipt) => (200, receipt),
+                None => response(name),
+            };
             body["revision"] = json!(state.revision);
             match checked(method, rest) {
                 Checked::Record if rest.starts_with("scheduled-transactions/") => {

@@ -65,8 +65,8 @@ fn follows(operation: &str, body: &Value) -> Follows {
             "skipScheduledOccurrence",
             "enterScheduledOccurrence",
         ]),
-        // reconcileAccount, matchBankItem, unmatchBankItem, autoAssign, mergePayees, deletePayee,
-        // closing and hiding, and a second edit of one transfer or bill.
+        // reconcileAccount, the four answers about a bank item, autoAssign, mergePayees,
+        // deletePayee, closing and hiding, and a second edit of one transfer or bill.
         _ => Follows::Nothing,
     }
 }

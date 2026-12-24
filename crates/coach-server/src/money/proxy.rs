@@ -96,6 +96,12 @@ const WRITES: &[(Method, &str, &str)] = &[
     (Method::Post, "targets/{id}/snooze", "snoozeTarget"),
     (Method::Delete, "targets/{id}", "endTarget"),
     (Method::Post, "bank-items/{id}/match", "matchBankItem"),
+    (Method::Post, "bank-items/{id}/add", "addBankItem"),
+    (
+        Method::Post,
+        "bank-items/{id}/leave-out",
+        "leaveOutBankItem",
+    ),
     (Method::Post, "bank-items/{id}/unmatch", "unmatchBankItem"),
 ];
 
@@ -282,6 +288,15 @@ mod tests {
             ),
             Some("matchBankItem")
         );
+        for (action, operation) in [
+            ("add", Some("addBankItem")),
+            ("leave-out", Some("leaveOutBankItem")),
+            ("unmatch", Some("unmatchBankItem")),
+            ("use-amount", None),
+        ] {
+            let path = format!("bank-items/b-1/{action}");
+            assert_eq!(write_operation(Method::Post, &path), operation, "{action}");
+        }
         assert_eq!(
             write_operation(Method::Post, "payees/merge"),
             Some("mergePayees")

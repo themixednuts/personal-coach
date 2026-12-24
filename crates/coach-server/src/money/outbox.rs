@@ -82,6 +82,7 @@ pub(super) fn view(row: &SelectBudgetOutbox) -> Value {
         "ifMatch": row.if_match,
         "sentIfMatch": row.sent_if_match,
         "sentBody": row.sent_body,
+        "budgetRevision": row.budget_revision,
         "attempts": row.attempts,
         "lastAttemptAt": row.last_attempt_at,
         "lastError": row.last_error,

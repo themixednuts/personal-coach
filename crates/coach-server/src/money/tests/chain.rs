@@ -569,6 +569,8 @@ async fn each_operation_follows_only_where_it_is_safe_body() {
             json!({"transactionId": "t-1"}),
         ),
         ("POST", "bank-items/b-1/unmatch", Value::Null),
+        ("POST", "bank-items/b-1/add", Value::Null),
+        ("POST", "bank-items/b-1/leave-out", Value::Null),
         (
             "POST",
             "months/2026-12/auto-assign",
