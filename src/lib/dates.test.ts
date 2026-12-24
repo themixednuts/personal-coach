@@ -60,4 +60,10 @@ describe('in a browser far from home', () => {
 			expect([dayLabel('2026-12-23'), isoDay('2026-12-23')]).toEqual(['Wed, Dec 23', '2026-12-23']);
 		}
 	);
+
+	it('a time with no zone is shown as written: a workout done on a trip keeps the clock there', async () => {
+		const { clockTime, dayLabel } = await from('Pacific/Kiritimati');
+		const at = '2026-12-01T22:30:00';
+		expect([dayLabel(at), clockTime(at)]).toEqual(['Tue, Dec 1', '22:30']);
+	});
 });

@@ -2,7 +2,7 @@
  * Days and times as every screen writes them (design v2): a 24-hour clock ("07:05", "19:00") and
  * "Wed, Dec 23". A moment is an ISO timestamp, milliseconds or a Date, shown in the coach's time
  * zone wherever the browser is: the schedule, the diary and "today" are all kept in that zone. A
- * calendar day ("2026-12-23") has no zone and is that same day everywhere.
+ * calendar day ("2026-12-23"), or a time with no zone ("2026-12-23T22:30"), is itself everywhere.
  */
 type When = string | number | Date;
 
@@ -12,9 +12,12 @@ const timeZone =
 
 function writer(locale: string, options: Intl.DateTimeFormatOptions) {
 	const moment = new Intl.DateTimeFormat(locale, { ...options, timeZone });
-	const day = new Intl.DateTimeFormat(locale, { ...options, timeZone: 'UTC' });
-	return (at: When) =>
-		(typeof at === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(at) ? day : moment).format(new Date(at));
+	const asWritten = new Intl.DateTimeFormat(locale, { ...options, timeZone: 'UTC' });
+	return (at: When) => {
+		const written = typeof at === 'string' && /^\d{4}-\d{2}-\d{2}(T[\d:.]+)?$/.exec(at);
+		if (!written) return moment.format(new Date(at));
+		return asWritten.format(new Date(written[1] ? `${at}Z` : at));
+	};
 }
 const weekday = writer('en-US', { weekday: 'short' });
 const dayOfMonth = writer('en-US', { day: 'numeric' });
