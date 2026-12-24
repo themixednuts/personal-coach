@@ -9,6 +9,7 @@
 	import { money } from '#lib/money.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
+	import { keepTyping } from '#lib/ui/typing.js';
 	import type { PageProps } from './$types.js';
 
 	let { data, form }: PageProps = $props();
@@ -21,7 +22,7 @@
 			try {
 				if (result.type === 'success' && result.data && 'count' in result.data) {
 					showToast(`Saved ${result.data.count} ${result.data.count === 1 ? 'price' : 'prices'}.`);
-					await goto('/money/groceries', { invalidateAll: true });
+					await goto('/money/groceries', { refreshAll: true });
 				} else await update({ reset: false });
 			} finally {
 				saving = false;
@@ -36,7 +37,7 @@
 	<PageHeader title={data.item.payee || 'Groceries'} back={{ href: '/money/groceries', label: 'Grocery prices' }} />
 	<p class="pc-row__meta">{dayLabel(data.item.date)} · {data.item.accountName} · groceries {money(-data.item.amountMilliunits)}{data.item.memo ? ` · ${data.item.memo}` : ''}</p>
 
-	<form class="pc-card lines" method="POST" action="?/save" use:enhance={save}>
+	<form class="pc-card lines" method="POST" action="?/save" {@attach keepTyping(data.item.transactionId)} use:enhance={save}>
 		<input type="hidden" name="requestId" value={data.requestId} />
 		<input type="hidden" name="date" value={data.item.date} />
 		<div class="head" aria-hidden="true"><span>Item</span><span>Price</span><span>Size</span><span>Unit</span></div>
@@ -44,10 +45,10 @@
 			{@const d = drafts?.[i]}
 			<fieldset class="line">
 				<legend class="pc-sr">Item {i + 1}</legend>
-				<input name={`name${i}`} maxlength="80" placeholder={i === 0 ? 'Rice' : ''} aria-label={`Item ${i + 1}`} autocomplete="off" value={d?.name ?? ''} />
-				<input class="pc-num" name={`price${i}`} inputmode="decimal" placeholder={i === 0 ? '3.49' : ''} aria-label={`Item ${i + 1} price ($)`} autocomplete="off" value={d?.price ?? ''} />
-				<input class="pc-num" name={`amount${i}`} inputmode="decimal" placeholder={i === 0 ? '907' : ''} aria-label={`Item ${i + 1} package size`} autocomplete="off" value={d?.amount ?? ''} />
-				<input name={`unit${i}`} maxlength="20" placeholder={i === 0 ? 'g' : ''} aria-label={`Item ${i + 1} unit`} autocomplete="off" list="units" value={d?.unit ?? ''} />
+				<input name={`name${i}`} maxlength="80" placeholder={i === 0 ? 'Rice' : ''} aria-label={`Item ${i + 1}`} autocomplete="off" defaultValue={d?.name ?? ''} />
+				<input class="pc-num" name={`price${i}`} inputmode="decimal" placeholder={i === 0 ? '3.49' : ''} aria-label={`Item ${i + 1} price ($)`} autocomplete="off" defaultValue={d?.price ?? ''} />
+				<input class="pc-num" name={`amount${i}`} inputmode="decimal" placeholder={i === 0 ? '907' : ''} aria-label={`Item ${i + 1} package size`} autocomplete="off" defaultValue={d?.amount ?? ''} />
+				<input name={`unit${i}`} maxlength="20" placeholder={i === 0 ? 'g' : ''} aria-label={`Item ${i + 1} unit`} autocomplete="off" list="units" defaultValue={d?.unit ?? ''} />
 			</fieldset>
 		{/each}
 		<datalist id="units">{#each ['g', 'kg', 'ml', 'l', 'oz', 'lb', 'each', 'can'] as u (u)}<option value={u}></option>{/each}</datalist>

@@ -1,12 +1,12 @@
 /** What a Money form does with its answer: which requestId and figures the next submit has. */
 import { applyAction, type SubmitFunction } from '$app/forms';
-import { invalidateAll } from '$app/navigation';
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 import { toast } from '#lib/ui/toast.svelte.js';
 import { keyFor, submitChange } from './submit.js';
 
 vi.mock('$app/forms', () => ({ applyAction: vi.fn(async () => {}) }));
-vi.mock('$app/navigation', () => ({ invalidateAll: vi.fn(async () => {}) }));
+vi.mock('#lib/ui/connection.svelte.js', () => ({ refreshQuietly: vi.fn(async () => true) }));
 
 type Input = Parameters<SubmitFunction>[0];
 type Answer = Parameters<Exclude<Awaited<ReturnType<SubmitFunction>>, void>>[0];
@@ -34,7 +34,7 @@ describe('a Money form', () => {
 	it('done: closes, reloads the figures and says so', async () => {
 		await answered({ type: 'success', data: { ok: true, message: 'Added.' } });
 		expect(done).toHaveBeenCalledOnce();
-		expect(invalidateAll).toHaveBeenCalledOnce();
+		expect(refreshQuietly).toHaveBeenCalledOnce();
 		assert.strictEqual(toast.current?.message, 'Added.');
 	});
 

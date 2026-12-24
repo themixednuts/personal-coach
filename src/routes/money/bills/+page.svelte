@@ -13,6 +13,7 @@
 	import { keyFor, submitChange } from '#lib/money/submit.js';
 	import { money as format } from '#lib/money.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
+	import { closeSheet } from '#lib/ui/sheet.svelte.js';
 	import type { PageProps } from './$types.js';
 
 	let { data, form }: PageProps = $props();
@@ -32,10 +33,9 @@
 	const owed = $derived(billsThrough(bills, today));
 	const expected = $derived(incomeThrough(bills, today));
 
-	let sheet = $state(false);
 	let saving = $state(false);
 	const busy = (sending: boolean) => (saving = sending);
-	const write = submitChange(busy, () => (sheet = false));
+	const write = submitChange(busy, closeSheet);
 	const change = submitChange(busy);
 	const units: Record<string, string> = { daily: 'days', weekly: 'weeks', monthly: 'months', yearly: 'years' };
 	const every = (b: (typeof bills)[number]) =>
@@ -122,13 +122,13 @@
 			</ul>
 		</section>
 		{#if canWrite}
-			<div class="pc-actions add"><a class="pc-btn" href="#add-bill" onclick={(e) => { e.preventDefault(); sheet = true; }}><Plus size={16} aria-hidden="true" />Add bill</a></div>
+			<div class="pc-actions add"><a class="pc-btn" href="#add-bill"><Plus size={16} aria-hidden="true" />Add bill</a></div>
 		{/if}
 	{/if}
 </div>
 
 {#if view.data && canWrite}
-	<Sheet id="add-bill" title="Add bill" bind:open={sheet} initiallyOpen={failedForm === 'add'}>
+	<Sheet id="add-bill" title="Add bill" initiallyOpen={failedForm === 'add'}>
 		<form class="sheet-form" method="POST" action="?/add" data-form="add" data-clear use:enhance={write}>
 			<input type="hidden" name="requestId" value={keyFor(form, 'add', data.requestIds.add)} />
 			{#if view.revision !== null}<input type="hidden" name="revision" value={view.revision} />{/if}

@@ -19,7 +19,7 @@
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import TellField from './TellField.svelte';
 
-	let { expected, open = $bindable(false) }: { expected: Expected | null; open?: boolean } = $props();
+	let { expected }: { expected: Expected | null } = $props();
 
 	const here = $derived(page.url.pathname + page.url.search);
 	const when = (state: string, start: string) =>
@@ -52,7 +52,7 @@
 		};
 </script>
 
-<Sheet id="what-happened" title="What happened?" bind:open closeLabel="Close">
+<Sheet id="what-happened" title="What happened?">
 	<section aria-labelledby="expected-h">
 		<h3 class="pc-caption label" id="expected-h">{expected ? `Around now · ${expected.around}` : 'Around now'}</h3>
 		{#if !expected}

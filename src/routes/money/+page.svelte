@@ -14,6 +14,9 @@
 	import { keyFor, submitChange } from '#lib/money/submit.js';
 	import { amountInput, money as format } from '#lib/money.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
+	import { keepTyping } from '#lib/ui/typing.js';
+	import { closeSheet, sheetAbout } from '#lib/ui/sheet.svelte.js';
+	import { unfolded } from '#lib/ui/unfolded.js';
 	import type { PageProps } from './$types.js';
 
 	let { data, form }: PageProps = $props();
@@ -51,11 +54,9 @@
 	const activity = $derived(view.data?.activity.entries ?? []);
 	const nameOf = (id: string) => categories.find((c) => c.id === id)?.name ?? 'A category';
 
-	let sheet = $state<'inspect' | 'category' | null>(null);
 	let saving = $state(false);
-	let chosenId = $state<string | null>(null);
 	const failedId = $derived(failedForm && /^(assign|move|target):/.test(failedForm) ? failedForm.split(':')[1] : null);
-	const inspectedId = $derived(chosenId ?? data.categoryId ?? failedId);
+	const inspectedId = $derived(sheetAbout('category-sheet') ?? data.categoryId ?? failedId);
 	const inspected = $derived(categories.find((c) => c.id === inspectedId) ?? null);
 	const inspectedTarget = $derived(inspected ? (targets.get(inspected.id) ?? null) : null);
 	const inspectedActivity = $derived(inspected ? activity.filter((e) => e.categoryId === inspected.id) : []);
@@ -97,19 +98,14 @@
 	}
 	const snoozed = (t: NonNullable<typeof inspectedTarget>) => !!plan && t.snoozedMonths.includes(plan.month);
 
-	function inspect(event: MouseEvent, id: string) {
-		event.preventDefault();
-		chosenId = id;
-		sheet = 'inspect';
-	}
 	const inspectHref = (id: string) => `?month=${plan?.month ?? ''}&category=${encodeURIComponent(id)}#category-sheet`;
 
 	const busy = (sending: boolean) => (saving = sending);
-	const write = () => submitChange(busy, () => (sheet = null));
+	const write = () => submitChange(busy, closeSheet);
 	const keep: SubmitFunction = () => {
 		saving = true;
 		return async ({ update }) => {
-			await update({ reset: false, invalidateAll: false });
+			await update({ reset: false, refreshAll: false });
 			saving = false;
 		};
 	};
@@ -135,7 +131,7 @@
 	{@const share = category.kind === 'spending' ? leftShare(category) : null}
 	{@const target = targets.get(category.id)}
 	<li>
-		<a class="pc-row env" href={inspectHref(category.id)} onclick={(e) => inspect(e, category.id)}>
+		<a class="pc-row env" href={inspectHref(category.id)} data-about={category.id}>
 			<span class="env-top">
 				<span class="pc-row__title">{category.name}</span>
 				<span class="avail pc-num" data-tone={tone(category.availableMilliunits)}>{money(category.availableMilliunits)}</span>
@@ -191,7 +187,7 @@
 				<ul class="pc-card is-flush pc-list">
 					{#each overspent as category (category.id)}
 						<li>
-							<a class="pc-row overspent" href={inspectHref(category.id)} onclick={(e) => inspect(e, category.id)}>
+							<a class="pc-row overspent" href={inspectHref(category.id)} data-about={category.id}>
 								<span class="pc-dot pc-dot--soon" aria-hidden="true"></span>
 								<span class="pc-row__title">{category.name} is overspent</span>
 								<span class="pc-num">{canWrite ? 'Cover ' : ''}{money(-category.availableMilliunits)}</span>
@@ -259,7 +255,7 @@
 
 		{#if canWrite}
 			<div class="pc-actions add">
-				<a class="pc-btn" href="#add-category" onclick={(e) => { e.preventDefault(); sheet = 'category'; }}><Plus size={16} aria-hidden="true" />Add category or group</a>
+				<a class="pc-btn" href="#add-category"><Plus size={16} aria-hidden="true" />Add category or group</a>
 			</div>
 		{/if}
 
@@ -283,7 +279,7 @@
 {#snippet cashEntry()}
 	<section aria-labelledby="add-h">
 		<div class="pc-sh"><h2 class="pc-sh__title" id="add-h">Add a cash entry</h2><span class="pc-sh__meta">kept here until it has details</span></div>
-		<form class="pc-card expense" method="POST" action="?/expense" data-form="expense" data-clear use:enhance={submitChange(busy)}>
+		<form class="pc-card expense" method="POST" action="?/expense" data-form="expense" data-clear {@attach keepTyping('cash')} use:enhance={submitChange(busy)}>
 			<input type="hidden" name="requestId" value={keyFor(form, 'expense', data.requestIds.expense)} />
 			<div class="pc-fields">
 				<label class="pc-field">
@@ -310,7 +306,6 @@
 	<Sheet
 		id="category-sheet"
 		title={inspected?.name ?? 'Category'}
-		bind:open={() => sheet === 'inspect', (v) => (sheet = v ? 'inspect' : null)}
 		initiallyOpen={!!inspected && (!!data.categoryId || !!failedId)}
 	>
 		{#if inspected}
@@ -349,7 +344,7 @@
 						<label class="pc-field">
 							<span>Amount</span>
 							<span class="pc-field__affix" aria-hidden="true">$</span>
-							<input class="pc-num" name="amount" inputmode="decimal" autocomplete="off" required value={amountInput(-inspected.availableMilliunits)} />
+							<input class="pc-num" name="amount" inputmode="decimal" autocomplete="off" required defaultValue={amountInput(-inspected.availableMilliunits)} />
 						</label>
 						{@render problem(`move:${id}`)}
 						<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>{saving ? 'Saving…' : 'Cover it'}</button>
@@ -366,14 +361,14 @@
 					<label class="pc-field">
 						<span>Assigned in {plan.monthLabel}</span>
 						<span class="pc-field__affix" aria-hidden="true">$</span>
-						<input class="pc-num" name="assigned" inputmode="decimal" autocomplete="off" value={amountInput(inspected.assignedMilliunits)} onfocus={(e) => e.currentTarget.select()} />
+						<input class="pc-num" name="assigned" inputmode="decimal" autocomplete="off" defaultValue={amountInput(inspected.assignedMilliunits)} onfocus={(e) => e.currentTarget.select()} />
 					</label>
 					{@render problem(`assign:${inspected.id}`)}
 					<button class="pc-btn pc-btn--lg" class:pc-btn--primary={inspected.availableMilliunits >= 0} disabled={saving}>{saving ? 'Saving…' : 'Assign'}</button>
 				</form>
 
 				{#if inspected.availableMilliunits >= 0}
-				<details class="more" open={failedForm === `move:${inspected.id}`}>
+				<details class="more" {...unfolded(failedForm === `move:${inspected.id}`)}>
 					<summary>Move money</summary>
 					<form class="sheet-form" method="POST" action="?/move" data-form={`move:${inspected.id}`} use:enhance={write()}>
 						{@render hidden(`move:${inspected.id}`, plan.month, data.requestIds.move, revision)}
@@ -400,7 +395,7 @@
 				</details>
 				{/if}
 
-				<details class="more" open={failedForm === `target:${inspected.id}`}>
+				<details class="more" {...unfolded(failedForm === `target:${inspected.id}`)}>
 					<summary>{target ? 'Change target' : 'Set a target'}</summary>
 					<form class="sheet-form target-form" method="POST" action="?/target" data-form={`target:${inspected.id}`} use:enhance={write()}>
 						{@render hidden(`target:${inspected.id}`, plan.month, data.requestIds.target, revision)}
@@ -416,7 +411,7 @@
 						<label class="pc-field">
 							<span>Amount</span>
 							<span class="pc-field__affix" aria-hidden="true">$</span>
-							<input class="pc-num" name="amount" inputmode="decimal" autocomplete="off" value={target?.amountMilliunits ? amountInput(target.amountMilliunits) : ''} placeholder="0.00" />
+							<input class="pc-num" name="amount" inputmode="decimal" autocomplete="off" defaultValue={target?.amountMilliunits ? amountInput(target.amountMilliunits) : ''} placeholder="0.00" />
 						</label>
 						<label class="pc-field when-weekly">
 							<span>Day (weekly)</span>
@@ -426,7 +421,7 @@
 						</label>
 						<label class="pc-field when-dated">
 							<span>Due month (yearly, custom)</span>
-							<input name="dueMonth" type="month" value={target?.dueMonth ?? ''} />
+							<input name="dueMonth" type="month" defaultValue={target?.dueMonth ?? ''} />
 						</label>
 						<label class="pc-field when-custom">
 							<span>Custom</span>
@@ -472,7 +467,7 @@
 		{/if}
 	</Sheet>
 
-	<Sheet id="add-category" title="Add category" bind:open={() => sheet === 'category', (v) => (sheet = v ? 'category' : null)} initiallyOpen={failedForm === 'category' || failedForm === 'group'}>
+	<Sheet id="add-category" title="Add category" initiallyOpen={failedForm === 'category' || failedForm === 'group'}>
 		<form class="sheet-form" method="POST" action="?/addCategory" data-form="category" data-clear use:enhance={write()}>
 			{@render hidden('category', plan.month, data.requestIds.category, revision)}
 			<label class="pc-field">

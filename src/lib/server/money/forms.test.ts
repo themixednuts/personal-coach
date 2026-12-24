@@ -19,7 +19,7 @@ vi.mock('$app/env/private', () => ({
 	COACH_API_URL: 'http://coach.test',
 	COACH_INTERNAL_TOKEN: ''
 }));
-vi.mock('$app/state', () => ({ page: { url: new URL('http://web.test/money') } }));
+vi.mock('$app/state', () => ({ page: { url: new URL('http://web.test/money'), state: {} } }));
 
 type Sent = { method: string; path: string; headers: Headers; body: Record<string, unknown> };
 type Action = (event: never) => unknown;

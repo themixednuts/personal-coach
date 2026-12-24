@@ -13,6 +13,7 @@
 	import { amountInput, money as format } from '#lib/money.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
+	import { closeSheet, sheetAbout } from '#lib/ui/sheet.svelte.js';
 	import type { PageProps } from './$types.js';
 
 	let { data, form }: PageProps = $props();
@@ -38,25 +39,21 @@
 	const reconcile = $derived(form && 'reconcile' in form ? form.reconcile : null);
 	const statementBalance = $derived(form && 'statementBalance' in form ? Number(form.statementBalance) : null);
 
-	let sheet = $state<'add' | 'edit' | 'reconcile' | null>(null);
 	let saving = $state(false);
-	let chosenId = $state<string | null>(null);
-	const editId = $derived(chosenId ?? data.txId ?? (failedForm?.startsWith('edit:') ? failedForm.slice(5) : null));
+	// What was asked for, until another search is typed.
+	const asked = $derived(data.filters.search);
+	let search = $derived(asked);
+	const editId = $derived(sheetAbout('tx-sheet') ?? data.txId ?? (failedForm?.startsWith('edit:') ? failedForm.slice(5) : null));
 	const editing = $derived(rows.find((r) => r.id === editId) ?? null);
 
 	const busy = (sending: boolean) => (saving = sending);
-	const write = submitChange(busy, () => (sheet = null));
+	const write = submitChange(busy, closeSheet);
 	const keep: SubmitFunction = () => {
 		saving = true;
 		return async ({ update }) => {
-			await update({ reset: false, invalidateAll: false });
+			await update({ reset: false, refreshAll: false });
 			saving = false;
 		};
-	};
-	const open = (which: NonNullable<typeof sheet>, id: string | null = null) => (event: MouseEvent) => {
-		event.preventDefault();
-		chosenId = id;
-		sheet = which;
 	};
 	const initial = (text: string) => (text.trim()[0] ?? '·').toUpperCase();
 	const where = (row: (typeof rows)[number]) =>
@@ -175,8 +172,8 @@
 			<p class="pc-row__meta">{money(register.clearedBalanceMilliunits)} cleared · {money(register.unclearedBalanceMilliunits)} uncleared{view.fetchedAt ? ` · as of ${ago(view.fetchedAt)}` : ''}</p>
 			{#if canWrite}
 				<div class="pc-actions">
-					<a class="pc-btn pc-btn--primary" href="#add-tx" onclick={open('add')}><Plus size={16} aria-hidden="true" />Add</a>
-					<a class="pc-btn" href="#reconcile" onclick={open('reconcile')}><Scale size={16} aria-hidden="true" />Reconcile</a>
+					<a class="pc-btn pc-btn--primary" href="#add-tx"><Plus size={16} aria-hidden="true" />Add</a>
+					<a class="pc-btn" href="#reconcile"><Scale size={16} aria-hidden="true" />Reconcile</a>
 				</div>
 			{/if}
 		</section>
@@ -187,9 +184,9 @@
 			<label class="pc-search search">
 				<Search size={18} aria-hidden="true" />
 				<span class="pc-sr">Search</span>
-				<input name="q" type="search" placeholder="Search payee or memo" value={data.filters.search} />
+				<input name="q" type="search" placeholder="Search payee or memo" bind:value={search} />
 			</label>
-			<label class="check"><input type="checkbox" name="approval" value="needs-approval" checked={data.filters.approval === 'needs-approval'} /> To approve{register.needsApprovalCount ? ` (${register.needsApprovalCount})` : ''}</label>
+			<label class="check"><input type="checkbox" name="approval" value="needs-approval" defaultChecked={data.filters.approval === 'needs-approval'} /> To approve{register.needsApprovalCount ? ` (${register.needsApprovalCount})` : ''}</label>
 			<button class="pc-btn pc-btn--sm">Show</button>
 		</form>
 
@@ -199,7 +196,7 @@
 				{#each rows as row (row.id)}
 					<li class="pc-row tx" data-cleared={row.clearedStatus}>
 						<span class="pc-circle avatar" aria-hidden="true">{#if row.transferAccountId}<ArrowLeftRight size={14} />{:else}{initial(row.payee)}{/if}</span>
-						<a class="pc-row__body" href={`?tx=${encodeURIComponent(row.id)}#tx-sheet`} onclick={open('edit', row.id)}>
+						<a class="pc-row__body" href={`?tx=${encodeURIComponent(row.id)}#tx-sheet`} data-about={row.id}>
 							<span class="pc-row__title">{row.payee || where(row)}</span>
 							<span class="pc-row__sub">{where(row)} · {dayLabel(row.date)}{row.clearedStatus === 'reconciled' ? ' · reconciled' : row.clearedStatus === 'cleared' ? ' · cleared' : ''}{row.memo ? ` · ${row.memo}` : ''}</span>
 						</a>
@@ -235,7 +232,7 @@
 <datalist id="payees">{#each payees as p (p.payeeId)}<option value={p.name}></option>{/each}</datalist>
 
 {#if register && canWrite}
-	<Sheet id="add-tx" title="Add transaction" bind:open={() => sheet === 'add', (v) => (sheet = v ? 'add' : null)} initiallyOpen={failedForm === 'add'}>
+	<Sheet id="add-tx" title="Add transaction" initiallyOpen={failedForm === 'add'}>
 		<form class="sheet-form tx-form" method="POST" action="?/add" data-form="add" data-clear use:enhance={write}>
 			<input type="hidden" name="requestId" value={keyFor(form, 'add', data.requestIds.add)} />
 			{@render transactionFields(null, true)}
@@ -244,7 +241,7 @@
 		</form>
 	</Sheet>
 
-	<Sheet id="tx-sheet" title={editing ? editing.payee || 'Transaction' : 'Transaction'} bind:open={() => sheet === 'edit', (v) => (sheet = v ? 'edit' : null)} initiallyOpen={!!editing && (!!data.txId || !!failedForm?.startsWith('edit:'))}>
+	<Sheet id="tx-sheet" title={editing ? editing.payee || 'Transaction' : 'Transaction'} initiallyOpen={!!editing && (!!data.txId || !!failedForm?.startsWith('edit:'))}>
 		{#if editing}{#key editing.id}
 			{#if editing.clearedStatus === 'reconciled' || editing.transferPeerClearedStatus === 'reconciled'}
 				<p class="pc-callout">Reconciled transactions are locked.</p>
@@ -293,7 +290,7 @@
 		{/key}{/if}
 	</Sheet>
 
-	<Sheet id="reconcile" title="Reconcile" bind:open={() => sheet === 'reconcile', (v) => (sheet = v ? 'reconcile' : null)} initiallyOpen={failedForm === 'reconcile' || !!reconcile}>
+	<Sheet id="reconcile" title="Reconcile" initiallyOpen={failedForm === 'reconcile' || !!reconcile}>
 		<form class="sheet-form" method="POST" action="?/reconcilePreview" use:enhance={keep}>
 			<p class="pc-row__meta">Enter your statement's balance. Nothing changes until you confirm.</p>
 			<label class="pc-field">

@@ -54,6 +54,7 @@
 
 <form
 	class="settings-form"
+	data-autosave
 	method="POST"
 	{action}
 	bind:this={form}

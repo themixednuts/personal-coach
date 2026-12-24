@@ -4,7 +4,7 @@
 	 * which checks the text and suggests an action; nothing is saved until the owner confirms. A plain GET form, so it works
 	 * without JavaScript; the mic only fills the field.
 	 */
-	import { goto, pushState } from '$app/navigation';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import MicButton from '#lib/voice/MicButton.svelte';
 
@@ -38,7 +38,7 @@
 				// is saved until the owner confirms a proposal there.
 				text = heard;
 				const href = `/tell?text=${encodeURIComponent(heard)}`;
-				if (parse && page.url.pathname === '/tell') pushState(href, { tell: { text: heard, outcome: parse } });
+				if (parse && page.url.pathname === '/tell') void goto(href, { shallow: true, state: { tell: { text: heard, outcome: parse } } });
 				else void goto(href);
 				document.getElementById(id)?.focus();
 			}}

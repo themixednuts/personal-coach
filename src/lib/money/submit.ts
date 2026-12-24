@@ -7,13 +7,13 @@
  *   twice, and the answer says whether it was.
  */
 import { applyAction, type SubmitFunction } from '$app/forms';
-import { invalidateAll } from '$app/navigation';
+import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 import { showToast } from '#lib/ui/toast.svelte.js';
 import { maySaved } from './labels.js';
 
 /** `busy` while sending; `done` once it went through. The form's name is its `data-form`. */
 export const submitChange =
-	(busy: (sending: boolean) => void, done: () => void = () => {}): SubmitFunction =>
+	(busy: (sending: boolean) => void, done: () => unknown = () => {}): SubmitFunction =>
 	({ formElement, formData }) => {
 		busy(true);
 		return async ({ result, update }) => {
@@ -23,8 +23,8 @@ export const submitChange =
 					if ('clear' in formElement.dataset) formElement.reset();
 					// An earlier refusal or preview is answered now.
 					await applyAction({ ...result, data: undefined });
-					done();
-					await invalidateAll();
+					await done();
+					await refreshQuietly('all');
 					showToast(String(result.data.message));
 				} else if (result.type === 'error' && !(result.status && result.status < 500)) {
 					// The browser never heard back, or the web server broke after sending.

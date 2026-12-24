@@ -23,7 +23,7 @@
 
 	// The answer is where you go on, and is read out from there.
 	afterNavigate(() => {
-		if (outcome) document.getElementById('result')?.focus({ preventScroll: true });
+		if (outcome && !page.state.sheet) document.getElementById('result')?.focus({ preventScroll: true });
 	});
 
 	const choiceHref = (id: string) => `/tell?text=${encodeURIComponent(heard)}&choice=${encodeURIComponent(id)}`;
@@ -85,7 +85,7 @@
 								sending = false;
 								if (result.type === 'success' && result.data) {
 									showToast(String(result.data.message ?? 'Done.'));
-									await goto(String(result.data.href ?? '/'), { invalidateAll: true });
+									await goto(String(result.data.href ?? '/'), { refreshAll: true });
 								} else await update();
 							};
 						}}

@@ -39,7 +39,6 @@
 			(path === '/career' && stages.some((s) => s.leads.some((l) => l.id === page.url.searchParams.get('lead')))) ||
 			(path === '/train/history' && page.url.searchParams.has('session'))
 	);
-	let happenedOpen = $state(false);
 	let finishing = $state(false);
 
 	/**
@@ -152,8 +151,9 @@
 	});
 
 	// Without a connection a link would lead to the browser's own error page, away from this one.
-	beforeNavigate(({ cancel, willUnload }) => {
-		if (willUnload || navigator.onLine) return;
+	// A sheet or the next step of a cook is already here.
+	beforeNavigate(({ cancel, willUnload, shallow }) => {
+		if (willUnload || shallow || navigator.onLine) return;
 		cancel();
 		connection.lost = true;
 		showToast('No connection. This screen stays open.');
@@ -271,7 +271,7 @@
 		</section>
 		</div>
 	</div>
-	<WhatHappened expected={data.expected} bind:open={happenedOpen} />
+	<WhatHappened expected={data.expected} />
 	<Customize tabs={data.tabs} />
 {/if}
 

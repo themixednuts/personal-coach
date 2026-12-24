@@ -13,6 +13,7 @@
 	import { money as format } from '#lib/money.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
+	import { closeSheet } from '#lib/ui/sheet.svelte.js';
 	import type { PageProps } from './$types.js';
 
 	let { data, form }: PageProps = $props();
@@ -27,12 +28,8 @@
 	const transactions = $derived(view.data?.transactions ?? null);
 	const failure = $derived(form && 'form' in form && form.form === 'account' && 'message' in form ? String(form.message) : null);
 
-	let sheet = $state(false);
 	let saving = $state(false);
-	const write = submitChange(
-		(sending) => (saving = sending),
-		() => (sheet = false)
-	);
+	const write = submitChange((sending) => (saving = sending), closeSheet);
 	const feedText = (feed: NonNullable<(typeof all)[number]['bankFeed']>) =>
 		feed.lifecycle === 'active'
 			? `Bank feed · ${feed.lastSuccessfulAtMillis ? `synced ${ago(new Date(feed.lastSuccessfulAtMillis).toISOString())}` : 'not synced yet'}`
@@ -107,7 +104,7 @@
 
 		{#if view.summary.canWrite}
 			<div class="pc-actions add">
-				<a class="pc-btn" href="#add-account" onclick={(e) => { e.preventDefault(); sheet = true; }}><Plus size={16} aria-hidden="true" />Add account</a>
+				<a class="pc-btn" href="#add-account"><Plus size={16} aria-hidden="true" />Add account</a>
 			</div>
 		{/if}
 
@@ -121,7 +118,7 @@
 </div>
 
 {#if view.data && view.summary.canWrite}
-	<Sheet id="add-account" title="Add account" bind:open={sheet} initiallyOpen={!!failure}>
+	<Sheet id="add-account" title="Add account" initiallyOpen={!!failure}>
 		<form class="sheet-form" method="POST" action="?/addAccount" data-form="account" data-clear use:enhance={write}>
 			<input type="hidden" name="requestId" value={keyFor(form, 'account', data.requestIds.account)} />
 			{#if view.revision !== null}<input type="hidden" name="revision" value={view.revision} />{/if}

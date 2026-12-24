@@ -4,8 +4,8 @@
 	 * Open one to add what you bought with package sizes, or skip it.
 	 */
 	import { enhance, type SubmitFunction } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
 	import { ChevronRight } from '@lucide/svelte';
+	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import MoneyGate from '#lib/money/MoneyGate.svelte';
 	import { dayLabel } from '#lib/money/labels.js';
 	import { money as format } from '#lib/money.js';
@@ -27,7 +27,7 @@
 			try {
 				if (result.type === 'success' && result.data && 'id' in result.data) {
 					const id = String(result.data.id);
-					await invalidateAll();
+					await refreshQuietly('all');
 					if (!result.data.undone)
 						showToast('Skipped.', {
 							label: 'Undo',
@@ -36,7 +36,7 @@
 								body.set('transactionId', id);
 								body.set('undo', '1');
 								await fetch('?/skip', { method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } });
-								await invalidateAll();
+								await refreshQuietly('all');
 							}
 						});
 				} else await update({ reset: false });

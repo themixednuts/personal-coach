@@ -6,8 +6,10 @@
 	import { Briefcase, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Pencil, Plus } from '@lucide/svelte';
 	import { dateLabel, monthDay, plusDays } from '#lib/dates.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
+	import { closeSheet, isOpen } from '#lib/ui/sheet.svelte.js';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import { useWebMcp } from '#lib/webmcp/use.svelte.js';
+	import { keepTyping } from '#lib/ui/typing.js';
 	import type { PageProps } from './$types.js';
 
 	/**
@@ -79,13 +81,9 @@
 
 	// ---- Actions ----
 	let busy = $state(false);
-	let nextOpen = $state(false);
-	let addOpen = $state(false);
-	let stageOpen = $state(false);
-	let clearOpen = $state(false);
 	const samples = $derived(all.filter((l) => l.sample).length);
 	$effect(() => {
-		if (nextOpen) nextProblem = null;
+		if (isOpen('next-step')) nextProblem = null;
 	});
 	/** What a save in the Next step sheet was refused for, shown where it was typed. */
 	let nextProblem = $state<string | null>(null);
@@ -104,13 +102,12 @@
 					const fresh = await refreshCareer();
 					if (result.type === 'success') {
 						formElement.reset();
-						nextOpen = false;
-						stageOpen = false;
+						await closeSheet();
 						showToast(done, undo && { label: 'Undo', run: () => takeBack(undo), back: () => document.getElementById('steps-h') });
 						return;
 					}
 					const said = problemText(result, fresh, "Couldn't save. Try again.");
-					if (nextOpen) nextProblem = said;
+					if (isOpen('next-step')) nextProblem = said;
 					else showToast(said);
 				} finally {
 					busy = false;
@@ -152,7 +149,7 @@
 		return async ({ result, update }) => {
 			try {
 				if (result.type === 'redirect') {
-					addOpen = false;
+					await closeSheet();
 					showToast(`Added ${company}.`);
 				}
 				await update();
@@ -332,12 +329,12 @@
 								<input type="hidden" name="requestId" value={data.requestId} />
 								<button class="pc-btn pc-btn--primary" disabled={busy}><Check size={16} strokeWidth={2.5} aria-hidden="true" /> Done</button>
 							</form>
-							<a class="pc-btn" href="#next-step" onclick={(e) => { e.preventDefault(); nextOpen = true; }}><Pencil size={15} aria-hidden="true" /> Change</a>
+							<a class="pc-btn" href="#next-step"><Pencil size={15} aria-hidden="true" /> Change</a>
 						</div>
 					{:else}
 						<p class="next-text muted">None set.</p>
 						<div class="next-actions">
-							<a class="pc-btn pc-btn--primary" href="#next-step" onclick={(e) => { e.preventDefault(); nextOpen = true; }}>Set next step</a>
+							<a class="pc-btn pc-btn--primary" href="#next-step">Set next step</a>
 						</div>
 					{/if}
 					{#if failure && form && 'id' in form && form.id === lead.id}<p class="error" role="alert">{failure}</p>{/if}
@@ -378,7 +375,7 @@
 				<section aria-labelledby="log-h">
 					<div class="pc-sh"><h3 class="pc-sh__title" id="log-h">Activity</h3></div>
 					<div class="pc-card is-flush log">
-						<form class="log-add" method="POST" action="?/log" use:enhance={act('Update logged.')}>
+						<form class="log-add" method="POST" action="?/log" {@attach keepTyping(`log:${lead.id}`)} use:enhance={act('Update logged.')}>
 							<input type="hidden" name="id" value={lead.id} />
 							<input type="hidden" name="requestId" value={data.requestId} />
 							<label class="pc-sr" for="log-text">Log an update for {lead.company}</label>
@@ -404,7 +401,7 @@
 				</form>
 			</article>
 
-			<Sheet id="next-step" title="Next step" bind:open={nextOpen}>
+			<Sheet id="next-step" title="Next step">
 				<form class="sheet-form" method="POST" action="?/next" use:enhance={act('Next step saved.', lead.nextStep ? backToDay(lead) : undefined)}>
 					<input type="hidden" name="id" value={lead.id} />
 					<input type="hidden" name="version" value={lead.version} />
@@ -412,15 +409,15 @@
 						<label class="pc-field">
 							<span>Next step</span>
 							<!-- svelte-ignore a11y_autofocus (the sheet was opened to write this) -->
-							<input name="text" autofocus maxlength="300" autocomplete="off" required value={lead.nextStep?.text ?? ''} placeholder="Send the repository link" />
+							<input name="text" autofocus maxlength="300" autocomplete="off" required defaultValue={lead.nextStep?.text ?? ''} placeholder="Send the repository link" />
 						</label>
 						<label class="pc-field">
 							<span>Due</span>
-							<input name="dueOn" type="date" value={lead.nextStep?.dueOn ?? data.today} />
+							<input name="dueOn" type="date" defaultValue={lead.nextStep?.dueOn ?? data.today} />
 						</label>
 						<label class="pc-field">
 							<span>Time</span>
-							<input name="time" type="time" value={lead.nextStep?.time ?? ''} />
+							<input name="time" type="time" defaultValue={lead.nextStep?.time ?? ''} />
 						</label>
 					</div>
 					{#if nextProblem}<p class="error" role="alert">{nextProblem}</p>{/if}
@@ -428,7 +425,7 @@
 				</form>
 			</Sheet>
 
-			<Sheet id="stage-picker" title="Stage" bind:open={stageOpen}>
+			<Sheet id="stage-picker" title="Stage">
 				<form method="POST" action="?/stage" use:enhance={act('Stage changed.', backToStage(lead))} aria-label="Stage">
 					<input type="hidden" name="id" value={lead.id} />
 					<input type="hidden" name="version" value={lead.version} />
@@ -449,7 +446,7 @@
 </div>
 
 {#if summary.sample}
-	<Sheet id="clear-samples" title="Clear sample leads?" bind:open={clearOpen}>
+	<Sheet id="clear-samples" title="Clear sample leads?">
 		<p>This removes the {samples === 1 ? 'sample lead' : `${samples} sample leads`}, with anything you changed on them. It can't be undone.</p>
 		<form method="POST" action="?/clearSamples">
 			<button class="pc-btn pc-btn--lg pc-btn--primary wide">Clear sample leads</button>
@@ -457,28 +454,28 @@
 	</Sheet>
 {/if}
 
-<Sheet id="add-lead" title="Add lead" bind:open={addOpen} initiallyOpen={!!form && 'create' in form}>
+<Sheet id="add-lead" title="Add lead" initiallyOpen={!!form && 'create' in form}>
 	<form class="sheet-form" method="POST" action="?/create" use:enhance={create}>
 		<input type="hidden" name="requestId" value={data.requestId} />
 		<div class="pc-fields">
 			<label class="pc-field">
 				<span>Company</span>
 				<!-- svelte-ignore a11y_autofocus (the sheet was opened to write this) -->
-				<input name="company" autofocus maxlength="120" autocomplete="off" required value={form && 'create' in form ? form.create?.company : ''} />
+				<input name="company" autofocus maxlength="120" autocomplete="off" required defaultValue={form && 'create' in form ? form.create?.company : ''} />
 			</label>
 			<label class="pc-field">
 				<span>Role</span>
-				<input name="role" maxlength="160" autocomplete="off" required value={form && 'create' in form ? form.create?.role : ''} />
+				<input name="role" maxlength="160" autocomplete="off" required defaultValue={form && 'create' in form ? form.create?.role : ''} />
 			</label>
 		</div>
 		<div class="pc-fields">
 			<label class="pc-field">
 				<span>Next step</span>
-				<input name="next" maxlength="300" autocomplete="off" placeholder="Apply" value={form && 'create' in form ? form.create?.next : ''} />
+				<input name="next" maxlength="300" autocomplete="off" placeholder="Apply" defaultValue={form && 'create' in form ? form.create?.next : ''} />
 			</label>
 			<label class="pc-field">
 				<span>Due</span>
-				<input name="dueOn" type="date" value={form && 'create' in form ? form.create?.dueOn : data.today} />
+				<input name="dueOn" type="date" defaultValue={form && 'create' in form ? form.create?.dueOn : data.today} />
 			</label>
 		</div>
 		{#if form && 'create' in form && form.create?.message}<p class="error" role="alert">{form.create.message}</p>{/if}

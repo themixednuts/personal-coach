@@ -13,6 +13,8 @@
 	import { submitChange } from '#lib/money/submit.js';
 	import { money } from '#lib/money.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
+	import { keepTyping } from '#lib/ui/typing.js';
+	import { unfolded } from '#lib/ui/unfolded.js';
 	import type { PageProps } from './$types.js';
 
 	let { data, form }: PageProps = $props();
@@ -110,9 +112,9 @@
 						{#if problemOf(item)}<span class="reason">Your budget refused it: {problemOf(item)}</span>{/if}
 					</span>
 					{#if canSend}
-						<details class="complete" open={failedForm === `item:${item.id}`}>
+						<details class="complete" {...unfolded(failedForm === `item:${item.id}`)}>
 							<summary class="pc-btn pc-btn--sm pc-btn--primary">Add details</summary>
-							<form class="fields" method="POST" action="?/complete" data-form={`item:${item.id}`} use:enhance={write}>
+							<form class="fields" method="POST" action="?/complete" data-form={`item:${item.id}`} {@attach keepTyping(item.id)} use:enhance={write}>
 								<input type="hidden" name="id" value={item.id} />
 								<input type="hidden" name="requestId" value={data.requestIds[item.id]} />
 								<label class="pc-field">
