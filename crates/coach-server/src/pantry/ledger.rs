@@ -170,6 +170,8 @@ fn entries(lines: &[SelectPantryEvent]) -> Vec<Entry> {
                 seq: line.seq,
                 kind: EventKind::parse(&line.kind)?,
                 change: line.change_milli,
+                unit: line.unit.clone(),
+                approximate: line.approximate,
                 before: line.before.clone(),
                 undone: lines.iter().any(|other| other.undoes == Some(line.seq)),
             })

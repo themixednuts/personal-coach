@@ -35,9 +35,12 @@ export function eventText(line: Line) {
 		case 'threwOut':
 			return asked ? `Threw out ${asked}` : 'Threw it out';
 		case 'counted':
-			return after === 0
-				? 'Counted: none left'
-				: `Counted: ${amountText({ quantity: after, unit, approximate })}`;
+			return [
+				after === 0
+					? 'Counted: none left'
+					: `Counted: ${amountText({ quantity: after, unit, approximate })}`,
+				...line.details.map(change)
+			].join(', ');
 		case 'checked':
 			return 'Still there';
 		case 'removed':

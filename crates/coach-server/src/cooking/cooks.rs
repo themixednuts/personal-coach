@@ -699,13 +699,12 @@ fn take_ingredients(
                 .ok_or_else(|| vanished("an ingredient's batch"))?;
             let next = Snapshot {
                 quantity: Some(take.left),
-                approximate: take.approximate && !take.left.is_zero(),
+                approximate: (item.approximate || take.approximate) && !take.left.is_zero(),
                 ..ledger::snapshot(&item)
             };
             let request_id = format!("{}:{}:{nth}", meal_id(&receipt.id), line.position);
-            let estimated = take.approximate && !item.approximate;
             let entry = Line {
-                approximate: estimated,
+                approximate: take.approximate,
                 basis: take.basis.as_deref(),
                 cook_id: Some(&receipt.id),
                 ..Line::new(&request_id, EventKind::Cooked)
@@ -719,7 +718,7 @@ fn take_ingredients(
                 deducted: take.taken,
                 unit: item.unit,
                 remaining: take.left,
-                approximate: estimated,
+                approximate: take.approximate,
                 basis: take.basis,
                 low_end: row.quantity_max_milli.is_some(),
             });
@@ -746,8 +745,7 @@ pub async fn undo(State(db): State<CoachDb>, Path(id): Path<String>) -> Result<R
                         "Some of its leftovers were eaten or thrown out. Undo that first.",
                     )));
                 }
-                // The newest first, so that a batch taken from twice ends as it began.
-                for line in taken_lines(tx, s, &id)?.into_iter().rev() {
+                for line in taken_lines(tx, s, &id)? {
                     // One that can't go back stays as it is, and the answer says why.
                     let (Undone::Done | Undone::Refused(_) | Undone::Missing) =
                         ledger::undo(tx, s, line.seq, &format!("undo:{}", line.seq))?;

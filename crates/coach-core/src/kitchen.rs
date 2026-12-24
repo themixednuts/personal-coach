@@ -10,8 +10,9 @@
 //! 4. USDA household portions of the food ("1 clove is about 3 g"). These are averages, so the
 //!    result is approximate and says where it came from.
 //!
-//! [`undo`] takes back one line of a batch's ledger. A later count beats arithmetic: nothing
-//! older than it changes the batch any more.
+//! [`undo`] takes back one line of a batch's ledger, in any order: the batch becomes what the
+//! lines that still stand make it. A later count beats arithmetic: nothing older than it changes
+//! the batch any more.
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -243,6 +244,7 @@ pub struct Take {
     /// In the batch's unit.
     pub taken: Quantity,
     pub left: Quantity,
+    /// `taken` is an estimate.
     pub approximate: bool,
     /// How the units met, when it took more than arithmetic.
     pub basis: Option<String>,
@@ -301,7 +303,7 @@ pub fn take(need: Quantity, unit: &str, line: &str, batches: &mut [Stock]) -> Ta
             batch: at,
             taken,
             left,
-            approximate: batch.approximate,
+            approximate: rate.approximate,
             basis: rate.basis,
         });
         if need <= 0.0 {
@@ -405,9 +407,15 @@ pub struct Snapshot {
 pub struct Entry {
     pub seq: i64,
     pub kind: EventKind,
-    /// In thousandths, negative when it took some. `None` when either amount wasn't known.
+    /// In thousandths of `unit`, negative when it took some. `None` when either amount wasn't
+    /// known.
     pub change: Option<i64>,
-    /// `None` in lines from before the ledger kept it.
+    /// The batch's unit after it.
+    pub unit: String,
+    /// The change is an estimate.
+    pub approximate: bool,
+    /// The batch as it was then. `None` in a batch's first line, and in lines from before the
+    /// ledger kept it.
     pub before: Option<Snapshot>,
     pub undone: bool,
 }
@@ -429,7 +437,125 @@ pub enum Refused {
     TooOld,
 }
 
-/// The batch after taking back the line `seq` of its ledger (`entries`, oldest first).
+/// A batch's lines, oldest first, and how it is now.
+struct Ledger<'a> {
+    entries: &'a [Entry],
+    now: &'a Snapshot,
+}
+
+impl Ledger<'_> {
+    /// The batch right after a line was written.
+    fn after(&self, at: usize) -> &Snapshot {
+        self.entries[at + 1..]
+            .iter()
+            .find_map(|later| later.before.as_ref())
+            .unwrap_or(self.now)
+    }
+
+    /// The details a line changed: name, place, two dates, and what one unit holds. A new unit
+    /// always changes the last one: what a can holds says nothing about a bag.
+    fn touched(&self, at: usize) -> [bool; 5] {
+        let (entry, after) = (&self.entries[at], self.after(at));
+        let Some(before) = &entry.before else {
+            return [false; 5];
+        };
+        let details = entry.kind.sets_details();
+        let counted = entry.kind == EventKind::Counted;
+        [
+            details && before.name != after.name,
+            details && before.location != after.location,
+            details && before.expires_on != after.expires_on,
+            details && before.opened_on != after.opened_on,
+            (details || counted) && before.each != after.each
+                || counted && before.unit != after.unit,
+        ]
+    }
+
+    /// The batch as the lines that still stand make it, leaving out `without`. A line's own
+    /// `before` is no guide to that: something older may have been undone since. An amount that
+    /// can't be told any more, such as 100 g taken from what is unknown again, is unknown.
+    fn replay(&self, without: usize) -> Snapshot {
+        let stands = |at: usize| at != without && !self.entries[at].undone;
+        // The lines without a `before` are part of what the later ones began with.
+        let begun = self
+            .entries
+            .iter()
+            .rposition(|entry| entry.before.is_none());
+        let first = match begun {
+            Some(at) => Some(self.after(at)),
+            None => self.entries.first().and_then(|entry| entry.before.as_ref()),
+        };
+        let mut state = first.unwrap_or(self.now).clone();
+        // Below zero when more was used than there turns out to have been. It stays there, so
+        // that undoing that use later gives back only what there was.
+        let mut milli = state.quantity.map(Quantity::milli);
+        let taken = |entry: &Entry, unit: &str| {
+            let taken = Quantity::from_milli(-entry.change?)?.convert(&entry.unit, unit)?;
+            Some(taken.milli())
+        };
+        let start = begun.map_or(0, |at| at + 1);
+        for (at, entry) in self.entries[..start].iter().enumerate() {
+            if stands(at) {
+                continue;
+            }
+            if entry.kind == EventKind::Added {
+                state.removed = true;
+                continue;
+            }
+            milli = milli
+                .zip(taken(entry, &state.unit))
+                .map(|(have, back)| have + back);
+        }
+        for (at, entry) in self.entries.iter().enumerate().skip(start) {
+            if !stands(at) {
+                continue;
+            }
+            let after = self.after(at);
+            match entry.kind {
+                EventKind::Counted => {
+                    milli = after.quantity.map(Quantity::milli);
+                    state.unit.clone_from(&after.unit);
+                    state.approximate = after.approximate;
+                }
+                kind if kind.takes() => match entry.change {
+                    Some(0) => {}
+                    // All of it, however much that was.
+                    None if after.quantity.is_some_and(Quantity::is_zero) => milli = Some(0),
+                    _ => {
+                        milli = milli
+                            .zip(taken(entry, &state.unit))
+                            .map(|(have, gone)| have - gone);
+                        state.approximate |= entry.approximate;
+                    }
+                },
+                EventKind::Removed | EventKind::Restored => state.removed = after.removed,
+                _ => {}
+            }
+            let [name, location, expires_on, opened_on, each] = self.touched(at);
+            if name {
+                state.name.clone_from(&after.name);
+            }
+            if location {
+                state.location.clone_from(&after.location);
+            }
+            if expires_on {
+                state.expires_on.clone_from(&after.expires_on);
+            }
+            if opened_on {
+                state.opened_on.clone_from(&after.opened_on);
+            }
+            if each {
+                state.each.clone_from(&after.each);
+            }
+        }
+        state.quantity = milli.and_then(|milli| Quantity::from_milli(milli.max(0)));
+        state.approximate &= state.quantity.is_some_and(|quantity| !quantity.is_zero());
+        state
+    }
+}
+
+/// The batch after taking back the line `seq` of its ledger (`entries`, oldest first): what the
+/// lines that still stand make it.
 pub fn undo(entries: &[Entry], seq: i64, now: &Snapshot) -> Result<Snapshot, Refused> {
     let at = entries
         .iter()
@@ -439,68 +565,49 @@ pub fn undo(entries: &[Entry], seq: i64, now: &Snapshot) -> Result<Snapshot, Ref
     if entry.undone {
         return Err(Refused::AlreadyUndone);
     }
+    let ledger = Ledger { entries, now };
     // A change and its undoing cancel out.
     let later = || {
-        entries[at + 1..]
-            .iter()
-            .filter(|later| !later.undone && later.kind != EventKind::Undone)
-            .map(|later| later.kind)
+        (at + 1..entries.len())
+            .filter(|at| !entries[*at].undone && entries[*at].kind != EventKind::Undone)
     };
-    let mut next = now.clone();
+    let later_kind = |found: fn(EventKind) -> bool| later().any(|at| found(entries[at].kind));
     match entry.kind {
-        kind if kind.sets_amount() => {
+        kind if kind.sets_amount() || kind.sets_details() => {
             if now.removed {
                 return Err(Refused::Removed);
             }
-            if later().any(|kind| kind == EventKind::Counted) {
+            if kind.sets_amount() && later_kind(|kind| kind == EventKind::Counted) {
                 return Err(Refused::CountedSince);
             }
-            let last = !later().any(EventKind::sets_amount);
-            match (&entry.before, entry.change, now.quantity) {
-                (Some(before), _, _) if last => {
-                    next.quantity = before.quantity;
-                    next.approximate = before.approximate;
-                    next.unit.clone_from(&before.unit);
-                }
-                (before, Some(change), Some(quantity))
-                    if before.as_ref().is_none_or(|b| b.unit == now.unit) =>
-                {
-                    next.quantity = Quantity::from_milli((quantity.milli() - change).max(0));
-                    if kind == EventKind::Counted {
-                        next.approximate |= before.as_ref().is_some_and(|b| b.approximate);
-                    }
-                }
-                (None, _, _) => return Err(Refused::TooOld),
-                _ => return Err(Refused::ChangedSince),
+            if entry.before.is_none() && entry.change.is_none() {
+                return Err(Refused::TooOld);
             }
-        }
-        kind if kind.sets_details() => {
-            if now.removed {
-                return Err(Refused::Removed);
-            }
-            if later().any(EventKind::sets_details) {
+            let touched = ledger.touched(at);
+            let again = |later: usize| {
+                let mut both = touched.into_iter().zip(ledger.touched(later));
+                both.any(|(this, later)| this && later)
+            };
+            if later().any(again) {
                 return Err(Refused::ChangedSince);
             }
-            let before = entry.before.clone().ok_or(Refused::TooOld)?;
-            next.name = before.name;
-            next.location = before.location;
-            next.expires_on = before.expires_on;
-            next.opened_on = before.opened_on;
-            next.each = before.each;
         }
         EventKind::Added | EventKind::Restored => {
             if now.removed {
                 return Err(Refused::Removed);
             }
-            if later().any(|kind| kind != EventKind::Checked) {
+            if later_kind(|kind| kind != EventKind::Checked) {
                 return Err(Refused::ChangedSince);
             }
-            next.removed = true;
         }
-        EventKind::Removed if now.removed => next.removed = false,
+        EventKind::Removed if now.removed => {
+            if later_kind(|kind| matches!(kind, EventKind::Removed | EventKind::Restored)) {
+                return Err(Refused::ChangedSince);
+            }
+        }
         _ => return Err(Refused::NothingToUndo),
     }
-    Ok(next)
+    Ok(ledger.replay(at))
 }
 
 #[cfg(test)]
@@ -710,15 +817,25 @@ mod tests {
             seq,
             kind,
             change: Some(((after - before) * 1000.0) as i64),
+            unit: "g".to_owned(),
+            approximate: false,
             before: Some(state(before)),
             undone: false,
+        }
+    }
+
+    /// A batch's first line.
+    fn added(quantity: f64) -> Entry {
+        Entry {
+            before: None,
+            ..entry(1, EventKind::Added, 0.0, quantity)
         }
     }
 
     #[test]
     fn undoing_a_use_gives_back_exactly_what_it_took_and_keeps_later_uses() {
         let ledger = [
-            entry(1, EventKind::Added, 0.0, 500.0),
+            added(500.0),
             entry(2, EventKind::Cooked, 500.0, 300.0),
             entry(3, EventKind::Used, 300.0, 250.0),
         ];
@@ -732,6 +849,10 @@ mod tests {
             "once only"
         );
         assert_eq!(undo(&ledger, 1, &state(250.0)), Err(Refused::ChangedSince));
+        // The older one first: what stood before the newer one isn't what comes back.
+        let undone = entry(4, EventKind::Undone, 250.0, 450.0);
+        done.push(undone);
+        assert_eq!(undo(&done, 3, &state(450.0)), Ok(state(500.0)));
     }
 
     #[test]
@@ -749,6 +870,67 @@ mod tests {
     }
 
     #[test]
+    fn a_use_of_more_than_there_was_gives_back_only_what_there_was() {
+        // 300, counted as 350, of which 330 were used. Without the count that is 30 too many.
+        let ledger = [
+            added(300.0),
+            entry(2, EventKind::Counted, 300.0, 350.0),
+            entry(3, EventKind::Used, 350.0, 20.0),
+        ];
+        assert_eq!(undo(&ledger, 2, &state(20.0)), Ok(state(0.0)));
+        let mut done = ledger.to_vec();
+        done[1].undone = true;
+        done.push(entry(4, EventKind::Undone, 20.0, 0.0));
+        assert_eq!(undo(&done, 3, &state(0.0)), Ok(state(300.0)));
+    }
+
+    #[test]
+    fn an_estimate_leaves_with_the_use_that_made_it() {
+        let about = |quantity| Snapshot {
+            approximate: true,
+            ..state(quantity)
+        };
+        let ledger = [
+            added(500.0),
+            Entry {
+                approximate: true,
+                ..entry(2, EventKind::Cooked, 500.0, 400.0)
+            },
+            Entry {
+                before: Some(about(400.0)),
+                ..entry(3, EventKind::Used, 400.0, 300.0)
+            },
+        ];
+        assert_eq!(undo(&ledger, 2, &about(300.0)), Ok(state(400.0)));
+        assert_eq!(undo(&ledger, 3, &about(300.0)), Ok(about(400.0)));
+    }
+
+    #[test]
+    fn a_unit_comes_back_with_its_count_and_what_one_holds() {
+        let cans = Snapshot {
+            unit: "can".to_owned(),
+            each: Some((q(400.0), "g".to_owned())),
+            ..state(3.0)
+        };
+        let ledger = [
+            added(3.0),
+            Entry {
+                change: None,
+                before: Some(cans.clone()),
+                ..entry(2, EventKind::Counted, 3.0, 900.0)
+            },
+            entry(3, EventKind::Used, 900.0, 800.0),
+        ];
+        // 3 cans without 100 g is an amount nobody knows.
+        let some = Snapshot {
+            quantity: None,
+            ..cans.clone()
+        };
+        assert_eq!(undo(&ledger, 2, &state(800.0)), Ok(some));
+        assert_eq!(undo(&ledger[..2], 2, &state(900.0)), Ok(cans));
+    }
+
+    #[test]
     fn unknown_amounts_come_back_as_unknown() {
         let some = Snapshot {
             quantity: None,
@@ -759,9 +941,19 @@ mod tests {
             before: Some(some.clone()),
             ..entry(1, EventKind::Used, 0.0, 0.0)
         };
-        assert_eq!(undo(std::slice::from_ref(&gone), 1, &state(0.0)), Ok(some));
-        let later = [gone, entry(2, EventKind::Used, 0.0, 0.0)];
-        assert_eq!(undo(&later, 1, &state(0.0)), Err(Refused::ChangedSince));
+        assert_eq!(
+            undo(std::slice::from_ref(&gone), 1, &state(0.0)),
+            Ok(some.clone())
+        );
+        // 50 g taken from a count since leave an amount that isn't known.
+        let mut counted = [
+            gone,
+            entry(2, EventKind::Counted, 0.0, 200.0),
+            entry(3, EventKind::Used, 200.0, 150.0),
+            entry(4, EventKind::Undone, 150.0, 0.0),
+        ];
+        counted[1].undone = true;
+        assert_eq!(undo(&counted, 1, &state(0.0)), Ok(some));
     }
 
     #[test]
@@ -776,11 +968,31 @@ mod tests {
             ..state(400.0)
         };
         assert_eq!(undo(&[moved.clone(), used], 1, &now), Ok(state(400.0)));
-        let again = Entry {
-            seq: 2,
-            ..moved.clone()
+        // Opening it since is something else; moving it again isn't.
+        let later = |kind| Entry {
+            before: Some(Snapshot {
+                location: "fridge".to_owned(),
+                ..state(500.0)
+            }),
+            change: None,
+            ..entry(2, kind, 500.0, 500.0)
         };
-        assert_eq!(undo(&[moved, again], 1, &now), Err(Refused::ChangedSince));
+        let opened = Snapshot {
+            location: "fridge".to_owned(),
+            opened_on: Some("2026-12-20".to_owned()),
+            ..state(500.0)
+        };
+        assert_eq!(
+            undo(&[moved.clone(), later(EventKind::Opened)], 1, &opened),
+            Ok(Snapshot {
+                opened_on: Some("2026-12-20".to_owned()),
+                ..state(500.0)
+            })
+        );
+        assert_eq!(
+            undo(&[moved, later(EventKind::Moved)], 1, &now),
+            Err(Refused::ChangedSince)
+        );
     }
 
     #[test]
@@ -794,6 +1006,16 @@ mod tests {
         let ledger = [cooked, removed];
         assert_eq!(undo(&ledger, 1, &gone), Err(Refused::Removed));
         assert_eq!(undo(&ledger, 2, &gone), Ok(state(300.0)));
+        // An older removal can't bring back what was removed again.
+        let twice = [
+            entry(1, EventKind::Removed, 300.0, 300.0),
+            Entry {
+                before: Some(gone.clone()),
+                ..entry(2, EventKind::Restored, 300.0, 300.0)
+            },
+            entry(3, EventKind::Removed, 300.0, 300.0),
+        ];
+        assert_eq!(undo(&twice, 1, &gone), Err(Refused::ChangedSince));
 
         // From before the ledger kept the batch: a certain change can still be taken back.
         let old = |change| Entry {
@@ -810,7 +1032,7 @@ mod tests {
 
     #[test]
     fn undoing_an_add_removes_the_batch_only_while_nothing_else_happened() {
-        let added = entry(1, EventKind::Added, 0.0, 500.0);
+        let added = added(500.0);
         let checked = entry(2, EventKind::Checked, 500.0, 500.0);
         assert_eq!(
             undo(&[added, checked.clone()], 1, &state(500.0)),

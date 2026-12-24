@@ -14,14 +14,9 @@
         "field": "openedOn",
         "from": null,
         "to": "2031-03-01"
-      },
-      {
-        "field": "each",
-        "from": null,
-        "to": "5 lb"
       }
     ],
-    "kind": "edited",
+    "kind": "opened",
     "seq": 8,
     "undoes": null,
     "undone": false,
@@ -37,7 +32,13 @@
     "canUndo": true,
     "cook": null,
     "createdAt": "2031-03-10T13:00:24.000Z",
-    "details": [],
+    "details": [
+      {
+        "field": "each",
+        "from": null,
+        "to": "5 lb"
+      }
+    ],
     "kind": "counted",
     "seq": 7,
     "undoes": null,

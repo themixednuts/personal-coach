@@ -1194,6 +1194,12 @@ async fn update(
             let counted = Snapshot {
                 quantity,
                 approximate: approximate && quantity.is_some_and(|q| !q.is_zero()),
+                // What one unit holds goes with the unit.
+                each: if unit == current.unit {
+                    current.each.clone()
+                } else {
+                    each.clone()
+                },
                 unit,
                 ..current.clone()
             };
@@ -1338,8 +1344,9 @@ async fn consume(
                     let taken = kitchen::take(amount, &asked, &row.name, &mut stocks);
                     if let Some(take) = taken.takes.into_iter().next() {
                         next.quantity = Some(take.left);
-                        next.approximate = take.approximate && !take.left.is_zero();
-                        line.approximate = take.approximate && !row.approximate;
+                        next.approximate |= take.approximate;
+                        next.approximate &= !take.left.is_zero();
+                        line.approximate = take.approximate;
                         basis = take.basis;
                     } else if !taken.other_unit.is_empty() || stocks.is_empty() {
                         // Without a stock it is empty, or its name says no food.

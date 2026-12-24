@@ -96,6 +96,10 @@ describe('history', () => {
 		expect(eventText({ ...line, kind: 'counted', after: 300, approximate: true })).toBe(
 			'Counted: about 300 g'
 		);
+		const each = { field: 'each', from: null, to: '400 g' } as const;
+		expect(eventText({ ...line, kind: 'counted', after: 3, unit: 'can', details: [each] })).toBe(
+			'Counted: 3 cans, one holds 400 g'
+		);
 		expect(
 			eventText({
 				...line,
