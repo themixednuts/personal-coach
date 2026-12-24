@@ -539,7 +539,7 @@
 		opened = found.open;
 		values = found.values;
 		closePad();
-		void openSheet('set');
+		void openSheet('set', aboutSet(found.open));
 	}
 	const setHref = (exerciseId: string, id: string) => `${workoutUrl}&ex=${encodeURIComponent(exerciseId)}&set=${id}#set`;
 	function openLogged(event: MouseEvent, exerciseId: string, id: string) {
@@ -548,11 +548,29 @@
 		if (found && id === 'new') found.open.id = crypto.randomUUID();
 		show(found);
 	}
+	/** A set to do is changed in its row as it is typed; a logged one only when it is saved. */
+	const rowOf = (move: Ex, row: Row, label: string) => ({ open: { ...move, id: row.id, version: row.version, done: row.done, label, row }, values: row.done ? { ...row } : row });
 	function openRow(event: MouseEvent, move: Ex, row: Row, label: string) {
 		event.preventDefault();
-		// A set to do is changed in its row as it is typed; a logged one only when it is saved.
-		show({ open: { ...move, id: row.id, version: row.version, done: row.done, label, row }, values: row.done ? { ...row } : row });
+		show(rowOf(move, row, label));
 	}
+	/** Which set the sheet is about, and as it was then: enough to find it again after a reload. */
+	const aboutSet = ({ exerciseId, id, version }: Open) => [unit, exerciseId, id, version].join('/');
+	const about = $derived(sheetAbout('set'));
+	$effect(() => {
+		const now = about;
+		untrack(() => {
+			if (!now || (opened && now === aboutSet(opened))) return;
+			const [, exerciseId, id] = now.split('/');
+			const move = exercises.find((e) => e.exerciseId === exerciseId);
+			const row = move?.rows.find((r) => !r.done && r.id === id);
+			const found = move && row ? rowOf(move, row, `${move.rows.indexOf(row) + 1}`) : setOf(exerciseId, id);
+			if (found && !found.open.done) found.open.id = id;
+			// Changed, saved or removed since, or the units were: what is saved now wins.
+			if (!found || aboutSet(found.open) !== now) return void closeSheet();
+			({ open: opened, values } = found);
+		});
+	});
 	const setTitle = $derived(
 		opened ? (opened.label ? `${values.kind === 'warmup' ? 'Warm-up' : `Set ${parseInt(opened.label, 10) || ''}`.trim()} · ${opened.name}` : `Add a set · ${opened.name}`) : 'Set'
 	);
@@ -576,14 +594,15 @@
 		if (result.type === 'failure' && result.status === 409) {
 			await refreshQuietly('coach:workout');
 			const now = setOf(exerciseId, done ? id : null);
-			if (now && done) ({ open: opened, values } = now);
+			if (now && done) show(now);
 			else await closeSheet();
 			return showToast(result.data?.elsewhere ? 'This exercise already got a set somewhere else. Check it before adding another.' : problem(result, 'This set changed. Check it.'));
 		}
 		if (result.type !== 'success') return showToast(problem(result, 'No connection, so nothing is saved yet. Try again.'));
+		const saved = rowText(opened, values);
 		await closeSheet();
 		await refreshQuietly('coach:workout');
-		showToast(done ? `Corrected: ${rowText(opened, values)}.` : `Added ${rowText(opened, values)}.`);
+		showToast(done ? `Corrected: ${saved}.` : `Added ${saved}.`);
 	}
 	async function removeSet(event: SubmitEvent) {
 		event.preventDefault();
@@ -601,9 +620,10 @@
 		const result = await postAction(actionUrl('removeSet'), fields);
 		busy = false;
 		if (result.type !== 'success') return showToast(problem(result, "Couldn't remove the set. Try again."));
+		const removed = rowText(opened, values);
 		await closeSheet();
 		await refreshQuietly('coach:workout');
-		showToast(`Removed ${rowText(opened, values)}.`, {
+		showToast(`Removed ${removed}.`, {
 			label: 'Undo',
 			run: async () => {
 				const back = await postAction(actionUrl('restoreSet'), fields);
@@ -1196,10 +1216,10 @@
 	{/if}
 </Sheet>
 
-<Sheet id="set" title={setTitle} reopens={false}>
+<Sheet id="set" title={setTitle}>
 	{#if opened}
 		<!-- A set to do is its own row: what is typed is in it already, and stays. -->
-		<form class="set-form" data-autosave method="POST" action={actionUrl(opened.done ? 'correct' : 'log')} onsubmit={saveSet}>
+		<form class="set-form" data-autosave={opened.row && !opened.done ? '' : undefined} method="POST" action={actionUrl(opened.done ? 'correct' : 'log')} onsubmit={saveSet}>
 			{@render sessionFields()}
 			<input type="hidden" name="exerciseId" value={opened.exerciseId} />
 			{#if opened.done}
