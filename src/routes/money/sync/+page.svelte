@@ -10,6 +10,7 @@
 	import { RefreshCw } from '@lucide/svelte';
 	import { cashText } from '#lib/cash.js';
 	import { dayLabel } from '#lib/dates.js';
+	import { answeredItem } from '#lib/money/bank.js';
 	import { followedText, gateKey, gateTitle, operationLabel, reasonText } from '#lib/money/labels.js';
 	import { submitChange } from '#lib/money/submit.js';
 	import { money } from '#lib/money.js';
@@ -40,6 +41,8 @@
 		if (item.operation === 'addTransaction' && item.state === 'needsDetails' && typeof b.amountMilliunits === 'number')
 			return cashText({ amountCents: Math.abs(b.amountMilliunits) / 10, memo: typeof b.memo === 'string' && b.memo ? b.memo : null });
 		const parts = [operationLabel(item.operation)];
+		const bank = data.bankItems[answeredItem(item.path) ?? ''];
+		if (bank) parts.push(bank.description, money(bank.amount, { signed: bank.amount > 0 }));
 		if (typeof b.payee === 'string' && b.payee) parts.push(b.payee);
 		if (typeof b.amountMilliunits === 'number') parts.push(money(b.amountMilliunits, { signed: b.amountMilliunits > 0 }));
 		else if (typeof b.assignedMilliunits === 'number') parts.push(`Assigned ${money(b.assignedMilliunits)}`);

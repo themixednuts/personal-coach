@@ -24,6 +24,8 @@ export type Summary = {
 	budgetName: string | null;
 	currency: string;
 	currentMonth: string | null;
+	/** The budget's own, which says what day a moment at the bank was. */
+	timeZone: string;
 	canWrite: boolean;
 	outbox: OutboxCounts;
 	groceryCategoryIds: string[];
@@ -43,6 +45,7 @@ export const summaryOf = (status: MoneyStatus): Summary => ({
 	budgetName: status.budget?.name ?? null,
 	currency: status.budget?.currencyCode ?? 'USD',
 	currentMonth: status.budget?.currentMonth ?? null,
+	timeZone: status.budget?.timeZone ?? 'UTC',
 	canWrite: status.canWrite,
 	outbox: status.outbox,
 	groceryCategoryIds: [...status.groceryCategoryIds]

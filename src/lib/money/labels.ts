@@ -43,6 +43,8 @@ export const operationText: Record<string, string> = {
 	snoozeTarget: 'Snooze target',
 	endTarget: 'Remove target',
 	matchBankItem: 'Match bank item',
+	addBankItem: 'Add bank item',
+	leaveOutBankItem: 'Leave out bank item',
 	unmatchBankItem: 'Unmatch bank item'
 };
 

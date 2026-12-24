@@ -12,6 +12,8 @@ import { actions as account } from '../../../routes/money/account/[id]/+page.ser
 import AccountPage from '../../../routes/money/account/[id]/+page.svelte';
 import { actions as accounts } from '../../../routes/money/accounts/+page.server.js';
 import AccountsPage from '../../../routes/money/accounts/+page.svelte';
+import { actions as bank } from '../../../routes/money/bank/+page.server.js';
+import BankPage from '../../../routes/money/bank/+page.svelte';
 import { actions as plan } from '../../../routes/money/+page.server.js';
 import GroceriesPage from '../../../routes/money/groceries/+page.svelte';
 import { actions as sync } from '../../../routes/money/sync/+page.server.js';
@@ -25,6 +27,7 @@ vi.mock('$app/state', () => ({ page: { url: new URL('http://web.test/money'), st
 
 type Sent = { method: string; path: string; headers: Headers; body: Record<string, unknown> };
 type Action = (event: never) => unknown;
+type Reply = { status: number; body: unknown } | 'dropped';
 
 const applied = { status: 'connected', outcome: 'applied', data: {} };
 const key = 'form-key-0001';
@@ -33,7 +36,7 @@ const key = 'form-key-0001';
 async function post(
 	action: unknown,
 	fields: Record<string, string>,
-	reply: { status: number; body: unknown } | 'dropped',
+	reply: Reply | ((sent: Sent) => Reply),
 	{ enhanced = true, id = 'checking' } = {}
 ) {
 	const sent: Sent[] = [];
@@ -48,8 +51,9 @@ async function post(
 			headers: request.headers,
 			body: text ? JSON.parse(text) : {}
 		});
-		if (reply === 'dropped') throw new TypeError('fetch failed');
-		return Response.json(reply.body, { status: reply.status });
+		const answer = typeof reply === 'function' ? reply(sent[sent.length - 1]) : reply;
+		if (answer === 'dropped') throw new TypeError('fetch failed');
+		return Response.json(answer.body, { status: answer.status });
 	};
 	vi.stubGlobal('fetch', coach);
 	const event = {
@@ -196,6 +200,7 @@ const summary = {
 	budgetName: 'Household Budget',
 	currency: 'USD',
 	currentMonth: '2026-12',
+	timeZone: 'America/Chicago',
 	canWrite: true,
 	outbox: counts,
 	groceryCategoryIds: []
@@ -238,6 +243,7 @@ describe('what the pages say', () => {
 					accounts: [{ id: 'checking', name: 'Checking' }],
 					groups: [{ name: 'Needs', categories: [{ id: 'groceries', name: 'Groceries' }] }],
 					setAside: ['visa-payment'],
+					bankItems: { 'bank-item:["feed","1"]': { description: 'DINER 0042', amount: -52_000 } },
 					requestIds: {}
 				},
 				form: null
@@ -412,5 +418,168 @@ describe('what the pages say', () => {
 		const page = render(AccountsPage, { props: { data, form: null } as never }).body;
 		assert.include(page, 'Gold bars');
 		assert.include(page, 'Other');
+	});
+});
+
+describe('Bank review', () => {
+	const base = {
+		itemId: 'bank-item:["feed","1"]',
+		feedId: 'feed',
+		budgetAccountId: 'checking',
+		state: 'posted',
+		postedAtMillis: Date.UTC(2026, 11, 10),
+		amountMilliunits: -52_000,
+		description: 'DINER 0042',
+		matchKind: 'none',
+		transactionId: null,
+		reviewRequired: true,
+		standing: 'start-day',
+		matchCandidates: [] as unknown[]
+	};
+	const candidate = {
+		transactionId: 't1',
+		date: '2026-12-09',
+		payee: 'Diner',
+		memo: '',
+		amountMilliunits: -40_000,
+		clearedStatus: 'uncleared',
+		approved: true
+	};
+	const entry = {
+		id: 't1',
+		date: '2026-12-09',
+		payee: 'Diner',
+		memo: 'with Ana',
+		categoryKind: 'category',
+		categoryId: 'eating-out',
+		amountMilliunits: -40_000,
+		clearedStatus: 'uncleared',
+		transferId: null,
+		revision: 5
+	};
+	const bankPage = (item: object, entries: object = {}, form: unknown = null) =>
+		render(BankPage, {
+			props: {
+				data: {
+					view: {
+						summary,
+						gate: null,
+						refused: null,
+						revision: 7,
+						fetchedAt: null,
+						data: {
+							items: { items: [{ ...base, ...item }] },
+							feeds: { manageUrl: 'https://budget.test/connections', feeds: [] },
+							accounts: { accounts: [{ id: 'checking', name: 'Checking' }] }
+						}
+					},
+					entries,
+					attention: 'review',
+					requestIds: { item: 'fresh-key-0001' }
+				},
+				form
+			} as never
+		}).body;
+	const does = (page: string) => [...page.matchAll(/action="\?\/(\w+)"/g)].map((m) => m[1]);
+
+	it('offers the answers the budget takes', () => {
+		assert.deepEqual(does(bankPage({ matchCandidates: [candidate] })), [
+			'match',
+			'add',
+			'leaveOut'
+		]);
+		assert.deepEqual(does(bankPage({ standing: 'new' })), ['add']);
+		assert.deepEqual(does(bankPage({ reviewRequired: false })), ['add']);
+		assert.deepEqual(does(bankPage({ state: 'pending', reviewRequired: false })), []);
+		const matched = { transactionId: 't1', standing: null };
+		const known = { [base.itemId]: entry };
+		assert.deepEqual(does(bankPage(matched, known)), ['useAmount', 'match', 'unmatch']);
+		const locked = { [base.itemId]: { ...entry, clearedStatus: 'reconciled' } };
+		assert.deepEqual(does(bankPage(matched, locked)), ['match', 'unmatch']);
+		assert.deepEqual(does(bankPage({ ...matched, state: 'removed' }, known)), ['match', 'unmatch']);
+		assert.deepEqual(does(bankPage({ state: 'something-new' })), []);
+	});
+
+	it('a refusal about an item that is no longer listed is still said', () => {
+		const form = { form: 'item:another', message: 'That bank activity is in your Budget already.' };
+		assert.include(bankPage({}, {}, form), 'in your Budget already');
+	});
+
+	const fields = { itemId: base.itemId, revision: '7' };
+	const path = `/v1/money/budget/bank-items/${encodeURIComponent(base.itemId)}`;
+
+	it('adds or leaves out against the budget the owner saw', async () => {
+		for (const [action, end] of [
+			[bank.add, 'add'],
+			[bank.leaveOut, 'leave-out'],
+			[bank.unmatch, 'unmatch']
+		] as const) {
+			const { sent } = await post(action, fields, { status: 200, body: applied });
+			assert.strictEqual(sent[0].path, `${path}/${end}`);
+			assert.strictEqual(sent[0].headers.get('if-match'), '"rev-7"');
+		}
+	});
+
+	const { id: _, amountMilliunits: __, transferId: ___, revision: ____, ...state } = entry;
+	const useAmount = {
+		...fields,
+		transactionId: 't1',
+		entryRevision: '5',
+		amountMilliunits: '-52000',
+		entry: JSON.stringify(state)
+	};
+	const change = {
+		id: 'w1',
+		operation: 'editTransaction',
+		state: 'applied',
+		outcomeUnknown: false,
+		method: 'PATCH',
+		path: 'transactions/t1',
+		body: {},
+		attempts: 1,
+		lastAttemptAt: null,
+		lastError: null,
+		reason: null,
+		createdAt: '2026-12-10T10:00:00Z',
+		appliedAt: '2026-12-10T10:00:00Z',
+		discardedAt: null
+	};
+
+	it('takes the bank’s amount, then keeps the entry against exactly that change', async () => {
+		const corrected = {
+			status: 200,
+			body: { ...applied, change: { ...change, budgetRevision: 8 } }
+		};
+		const { sent } = await post(bank.useAmount, useAmount, corrected);
+		assert.deepEqual(
+			sent.map((s) => [
+				s.method,
+				s.path,
+				s.headers.get('if-match'),
+				s.headers.get('idempotency-key')
+			]),
+			[
+				['PATCH', '/v1/money/budget/transactions/t1', '"rev-5"', key],
+				['POST', `${path}/match`, '"rev-8"', `${key}-keep`]
+			]
+		);
+		assert.deepEqual(sent[0].body, { ...state, amountMilliunits: -52_000 });
+	});
+
+	it('keeps nothing until the amount is in', async () => {
+		const waiting = {
+			status: 202,
+			body: { status: 'unreachable', outcome: 'waitingToSync', message: 'Kept.', change }
+		};
+		const kept = await post(bank.useAmount, useAmount, waiting);
+		assert.strictEqual(kept.sent.length, 1);
+		assert.deepInclude(kept.answer, { waiting: true });
+		const dropped = await post(bank.useAmount, useAmount, (sent) =>
+			sent.method === 'PATCH'
+				? { status: 200, body: { ...applied, change: { ...change, budgetRevision: 8 } } }
+				: 'dropped'
+		);
+		// The same form again is the same two changes, whichever of them had no answer.
+		assert.deepInclude(failure(dropped.answer), { uncertain: true, requestId: key });
 	});
 });

@@ -95,6 +95,8 @@ export const OutboxItem = Schema.Struct({
 	/** The revision it was prepared against, and the one it was last sent with. */
 	ifMatch: Schema.optionalKey(text),
 	sentIfMatch: Schema.optionalKey(text),
+	/** The budget's revision with this change in it, once it is. */
+	budgetRevision: Schema.optionalKey(num),
 	attempts: Schema.Number,
 	lastAttemptAt: text,
 	lastError: text,
@@ -528,6 +530,8 @@ export const BankItem = Schema.Struct({
 	matchKind: Schema.String,
 	transactionId: text,
 	reviewRequired: Schema.Boolean,
+	/** Where a settled item that has no entry stands with the starting balance. */
+	standing: text,
 	matchCandidates: Schema.Array(
 		Schema.Struct({
 			transactionId: Schema.String,

@@ -4,8 +4,9 @@ import { invokeAction, owner } from '#lib/actions/handlers.server.js';
 import { requestIdOf } from '#lib/server/effect/form.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
 import { budgetRead, moneyStatus, readOutbox, syncOutbox } from '#lib/server/money/api.js';
+import { answeredItem } from '#lib/money/bank.js';
 import { entryCategories } from '#lib/money/categories.js';
-import { Accounts, MonthPlan } from '#lib/server/money/contracts.js';
+import { Accounts, BankItems, MonthPlan } from '#lib/server/money/contracts.js';
 import { failed, failureOf, field } from '#lib/server/money/forms.js';
 import { gateOf, summaryOf } from '#lib/server/money/view.js';
 import type { Actions, PageServerLoad } from './$types.js';
@@ -37,8 +38,22 @@ export const load: PageServerLoad = async (event) => {
 					})
 				)
 			: [null, null];
+	// A change about a bank item only has its id: the budget says what that is.
+	const answered = new Set(outbox.items.map((i) => answeredItem(i.path)));
+	answered.delete(null);
+	const bank =
+		connected && answered.size
+			? await runLoad(event, budgetRead('bank-items?attention=all', BankItems))
+			: null;
 	return {
 		summary: summaryOf(status),
+		bankItems: Object.fromEntries(
+			bank?.kind === 'live'
+				? bank.data.items
+						.filter((i) => answered.has(i.itemId))
+						.map((i) => [i.itemId, { description: i.description, amount: i.amountMilliunits }])
+				: []
+		) as Record<string, { description: string; amount: number }>,
 		gate: gateOf(status),
 		outbox,
 		accounts:
