@@ -926,6 +926,177 @@ async fn undoing_a_cook_puts_back_exactly_what_it_took_once() {
     assert_eq!(kitchen.cook("stew", "cook-stew-2", json!({})).await.0, 201);
 }
 
+/// What a batch's own history says is there: its first amount and every line that still stands.
+fn replayed(history: &[Value]) -> Value {
+    let mut there = Some(0.0);
+    for line in history.iter().rev() {
+        let (before, after) = (line["before"].as_f64(), line["after"].as_f64());
+        match line["kind"].as_str().unwrap() {
+            _ if line["undone"] == true => {}
+            "added" | "counted" => there = after,
+            "used" | "cooked" | "threwOut" => {
+                there = match (before, after) {
+                    (Some(before), Some(after)) if before == after => there,
+                    (Some(before), Some(after)) => there.map(|there| there - (before - after)),
+                    (None, Some(0.0)) => Some(0.0),
+                    _ => None,
+                }
+            }
+            _ => {}
+        }
+    }
+    there.map_or(Value::Null, |there| {
+        json!((there.max(0.0) * 1000.0).round() / 1000.0)
+    })
+}
+
+#[tokio::test]
+async fn uses_counts_and_cooks_undone_in_any_order_leave_the_right_amounts() {
+    for seed in 1..=3_u64 {
+        let kitchen = Kitchen::new(&format!("kitchen-any-order-{seed}")).await;
+        kitchen.recipe("stew", STEW).await;
+        kitchen
+            .recipe("pilaf", &["350 g rice", "7 cloves garlic", "1 egg"])
+            .await;
+        let mut state = seed;
+        let mut below = move |sides: u64| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            (state >> 33) % sides
+        };
+        let mut made = 0;
+        let mut request = move || {
+            made += 1;
+            format!("any-order-{made}")
+        };
+        let mut batches = Vec::new();
+        for (name, quantity, unit) in [
+            ("Eggs", json!(5), "each"),
+            ("Eggs", json!(12), "each"),
+            ("Rice", json!(900), "g"),
+            ("Rice", json!(2000), "g"),
+            ("Garlic", json!(30), "cloves"),
+            ("Garlic", Value::Null, "cloves"),
+        ] {
+            let id = kitchen.add(&request(), name, quantity.clone(), unit).await;
+            let quantity = quantity.as_f64().map_or(Value::Null, |q| json!(q));
+            batches.push((id, quantity));
+        }
+        let check = async |step: &str| {
+            for (id, _) in &batches {
+                let lines = kitchen.history(id).await;
+                let told = replayed(&lines);
+                assert_eq!(
+                    kitchen.quantity(id).await,
+                    told,
+                    "seed {seed}, {step}: {lines:#?}"
+                );
+            }
+        };
+        let undo_cook = async |id: String| {
+            let path = format!("/v1/cooking/cooks/{id}/undo");
+            let (status, undone) = kitchen.send("POST", &path, json!({})).await;
+            assert_eq!(status, 200, "{undone}");
+            for line in undone["taken"].as_array().unwrap() {
+                let why = line["kept"].as_str();
+                assert!(
+                    line["returned"] == true || why.is_some_and(|why| why.contains("counted")),
+                    "{line}"
+                );
+            }
+        };
+        let mut cooks: Vec<String> = Vec::new();
+        for _ in 0..40 {
+            let (id, _) = &batches[below(6) as usize];
+            let (path, sent) = (format!("/v1/pantry/{id}"), request());
+            let step = match below(12) {
+                0..=3 => {
+                    let used =
+                        json!({"requestId": sent, "amount": below(300) as f64 / 8.0 + 0.125});
+                    let path = format!("{path}/consume");
+                    assert_eq!(kitchen.send("POST", &path, used).await.0, 200);
+                    "used"
+                }
+                4 => {
+                    let gone = json!({"requestId": sent, "kind": "threwOut"});
+                    let path = format!("{path}/consume");
+                    assert_eq!(kitchen.send("POST", &path, gone).await.0, 200);
+                    "threw out"
+                }
+                5 => {
+                    let items = kitchen.pantry().await;
+                    let item = items.iter().find(|item| item["id"] == **id).unwrap();
+                    let quantity = match below(4) {
+                        0 => Value::Null,
+                        _ => json!(below(1000)),
+                    };
+                    let count = json!({"version": item["version"], "quantity": quantity});
+                    assert_eq!(kitchen.send("PATCH", &path, count).await.0, 200);
+                    "counted"
+                }
+                6..=8 => {
+                    let recipe = ["stew", "pilaf"][below(2) as usize];
+                    let (status, _) = kitchen.cook(recipe, &sent, json!({"again": true})).await;
+                    assert_eq!(status, 201);
+                    cooks.push(sent);
+                    "cooked"
+                }
+                9 if !cooks.is_empty() => {
+                    let at = below(cooks.len() as u64) as usize;
+                    undo_cook(cooks.swap_remove(at)).await;
+                    "undid a cook"
+                }
+                _ => {
+                    let lines = kitchen.history(id).await;
+                    let used: Vec<&Value> = lines
+                        .iter()
+                        .filter(|l| l["canUndo"] == true && l["kind"] != "added")
+                        .collect();
+                    if !used.is_empty() {
+                        let line = used[below(used.len() as u64) as usize];
+                        assert_eq!(kitchen.undo(line, &sent).await.0, 200);
+                    }
+                    "undid a line"
+                }
+            };
+            check(step).await;
+        }
+        while !cooks.is_empty() {
+            let at = below(cooks.len() as u64) as usize;
+            undo_cook(cooks.swap_remove(at)).await;
+            check("undid the last cooks").await;
+        }
+        assert_eq!(kitchen.meals().await, 0);
+        for (id, start) in &batches {
+            loop {
+                let lines = kitchen.history(id).await;
+                let standing: Vec<&Value> = lines
+                    .iter()
+                    .filter(|l| l["undone"] == false && l["kind"] != "added")
+                    .filter(|l| l["kind"] != "undone")
+                    .collect();
+                if standing.is_empty() {
+                    break;
+                }
+                let open: Vec<&&Value> = standing.iter().filter(|l| l["canUndo"] == true).collect();
+                assert!(!open.is_empty(), "seed {seed}: stuck in {lines:#?}");
+                let line = open[below(open.len() as u64) as usize];
+                assert_eq!(kitchen.undo(line, &request()).await.0, 200);
+                check("undid the last lines").await;
+            }
+            let (_, items) = kitchen.send("GET", "/v1/pantry", Value::Null).await;
+            let items = items.as_array().unwrap();
+            let item = items.iter().find(|item| item["id"] == **id).unwrap();
+            assert_eq!(
+                (&item["quantity"], &item["approximate"]),
+                (start, &json!(false)),
+                "seed {seed}"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn the_same_cook_is_recorded_once_and_a_second_one_only_on_purpose() {
     let kitchen = Kitchen::new("kitchen-twice").await;

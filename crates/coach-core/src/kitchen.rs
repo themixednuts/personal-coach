@@ -611,6 +611,9 @@ pub fn undo(entries: &[Entry], seq: i64, now: &Snapshot) -> Result<Snapshot, Ref
 }
 
 #[cfg(test)]
+mod any_order;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::fdc::PortionKind;
