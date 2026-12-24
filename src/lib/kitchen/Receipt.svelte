@@ -142,7 +142,10 @@
 {/if}
 
 <style>
+	/* As tall as a finger, without a taller row. */
 	a.pc-row__title {
+		margin-block: -11px;
+		padding-block: 11px;
 		color: inherit;
 	}
 	.took {

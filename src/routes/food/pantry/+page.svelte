@@ -445,6 +445,10 @@
 </Sheet>
 
 <style>
+	.gone a.pc-row__body {
+		align-content: center;
+		min-height: 44px;
+	}
 	.tools {
 		display: flex;
 		flex-wrap: wrap;

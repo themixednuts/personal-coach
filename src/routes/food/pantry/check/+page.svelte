@@ -116,6 +116,8 @@
 	}
 	.what {
 		flex: 1 1 10rem;
+		align-content: center;
+		min-height: 44px;
 		min-width: 0;
 		color: inherit;
 		text-decoration: none;
@@ -136,6 +138,11 @@
 	.seen {
 		margin-top: var(--space-4);
 		padding-block: 0;
+	}
+	.seen li a {
+		display: inline-block;
+		min-height: 44px;
+		align-content: center;
 	}
 	summary {
 		display: flex;

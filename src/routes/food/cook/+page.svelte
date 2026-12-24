@@ -23,6 +23,8 @@
 	const shownMeal = $derived(filters.meal ?? (meals.includes(suggestions?.meal as Meal) ? (suggestions?.meal as Meal) : null));
 	// A ranking only means something once at least one dish has something on hand.
 	const ranked = $derived(!!suggestions?.items.some((s) => s.breakdown.haveCount > 0));
+	/** A meal or a limit is chosen, so other dishes may still use what there is. */
+	const narrowed = $derived(!!data.pantryCount && !!(shownMeal || filters.cookNow || filters.quick));
 	const mealLabel: Record<string, string> = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snack' };
 
 	/** The Cook view's URL with one filter changed; filters reset the page. */
@@ -187,16 +189,24 @@
 		<!-- Nothing matches the pantry yet, so an order would mean nothing. -->
 		<div class="pc-empty is-row">
 			<span class="pc-empty__icon"><CookingPot size={24} aria-hidden="true" /></span>
-			<p class="pc-empty__title">{data.pantryCount ? 'Nothing on hand matches yet' : 'Nothing in your pantry yet'}</p>
-			<p class="pc-empty__body">
-				Suggestions rank by what you have. {data.pantryCount
-					? 'None of your items match a recipe line yet.'
-					: 'Scan or add a few items and the list sorts itself.'}
-			</p>
-			<div class="pc-actions">
-				<a class="pc-btn pc-btn--primary" href="/food/pantry#add-item">Add to pantry</a>
-				<a class="pc-btn" href="/food/search">Search recipes</a>
-			</div>
+			{#if narrowed}
+				<p class="pc-empty__title">No {shownMeal ? mealLabel[shownMeal].toLowerCase() : 'dish'} here uses what you have</p>
+				<div class="pc-actions">
+					<a class="pc-btn pc-btn--primary" href={cookHref({ meal: null, now: false, quick: false, from: 0 })}>Look at every meal</a>
+					<a class="pc-btn" href="/food/search">Search recipes</a>
+				</div>
+			{:else}
+				<p class="pc-empty__title">{data.pantryCount ? 'Nothing on hand matches yet' : 'Nothing in your pantry yet'}</p>
+				<p class="pc-empty__body">
+					Suggestions rank by what you have. {data.pantryCount
+						? 'None of your items match a recipe line yet.'
+						: 'Scan or add a few items and the list sorts itself.'}
+				</p>
+				<div class="pc-actions">
+					<a class="pc-btn pc-btn--primary" href="/food/pantry#add-item">Add to pantry</a>
+					<a class="pc-btn" href="/food/search">Search recipes</a>
+				</div>
+			{/if}
 		</div>
 		{#if suggestions.items.length}
 			<section aria-labelledby="unranked-h">

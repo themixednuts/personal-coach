@@ -123,7 +123,7 @@
 		min-width: 0;
 	}
 	.amount > .unit {
-		flex: 1 1 5rem;
+		flex: 1 1 7rem;
 	}
 	.amount > .pc-btn {
 		height: 52px;
