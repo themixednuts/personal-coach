@@ -16,6 +16,18 @@ export function keepQuery({ target }: SubmitEvent) {
 	setTimeout(() => form.setAttribute('action', action));
 }
 
+/**
+ * What to say when a change didn't go through. A refusal has its reason. No clear answer (a timeout,
+ * a dropped connection) may still have been saved: after a refresh the page shows whether it was.
+ */
+export function problemText(result: ActionResult, refreshed: boolean, fallback: string) {
+	if (result.type === 'failure' && result.status < 500)
+		return String(result.data?.message ?? fallback);
+	return refreshed
+		? 'No clear answer. This is what was saved.'
+		: 'No connection. Try again in a moment.';
+}
+
 /** Calls a SvelteKit form action from script (e.g. for Undo), exactly as `use:enhance` would. */
 export async function postAction(
 	action: string,

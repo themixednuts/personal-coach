@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { enhance, type SubmitFunction } from '$app/forms';
+	import { enhance, type ActionResult, type SubmitFunction } from '$app/forms';
 	import { page } from '$app/state';
 	import { finishStep, refreshCareer, type DueStep } from '#lib/career/finish.js';
-	import { postAction } from '#lib/ui/action.js';
+	import { postAction, problemText } from '#lib/ui/action.js';
 	import { Briefcase, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Pencil, Plus } from '@lucide/svelte';
 	import { dateLabel, monthDay } from '#lib/dates.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
@@ -93,7 +93,7 @@
 	const failure = $derived(form && 'message' in form && !('create' in form) ? form.message : null);
 	const setBusy = (is: boolean) => (busy = is);
 
-	type Undo = () => Promise<{ type: string }>;
+	type Undo = () => Promise<ActionResult>;
 	/** Runs one change, shows the result and offers it back when it can be taken back. */
 	const act =
 		(done: string, undo?: Undo): SubmitFunction =>
@@ -101,7 +101,7 @@
 			busy = true;
 			return async ({ result }) => {
 				try {
-					await refreshCareer();
+					const fresh = await refreshCareer();
 					if (result.type === 'success') {
 						formElement.reset();
 						nextOpen = false;
@@ -109,7 +109,7 @@
 						showToast(done, undo && { label: 'Undo', run: () => takeBack(undo), back: () => document.getElementById('steps-h') });
 						return;
 					}
-					const said = String((result.type === 'failure' && result.data?.message) || "Couldn't save. Try again.");
+					const said = problemText(result, fresh, "Couldn't save. Try again.");
 					if (nextOpen) nextProblem = said;
 					else showToast(said);
 				} finally {
@@ -119,8 +119,8 @@
 		};
 	async function takeBack(undo: Undo) {
 		const result = await undo();
-		await refreshCareer();
-		if (result.type !== 'success') showToast("Couldn't undo that.");
+		const fresh = await refreshCareer();
+		if (result.type !== 'success') showToast(problemText(result, fresh, "Couldn't undo that."));
 	}
 	// Undo goes against the version the change made, which the refresh has brought by then.
 	const versionOf = (id: string) => all.find((l) => l.id === id)?.version ?? 0;
@@ -189,7 +189,8 @@
 				<form class="pc-card undo-row" method="POST" action="?/restore" role="status">
 					<span>Lead deleted.</span>
 					<input type="hidden" name="id" value={data.deleted} />
-					<button class="pc-btn pc-btn--sm">Undo</button>
+					<!-- The page it was deleted from is gone: the way back is where you go on. -->
+					<button class="pc-btn pc-btn--sm" {@attach (button) => button.focus({ preventScroll: true })}>Undo</button>
 				</form>
 			{/if}
 

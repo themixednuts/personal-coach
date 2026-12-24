@@ -2,14 +2,16 @@
 	import '../app.css';
 	import dmSansLatin from '@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2?url';
 	import { enhance } from '$app/forms';
-	import { afterNavigate, invalidate } from '$app/navigation';
+	import { afterNavigate, beforeNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { Check, Moon, Play, Plus, SlidersHorizontal, Sun } from '@lucide/svelte';
 	import { finishStep } from '#lib/career/finish.js';
 	import Customize from '#lib/shell/Customize.svelte';
 	import WhatHappened from '#lib/shell/WhatHappened.svelte';
 	import { keepQuery } from '#lib/ui/action.js';
+	import { connection, reachable, refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import Toaster from '#lib/ui/Toaster.svelte';
+	import { showToast } from '#lib/ui/toast.svelte.js';
 	import { globalToolNames, useWebMcp } from '#lib/webmcp/use.svelte.js';
 	import { lensFor, subTabs, tabById } from '#lib/workspaces.js';
 	import type { LayoutProps } from './$types.js';
@@ -131,20 +133,47 @@
 		document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', next);
 		const body = new FormData();
 		body.set('appearance', next);
-		await fetch('/more/appearance', { method: 'POST', body, headers: { accept: 'application/json' } });
+		const kept = await fetch('/more/appearance', { method: 'POST', body, headers: { accept: 'application/json' } }).then(
+			(answer) => answer.ok,
+			() => false
+		);
+		if (!kept) showToast(`${next === 'dark' ? 'Dark' : 'Light'} for now. It couldn't be saved.`);
 	}
 
-	// Keep Today and the tab statuses current: every minute and when the tab returns.
+	// Keep Today and the tab statuses current: every minute, when the app returns, and soon after a
+	// refresh that got no answer. On a new day everything reloads, since every screen has a "today".
 	$effect(() => {
-		const refresh = () => {
-			if (document.visibilityState === 'visible') invalidate('coach:agenda');
+		let timer: ReturnType<typeof setTimeout>;
+		let running = false;
+		const refresh = async () => {
+			if (document.visibilityState !== 'visible' || running) return;
+			running = true;
+			clearTimeout(timer);
+			const day = data.clock.date;
+			const answered = await refreshQuietly('coach:agenda');
+			if (answered && day && data.clock.date && data.clock.date !== day) await refreshQuietly('all');
+			running = false;
+			timer = setTimeout(refresh, answered ? 60_000 : 10_000);
 		};
-		const id = setInterval(refresh, 60_000);
+		timer = setTimeout(refresh, 60_000);
+		const lost = () => void reachable();
 		document.addEventListener('visibilitychange', refresh);
+		addEventListener('online', refresh);
+		addEventListener('offline', lost);
 		return () => {
-			clearInterval(id);
+			clearTimeout(timer);
 			document.removeEventListener('visibilitychange', refresh);
+			removeEventListener('online', refresh);
+			removeEventListener('offline', lost);
 		};
+	});
+
+	// Without a connection a link would lead to the browser's own error page, away from this one.
+	beforeNavigate(({ cancel, willUnload }) => {
+		if (willUnload || navigator.onLine) return;
+		cancel();
+		connection.lost = true;
+		showToast('No connection. This screen stays open.');
 	});
 </script>
 
@@ -216,6 +245,9 @@
 					</nav>
 				{/if}
 			{/if}
+			<div role="status">
+				{#if connection.lost}<p class="pc-lost">No connection. Showing what was loaded{data.clock.time ? ` at ${data.clock.time}` : ''}.</p>{/if}
+			</div>
 			<main id="main" tabindex="-1">{@render children()}</main>
 		</div>
 
@@ -279,9 +311,18 @@
 	.pc-large-title {
 		margin: var(--space-1) 0 var(--space-2);
 	}
-	.root .pc-top + :not(.pc-toptabs) + main,
-	.root .pc-toptabs + main {
+	.root .pc-toptabs + [role='status'] + main {
 		padding-top: var(--space-4);
+	}
+	.pc-lost {
+		margin: var(--space-3) var(--gutter) 0;
+		padding: var(--space-2) var(--space-4);
+		border-radius: var(--radius-sm);
+		background: var(--surface-2);
+		color: var(--ink-2);
+		font-size: 14px;
+		line-height: 20px;
+		font-weight: 600;
 	}
 	.root main {
 		padding-top: var(--space-2);
@@ -465,6 +506,9 @@
 		}
 		.pc-toptabs {
 			padding: 0 var(--space-8);
+		}
+		.pc-lost {
+			margin-inline: var(--space-8);
 		}
 		.root main {
 			padding-top: var(--space-6);

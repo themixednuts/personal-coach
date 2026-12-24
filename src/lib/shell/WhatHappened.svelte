@@ -9,12 +9,12 @@
 	 * Each tap runs through the action layer as a plain form, so it works without JavaScript.
 	 * Below, "Tell the coach".
 	 */
-	import { enhance } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
+	import { enhance, type ActionResult } from '$app/forms';
 	import { page } from '$app/state';
 	import { Check } from '@lucide/svelte';
 	import type { Expected } from '#lib/server/agenda.js';
-	import { postAction } from '#lib/ui/action.js';
+	import { postAction, problemText } from '#lib/ui/action.js';
+	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import TellField from './TellField.svelte';
@@ -32,8 +32,8 @@
 			tool === 'complete_career_step'
 				? await postAction('/career?/reopen', { id, requestId, dueOn: expected?.day ?? '', time })
 				: await postAction('/?/done', { id, done: '0', time });
-		await invalidateAll();
-		if (undone.type !== 'success') showToast("Couldn't undo that.");
+		const fresh = await refreshQuietly('all');
+		if (undone.type !== 'success') showToast(problemText(undone, fresh, "Couldn't undo that."));
 	}
 
 	/** After a tap: refresh, and offer it back. */
@@ -41,13 +41,13 @@
 		(item: Expected['items'][number], tool: string) =>
 		({ formData }: { formData: FormData }) => {
 			const requestId = String(formData.get('requestId'));
-			return async ({ result }: { result: { type: string; data?: Record<string, unknown> } }) => {
-			if (result.type !== 'success') return showToast(String(result.data?.message ?? "Couldn't save that."));
-			await invalidateAll();
-			showToast(
-				String(result.data?.message ?? 'Done.'),
-				{ label: 'Undo', run: () => undo(item, tool, String(result.data?.id ?? item.blockId), requestId) }
-			);
+			return async ({ result }: { result: ActionResult }) => {
+				const fresh = await refreshQuietly('all');
+				if (result.type !== 'success') return showToast(problemText(result, fresh, "Couldn't save that."));
+				showToast(String(result.data?.message ?? 'Done.'), {
+					label: 'Undo',
+					run: () => undo(item, tool, String(result.data?.id ?? item.blockId), requestId)
+				});
 			};
 		};
 </script>

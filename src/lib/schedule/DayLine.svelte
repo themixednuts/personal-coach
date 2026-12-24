@@ -34,9 +34,9 @@
 
 <script lang="ts">
 	import { enhance, type ActionResult } from '$app/forms';
-	import { invalidate } from '$app/navigation';
 	import { Check } from '@lucide/svelte';
-	import { postAction } from '#lib/ui/action.js';
+	import { postAction, problemText } from '#lib/ui/action.js';
+	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import { areaMeta } from '#lib/workspaces.js';
 
@@ -76,8 +76,9 @@
 		(block: LineBlock, done: boolean) =>
 		() =>
 			async ({ result }: { result: ActionResult }) => {
-				if (result.type !== 'success') return showToast(done ? "Couldn't mark it done." : "Couldn't undo that.");
-				await invalidate('coach:agenda');
+				const fresh = await refreshQuietly('coach:agenda');
+				if (result.type !== 'success')
+					return showToast(problemText(result, fresh, done ? "Couldn't mark it done." : "Couldn't undo that."));
 				if (done)
 					showToast(`Done · ${splitTitle(block.title, block.area).title}`, {
 						label: 'Undo',
@@ -85,8 +86,8 @@
 							// A finished career step is a new block, so the answer says which check to clear.
 							const id = String(result.data?.id ?? block.id);
 							const undone = await postAction('/?/done', { id, done: '0', time: block.start });
-							await invalidate('coach:agenda');
-							if (undone.type !== 'success') showToast("Couldn't undo that.");
+							const back = await refreshQuietly('coach:agenda');
+							if (undone.type !== 'success') showToast(problemText(undone, back, "Couldn't undo that."));
 						}
 					});
 			};
