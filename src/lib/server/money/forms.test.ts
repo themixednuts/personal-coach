@@ -413,6 +413,13 @@ describe('what the pages say', () => {
 		register.categories.pop();
 	});
 
+	it('an account is only offered to close when it is empty', () => {
+		const money = accountPage({});
+		assert.include(money, 'Close account…');
+		assert.include(money, 'reconcile it to zero');
+		assert.notInclude(money, 'action="?/status"');
+	});
+
 	it('an account of a kind it doesn’t know is still listed', () => {
 		const accounts = [
 			{

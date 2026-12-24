@@ -49,7 +49,7 @@ export const load: PageServerLoad = async (event) => {
 		filters: { page, search, approval },
 		txId: url.searchParams.get('tx'),
 		today: isoDay(Date.now()),
-		requestIds: requestIds('add', 'edit', 'approve', 'transfer', 'remove', 'reconcile')
+		requestIds: requestIds('add', 'edit', 'approve', 'transfer', 'remove', 'reconcile', 'status')
 	};
 };
 
@@ -228,6 +228,29 @@ export const actions: Actions = {
 				revision: revisionOf(data)
 			}),
 			{ data, done: 'Transfer removed.', back: `/money/account/${segment(event.params.id)}` }
+		);
+	},
+
+	/** Closes the account, or opens it again. The budget refuses while it has money or a bank. */
+	status: async (event) => {
+		const data = await event.request.formData();
+		const name = field(data, 'name');
+		const status = field(data, 'status');
+		if (!name || (status !== 'closed' && status !== 'active'))
+			return invalid('status', 'Reload and try again.');
+		return writeForm(
+			event,
+			'status',
+			budgetWrite('PATCH', `accounts/${segment(event.params.id)}`, {
+				requestId: keyOf(data),
+				revision: revisionOf(data),
+				body: { name, status, replacedByAccountId: null }
+			}),
+			{
+				data,
+				done: status === 'closed' ? 'Account closed.' : 'Account reopened.',
+				back: '/money/accounts'
+			}
 		);
 	},
 

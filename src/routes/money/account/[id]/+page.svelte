@@ -16,6 +16,7 @@
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { closeSheet, sheetAbout } from '#lib/ui/sheet.svelte.js';
+	import { unfolded } from '#lib/ui/unfolded.js';
 	import type { PageProps } from './$types.js';
 
 	let { data, form }: PageProps = $props();
@@ -229,6 +230,28 @@
 				</nav>
 			{/if}
 		</section>
+
+		{#if canWrite}
+			{@const closed = data.account.status === 'closed'}
+			<section class="pc-actions pc-asks status">
+				<details {...unfolded(failedForm === 'status')}>
+					<summary class="pc-btn pc-btn--sm pc-btn--plain">{closed ? 'Reopen account…' : 'Close account…'}</summary>
+					{#if !closed && data.account.balanceMilliunits !== 0}
+						<p class="pc-row__meta">It still has {money(data.account.balanceMilliunits)}. Move that to another account, or reconcile it to zero, and then close it.</p>
+					{:else}
+						<form method="POST" action="?/status" data-form="status" use:enhance={write}>
+							<input type="hidden" name="requestId" value={keyFor(form, 'status', data.requestIds.status)} />
+							{#if view.revision !== null}<input type="hidden" name="revision" value={view.revision} />{/if}
+							<input type="hidden" name="name" value={data.account.name} />
+							<input type="hidden" name="status" value={closed ? 'active' : 'closed'} />
+							<p class="pc-row__meta">{closed ? 'It can be used again.' : 'Its transactions stay. You can reopen it here.'}</p>
+							{@render problem('status')}
+							<button class="pc-btn pc-btn--sm pc-btn--primary" disabled={saving}>{closed ? 'Reopen it' : 'Close it'}</button>
+						</form>
+					{/if}
+				</details>
+			</section>
+		{/if}
 	{/if}
 </div>
 
@@ -449,7 +472,8 @@
 		margin: 0;
 		font-weight: 700;
 	}
-	.danger {
+	.danger,
+	.status {
 		margin-top: var(--space-4);
 	}
 	.danger > summary {
