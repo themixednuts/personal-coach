@@ -4,7 +4,7 @@
 	 * rocks on its tip, and pieces that are exactly the cells between the cuts. `at` scrubs from
 	 * the whole half (0) to a pile of dice and the root end (1).
 	 */
-	import { camera, clamp, hull, lerp, noise, path, ramp, box, type Vec2, type Vec3 } from './geometry.js';
+	import { camera, clamp, hull, lerp, noise, path, ramp, box, type Vec2, type Vec3 } from '#lib/lessons/geometry.js';
 	import Knife from './Knife.svelte';
 	import { crosswise, lengthwise, turnAt } from './model.js';
 

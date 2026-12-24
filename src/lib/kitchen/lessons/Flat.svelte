@@ -1,6 +1,6 @@
 <script lang="ts">
 	/** A potato gets a flat side: one slice comes off, and it rolls onto the cut. */
-	import { box, camera, clamp, hull, lerp, noise, path, ramp, turnBetween, type Axes, type Vec2, type Vec3 } from './geometry.js';
+	import { box, camera, clamp, hull, lerp, noise, path, ramp, turnBetween, type Axes, type Vec2, type Vec3 } from '#lib/lessons/geometry.js';
 	import Knife from './Knife.svelte';
 	import { flatStages } from './model.js';
 

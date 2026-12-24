@@ -4,7 +4,7 @@
 	 * end, halve it through the root, peel, and lay it flat side down. One onion, turned in space:
 	 * its own axes are u (root to stem), v, and w (across the cut that halves it).
 	 */
-	import { box, camera, clamp, hull, lerp, noise, path, ramp, turnBetween, type Axes, type Vec2, type Vec3 } from './geometry.js';
+	import { box, camera, clamp, hull, lerp, noise, path, ramp, turnBetween, type Axes, type Vec2, type Vec3 } from '#lib/lessons/geometry.js';
 	import Knife from './Knife.svelte';
 
 	let { at, label }: { at: number; label: string } = $props();

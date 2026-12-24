@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { potFoods, readPot, readWater, waterHeat, type PotFood } from './model.js';
 	import Pot from './Pot.svelte';
-	import Scene from './Scene.svelte';
-	import Scrub from './Scrub.svelte';
+	import Scene from '#lib/lessons/Scene.svelte';
+	import Scrub from '#lib/lessons/Scrub.svelte';
 
 	let { level }: { level: 2 | 3 } = $props();
 

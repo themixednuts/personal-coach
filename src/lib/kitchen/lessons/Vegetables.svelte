@@ -3,7 +3,7 @@
 	 * Cut vegetables in a skillet: chopped onion going soft, then brown, or a mix for a stir-fry
 	 * that jumps while it is tossed.
 	 */
-	import { blend, box, browning, camera, clamp, lerp, noise } from './geometry.js';
+	import { blend, box, browning, camera, clamp, lerp, noise } from '#lib/lessons/geometry.js';
 	import Pan from './Pan.svelte';
 
 	let {

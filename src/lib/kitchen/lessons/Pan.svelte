@@ -6,7 +6,7 @@
 	 * puts it in, around `middle`.
 	 */
 	import type { Snippet } from 'svelte';
-	import { blend, browning, clamp, lerp, noise, ramp, round } from './geometry.js';
+	import { blend, browning, clamp, lerp, noise, ramp, round } from '#lib/lessons/geometry.js';
 
 	type Meat = { brown: number; wet: number; grips: boolean; cooked: number; lift: number };
 	let { heat, meat = null, time = 0, label, children }: { heat: number; meat?: Meat | null; time?: number; label: string; children?: Snippet } = $props();

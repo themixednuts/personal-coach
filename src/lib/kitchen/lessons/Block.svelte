@@ -3,7 +3,7 @@
 	 * A squared-off potato becomes slices, a stack, sticks and cubes. The three sizes are drawn to
 	 * scale with each other; the thin one starts from a smaller block.
 	 */
-	import { box, camera, clamp, lerp, path, ramp, solid, type Vec2, type Vec3 } from './geometry.js';
+	import { box, camera, clamp, lerp, path, ramp, solid, type Vec2, type Vec3 } from '#lib/lessons/geometry.js';
 	import Knife from './Knife.svelte';
 	import { cutStages, type CubeSize } from './model.js';
 

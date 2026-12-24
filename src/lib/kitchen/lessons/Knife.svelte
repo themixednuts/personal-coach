@@ -1,6 +1,6 @@
 <script lang="ts">
 	/** A chef's knife. `along` runs from the tip to the handle, `up` from the edge to the spine. */
-	import { path, type Vec2 } from './geometry.js';
+	import { path, type Vec2 } from '#lib/lessons/geometry.js';
 
 	let { place }: { place: (along: number, up: number, side: number) => Vec2 } = $props();
 	const uid = $props.id();

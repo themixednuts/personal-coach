@@ -3,14 +3,8 @@
  * positions are places on a slider, never minutes or degrees: real ones depend on the food, the
  * pan and the stove, and the lesson says so.
  */
-import { clamp, ramp } from './geometry.js';
-
-/** `early` and `over` are the two ways to miss; `right` is what to look for. */
-export type Tone = 'early' | 'right' | 'over';
-export type Reading = { id: string; tone: Tone; word: string; title: string; text: string };
-
-const pick = <T extends { upTo: number }>(steps: readonly T[], value: number) =>
-	steps.find((s) => value <= s.upTo) ?? steps[steps.length - 1];
+import { clamp, ramp } from '#lib/lessons/geometry.js';
+import { pick, type Reading } from '#lib/lessons/reading.js';
 
 // ---- Searing ----
 

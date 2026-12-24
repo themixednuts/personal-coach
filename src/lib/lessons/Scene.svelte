@@ -7,7 +7,7 @@
 	import type { Snippet } from 'svelte';
 	import { Check, TriangleAlert } from '@lucide/svelte';
 	import { prefersReducedMotion } from 'svelte/motion';
-	import type { Reading } from './model.js';
+	import type { Reading } from './reading.js';
 
 	let {
 		title,

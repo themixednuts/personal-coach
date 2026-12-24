@@ -2,8 +2,8 @@
 	import { degrees, looksDone, meats, readDegrees, readSpot, safe, type Meat } from './model.js';
 	import Probe from './Probe.svelte';
 	import SafeTemperatures from './SafeTemperatures.svelte';
-	import Scene from './Scene.svelte';
-	import Scrub from './Scrub.svelte';
+	import Scene from '#lib/lessons/Scene.svelte';
+	import Scrub from '#lib/lessons/Scrub.svelte';
 
 	let { level }: { level: 2 | 3 } = $props();
 

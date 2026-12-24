@@ -3,7 +3,7 @@
 	 * The same onion cut two ways, after the same `time` on the same heat: pieces of one size
 	 * brown together, mixed sizes don't.
 	 */
-	import { box, browning, camera, clamp, noise, type Vec3 } from './geometry.js';
+	import { box, browning, camera, clamp, noise, type Vec3 } from '#lib/lessons/geometry.js';
 	import { pieceBrown } from './model.js';
 
 	let { time, label }: { time: number; label: string } = $props();

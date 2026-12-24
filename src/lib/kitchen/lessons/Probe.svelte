@@ -4,7 +4,7 @@
 	 * checked from the side, a roast. `at` is how far in the tip is. `degrees` is what the middle
 	 * has reached, shown on the thermometer; without it the thermometer only says whether the spot is right, never that the meat is done.
 	 */
-	import { blend, clamp, lerp, noise } from './geometry.js';
+	import { blend, clamp, lerp, noise } from '#lib/lessons/geometry.js';
 	import { spot, type Meat } from './model.js';
 
 	let { meat, at, degrees = null, label }: { meat: Meat; at: number; degrees?: number | null; label: string } = $props();

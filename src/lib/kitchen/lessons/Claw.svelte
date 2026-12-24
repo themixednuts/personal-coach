@@ -3,7 +3,7 @@
 	 * The hand that holds the food, seen from the thumb's side with the knife edge-on. `curl`
 	 * folds the fingers from flat (a tip under the blade) to a claw (a knuckle against it).
 	 */
-	import { hull, lerp, path, ramp, type Vec2 } from './geometry.js';
+	import { hull, lerp, path, ramp, type Vec2 } from '#lib/lessons/geometry.js';
 
 	let { curl, label }: { curl: number; label: string } = $props();
 	const uid = $props.id();

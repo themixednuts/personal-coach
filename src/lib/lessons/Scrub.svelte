@@ -14,7 +14,8 @@
 		to,
 		says,
 		stops,
-		seconds = 0
+		seconds = 0,
+		quiet = false
 	}: {
 		value: number;
 		label: string;
@@ -26,6 +27,8 @@
 		stops: readonly number[];
 		/** How long playing from end to end takes; 0 leaves the button out. */
 		seconds?: number;
+		/** The name is for screen readers only: what it moves is plain to see. */
+		quiet?: boolean;
 	} = $props();
 	const uid = $props.id();
 
@@ -71,7 +74,7 @@
 </script>
 
 <div class="scrub">
-	<label class="name" for="{uid}-r">{label}</label>
+	<label class={quiet ? 'pc-sr' : 'name'} for="{uid}-r">{label}</label>
 	<div class="row">
 		{#if seconds}
 			<button type="button" class="pc-iconbtn is-filled" onclick={play} aria-label={playing ? 'Pause' : stepped ? `Next stage: ${label}` : `Play: ${label}`}>

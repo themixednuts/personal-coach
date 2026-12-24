@@ -4,7 +4,7 @@
 	 * lid); `burner` is only the flame. Bubbles are a function of `heat` and `time`, so a still
 	 * picture (no JavaScript, reduced motion) is simply one moment of the moving one.
 	 */
-	import { clamp, lerp, noise, ramp, round } from './geometry.js';
+	import { clamp, lerp, noise, ramp, round } from '#lib/lessons/geometry.js';
 	import type { PotFood } from './model.js';
 
 	let {
