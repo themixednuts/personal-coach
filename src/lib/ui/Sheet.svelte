@@ -21,10 +21,14 @@
 		reopens?: boolean;
 		/** "Close" shows a round X; any other word (e.g. "Done" after edits that save themselves) a pill. */
 		closeLabel?: string;
+		/** For a page's worth: as tall as a phone allows and wide on a desktop, under a head that stays. */
+		wide?: boolean;
+		/** Stays in the head of a wide sheet, e.g. running timers. */
+		bar?: Snippet;
 		children: Snippet;
 	};
 
-	let { id, title, initiallyOpen = false, reopens = true, closeLabel = 'Close', children }: Props = $props();
+	let { id, title, initiallyOpen = false, reopens = true, closeLabel = 'Close', wide = false, bar, children }: Props = $props();
 	let dialog = $state<HTMLDialogElement>();
 	/** The page is live: before that the router takes no steps. */
 	let live = $state(false);
@@ -161,6 +165,7 @@
 	bind:this={dialog}
 	{id}
 	class="pc-sheet"
+	class:is-wide={wide}
 	aria-labelledby={`${id}-title`}
 	{...startOpen}
 	onclose={closed}
@@ -176,6 +181,7 @@
 			{:else}
 				<a class="pc-btn pc-btn--sm pc-btn--primary" href="#top" onclick={close}>{closeLabel}</a>
 			{/if}
+			{#if bar && open}<div class="bar">{@render bar()}</div>{/if}
 		</header>
 		{@render children()}
 	</div>
@@ -246,6 +252,27 @@
 		flex: 1;
 		min-width: 0;
 	}
+	.is-wide {
+		height: 94dvh;
+		max-height: none;
+	}
+	.is-wide .pc-sheet__head {
+		position: sticky;
+		top: 0;
+		z-index: 1;
+		margin: calc(var(--space-2) * -1) calc(var(--space-4) * -1) 0;
+		padding: var(--space-2) var(--space-5) var(--space-2);
+		border-bottom: 1px solid var(--hairline);
+		background: var(--bg);
+	}
+	/* A line of its own on a phone, and none while there is nothing in it. */
+	.bar {
+		flex: 1 0 100%;
+		min-width: 0;
+	}
+	.bar:not(:has(li)) {
+		display: contents;
+	}
 	@media (min-width: 40rem) {
 		.pc-sheet {
 			inset: 0;
@@ -253,6 +280,21 @@
 			height: fit-content;
 			margin: auto;
 			border-radius: var(--radius-xl);
+		}
+		.pc-sheet.is-wide {
+			width: min(68rem, calc(100% - 4rem));
+			max-height: calc(100dvh - 4rem);
+		}
+		.is-wide .pc-sheet__head {
+			margin: calc(var(--space-6) * -1) calc(var(--space-6) * -1) 0;
+			padding: var(--space-3) var(--space-6);
+		}
+		.bar {
+			flex: 0 1 auto;
+			order: 0;
+		}
+		.is-wide .pc-sheet__head:has(.bar) > :global(.pc-iconbtn) {
+			order: 1;
 		}
 		.pc-sheet__grabber {
 			display: none;

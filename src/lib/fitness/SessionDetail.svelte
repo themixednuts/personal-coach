@@ -1,9 +1,8 @@
 <script lang="ts">
-	import { clockTime, dayTime } from '#lib/dates.js';
+	import { clockIn, clockTime, dayTime } from '#lib/dates.js';
 	import LoggedSets from './LoggedSets.svelte';
 	import type { SetNumbers } from './sets.js';
 	import { fromLb } from './units.js';
-	import { clockIn } from './when.js';
 
 	/** What a finished workout logged, set by set (History's detail). */
 	type LoggedSet = SetNumbers & { id: string; rpe: number | null };

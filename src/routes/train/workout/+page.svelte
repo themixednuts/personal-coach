@@ -20,7 +20,7 @@
 		X
 	} from '@lucide/svelte';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
-	import { clockTime } from '#lib/dates.js';
+	import { clockIn, clockTime } from '#lib/dates.js';
 	import { validCues } from '#lib/fitness/cues.js';
 	import ClipGuide from '#lib/fitness/ClipGuide.svelte';
 	import Instructions from '#lib/fitness/Instructions.svelte';
@@ -564,7 +564,7 @@
 			const [, exerciseId, id] = now.split('/');
 			const move = exercises.find((e) => e.exerciseId === exerciseId);
 			const row = move?.rows.find((r) => !r.done && r.id === id);
-			const found = move && row ? rowOf(move, row, `${move.rows.indexOf(row) + 1}`) : setOf(exerciseId, id);
+			const found = move && row ? rowOf(move, row, setLabels(move.rows)[move.rows.indexOf(row)]) : setOf(exerciseId, id);
 			if (found && !found.open.done) found.open.id = id;
 			// Changed, saved or removed since, or the units were: what is saved now wins.
 			if (!found || aboutSet(found.open) !== now) return void closeSheet();
@@ -794,7 +794,7 @@
 <div class="workout" class:entering style:--pad="{entering ? padHeight : 0}px">
 	{#if data.session.summary}
 		{@const summary = data.session.summary}
-		{@const finished = data.session.finishedAt ? new Date(data.session.finishedAt) : null}
+		{@const finished = data.session.finishedAt}
 		{@const worked = [...new Set([...data.session.workout.exercises, ...data.takenOut].filter((e) => setsOf(e.exerciseId).length).flatMap((e) => e.primaryAreas))]}
 		<header class="pc-navbar done-bar">
 			<a class="pc-iconbtn" href="/" aria-label="Close"><X size={22} aria-hidden="true" /></a>
@@ -803,9 +803,9 @@
 		<section class="completed" aria-labelledby="done-h">
 			{#if finished}
 				<p class="pc-caption center">
-					Completed {clockTime(finished)} · {Math.max(
+					Completed {clockTime(clockIn(finished, data.session.zone))} · {Math.max(
 						1,
-						Math.round((finished.getTime() - startedAt) / 60000)
+						Math.round((Date.parse(finished) - startedAt) / 60000)
 					)} min
 				</p>
 			{/if}

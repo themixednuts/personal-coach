@@ -35,6 +35,22 @@ export const shortDay = (at: When, now: When = Date.now()) =>
 /** The calendar day of a moment, as `YYYY-MM-DD`. */
 export const isoDay = writer('sv-SE', { dateStyle: 'short' });
 
+/**
+ * A moment as the clock showed it in `zone`: a time with no zone, which the writers above leave as
+ * it is. A workout done on a trip keeps the day and times of that place. Without a zone it is the
+ * coach's, like any other moment.
+ */
+export function clockIn(at: string, zone: string | undefined): string {
+	if (!zone) return at;
+	return new Intl.DateTimeFormat('sv-SE', {
+		dateStyle: 'short',
+		timeStyle: 'medium',
+		timeZone: zone
+	})
+		.format(new Date(at))
+		.replace(' ', 'T');
+}
+
 /** Whether it is a day of the calendar ("2026-02-30" isn't) in a year this app could show. */
 export function isCalendarDay(day: string) {
 	if (!/^20\d{2}-\d{2}-\d{2}$/.test(day)) return false;

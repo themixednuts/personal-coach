@@ -32,7 +32,7 @@
 	import { measuredText } from './amounts.js';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
-	import { isOpen } from '#lib/ui/sheet.svelte.js';
+	import { closeSheet, isOpen, openSheet, sheetAbout } from '#lib/ui/sheet.svelte.js';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 
 	/**
@@ -229,14 +229,13 @@
 		if (isOpen('cook-done') || isOpen('ingredients-sheet')) return;
 		if (command.kind === 'next') {
 			if (last) return showToast('That was the last step.');
-			lesson = null;
-			if (step) go(step + 1);
-			else {
-				if (!cook && !done) progress.save({ step: 1 });
-				go(1);
-			}
+			// The step changes only once the lesson over it has left the history.
+			void closeSheet().then(() => {
+				if (!step && !cook && !done) progress.save({ step: 1 });
+				go(step + 1);
+			});
 		} else if (command.kind === 'back') {
-			if (lesson) lesson = null;
+			if (lesson) void closeSheet();
 			else if (step) go(step - 1);
 		} else if (command.kind === 'repeat') {
 			if (!cues.on) return showToast('Turn on spoken cues to hear the step.');
@@ -268,11 +267,11 @@
 	}
 
 	// A lesson opens over the step, so the place, the timers and what was typed all stay.
-	let lesson = $state<LessonId | null>(null);
+	const lesson = $derived((sheetAbout('cook-lesson') as LessonId | undefined) ?? null);
 	function openLesson(event: MouseEvent, id: LessonId) {
 		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 		event.preventDefault();
-		lesson = id;
+		void openSheet('cook-lesson', id);
 	}
 
 	let saving = $state(false);
@@ -516,13 +515,9 @@
 	{/if}
 </Sheet>
 
-{#if lesson}
-	{#key lesson}
-		<LessonSheet id={lesson} onclose={() => (lesson = null)}>
-			{#snippet header()}<TimerRow {timers} {alarm} />{/snippet}
-		</LessonSheet>
-	{/key}
-{/if}
+<LessonSheet id={lesson}>
+	{#snippet bar()}<TimerRow {timers} {alarm} />{/snippet}
+</LessonSheet>
 
 <style>
 	.cook {

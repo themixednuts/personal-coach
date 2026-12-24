@@ -3,8 +3,7 @@
 	import { page } from '$app/state';
 	import { ChevronLeft, ChevronRight, History, X } from '@lucide/svelte';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
-	import { clockTime as time, dayLabel as dayName } from '#lib/dates.js';
-	import { clockIn } from '#lib/fitness/when.js';
+	import { clockIn, clockTime as time, dayLabel as dayName } from '#lib/dates.js';
 	import SessionDetail from '#lib/fitness/SessionDetail.svelte';
 	import { besideSessions, measures, type HealthWorkout } from '#lib/health.js';
 	import { postAction } from '#lib/ui/action.js';
