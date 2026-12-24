@@ -49,6 +49,9 @@
 			return names.length ? [`${label}: ${names.join(', ')}.`] : [];
 		})
 	);
+	const byHand = $derived(
+		`/food?${new URLSearchParams({ name: cook.recipeName, portion: `${receipt.servingsEaten} ${receipt.servingsEaten === 1 ? 'serving' : 'servings'}` })}#log-food`
+	);
 	const itemHref = (id: string) => `/food/pantry/${encodeURIComponent(id)}`;
 </script>
 
@@ -146,7 +149,8 @@
 				<button class="pc-btn pc-btn--lg" name="cook" value={cook.id}>Undo</button>
 			</form>
 		{/if}
-		<a class="pc-btn pc-btn--lg pc-btn--primary" href="/food">Open the diary</a>
+		{#if receipt.foodLogged}<a class="pc-btn pc-btn--lg pc-btn--primary" href="/food">Open the diary</a>
+		{:else}<a class="pc-btn pc-btn--lg pc-btn--primary" href={byHand}>Log it by hand</a>{/if}
 	</div>
 {/if}
 

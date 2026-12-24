@@ -69,7 +69,7 @@
 		data.lookup && 'notFound' in data.lookup ? data.lookup.notFound : data.lookup && 'failed' in data.lookup ? data.lookup.failed : null
 	);
 	const value = (key: 'name' | 'portion' | 'calories' | 'proteinG' | 'carbsG' | 'fatG') =>
-		draft?.[key] ?? (prefill ? String(prefill[key] ?? '') : '');
+		draft?.[key] ?? String((prefill ?? (data.byHand as Partial<Record<typeof key, string>> | null))?.[key] ?? '');
 	let logForm = $state<HTMLFormElement>();
 	function scanned(code: string) {
 		// What the barcode says replaces what was typed.
@@ -312,7 +312,7 @@
 	{/if}
 </Sheet>
 
-<Sheet id="log-food" title="Log food" initiallyOpen={!!message || !!data.lookup}>
+<Sheet id="log-food" title="Log food" initiallyOpen={!!message || !!data.lookup || !!data.byHand}>
 <div class="logger">
 	<div class="pc-seg tabs" role="radiogroup" aria-label="How to log">
 		{#each [['scan', 'Scan'], ['hand', 'By hand'], ['dish', 'Cooked dish']] as const as [value, label] (value)}

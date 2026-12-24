@@ -27,6 +27,10 @@ export const load: PageServerLoad = async (event) => {
 	const day = dayParam(url);
 	// A scanned or typed barcode prefills Log food (works the same without JavaScript).
 	const code = (url.searchParams.get('barcode') ?? '').replace(/\s+/g, '');
+	// What a cook without known nutrition couldn't log: its name and how much was eaten.
+	const [name = '', portion = ''] = ['name', 'portion'].map((key) =>
+		(url.searchParams.get(key) ?? '').trim().slice(0, 120)
+	);
 	const [diary, lookup] = await runLoad(
 		event,
 		Effect.all(
@@ -37,7 +41,8 @@ export const load: PageServerLoad = async (event) => {
 		),
 		{ notFound: 'Date not found.', unavailable: 'Food diary unavailable. Reload to try again.' }
 	);
-	return { day, today: today(), diary, lookup, requestId: crypto.randomUUID() };
+	const byHand = name ? { name, portion } : null;
+	return { day, today: today(), diary, lookup, byHand, requestId: crypto.randomUUID() };
 };
 
 /** Log food posts text as typed; the server parses the numbers and answers 422 with a message. */
