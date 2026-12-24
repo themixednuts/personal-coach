@@ -24,6 +24,7 @@
 	import { validCues } from '#lib/fitness/cues.js';
 	import ClipGuide from '#lib/fitness/ClipGuide.svelte';
 	import Instructions from '#lib/fitness/Instructions.svelte';
+	import PhotoPair from '#lib/fitness/PhotoPair.svelte';
 	import Keypad from '#lib/fitness/Keypad.svelte';
 	import { areaLabel, dose, restLabel } from '#lib/fitness/labels.js';
 	import LoggedSets from '#lib/fitness/LoggedSets.svelte';
@@ -861,7 +862,7 @@
 		{#if ex}
 			{@const g = data.exercises[ex.guide]?.guide}
 			{@const clip = g?.media.find((m) => m.kind === 'video3d')}
-			{@const photo = g?.media.find((m) => m.kind === 'image')}
+			{@const photos = g?.media.filter((m) => m.kind === 'image') ?? []}
 			<section class="move" aria-labelledby="move-h">
 				<div class="move-head">
 					<div>
@@ -895,14 +896,14 @@
 				<div class="guide">
 				{#if clip && clip.kind === 'video3d'}
 					{#key ex.exerciseId}<ClipGuide name={ex.name} url={clip.url} posterUrl={clip.posterUrl} cues={clip.cues} />{/key}
-				{:else if photo && photo.kind === 'image'}
-					<img class="pc-media photo" src={photo.url} alt="{ex.name} demonstration" loading="lazy" />
+				{:else if photos.length}
+					<div class="photos">{#key ex.exerciseId}<PhotoPair {photos} name={ex.name} />{/key}</div>
 				{:else}
 					<a class="pc-btn pc-btn--sm guide-link" href="/train/exercises/{ex.exerciseId}" onclick={(e) => openGuide(e, ex)}
 						><BookOpen size={16} aria-hidden="true" />How to do it</a
 					>
 				{/if}
-				{#if entering && (clip || photo)}
+				{#if entering && (clip || photos.length)}
 					<button type="button" class="enlarge" onclick={closePad} aria-label="Hide keypad and show the demonstration"></button>
 				{/if}
 				</div>
@@ -1093,11 +1094,15 @@
 	{#if guide?.guide}
 		{@const g = guide.guide}
 		{@const clip = g.media.find((m) => m.kind === 'video3d')}
-		{@const photo = g.media.find((m) => m.kind === 'image')}
+		{@const photos = g.media.filter((m) => m.kind === 'image')}
 		{#if clip && clip.kind === 'video3d'}
 			{#key guideIndex}<ClipGuide name={guide.planned.name} url={clip.url} posterUrl={clip.posterUrl} cues={clip.cues} />{/key}
-		{:else if photo}
-			<img class="pc-media photo" src={photo.url} alt="{guide.planned.name} demonstration" loading="lazy" />
+		{:else if photos.length}
+			{#key guideIndex}<PhotoPair {photos} name={guide.planned.name} />{/key}
+		{/if}
+		<!-- Clip keyframes are the guide when the catalog has them. -->
+		{#if !(clip?.kind === 'video3d' && validCues(clip.cues).length)}
+			<Instructions steps={g.instructions} id="guide-how" />
 		{/if}
 		<div class="pc-card guide-map">
 			<MuscleMap
@@ -1110,10 +1115,6 @@
 					: ''}"
 			/>
 		</div>
-		<!-- Clip keyframes are the guide when the catalog has them. -->
-		{#if !(clip?.kind === 'video3d' && validCues(clip.cues).length)}
-			<Instructions steps={g.instructions} id="guide-how" />
-		{/if}
 		<p class="pc-section-note">{g.source.attribution || g.source.name} · {g.source.license}</p>
 	{/if}
 </Sheet>
@@ -1352,9 +1353,7 @@
 		position: relative;
 		min-width: 0;
 	}
-	.photo {
-		height: auto;
-		object-fit: cover;
+	.photos {
 		margin-block: var(--space-3);
 	}
 	.enlarge {
@@ -1452,11 +1451,14 @@
 			line-height: 22px;
 		}
 		.entering .move-head .pc-footnote,
-		.entering .guide :global(:is(.chips, .cuenow, .pc-media__time, .failed)) {
+		.entering .guide :global(:is(.chips, .cuenow, .pc-media__time, .failed, .slide, figcaption)) {
 			display: none;
 		}
 		.entering .guide {
 			grid-area: 1 / 1;
+		}
+		.entering .photos {
+			margin: 0;
 		}
 		.entering .guide :global(.pc-media) {
 			margin: 0;
@@ -1506,7 +1508,7 @@
 		.table {
 			margin-top: 0;
 		}
-		.guide .photo,
+		.guide .photos,
 		.guide .guide-link {
 			margin-top: 0;
 		}

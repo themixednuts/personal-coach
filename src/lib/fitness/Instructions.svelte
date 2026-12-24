@@ -1,66 +1,32 @@
 <script lang="ts">
-	import { ChevronRight } from '@lucide/svelte';
-
-	/**
-	 * Catalog step text for exercises without clip keyframes (StNoClip). The steps have no
-	 * timestamps, so their stamps read "—". Long, unedited sets fold into one labelled section.
-	 */
+	/** The library's own steps for an exercise, in view: they are the guide when there is no clip. */
 	let { steps, id }: { steps: readonly string[]; id: string } = $props();
-
-	const long = $derived(steps.length > 3 || steps.join(' ').length > 360);
 </script>
-
-{#snippet rows()}
-	<ol class="pc-card is-flush pc-list">
-		{#each steps as step, i (i)}
-			<li class="pc-row pc-cue">
-				<span class="pc-cue__stamp" aria-label="Step {i + 1}, no timestamp">—</span>
-				<span class="pc-row__body pc-row__sub">{step}</span>
-			</li>
-		{/each}
-	</ol>
-{/snippet}
 
 {#if steps.length}
 	<section aria-labelledby="{id}-h">
-		{#if long}
-			<details class="fold">
-				<summary class="pc-sh">
-					<span class="pc-sh__title" id="{id}-h">Catalog steps</span>
-					<span class="pc-sh__meta">{steps.length}, no timestamps <ChevronRight class="chev" size={16} aria-hidden="true" /></span>
-				</summary>
-				{@render rows()}
-			</details>
-		{:else}
-			<div class="pc-sh">
-				<h2 class="pc-sh__title" id="{id}-h">Catalog steps</h2>
-				<span class="pc-sh__meta">no timestamps</span>
-			</div>
-			{@render rows()}
-		{/if}
+		<div class="pc-sh"><h2 class="pc-sh__title" id="{id}-h">How to do it</h2></div>
+		<ol class="pc-card is-flush pc-list">
+			{#each steps as step, i (i)}
+				<li class="pc-row"><span class="number pc-num" aria-hidden="true">{i + 1}</span><span class="pc-row__body">{step}</span></li>
+			{/each}
+		</ol>
 	</section>
 {/if}
 
 <style>
-	.pc-row__sub {
-		margin: 0;
-		color: var(--ink);
+	li {
+		align-items: baseline;
+		min-height: 0;
 	}
-	.fold summary {
-		list-style: none;
+	.number {
+		flex: none;
+		width: 1.25rem;
+		color: var(--ink-3);
+		font-weight: 600;
 	}
-	.fold summary::-webkit-details-marker {
-		display: none;
-	}
-	.pc-sh__meta {
-		display: inline-flex;
-		align-items: center;
-		gap: 4px;
-	}
-	.fold summary :global(.chev) {
-		transition: transform var(--dur) var(--ease);
-	}
-	.fold[open] summary :global(.chev) {
-		transform: rotate(90deg);
+	.pc-row__body {
+		font-size: 15px;
+		line-height: 22px;
 	}
 </style>

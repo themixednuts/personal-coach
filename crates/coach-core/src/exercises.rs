@@ -142,6 +142,16 @@ pub struct ImageMedia {
     pub credit: String,
     pub license: String,
     pub license_url: String,
+    /// Which end of the movement it shows, for photos somebody checked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shows: Option<MoveEnd>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MoveEnd {
+    Start,
+    Finish,
 }
 
 /// Where an exercise's text and data came from. Sources with per-entry licences (wger) fill
@@ -595,6 +605,7 @@ mod tests {
                     credit: String::new(),
                     license: String::new(),
                     license_url: String::new(),
+                    shows: None,
                 })],
                 MediaKind::None => Vec::new(),
             },

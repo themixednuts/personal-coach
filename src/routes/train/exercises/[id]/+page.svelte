@@ -10,11 +10,12 @@
 	import { setText } from '#lib/fitness/sets.js';
 	import { areaLabel, equipmentLabel } from '#lib/fitness/labels.js';
 	import MuscleMap from '#lib/fitness/MuscleMap.svelte';
+	import PhotoPair from '#lib/fitness/PhotoPair.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
 
-	/** An exercise (StCues; StNoClip when there is no 3D clip): clip and cues, targets, last time. */
+	/** An exercise (StCues; StNoClip when there is no 3D clip): clip and cues, or two photos and the steps, then targets and last time. */
 	let { data }: PageProps = $props();
 	const e = $derived(data.exercise);
 	const video = $derived(e.media.find((m) => m.kind === 'video3d'));
@@ -48,6 +49,30 @@
 
 <svelte:head><title>{e.name} · Exercises</title></svelte:head>
 
+{#snippet targets()}
+	<section aria-labelledby="targets-h">
+		<div class="pc-sh"><h2 class="pc-sh__title" id="targets-h">Targets</h2></div>
+		<div class="pc-card targets">
+			<div class="map">
+				<MuscleMap
+					primary={e.primaryAreas}
+					secondary={e.secondaryAreas}
+					label="{e.name} muscle map"
+					summary="Primary: {names(e.primaryAreas)}.{e.secondaryAreas.length ? ` Secondary: ${names(e.secondaryAreas)}.` : ''}"
+				/>
+			</div>
+			<dl>
+				<dt class="pc-stat__label">Primary</dt>
+				<dd class="pc-headline">{names(e.primaryAreas) || '—'}</dd>
+				{#if e.secondaryAreas.length}
+					<dt class="pc-stat__label">Secondary</dt>
+					<dd class="pc-body">{names(e.secondaryAreas)}</dd>
+				{/if}
+			</dl>
+		</div>
+	</section>
+{/snippet}
+
 <div class="page exercise">
 	<PageHeader title={e.name} {back} />
 
@@ -56,17 +81,11 @@
 			{#if video?.kind === 'video3d'}
 				<DemoClip {clip} name={e.name} poster={video.posterUrl} />
 			{:else if photos.length}
-				<div class="photos">
-					{#each photos.slice(0, 2) as photo, i (photo.url)}
-						<img src={photo.url} alt="{e.name}, position {i + 1}" loading={i ? 'lazy' : 'eager'} decoding="async" />
-					{/each}
-				</div>
-				<p class="pc-section-note">Photos only: no clip, so no timestamps.</p>
+				<PhotoPair {photos} name={e.name} />
 			{:else}
 				<div class="pc-empty">
 					<span class="pc-empty__icon"><Dumbbell size={24} aria-hidden="true" /></span>
-					<p class="pc-empty__title">No 3D clip for this move yet</p>
-					<p class="pc-empty__body">The steps below come from the exercise catalog and have no timestamps.</p>
+					<p class="pc-empty__title">No pictures of this move yet</p>
 				</div>
 			{/if}
 
@@ -74,35 +93,11 @@
 				{#each gear.length ? gear : ['Bodyweight'] as g (g)}<span class="pc-pill">{g}</span>{/each}
 			</div>
 
-			<section aria-labelledby="targets-h">
-				<div class="pc-sh"><h2 class="pc-sh__title" id="targets-h">Targets</h2></div>
-				<div class="pc-card targets">
-					<div class="map">
-						<MuscleMap
-							primary={e.primaryAreas}
-							secondary={e.secondaryAreas}
-							label="{e.name} muscle map"
-							summary="Primary: {names(e.primaryAreas)}.{e.secondaryAreas.length ? ` Secondary: ${names(e.secondaryAreas)}.` : ''}"
-						/>
-					</div>
-					<dl>
-						<dt class="pc-stat__label">Primary</dt>
-						<dd class="pc-headline">{names(e.primaryAreas) || '—'}</dd>
-						{#if e.secondaryAreas.length}
-							<dt class="pc-stat__label">Secondary</dt>
-							<dd class="pc-body">{names(e.secondaryAreas)}</dd>
-						{/if}
-					</dl>
-				</div>
-			</section>
+			{#if clip.cues.length}{@render targets()}{:else}<Instructions steps={e.instructions} id="how" />{/if}
 		</div>
 
 		<div>
-			{#if clip.cues.length}
-				<CueRail {clip} name={e.name} />
-			{:else}
-				<Instructions steps={e.instructions} id="how" />
-			{/if}
+			{#if clip.cues.length}<CueRail {clip} name={e.name} />{:else}{@render targets()}{/if}
 
 			<section aria-labelledby="progress-h">
 				<div class="pc-sh">
@@ -160,18 +155,6 @@
 </div>
 
 <style>
-	.photos {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: var(--space-2);
-	}
-	.photos img {
-		width: 100%;
-		aspect-ratio: 1;
-		object-fit: cover;
-		border-radius: var(--radius-lg);
-		background: var(--surface-2);
-	}
 	.tags {
 		margin-top: var(--space-3);
 	}

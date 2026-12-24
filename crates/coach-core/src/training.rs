@@ -1694,6 +1694,7 @@ mod tests {
                     credit: text(),
                     license: text(),
                     license_url: text(),
+                    shows: None,
                 })],
                 Media::Nothing => Vec::new(),
             },

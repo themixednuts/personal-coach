@@ -111,6 +111,7 @@ fn normalize(row: Raw) -> Result<Imported, String> {
                 credit: CREDIT.to_owned(),
                 license: LICENSE.to_owned(),
                 license_url: LICENSE_URL.to_owned(),
+                shows: None,
             })
         })
         .collect();

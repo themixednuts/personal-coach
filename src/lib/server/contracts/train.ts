@@ -159,7 +159,9 @@ export const ExerciseMedia = Schema.Union([
 		kind: Schema.Literal('image'),
 		url: Schema.String,
 		license: Schema.String,
-		sourceUrl: Schema.String
+		sourceUrl: Schema.String,
+		/** Only on photos somebody checked against the instructions. */
+		shows: Schema.optionalKey(Schema.Literals(['start', 'finish']))
 	})
 ]);
 

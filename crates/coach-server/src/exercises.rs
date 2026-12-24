@@ -16,7 +16,7 @@ use axum::{
 };
 use coach_core::exercises::{
     Category, Exercise, ExerciseEquipment, ExerciseMedia, ExerciseQuery, ExerciseSource, Level,
-    MediaKind, MuscleArea, TechniqueVideo, search,
+    MediaKind, MoveEnd, MuscleArea, TechniqueVideo, search,
 };
 use serde::{Deserialize, Serialize};
 
@@ -119,6 +119,56 @@ struct AliasEntry {
     why: String,
 }
 
+/// Which of an exercise's two photos shows the starting position its instructions describe
+/// (`catalog/exercise-photo-order.json`). The library mixes the order up, so only pairs somebody
+/// compared with the instructions are listed; `unclear` ones were looked at and stay unlabelled.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PhotoOrder {
+    first_shows_start: Vec<String>,
+    second_shows_start: Vec<String>,
+    unclear: Vec<String>,
+}
+
+impl PhotoOrder {
+    /// Labels the photos and puts the start first.
+    fn apply(self, exercises: &mut [Exercise]) -> Result<(), String> {
+        let mut seen = BTreeSet::new();
+        for (ids, start) in [
+            (self.first_shows_start, Some(0)),
+            (self.second_shows_start, Some(1)),
+            (self.unclear, None),
+        ] {
+            for id in ids {
+                let exercise = exercises
+                    .iter_mut()
+                    .find(|exercise| exercise.id == id)
+                    .ok_or_else(|| format!("photo order for unknown exercise {id}"))?;
+                let mut photos: Vec<_> = exercise
+                    .media
+                    .iter_mut()
+                    .filter_map(|media| match media {
+                        ExerciseMedia::Image(photo) => Some(photo),
+                        ExerciseMedia::Video3d(_) => None,
+                    })
+                    .collect();
+                if photos.len() != 2 || !seen.insert(id.clone()) {
+                    return Err(format!(
+                        "photo order for {id} needs two photos and one entry"
+                    ));
+                }
+                if let Some(start) = start {
+                    photos[start].shows = Some(MoveEnd::Start);
+                    photos[1 - start].shows = Some(MoveEnd::Finish);
+                    let from = exercise.media.len() - 2;
+                    exercise.media[from..].rotate_left(start);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 pub struct Library {
     exercises: Vec<Exercise>,
     /// Upstream image paths per exercise id, in the same order as its image media.
@@ -131,13 +181,15 @@ impl Library {
         let imported = free_exercise_db::import(free_exercise_db::DATA)?;
         let clips = serde_json::from_str(include_str!("../catalog/exercise-clips.json"))?;
         let aliases = serde_json::from_str(include_str!("../catalog/exercise-aliases.json"))?;
-        Ok(Self::build(imported, clips, aliases)?)
+        let photos = serde_json::from_str(include_str!("../catalog/exercise-photo-order.json"))?;
+        Ok(Self::build(imported, clips, aliases, photos)?)
     }
 
     fn build(
         imported: Vec<free_exercise_db::Imported>,
         clips: Clips,
         aliases: Aliases,
+        photos: PhotoOrder,
     ) -> Result<Self, String> {
         let mut images = HashMap::new();
         let mut exercises = Vec::new();
@@ -145,6 +197,7 @@ impl Library {
             images.insert(entry.exercise.id.clone(), entry.images);
             exercises.push(entry.exercise);
         }
+        photos.apply(&mut exercises)?;
         for clip in clips.linked {
             let exercise = exercises
                 .iter_mut()
@@ -592,6 +645,43 @@ mod tests {
         );
         assert_eq!(has_3d.len(), shipped.len());
     }
+
+    #[test]
+    fn photos_are_labelled_only_where_somebody_checked_them_and_start_comes_first() {
+        let library = library();
+        let photos = |id: &str| -> Vec<(String, Option<MoveEnd>)> {
+            library
+                .find(id)
+                .unwrap()
+                .media
+                .iter()
+                .filter_map(|media| match media {
+                    ExerciseMedia::Image(photo) => Some((photo.url.clone(), photo.shows)),
+                    ExerciseMedia::Video3d(_) => None,
+                })
+                .collect()
+        };
+        let (start, finish) = (Some(MoveEnd::Start), Some(MoveEnd::Finish));
+        assert_eq!(
+            photos("hack-squat"),
+            [
+                (image_url("hack-squat", 0), start),
+                (image_url("hack-squat", 1), finish)
+            ]
+        );
+        // The library shows the bottom of a dip first, and the start is at the top.
+        assert_eq!(
+            photos("dips-triceps-version"),
+            [
+                (image_url("dips-triceps-version", 1), start),
+                (image_url("dips-triceps-version", 0), finish)
+            ]
+        );
+        for unlabelled in ["plank", "alternate-hammer-curl"] {
+            assert!(photos(unlabelled).iter().all(|(_, shows)| shows.is_none()));
+        }
+    }
+
     #[test]
     fn common_searches_rank_the_staple_first() {
         let library = library();
