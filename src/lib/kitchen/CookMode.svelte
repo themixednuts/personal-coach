@@ -4,8 +4,7 @@
 	import { say } from '#lib/cues/speaker.svelte.js';
 	import { cookStepCue } from '#lib/cues/templates.js';
 	import { enhance, type SubmitFunction } from '$app/forms';
-	import { goto, invalidate, pushState, replaceState } from '$app/navigation';
-	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
 	import { ArrowLeft, ArrowRight, Check, ChevronRight, CircleCheck, CookingPot, Play, ShoppingBasket, Timer, X } from '@lucide/svelte';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { fly } from 'svelte/transition';
@@ -20,8 +19,9 @@
 	import type { Cook, CookRecipe } from '#lib/server/cooking.js';
 	import type { PantryItem } from '#lib/server/pantry.js';
 	import { dayTime } from '#lib/dates.js';
-	import { BackSheet } from '#lib/sheets/back.svelte.js';
+	import { BackSheet, here } from '#lib/sheets/back.svelte.js';
 	import { capital, unitFor } from '#lib/text.js';
+	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 
@@ -47,7 +47,7 @@
 		already?: { at: string; href: string } | null;
 	} = $props();
 
-	const step = $derived(page.state.cookStep ?? recipe.step);
+	const step = $derived(here.state.cookStep ?? recipe.step);
 	const current = $derived(recipe.steps[step - 1] ?? null);
 	const recipeHref = $derived(`/food/recipes/${encodeURIComponent(recipe.id)}`);
 	const base = $derived(`${recipeHref}/cook`);
@@ -68,7 +68,9 @@
 	};
 
 	// ---- The cook under way: the step and the timers, saved as they change ----
-	let cook = $derived(recipe.cook);
+	/** Only a new answer counts: any refresh of the page hands over the same one again. */
+	const loaded = $derived(recipe.cook);
+	let cook = $derived(loaded);
 	const cookId = $derived(cook?.id ?? requestId);
 	const progress = new CookProgress(
 		() => base,
@@ -81,7 +83,7 @@
 	const timers = new CookTimers(untrack(() => recipe.cook?.timers), (change) => progress.save(change));
 	$effect(() => timers.tick());
 	$effect(() => {
-		const saved = recipe.cook?.timers ?? [];
+		const saved = loaded?.timers ?? [];
 		untrack(() => {
 			if (!progress.waiting) timers.show(saved);
 		});
@@ -96,7 +98,7 @@
 	onMount(() => {
 		// Back from another app or tab: what was started or stopped there shows here.
 		const onseen = () => {
-			if (document.visibilityState === 'visible' && navigator.onLine && !progress.waiting) void invalidate('coach:kitchen', true);
+			if (document.visibilityState === 'visible' && navigator.onLine && !progress.waiting) void refreshQuietly('coach:kitchen');
 		};
 		document.addEventListener('visibilitychange', onseen);
 		return () => {
@@ -131,9 +133,7 @@
 
 	/** Every step is already here, so changing it needs no answer from anywhere. */
 	function go(to: number, replace = false) {
-		const state = { ...page.state, cookStep: to };
-		if (replace) replaceState(stepUrl(to), state);
-		else pushState(stepUrl(to), state);
+		here.enter(stepUrl(to), { cookStep: to }, replace);
 		void tick().then(() => {
 			focusNext();
 			const card = document.getElementById('cook-step');

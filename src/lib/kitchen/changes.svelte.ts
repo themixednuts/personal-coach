@@ -1,18 +1,13 @@
 import type { ActionResult, SubmitFunction } from '$app/forms';
-import { invalidate } from '$app/navigation';
 import type { PantryItem } from '#lib/server/pantry.js';
 import { postAction, problemText } from '#lib/ui/action.js';
-import { reachable } from '#lib/ui/connection.svelte.js';
+import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 import { showToast } from '#lib/ui/toast.svelte.js';
 
 export type Changed = { item?: PantryItem; message?: string; listed?: string };
 
-/** Shows what is saved now, and leaves an open sheet open. Without an answer the page stays as it is. */
-export async function refreshKitchen() {
-	if (!(await reachable())) return false;
-	await invalidate('coach:kitchen', true);
-	return true;
-}
+/** Shows what is saved now. Without an answer the page stays as it is. */
+export const refreshKitchen = () => refreshQuietly('coach:kitchen');
 
 const undoChange = (event: number) => async () => {
 	const result = await postAction('/food/pantry?/undo', {
