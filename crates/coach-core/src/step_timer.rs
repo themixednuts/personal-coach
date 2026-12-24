@@ -90,17 +90,32 @@ fn sentence_timers(sentence: &[Token]) -> Vec<StepTimer> {
             } else if turns(after) {
                 found.push(timer(Some("First side".into())));
             } else {
-                found.push(timer(
-                    verb(before)
-                        .or_else(|| verb(&sentence[..at]))
-                        .or_else(|| place(&sentence[..at])),
-                ));
+                found.push(timer(name(&sentence[..at], before, after)));
             }
         }
         at += time.len;
         clause = at;
     }
     found
+}
+
+/// What this time is for: what the reader is told to do, else where the food is, else that it
+/// is left alone.
+fn name(before: &[Token], clause: &[Token], after: &[Token]) -> Option<String> {
+    let still = |tokens| {
+        let told = verb(tokens, STILL)?;
+        // "leave in a warm place until doubled in size"
+        let dough = clause
+            .iter()
+            .chain(after)
+            .any(|t| is_word(Some(t), &["doubled", "rise", "risen"]));
+        Some(if dough { "Rise".to_owned() } else { told })
+    };
+    verb(clause, VERBS)
+        .or_else(|| still(clause).map(|told| place(clause).unwrap_or(told)))
+        .or_else(|| verb(before, VERBS))
+        .or_else(|| place(before))
+        .or_else(|| still(before))
 }
 
 struct Duration {
@@ -216,12 +231,26 @@ fn is_wait(before: &[Token], after: &[Token], time: &Duration) -> bool {
     let mut previous = back.next();
     if is_word(previous, &["about", "around", "approximately", "the"]) {
         previous = back.next();
+        // "After the 5 minutes are over": a time already given.
+        if is_word(previous, &["after"]) && is_word(before.last(), &["the"]) {
+            return false;
+        }
     }
     // "Rest for 5 minutes before serving" is a wait; "30 minutes before you start" isn't.
     let until = matches!(after.get(1), Some(Token::Word(w)) if w.ends_with("ing"))
-        && verb(before).is_some();
-    let refers = is_word(after.first(), &["ago", "ahead", "intervals", "interval"])
-        || is_word(after.first(), &["before"]) && !until
+        && verb(before, VERBS).is_some();
+    let refers = is_word(
+        after.first(),
+        &[
+            "ago",
+            "ahead",
+            "early",
+            "intervals",
+            "interval",
+            "left",
+            "remaining",
+        ],
+    ) || is_word(after.first(), &["before"]) && !until
         || is_word(after.first(), &["in", "into"]) && is_word(after.get(1), &["advance"]);
     // "for a second" and "wait a minute" are figures of speech.
     let vague = time.low <= 1 && time.high.is_none();
@@ -270,20 +299,25 @@ const VERBS: &[(&str, &str)] = &[
     ("cook", "Cook"),
     ("cooking", "Cook"),
     ("cool", "Cool"),
+    ("drain", "Drain"),
     ("fry", "Fry"),
     ("freeze", "Freeze"),
     ("grill", "Grill"),
     ("heat", "Heat"),
+    ("hydrate", "Soak"),
     ("infuse", "Infuse"),
     ("knead", "Knead"),
+    ("marinade", "Marinate"),
     ("marinate", "Marinate"),
     ("microwave", "Microwave"),
     ("mix", "Mix"),
     ("poach", "Poach"),
     ("prove", "Rise"),
     ("proof", "Rise"),
+    ("pulse", "Pulse"),
     ("reduce", "Reduce"),
     ("refrigerate", "Chill"),
+    ("release", "Release pressure"),
     ("rest", "Rest"),
     ("rise", "Rise"),
     ("roast", "Roast"),
@@ -293,6 +327,7 @@ const VERBS: &[(&str, &str)] = &[
     ("simmer", "Simmer"),
     ("process", "Process"),
     ("aside", "Rest"),
+    ("scramble", "Scramble"),
     ("sit", "Rest"),
     ("sizzle", "Sizzle"),
     ("soak", "Soak"),
@@ -302,9 +337,21 @@ const VERBS: &[(&str, &str)] = &[
     ("steep", "Steep"),
     ("stew", "Stew"),
     ("stir", "Stir"),
+    ("sweat", "Sweat"),
     ("toast", "Toast"),
     ("warm", "Warm"),
     ("whisk", "Whisk"),
+];
+
+/// The food is left alone or only moved about, which says less than any of the above or than where
+/// it is.
+const STILL: &[(&str, &str)] = &[
+    ("cover", "Covered"),
+    ("covered", "Covered"),
+    ("leave", "Wait"),
+    ("stay", "Wait"),
+    ("toss", "Toss"),
+    ("wait", "Wait"),
 ];
 
 /// Words an instruction can follow: "then simmer", "leave to cool", "gently fry".
@@ -329,23 +376,52 @@ const LEADS: &[&str] = &[
 
 /// The last thing the reader is told to do in these words. "over a high heat" and "bring to a
 /// boil" aren't instructions.
-fn verb(tokens: &[Token]) -> Option<String> {
+fn verb(tokens: &[Token], verbs: &[(&str, &str)]) -> Option<String> {
     (0..tokens.len()).rev().find_map(|at| {
         let Token::Word(word) = &tokens[at] else {
             return None;
         };
-        let (_, name) = VERBS.iter().find(|(verb, _)| verb == word)?;
+        let going_on = at.checked_sub(1).is_some_and(|before| {
+            is_word(tokens.get(before), &["begin", "continue", "keep", "start"])
+        });
+        let (_, name) = verbs
+            .iter()
+            .find(|(verb, _)| verb == word || going_on && is_doing(word, verb))?;
         // "reduce the heat", "reduce to a simmer"
         if word == "reduce" && tokens[at + 1..].iter().any(|t| is_word(Some(t), &["heat"])) {
             return None;
         }
+        // "drain, then return to the pan for 30 seconds"
+        if word == "drain"
+            && !matches!(tokens.get(at + 1), None | Some(Token::Number(_)))
+            && !is_word(tokens.get(at + 1), &["about", "at", "for"])
+        {
+            return None;
+        }
+        // "leave on a low heat" is no rest.
+        if *name == "Wait"
+            && tokens[at + 1..]
+                .iter()
+                .any(|t| is_word(Some(t), &["boiling", "heat", "hot", "stove"]))
+        {
+            return None;
+        }
         let told = match at.checked_sub(1).map(|before| &tokens[before]) {
             None | Some(Token::Comma) => true,
+            // "dry-fry", "hard-boil", "blind-bake"
+            Some(Token::Dash) => is_word(
+                at.checked_sub(2).and_then(|i| tokens.get(i)),
+                &[
+                    "blind", "deep", "dry", "hard", "pan", "par", "shallow", "soft", "stir",
+                ],
+            ),
             Some(Token::Word(before)) => {
                 LEADS.contains(&before.as_str())
                     || before.ends_with("ly")
+                    || going_on
+                    // "add the garam masala cook for about one minute"
+                    || word == "cook" && is_word(tokens.get(at + 1), &["for"])
                     || word == "checking"
-                    || word == "cooking" && before == "continue"
                     || word == "aside" && before == "set"
                     // "let the wings rest"
                     || (2..=5).any(|back| {
@@ -354,13 +430,54 @@ fn verb(tokens: &[Token]) -> Option<String> {
             }
             Some(_) => false,
         };
-        told.then(|| (*name).to_owned())
+        let machine = is_word(at.checked_sub(1).and_then(|i| tokens.get(i)), &["pressure"]);
+        told.then(|| {
+            if machine && word == "cook" {
+                "Pressure cook".to_owned()
+            } else {
+                (*name).to_owned()
+            }
+        })
+    })
+}
+
+/// "frying" for "fry", "baking" for "bake", "stirring" for "stir".
+fn is_doing(word: &str, verb: &str) -> bool {
+    word.strip_suffix("ing").is_some_and(|stem| {
+        stem == verb
+            || verb.strip_suffix('e') == Some(stem)
+            || stem.strip_suffix(|c: char| c.is_alphabetic()) == Some(verb)
     })
 }
 
 /// Where the food waits, when no verb says what it does there.
 fn place(tokens: &[Token]) -> Option<String> {
-    tokens.iter().rev().find_map(|token| {
+    let after = |at: usize, words: &[&str]| {
+        (1..=3).any(|back| {
+            at.checked_sub(back)
+                .is_some_and(|i| is_word(tokens.get(i), words))
+        })
+    };
+    (0..tokens.len()).rev().find_map(|at| {
+        let token = &tokens[at];
+        // Machines first: "on high pressure" is one, "release the pressure" isn't.
+        if is_word(Some(token), &["release"])
+            && tokens.iter().any(|t| is_word(Some(t), &["pressure"]))
+        {
+            return Some("Release pressure".to_owned());
+        }
+        if is_word(Some(token), &["fryer"]) {
+            return Some("Air fryer".to_owned());
+        }
+        if is_word(Some(token), &["pressure"])
+            && !after(at, &["release", "releasing"])
+            && !is_word(tokens.get(at + 1), &["release"])
+        {
+            return Some("Pressure cook".to_owned());
+        }
+        if is_word(Some(token), &["cooker"]) && after(at, &["slow"]) {
+            return Some("Slow cook".to_owned());
+        }
         [
             (&["oven"][..], "Oven"),
             (&["fridge", "refrigerator"], "Chill"),
@@ -581,7 +698,40 @@ mod tests {
         assert_eq!(read("Leave to cool in the tin for 5 mins."), ["Cool 5m"]);
         assert_eq!(read("Reduce the heat for 10 minutes."), ["? 10m"]);
         assert_eq!(read("Start checking after 8 minutes."), ["Check 8m"]);
-        assert_eq!(read("Leave it for 10 minutes."), ["? 10m"]);
+        assert_eq!(read("Leave it for 10 minutes."), ["Wait 10m"]);
+        assert_eq!(
+            read("Leave on a low heat for half an hour, about 30 minutes."),
+            ["? 60m", "? 30m"]
+        );
+        assert_eq!(
+            read("Cover and leave in a warm place for 1 hr, or until the dough has doubled."),
+            ["Rise 60m"]
+        );
+        assert_eq!(
+            read("Bake in preheated oven until golden-brown, about 20 minutes."),
+            ["Bake 20m"]
+        );
+        assert_eq!(
+            read("Lower the heat and continue whisking for about 30 seconds."),
+            ["Whisk 30s"]
+        );
+        assert_eq!(read("Dry-fry the seeds for 2 mins."), ["Fry 2m"]);
+        assert_eq!(
+            read("Drain, then return to the pan for 30 seconds."),
+            ["? 30s"]
+        );
+        assert_eq!(
+            read("Set the Instant Pot to High Pressure for 35 minutes."),
+            ["Pressure cook 35m"]
+        );
+        assert_eq!(
+            read("Once the pressure cooking is done, allow it to natural release for 10 minutes."),
+            ["Release pressure 10m"]
+        );
+        assert_eq!(
+            read("Toss the chickpeas in oil and place in an air fryer for 10 minutes."),
+            ["Air fryer 10m"]
+        );
         assert_eq!(
             read("Let the meat rest for 10 minutes before slicing."),
             ["Rest 10m"]
@@ -604,6 +754,8 @@ mod tests {
             "Chill for 2 days.",
             "Let it rise for 18 hours.",
             "Cook for 0 minutes.",
+            "After the 5 minutes are over, pour in the water.",
+            "When there is about 15 minutes remaining, stir in the potato.",
             "Cook for 99999999999999999999 minutes.",
         ] {
             assert_eq!(read(text), Vec::<String>::new(), "{text}");
