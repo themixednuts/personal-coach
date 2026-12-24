@@ -45,7 +45,7 @@ use coach_core::training::{
 };
 use drizzle::core::{
     asc,
-    expr::{coalesce, eq, gte, is_not_null, is_null, lt},
+    expr::{coalesce, eq, gte, is_null, lt},
 };
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
 use serde::{Deserialize, Serialize};
@@ -1094,6 +1094,7 @@ struct DaySummary {
     finished_sessions: Vec<FinishedSession>,
 }
 
+/// A workout and all its sets belong to the day it started, also when it ends after midnight.
 async fn day_summary(State(db): State<CoachDb>, Query(query): Query<SummaryQuery>) -> Response {
     let zone = match query.zone.as_deref() {
         Some(name) => match TimeZone::get(name) {
@@ -1117,38 +1118,44 @@ async fn day_summary(State(db): State<CoachDb>, Query(query): Query<SummaryQuery
             let sets = s.training_set;
             let performed = || coalesce(sets.performed_at, sets.recorded_at);
             let (start, end) = (sql_time(day.start), sql_time(day.end));
-            let logged: Vec<SelectTrainingSet> = tx
+            let mut logged: Vec<SelectTrainingSet> = tx
                 .select(())
                 .from(sets)
                 .r#where((
                     is_null(sets.deleted_at),
+                    is_null(sets.workout_session_id),
                     gte(performed(), start),
                     lt(performed(), end),
                 ))
                 .all()?;
-            let exercises: HashSet<&str> =
-                logged.iter().map(|set| set.exercise_id.as_str()).collect();
             let sessions = s.workout_session;
-            let finished: Vec<SelectWorkoutSession> = tx
+            let started: Vec<SelectWorkoutSession> = tx
                 .select(())
                 .from(sessions)
                 .r#where((
                     is_null(sessions.deleted_at),
-                    is_not_null(sessions.finished_at),
-                    gte(sessions.finished_at, time_text(day.start)),
-                    lt(sessions.finished_at, time_text(day.end)),
+                    gte(sessions.started_at, time_text(day.start)),
+                    lt(sessions.started_at, time_text(day.end)),
                 ))
                 .order_by((asc(sessions.finished_at), asc(sessions.id)))
                 .all()?;
             let mut finished_sessions = Vec::new();
-            for row in finished {
+            for row in started {
+                let of_workout = session_sets(tx, s, &row.id)?;
+                let sets = working(&of_workout);
+                logged.extend(of_workout);
+                if row.finished_at.is_none() {
+                    continue;
+                }
                 finished_sessions.push(FinishedSession {
-                    sets: working(&session_sets(tx, s, &row.id)?),
+                    sets,
                     finished_at: row.finished_at.unwrap_or_default(),
                     id: row.id,
                     title: row.title,
                 });
             }
+            let exercises: HashSet<&str> =
+                logged.iter().map(|set| set.exercise_id.as_str()).collect();
             Ok(DaySummary {
                 date,
                 sets_logged: working(&logged),

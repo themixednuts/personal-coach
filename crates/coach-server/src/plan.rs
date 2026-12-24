@@ -31,7 +31,7 @@ use coach_core::schedule::{
 };
 use coach_core::sync::{EntityType, SINGLETON_ID};
 use coach_core::training::{self, Today, Unavailable};
-use drizzle::core::expr::{eq, gte, is_null, lt};
+use drizzle::core::expr::{eq, gte, is_not_null, is_null, lt};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
@@ -362,8 +362,9 @@ impl ScheduleSource for PlannedSessions {
                     .from(sessions)
                     .r#where((
                         is_null(sessions.deleted_at),
-                        gte(sessions.finished_at, &start),
-                        lt(sessions.finished_at, &end),
+                        is_not_null(sessions.finished_at),
+                        gte(sessions.started_at, &start),
+                        lt(sessions.started_at, &end),
                     ))
                     .all()?;
                 let active: Vec<SelectWorkoutSession> = tx
@@ -1635,6 +1636,16 @@ mod tests {
         .unwrap();
         let (_, finished) = send(addr, "POST", &format!("{path}/finish"), None).await;
         assert_eq!(finished["finishedAt"], "2026-12-02T00:25:10.000Z");
+        // It counts on the evening it started, with the set after midnight.
+        for (day, sets, workouts) in [("2026-12-01", 1, 1), ("2026-12-02", 0, 0)] {
+            let path = format!("/v1/fitness/summary?date={day}&zone=UTC");
+            let (_, summary) = send(addr, "GET", &path, None).await;
+            assert_eq!(summary["setsLogged"], sets, "{day}");
+            assert_eq!(
+                summary["finishedSessions"].as_array().unwrap().len(),
+                workouts
+            );
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 

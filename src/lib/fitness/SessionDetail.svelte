@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { dayTime } from '#lib/dates.js';
+	import { clockTime, dayTime } from '#lib/dates.js';
 	import LoggedSets from './LoggedSets.svelte';
 	import type { SetNumbers } from './sets.js';
 	import { fromLb } from './units.js';
@@ -25,7 +25,7 @@
 </script>
 
 <div class="pc-head">
-	<p class="pc-head__kicker">{dayTime(session.finishedAt)} · {minutes} min</p>
+	<p class="pc-head__kicker">{dayTime(session.startedAt)}–{clockTime(session.finishedAt)} · {minutes} min</p>
 	<h2 class="pc-title">{session.title}</h2>
 </div>
 <dl class="pc-card pc-triad stats">
