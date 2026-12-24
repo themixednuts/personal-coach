@@ -134,25 +134,29 @@ export type Groceries = typeof Groceries.Type;
 export const PriceIds = Schema.Struct({ priceIds: Schema.Array(Schema.String) });
 
 // ---- ynab-rs bodies (inside `data`) ----
+// Words like a kind or a state are any text, so one we don't know yet never breaks a page. A key
+// the page reads is required, so one that is gone fails the fixture test.
 
 export const Category = Schema.Struct({
 	id: Schema.String,
 	name: Schema.String,
 	kind: Schema.String,
 	hidden: Schema.Boolean,
-	linkedAccountId: Schema.optionalKey(text),
+	/** The card or loan this money is set aside for. */
+	linkedAccountId: text,
 	assignedMilliunits: Schema.Number,
 	activityMilliunits: Schema.Number,
 	availableMilliunits: Schema.Number
 });
 export type Category = typeof Category.Type;
 
+/** The kinds of account that can be added. */
 export const accountKinds = ['cash', 'credit', 'tracking'] as const;
 
 const AccountRef = Schema.Struct({
 	id: Schema.String,
 	name: Schema.String,
-	kind: Schema.Literals(accountKinds),
+	kind: Schema.String,
 	status: Schema.String,
 	balanceMilliunits: Schema.Number
 });
@@ -257,7 +261,7 @@ const TransactionFields = {
 export const RegisterRow = Schema.Struct({
 	...TransactionFields,
 	transferAccountName: text,
-	transferPeerClearedStatus: Schema.optionalKey(text),
+	transferPeerClearedStatus: text,
 	balanceAfterMilliunits: num
 });
 export type RegisterRow = typeof RegisterRow.Type;
@@ -296,7 +300,7 @@ export const Transactions = Schema.Struct({
 		Schema.Struct({
 			...TransactionFields,
 			accountName: Schema.String,
-			categoryAmountMilliunits: Schema.optionalKey(num)
+			categoryAmountMilliunits: num
 		})
 	),
 	matchingTransactionCount: Schema.Number,
@@ -516,9 +520,9 @@ export type BankFeeds = typeof BankFeeds.Type;
 export const BankItem = Schema.Struct({
 	itemId: Schema.String,
 	feedId: Schema.String,
-	budgetAccountId: text,
+	budgetAccountId: Schema.String,
 	state: Schema.String,
-	postedAtMillis: num,
+	postedAtMillis: Schema.Number,
 	amountMilliunits: Schema.Number,
 	description: Schema.String,
 	matchKind: Schema.String,

@@ -11,6 +11,7 @@ import SyncStrip from '#lib/money/SyncStrip.svelte';
 import { actions as account } from '../../../routes/money/account/[id]/+page.server.js';
 import AccountPage from '../../../routes/money/account/[id]/+page.svelte';
 import { actions as accounts } from '../../../routes/money/accounts/+page.server.js';
+import AccountsPage from '../../../routes/money/accounts/+page.svelte';
 import { actions as plan } from '../../../routes/money/+page.server.js';
 import GroceriesPage from '../../../routes/money/groceries/+page.svelte';
 import { actions as sync } from '../../../routes/money/sync/+page.server.js';
@@ -366,5 +367,30 @@ describe('what the pages say', () => {
 		const uncertain = accountPage(transfer, { ...failed, uncertain: true, requestId: key });
 		assert.include(uncertain, key);
 		assert.notInclude(uncertain, 'fresh-key-0001');
+	});
+	it('an account of a kind it doesn’t know is still listed', () => {
+		const accounts = [
+			{
+				id: 'gold',
+				name: 'Gold bars',
+				kind: 'metal',
+				status: 'active',
+				balanceMilliunits: 5_000,
+				workingBalanceMilliunits: 5_000,
+				clearedBalanceMilliunits: 5_000,
+				unclearedBalanceMilliunits: 0,
+				needsApprovalCount: 0,
+				bankFeed: null
+			}
+		];
+		const data = {
+			view: { summary, gate: null, refused: null, data: { accounts: { accounts } }, revision: 7 },
+			category: null,
+			today: '2026-12-10',
+			requestIds: {}
+		};
+		const page = render(AccountsPage, { props: { data, form: null } as never }).body;
+		assert.include(page, 'Gold bars');
+		assert.include(page, 'Other');
 	});
 });

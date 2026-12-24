@@ -25,7 +25,15 @@
 	const open = $derived(all.filter((a) => a.status !== 'closed'));
 	const closed = $derived(all.filter((a) => a.status === 'closed'));
 	const netWorth = $derived(open.reduce((sum, a) => sum + a.workingBalanceMilliunits, 0));
-	const icon = { cash: Landmark, credit: CreditCard, tracking: LineChart } as const;
+	const icons: Record<string, typeof Landmark> = { cash: Landmark, credit: CreditCard, tracking: LineChart };
+	const headings: Record<string, string> = { cash: 'Cash', credit: 'Credit cards', tracking: 'Tracking' };
+	/** A kind this app doesn't know is still an account with a balance. */
+	const byKind = $derived(
+		[...Object.keys(headings), null].map((kind) => ({
+			heading: kind ? headings[kind] : 'Other',
+			list: open.filter((a) => (kind ? a.kind === kind : !(a.kind in headings)))
+		}))
+	);
 	const transactions = $derived(view.data?.transactions ?? null);
 	const failure = $derived(form && 'form' in form && form.form === 'account' && 'message' in form ? String(form.message) : null);
 
@@ -40,14 +48,14 @@
 <svelte:head><title>{data.category ? `${data.category.name ?? 'Category'} · Money` : 'Accounts · Money'}</title></svelte:head>
 
 {#snippet accountRow(account: (typeof all)[number])}
-	{@const Icon = icon[account.kind]}
+	{@const Icon = icons[account.kind] ?? Landmark}
 	<li>
 		<a class="pc-row" href={`/money/account/${encodeURIComponent(account.id)}`}>
 			<span class="pc-thumb is-sm"><Icon size={20} aria-hidden="true" /></span>
 			<span class="pc-row__body">
 				<span class="pc-row__title">{account.name}</span>
 				<span class="pc-row__meta"
-					>{accountKindText[account.kind]}{account.unclearedBalanceMilliunits ? ` · ${money(account.clearedBalanceMilliunits)} cleared` : ''}{account.needsApprovalCount ? ` · ${account.needsApprovalCount} to approve` : ''}{account.bankFeed ? ` · ${feedText(account.bankFeed)}` : ''}</span
+					>{accountKindText[account.kind] ?? 'Account'}{account.unclearedBalanceMilliunits ? ` · ${money(account.clearedBalanceMilliunits)} cleared` : ''}{account.needsApprovalCount ? ` · ${account.needsApprovalCount} to approve` : ''}{account.bankFeed ? ` · ${feedText(account.bankFeed)}` : ''}</span
 				>
 			</span>
 			<span class="pc-row__trail balance pc-num" class:negative={account.workingBalanceMilliunits < 0}>{money(account.workingBalanceMilliunits)}</span>
@@ -91,11 +99,10 @@
 		<SyncStrip counts={view.summary.outbox} />
 
 		<div class="groups">
-		{#each ['cash', 'credit', 'tracking'] as const as kind (kind)}
-			{@const list = open.filter((a) => a.kind === kind)}
+		{#each byKind as { heading, list } (heading)}
 			{#if list.length}
-				<section aria-label={accountKindText[kind]}>
-					<div class="pc-sh"><h2 class="pc-sh__title">{kind === 'cash' ? 'Cash' : kind === 'credit' ? 'Credit cards' : 'Tracking'}</h2><span class="pc-sh__meta pc-num">{money(list.reduce((s, a) => s + a.workingBalanceMilliunits, 0))}</span></div>
+				<section aria-label={heading}>
+					<div class="pc-sh"><h2 class="pc-sh__title">{heading}</h2><span class="pc-sh__meta pc-num">{money(list.reduce((s, a) => s + a.workingBalanceMilliunits, 0))}</span></div>
 					<ul class="pc-card is-flush pc-list">{#each list as account (account.id)}{@render accountRow(account)}{/each}</ul>
 				</section>
 			{/if}

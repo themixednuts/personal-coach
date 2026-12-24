@@ -11,6 +11,7 @@ import { budgetRead, budgetWrite, moneyStatus } from './api.js';
 import {
 	Accounts,
 	BankFeeds,
+	BankItem,
 	BankItems,
 	Budget,
 	MonthActivity,
@@ -57,6 +58,44 @@ describe.skipIf(Object.keys(fixtures).length === 0)('ynab-rs golden fixtures dec
 				String(decoded._tag === 'Failure' ? decoded.cause : '')
 			);
 		});
+
+	/** Fields whose words are the budget's to add to. */
+	const words = new Set(
+		'kind status state standing lifecycle provider role lifecycleStatus clearedStatus transferPeerClearedStatus categoryKind matchKind frequency flag'.split(
+			' '
+		)
+	);
+	const later = (value: unknown): unknown =>
+		Array.isArray(value)
+			? value.map(later)
+			: value && typeof value === 'object'
+				? {
+						...Object.fromEntries(
+							Object.entries(value).map(([name, inner]) => [
+								name,
+								words.has(name) && typeof inner === 'string' ? 'something-new' : later(inner)
+							])
+						),
+						somethingNew: { of: ['any', 'shape'] }
+					}
+				: value;
+	for (const [name, contract] of Object.entries(contracts))
+		it(`${name} with fields and words we don't know yet`, () => {
+			const decoded = Schema.decodeUnknownExit(contract)(later(fixture(name).response.body));
+			assert.strictEqual(
+				decoded._tag,
+				'Success',
+				String(decoded._tag === 'Failure' ? decoded.cause : '')
+			);
+		});
+
+	it('a field that is gone is noticed', () => {
+		const { items } = fixture('bank-items').response.body as { items: object[] };
+		for (const key of Object.keys(BankItem.fields)) {
+			const without = Object.fromEntries(Object.entries(items[0]).filter(([name]) => name !== key));
+			assert.strictEqual(Schema.decodeUnknownExit(BankItem)(without)._tag, 'Failure', key);
+		}
+	});
 });
 
 const status = {
