@@ -8,7 +8,9 @@
     "exercise": "Pretend lifting",
     "fatG": null,
     "heightIn": null,
+    "loseFat": true,
     "proteinG": 150,
+    "weightBy": "2031-09-01",
     "weightLb": 171.5
   },
   "version": 1

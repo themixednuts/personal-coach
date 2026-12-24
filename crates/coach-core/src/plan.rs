@@ -1,12 +1,21 @@
-//! Fitness "My Plan" setup: goal, experience, schedule, named locations with
-//! library equipment, limitations, exercise preferences and defaults. The server stores one
-//! document with an optimistic version.
+//! Fitness "My Plan" setup: goal and targets, experience, what the owner can do now, schedule,
+//! named locations with library equipment and its sizes, limitations, exercise preferences and
+//! defaults. The server stores one document with an optimistic version. What the owner hasn't
+//! said is None, missing or empty, and stays that way.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::exercises::ExerciseEquipment;
+
+mod gear;
+
+pub use gear::{
+    BandLevel, Bar, BarKind, GearSizes, MAX_PIECE_LB, MAX_PIECES, MAX_SIZES, Piece, Vest,
+    WeightRange,
+};
 
 pub const MAX_LOCATIONS: usize = 12;
 pub const MAX_EXERCISE_PREFS: usize = 2000;
@@ -14,7 +23,11 @@ pub const SESSION_MINUTES: std::ops::RangeInclusive<u16> = 10..=180;
 /// The session-length choices the client offers; any whole minute in `SESSION_MINUTES` is valid.
 pub const SESSION_PRESETS: [u16; 6] = [20, 30, 45, 60, 75, 90];
 pub const REST_SECONDS: std::ops::RangeInclusive<u16> = 10..=600;
-pub const MAX_DUMBBELL_LB: f64 = 300.0;
+pub const MAX_ABILITY_REPS: u16 = 500;
+pub const MAX_LIMITATION_NOTE: usize = 200;
+pub const MAX_TARGETS: usize = 8;
+pub const MAX_TARGET_LB: f64 = 2000.0;
+pub const MAX_TARGET_SECONDS: u16 = 3600;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -101,18 +114,55 @@ pub enum Units {
     Kg,
 }
 
-/// Available dumbbells, stored for the client's load entry. The policy never sets loads.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-#[serde(untagged)]
-pub enum DumbbellIncrements {
-    #[serde(rename_all = "camelCase")]
-    Range {
-        min_lb: f64,
-        max_lb: f64,
-        step_lb: f64,
+/// A move the owner can say how many they do of in a row. The rest is learned from logged sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AbilityMove {
+    PullUps,
+    PushUps,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Ability {
+    /// In a row. 0 is an answer: not one yet. `None` is "not sure": a workout finds out.
+    #[serde(default)]
+    pub reps: Option<u16>,
+    /// The owner's day when they said so, to weigh it against sets logged since.
+    #[serde(default)]
+    pub answered_on: Option<Date>,
+}
+
+/// What an exercise target counts.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Measure {
+    /// In a row, in one set.
+    Reps {
+        reps: u16,
     },
-    #[serde(rename_all = "camelCase")]
-    List { weights_lb: Vec<f64> },
+    /// On a move done with the owner's own weight, what is added to it.
+    Load {
+        weight: f64,
+        unit: Units,
+        reps: u16,
+    },
+    Seconds {
+        seconds: u16,
+    },
+}
+
+/// One exercise to get better at. The body weight target is in `goals::Goal`.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Target {
+    pub exercise_id: String,
+    /// `None` is "better at it", without a number.
+    #[serde(default)]
+    pub measure: Option<Measure>,
+    /// May be past: the target stays until the owner changes it.
+    #[serde(default)]
+    pub by: Option<Date>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -125,24 +175,35 @@ pub struct Location {
     /// The equipment actually available at this place. No capabilities are inferred from a name.
     #[serde(default)]
     pub equipment: BTreeSet<ExerciseEquipment>,
+    /// What the owner said isn't there. Gear in neither list was never asked about: don't plan
+    /// with it, but it's fair to ask when a move needs it.
     #[serde(default)]
-    pub dumbbell_increments: Option<DumbbellIncrements>,
+    pub without: BTreeSet<ExerciseEquipment>,
+    #[serde(default)]
+    pub sizes: GearSizes,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Limitation {
     pub region: LimitationRegion,
     pub severity: Severity,
     pub active: bool,
+    /// The owner's own words. Shown back to them; nothing is read out of it.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TrainingPlan {
     pub goal: PlanGoal,
+    /// The most important first.
+    pub targets: Vec<Target>,
     /// `None` until chosen; the policy then filters as for a beginner.
     pub experience: Option<Experience>,
+    /// A move that isn't here was never answered.
+    pub ability: BTreeMap<AbilityMove, Ability>,
     pub days_per_week: Option<u8>,
     pub preferred_days: BTreeSet<Weekday>,
     pub session_minutes: Option<u16>,
@@ -162,7 +223,9 @@ impl Default for TrainingPlan {
     fn default() -> Self {
         Self {
             goal: PlanGoal::default(),
+            targets: Vec::new(),
             experience: None,
+            ability: BTreeMap::new(),
             days_per_week: None,
             preferred_days: BTreeSet::new(),
             session_minutes: None,
@@ -202,16 +265,21 @@ impl TrainingPlan {
         self.locations.iter().find(|location| location.id == id)
     }
 
-    /// Trims names and ids and sorts dumbbell lists, so equal intent compares equal.
+    /// Trims names, ids and notes and sorts sizes, so equal intent compares equal.
     pub fn normalize(&mut self) {
         for location in &mut self.locations {
             location.id = location.id.trim().to_owned();
             location.name = location.name.trim().to_owned();
-            if let Some(DumbbellIncrements::List { weights_lb }) = &mut location.dumbbell_increments
-            {
-                weights_lb.sort_by(f64::total_cmp);
-                weights_lb.dedup();
-            }
+            location.sizes.normalize();
+            let Location {
+                equipment, without, ..
+            } = location;
+            without.retain(|item| !equipment.contains(item));
+        }
+        for limitation in &mut self.limitations {
+            let note = limitation.note.take().unwrap_or_default();
+            let note = note.trim();
+            limitation.note = (!note.is_empty()).then(|| note.to_owned());
         }
     }
 
@@ -287,18 +355,36 @@ impl TrainingPlan {
             } else if !names.insert(location.name.to_lowercase()) {
                 fail(at("name"), "Each place needs its own name.");
             }
-            if let Some(increments) = &location.dumbbell_increments {
-                if !location.equipment.contains(&ExerciseEquipment::Dumbbells) {
-                    fail(
-                        at("dumbbellIncrements"),
-                        "Check dumbbells before listing their weights.",
-                    );
-                } else if !increments.is_valid() {
-                    fail(
-                        at("dumbbellIncrements"),
-                        "List dumbbell weights above 0 and up to 300 lb, lightest to heaviest.",
-                    );
-                }
+            for (field, problem) in location.sizes.problems(&location.equipment) {
+                fail(at(&format!("sizes.{field}")), problem);
+            }
+        }
+        for (movement, ability) in &self.ability {
+            if ability.reps.is_some_and(|reps| reps > MAX_ABILITY_REPS) {
+                let name = match movement {
+                    AbilityMove::PullUps => "pullUps",
+                    AbilityMove::PushUps => "pushUps",
+                };
+                fail(
+                    format!("ability.{name}"),
+                    "Enter how many you do in a row, up to 500, or say you're not sure.",
+                );
+            }
+        }
+        if self.targets.len() > MAX_TARGETS {
+            fail("targets".into(), "Keep to 8 exercise targets or fewer.");
+        }
+        let mut wanted = BTreeSet::new();
+        for (index, target) in self.targets.iter().enumerate() {
+            let at = |field: &str| format!("targets[{index}].{field}");
+            if !known_exercise(&target.exercise_id) {
+                fail(at("exerciseId"), "Unknown exercise.");
+            } else if !wanted.insert(target.exercise_id.as_str()) {
+                fail(at("exerciseId"), "Set one target for each exercise.");
+            }
+            let problem = target.measure.and_then(Measure::problem);
+            if let Some(problem) = problem {
+                fail(at("measure"), problem);
             }
         }
         let mut regions = BTreeSet::new();
@@ -307,6 +393,13 @@ impl TrainingPlan {
                 fail(
                     format!("limitations[{index}].region"),
                     "List each body area once.",
+                );
+            }
+            let note = limitation.note.as_deref().unwrap_or_default();
+            if note.chars().count() > MAX_LIMITATION_NOTE {
+                fail(
+                    format!("limitations[{index}].note"),
+                    "Keep the note to 200 characters.",
                 );
             }
         }
@@ -322,26 +415,18 @@ impl TrainingPlan {
     }
 }
 
-impl DumbbellIncrements {
-    fn is_valid(&self) -> bool {
-        let weight = |w: f64| w.is_finite() && w > 0.0 && w <= MAX_DUMBBELL_LB;
+impl Measure {
+    fn problem(self) -> Option<&'static str> {
+        let reps_ok = |reps: u16| (1..=MAX_ABILITY_REPS).contains(&reps);
         match self {
-            Self::Range {
-                min_lb,
-                max_lb,
-                step_lb,
-            } => {
-                weight(*min_lb)
-                    && weight(*max_lb)
-                    && min_lb <= max_lb
-                    && step_lb.is_finite()
-                    && *step_lb > 0.0
+            Self::Reps { reps } => (!reps_ok(reps)).then_some("Aim for 1 to 500 reps."),
+            Self::Load { weight, unit, reps } => {
+                let lb = unit.to_lb(weight);
+                let ok = lb.is_finite() && lb > 0.0 && lb <= MAX_TARGET_LB && reps_ok(reps);
+                (!ok).then_some("Aim for a weight above 0, up to 2000 lb, for 1 to 500 reps.")
             }
-            Self::List { weights_lb } => {
-                !weights_lb.is_empty()
-                    && weights_lb.len() <= 200
-                    && weights_lb.iter().all(|w| weight(*w))
-            }
+            Self::Seconds { seconds } => (!(1..=MAX_TARGET_SECONDS).contains(&seconds))
+                .then_some("Aim for 1 second to an hour."),
         }
     }
 }
@@ -408,7 +493,16 @@ mod tests {
             name: "Gym".into(),
             is_default: default,
             equipment: [ExerciseEquipment::Barbell, ExerciseEquipment::Dumbbells].into(),
-            dumbbell_increments: None,
+            without: BTreeSet::new(),
+            sizes: GearSizes::default(),
+        }
+    }
+
+    fn piece(weight: f64, unit: Units, count: Option<u8>) -> Piece {
+        Piece {
+            weight,
+            unit,
+            count,
         }
     }
 
@@ -432,10 +526,25 @@ mod tests {
             version: 3,
             plan: valid(),
         };
-        doc.plan.locations[0].dumbbell_increments = Some(DumbbellIncrements::Range {
-            min_lb: 5.0,
-            max_lb: 50.0,
-            step_lb: 5.0,
+        doc.plan.locations[0].sizes = GearSizes {
+            plates: vec![piece(20.0, Units::Kg, Some(4))],
+            bars: vec![Bar {
+                kind: BarKind::Barbell,
+                piece: piece(45.0, Units::Lb, None),
+            }],
+            ..GearSizes::default()
+        };
+        doc.plan.ability.insert(
+            AbilityMove::PullUps,
+            Ability {
+                reps: None,
+                answered_on: Some(jiff::civil::date(2031, 3, 12)),
+            },
+        );
+        doc.plan.targets.push(Target {
+            exercise_id: "pushups".into(),
+            measure: Some(Measure::Reps { reps: 40 }),
+            by: None,
         });
         doc.plan.preferred_days = [Weekday::Mon, Weekday::Thu].into();
         doc.plan.days_per_week = Some(2);
@@ -443,26 +552,190 @@ mod tests {
             region: LimitationRegion::WristElbow,
             severity: Severity::AvoidLoading,
             active: true,
+            note: None,
         });
         let json = serde_json::to_value(&doc).unwrap();
         assert_eq!(json["version"], 3);
         assert_eq!(json["splitMode"], "automatic");
         assert_eq!(json["preferredDays"], serde_json::json!(["mon", "thu"]));
         assert_eq!(json["locations"][0]["isDefault"], true);
-        assert_eq!(json["locations"][0]["dumbbellIncrements"]["stepLb"], 5.0);
+        assert_eq!(
+            json["locations"][0]["sizes"],
+            serde_json::json!({
+                "dumbbells": [], "dumbbellRange": null, "kettlebells": [],
+                "bars": [{ "kind": "barbell", "weight": 45.0, "unit": "lb", "count": null }],
+                "plates": [{ "weight": 20.0, "unit": "kg", "count": 4 }],
+                "bands": [], "vest": null
+            })
+        );
+        assert_eq!(
+            json["ability"],
+            serde_json::json!({ "pullUps": { "reps": null, "answeredOn": "2031-03-12" } })
+        );
+        assert_eq!(
+            json["targets"],
+            serde_json::json!([
+                { "exerciseId": "pushups", "measure": { "kind": "reps", "reps": 40 }, "by": null }
+            ])
+        );
         assert_eq!(json["limitations"][0]["region"], "wristElbow");
         assert_eq!(json["limitations"][0]["severity"], "avoidLoading");
         assert_eq!(json["includeWarmup"], true);
         let back: PlanVersion = serde_json::from_value(json).unwrap();
         assert_eq!(back, doc);
+    }
 
-        let list: DumbbellIncrements =
-            serde_json::from_value(serde_json::json!({ "weightsLb": [5, 10, 12.5] })).unwrap();
+    #[test]
+    fn a_plan_from_before_sizes_ability_and_targets_leaves_them_unsaid() {
+        let mut plan: TrainingPlan = serde_json::from_value(serde_json::json!({
+            "goal": "strength",
+            "locations": [{ "id": "home", "name": "Home", "isDefault": true, "equipment": ["kettlebell"] }],
+            "limitations": [{ "region": "knee", "severity": "modify", "active": true }]
+        }))
+        .unwrap();
+        plan.normalize();
+        assert!(fields(&plan).is_empty());
+        assert_eq!(plan.locations[0].sizes, GearSizes::default());
+        assert!(
+            plan.locations[0].without.is_empty(),
+            "nobody said there is no chair"
+        );
+        // Gear that is there after all is no longer missing.
+        plan.locations[0].without = [
+            ExerciseEquipment::Kettlebell,
+            ExerciseEquipment::SturdyChair,
+        ]
+        .into();
+        plan.normalize();
         assert_eq!(
-            list,
-            DumbbellIncrements::List {
-                weights_lb: vec![5.0, 10.0, 12.5]
-            }
+            plan.locations[0].without,
+            [ExerciseEquipment::SturdyChair].into()
+        );
+        assert!(plan.ability.is_empty() && plan.targets.is_empty());
+        assert_eq!(plan.limitations[0].note, None);
+    }
+
+    #[test]
+    fn sizes_need_their_gear_a_weight_and_no_repeats() {
+        use ExerciseEquipment::*;
+        let sizes = |equipment: &[ExerciseEquipment], sizes: GearSizes| {
+            let mut plan = valid();
+            plan.locations[0].equipment = equipment.iter().copied().collect();
+            plan.locations[0].sizes = sizes;
+            plan.normalize();
+            let prefix = "locations[0].sizes.";
+            fields(&plan)
+                .into_iter()
+                .map(|field| field.strip_prefix(prefix).unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let bells = GearSizes {
+            // The same weight in pounds and kilograms is two different bells.
+            kettlebells: vec![
+                piece(53.0, Units::Lb, None),
+                piece(16.0, Units::Kg, Some(2)),
+                piece(35.0, Units::Lb, Some(1)),
+            ],
+            ..GearSizes::default()
+        };
+        assert!(sizes(&[Kettlebell], bells.clone()).is_empty());
+        assert_eq!(sizes(&[Dumbbells], bells.clone()), ["kettlebells"]);
+        let mut sorted = bells;
+        sorted.normalize();
+        assert_eq!(
+            sorted
+                .kettlebells
+                .iter()
+                .map(|b| b.weight)
+                .collect::<Vec<_>>(),
+            [35.0, 16.0, 53.0]
+        );
+
+        let bad = GearSizes {
+            kettlebells: vec![
+                piece(0.0, Units::Lb, None),
+                piece(20.0, Units::Kg, Some(0)),
+                piece(53.0, Units::Lb, None),
+                piece(53.0, Units::Lb, Some(1)),
+                piece(140.0, Units::Kg, None),
+            ],
+            dumbbell_range: Some(WeightRange {
+                min: 50.0,
+                max: 5.0,
+                step: 5.0,
+                unit: Units::Lb,
+                adjustable: true,
+                count: Some(2),
+            }),
+            bars: vec![Bar {
+                kind: BarKind::EzBar,
+                piece: piece(25.0, Units::Lb, None),
+            }],
+            bands: [BandLevel::Light].into(),
+            vest: Some(Vest {
+                weight: 20.0,
+                unit: Units::Lb,
+                step: Some(25.0),
+            }),
+            ..GearSizes::default()
+        };
+        assert_eq!(
+            sizes(&[Kettlebell, Dumbbells, Barbell, WeightedVest], bad),
+            [
+                "kettlebells[0]",
+                "kettlebells[1]",
+                "kettlebells[3]",
+                "kettlebells[4]",
+                "dumbbellRange",
+                "bars[0]",
+                "bands",
+                "vest"
+            ]
+        );
+    }
+
+    #[test]
+    fn ability_targets_and_notes_are_checked_and_a_past_day_is_kept() {
+        let mut plan = valid();
+        let ability = |reps| Ability {
+            reps,
+            answered_on: None,
+        };
+        plan.ability.insert(AbilityMove::PullUps, ability(Some(0)));
+        plan.ability.insert(AbilityMove::PushUps, ability(None));
+        let target = |id: &str, measure| Target {
+            exercise_id: id.into(),
+            measure,
+            by: Some(jiff::civil::date(2001, 1, 1)),
+        };
+        plan.targets = vec![target("pushups", None)];
+        plan.limitations = vec![Limitation {
+            region: LimitationRegion::Knee,
+            severity: Severity::Modify,
+            active: true,
+            note: Some("  Fine on stairs ".into()),
+        }];
+        plan.normalize();
+        assert!(fields(&plan).is_empty());
+        assert_eq!(plan.limitations[0].note.as_deref(), Some("Fine on stairs"));
+
+        plan.ability
+            .insert(AbilityMove::PushUps, ability(Some(501)));
+        plan.targets = vec![
+            target("pushups", Some(Measure::Reps { reps: 0 })),
+            target("pushups", None),
+            target("nope", None),
+        ];
+        plan.limitations[0].note = Some("x".repeat(201));
+        assert_eq!(
+            fields(&plan),
+            [
+                "ability.pushUps",
+                "targets[0].measure",
+                "targets[1].exerciseId",
+                "targets[2].exerciseId",
+                "limitations[0].note"
+            ]
         );
     }
 
@@ -483,6 +756,7 @@ mod tests {
                 region: LimitationRegion::Knee,
                 severity: Severity::Modify,
                 active: true,
+                note: None,
             };
             2
         ];
@@ -525,25 +799,13 @@ mod tests {
             ..gym(false)
         });
         bad.locations.push(gym(false));
-        bad.locations[0].dumbbell_increments = Some(DumbbellIncrements::Range {
-            min_lb: 50.0,
-            max_lb: 5.0,
-            step_lb: 5.0,
-        });
-        bad.locations[0]
-            .equipment
-            .remove(&ExerciseEquipment::Dumbbells);
-        bad.locations[2].dumbbell_increments =
-            Some(DumbbellIncrements::List { weights_lb: vec![] });
         assert_eq!(
             fields(&bad),
             [
-                "locations[0].dumbbellIncrements",
                 "locations[1].id",
                 "locations[1].name",
                 "locations[2].id",
-                "locations[2].name",
-                "locations[2].dumbbellIncrements"
+                "locations[2].name"
             ]
         );
     }

@@ -224,11 +224,13 @@
       "activeLimitations": [
         {
           "active": true,
+          "note": "Fine below shoulder height",
           "region": "shoulder",
           "severity": "modify"
         },
         {
           "active": true,
+          "note": null,
           "region": "neck",
           "severity": "avoidLoading"
         }

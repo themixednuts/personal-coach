@@ -1,5 +1,6 @@
 import { error } from '@sveltejs/kit';
 import { Effect } from 'effect';
+import { sizesOf } from '#lib/fitness/gear.js';
 import { rememberRemovedPlace, runPlanAction, saveSection } from '#lib/server/plan-edit.js';
 import { readPlan, savePlan } from '#lib/server/plan.js';
 import type { Actions, PageServerLoad } from './$types.js';
@@ -21,6 +22,7 @@ export const actions: Actions = {
 			event,
 			(current, form) => {
 				const makeDefault = form.get('default') === 'on';
+				const equipment = form.getAll('equipment').map(String);
 				return {
 					...current,
 					locations: current.locations.map((location) =>
@@ -29,7 +31,8 @@ export const actions: Actions = {
 									...location,
 									name: String(form.get('name') ?? '').trim() || location.name,
 									isDefault: makeDefault || location.isDefault,
-									equipment: form.getAll('equipment').map(String)
+									equipment,
+									sizes: sizesOf(equipment, location.sizes)
 								}
 							: { ...location, isDefault: makeDefault ? false : location.isDefault }
 					)

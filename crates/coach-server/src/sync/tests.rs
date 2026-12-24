@@ -155,7 +155,7 @@ fn gym_plan() -> Value {
         "preferredDays": ["mon"], "sessionMinutes": 45, "splitMode": "automatic",
         "locations": [{
             "id": "home", "name": "Home", "isDefault": true, "equipment": [],
-            "dumbbellIncrements": null
+            "sizes": {}
         }],
         "limitations": [], "exercisePrefs": {}, "units": "lb", "defaultRestSec": null,
         "includeWarmup": true

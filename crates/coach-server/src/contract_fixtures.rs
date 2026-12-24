@@ -552,7 +552,7 @@ async fn food(world: &World) {
             "PUT",
             "/v1/goals",
             json!({
-                "version": 0, "weightLb": "171.5", "heightIn": "", "exercise": "Pretend lifting",
+                "version": 0, "loseFat": true, "weightLb": "171.5", "weightBy": "2031-09-01", "heightIn": "", "exercise": "Pretend lifting",
                 "calories": "2300", "proteinG": "150", "fatG": "", "cuisinePreferences": ["thai"]
             }),
         )
@@ -814,26 +814,45 @@ async fn training(world: &World) {
             "/v1/fitness/plan",
             json!({
                 "version": 0, "goal": "strength", "experience": "intermediate", "daysPerWeek": 3,
+                "ability": {
+                    "pullUps": { "reps": 3, "answeredOn": TODAY },
+                    "pushUps": { "reps": null, "answeredOn": TODAY }
+                },
+                "targets": [
+                    { "exerciseId": "pullups", "measure": { "kind": "reps", "reps": 10 }, "by": "2031-09-01" },
+                    { "exerciseId": "barbell-squat", "measure": { "kind": "load", "weight": 100, "unit": "kg", "reps": 5 }, "by": null },
+                    { "exerciseId": "plank", "measure": { "kind": "seconds", "seconds": 90 }, "by": null },
+                    { "exerciseId": "pushups", "measure": null, "by": null }
+                ],
                 "preferredDays": ["mon", "wed", "fri"], "sessionMinutes": 45,
                 "splitMode": "automatic", "focus": null,
                 "locations": [
                     {
                         "id": "gym", "name": "Example Gym", "isDefault": true,
                         "equipment": ["barbell", "bench", "squatRack", "dumbbells", "bodyOnly"],
-                        "dumbbellIncrements": { "minLb": 5, "maxLb": 50, "stepLb": 2.5 }
+                        "sizes": {
+                            "dumbbellRange": { "min": 5, "max": 50, "step": 2.5, "unit": "lb", "adjustable": false, "count": 2 },
+                            "bars": [{ "kind": "barbell", "weight": 20, "unit": "kg", "count": null }],
+                            "plates": [{ "weight": 20, "unit": "kg", "count": 4 }, { "weight": 45, "unit": "lb", "count": null }]
+                        }
                     },
                     {
                         "id": "home", "name": "Pretend Home", "isDefault": false,
-                        "equipment": ["dumbbells"],
-                        "dumbbellIncrements": { "weightsLb": [10, 12.5, 20] }
+                        "equipment": ["dumbbells", "kettlebell", "bands", "weightedVest", "sturdyChair"],
+                        "without": ["bench"],
+                        "sizes": {
+                            "dumbbells": [{ "weight": 10, "unit": "lb", "count": 2 }, { "weight": 12.5, "unit": "lb", "count": 1 }],
+                            "kettlebells": [{ "weight": 16, "unit": "kg", "count": 1 }, { "weight": 44, "unit": "lb", "count": 2 }],
+                            "bands": ["light", "heavy"],
+                            "vest": { "weight": 20, "unit": "lb", "step": 2.5 }
+                        }
                     },
                     {
-                        "id": "park", "name": "Made-up Park", "isDefault": false, "equipment": [],
-                        "dumbbellIncrements": null
+                        "id": "park", "name": "Made-up Park", "isDefault": false, "equipment": []
                     }
                 ],
                 "limitations": [
-                    { "region": "shoulder", "severity": "modify", "active": true },
+                    { "region": "shoulder", "severity": "modify", "active": true, "note": "Fine below shoulder height" },
                     { "region": "neck", "severity": "avoidLoading", "active": true },
                     { "region": "knee", "severity": "avoidLoading", "active": false }
                 ],

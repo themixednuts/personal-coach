@@ -1,4 +1,5 @@
 {
+  "ability": {},
   "daysPerWeek": null,
   "defaultRestSec": null,
   "exercisePrefs": {},
@@ -11,6 +12,7 @@
   "preferredDays": [],
   "sessionMinutes": null,
   "splitMode": "automatic",
+  "targets": [],
   "units": "lb",
   "version": 0
 }

@@ -86,7 +86,9 @@ export const equipmentLabel: Record<string, string> = {
 export const placeEquipmentLabel: Record<string, string> = {
 	...equipmentLabel,
 	plasticBarbell: 'Plastic barbell',
-	yogaMat: 'Yoga mat'
+	yogaMat: 'Yoga mat',
+	weightedVest: 'Weighted vest',
+	sturdyChair: 'Sturdy chair'
 };
 
 /** Equipment a location can hold, grouped as in a gym. Bodyweight needs nothing checked. */
@@ -95,9 +97,12 @@ export const equipmentGroups = [
 		label: 'Free weights',
 		items: ['barbell', 'plasticBarbell', 'dumbbells', 'kettlebell', 'ezBar']
 	},
-	{ label: 'Racks and benches', items: ['squatRack', 'bench', 'pullUpBar'] },
+	{ label: 'Racks and benches', items: ['squatRack', 'bench', 'sturdyChair', 'pullUpBar'] },
 	{ label: 'Cables and machines', items: ['cableStation', 'machine'] },
-	{ label: 'Accessories', items: ['yogaMat', 'bands', 'medicineBall', 'exerciseBall', 'foamRoll'] }
+	{
+		label: 'Accessories',
+		items: ['yogaMat', 'bands', 'weightedVest', 'medicineBall', 'exerciseBall', 'foamRoll']
+	}
 ] as const;
 
 /** A short inventory line, e.g. "Yoga mat, Pull-up bar, Plastic barbell" or "Bodyweight only". */

@@ -28,6 +28,11 @@ pub enum ExerciseEquipment {
     YogaMat,
     /// Record the actual equipment without treating it as a standard barbell.
     PlasticBarbell,
+    /// Added to bodyweight moves; no library exercise asks for one.
+    WeightedVest,
+    /// Something that holds the owner's weight at sitting height: for raised push-ups and
+    /// single-leg moves, not for a bench press. A `Bench` does all it does.
+    SturdyChair,
 }
 
 /// Body-map regions for the muscle diagram.

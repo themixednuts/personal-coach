@@ -13,30 +13,87 @@ export const goals = ['strength', 'muscleGrowth', 'general', 'endurance'] as con
 export const experiences = ['beginner', 'intermediate', 'advanced'] as const;
 export const splitModes = ['automatic', 'fullBody', 'upperLower', 'pushPullLegs'] as const;
 export const regions = ['lowerBack', 'shoulder', 'knee', 'wristElbow', 'hipAnkle', 'neck'] as const;
+export const bandLevels = ['extraLight', 'light', 'medium', 'heavy', 'extraHeavy'] as const;
 
 const DayType = Schema.Literals(dayTypes);
 const Goal = Schema.Literals(goals);
 const Experience = Schema.Literals(experiences);
 const Region = Schema.Literals(regions);
+const Unit = Schema.Literals(['lb', 'kg']);
+
+/** Single pieces, so a pair is 2. Null when the owner hasn't said. */
+const piece = { weight: Schema.Number, unit: Unit, count: num };
+export const Piece = Schema.Struct(piece);
+
+/** What a place's gear weighs. An empty list means the owner hasn't said, never "none". */
+export const GearSizes = Schema.Struct({
+	dumbbells: Schema.Array(Piece),
+	/** A gym's rack, or handles whose weight is set (`adjustable`). Beside the fixed ones. */
+	dumbbellRange: Schema.NullOr(
+		Schema.Struct({
+			min: Schema.Number,
+			max: Schema.Number,
+			step: Schema.Number,
+			unit: Unit,
+			adjustable: Schema.Boolean,
+			count: num
+		})
+	),
+	kettlebells: Schema.Array(Piece),
+	/** Without plates. */
+	bars: Schema.Array(
+		Schema.Struct({ kind: Schema.Literals(['barbell', 'ezBar', 'plasticBarbell']), ...piece })
+	),
+	plates: Schema.Array(Piece),
+	bands: Schema.Array(Schema.Literals(bandLevels)),
+	/** `weight` is fully loaded; `step` is what comes off at a time. */
+	vest: Schema.NullOr(Schema.Struct({ weight: Schema.Number, unit: Unit, step: num }))
+});
+
+/** In a row. 0 is "not one yet"; null is "not sure", and a workout finds out. */
+const Ability = Schema.Struct({ reps: num, answeredOn: text });
 
 export const Location = Schema.Struct({
 	id: Schema.String,
 	name: Schema.String,
 	isDefault: Schema.Boolean,
 	equipment: Schema.Array(Schema.String),
-	dumbbellIncrements: Schema.NullOr(
-		Schema.Union([
-			Schema.Struct({ minLb: Schema.Number, maxLb: Schema.Number, stepLb: Schema.Number }),
-			Schema.Struct({ weightsLb: Schema.Array(Schema.Number) })
-		])
-	)
+	/** What the owner said isn't there. Gear in neither list was never asked about. */
+	without: Schema.Array(Schema.String),
+	sizes: GearSizes
 });
 
 /** `GET /v1/fitness/plan` (and the body of `PUT`). */
 export const Plan = Schema.Struct({
 	version: Schema.Number,
 	goal: Goal,
+	/** The most important first. The body weight target is in `/v1/goals`. */
+	targets: Schema.Array(
+		Schema.Struct({
+			exerciseId: Schema.String,
+			/** Null is "better at it", without a number. */
+			measure: Schema.NullOr(
+				Schema.Union([
+					Schema.Struct({ kind: Schema.Literal('reps'), reps: Schema.Number }),
+					/** On a bodyweight move, what is added to the owner's own weight. */
+					Schema.Struct({
+						kind: Schema.Literal('load'),
+						weight: Schema.Number,
+						unit: Unit,
+						reps: Schema.Number
+					}),
+					Schema.Struct({ kind: Schema.Literal('seconds'), seconds: Schema.Number })
+				])
+			),
+			by: text
+		})
+	),
 	experience: Schema.NullOr(Experience),
+	/** A move that is left out was never answered. */
+	ability: Schema.Struct({
+		pullUps: Schema.optionalKey(Ability),
+		pushUps: Schema.optionalKey(Ability)
+	}),
 	daysPerWeek: num,
 	preferredDays: Schema.Array(Schema.String),
 	sessionMinutes: num,
@@ -47,11 +104,13 @@ export const Plan = Schema.Struct({
 		Schema.Struct({
 			region: Region,
 			severity: Schema.Literals(['avoidLoading', 'modify']),
-			active: Schema.Boolean
+			active: Schema.Boolean,
+			/** The owner's own words. */
+			note: text
 		})
 	),
 	exercisePrefs: Schema.Record(Schema.String, Schema.Literals(['prefer', 'exclude'])),
-	units: Schema.Literals(['lb', 'kg']),
+	units: Unit,
 	defaultRestSec: num,
 	includeWarmup: Schema.Boolean
 });

@@ -48,7 +48,11 @@ export const Goal = Schema.Struct({
 	version: Schema.Number,
 	carbsG: num,
 	goal: Schema.Struct({
+		/** Beside the training goal. Null when the owner hasn't said. */
+		loseFat: Schema.NullOr(Schema.Boolean),
+		/** The weight to reach, and the day to reach it. */
 		weightLb: num,
+		weightBy: Schema.NullOr(Schema.String),
 		heightIn: num,
 		exercise: Schema.String,
 		calories: num,

@@ -1,5 +1,6 @@
 import { fail } from '@sveltejs/kit';
 import { Effect } from 'effect';
+import { unknownSizes } from '#lib/fitness/gear.js';
 import {
 	forgetRemovedPlace,
 	pick,
@@ -74,7 +75,8 @@ export const actions: Actions = {
 						name: starter.name,
 						isDefault: plan.locations.length === 0,
 						equipment: starter.equipment,
-						dumbbellIncrements: null
+						without: [],
+						sizes: unknownSizes
 					}
 				]
 			});

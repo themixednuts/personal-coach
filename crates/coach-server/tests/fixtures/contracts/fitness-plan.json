@@ -1,4 +1,14 @@
 {
+  "ability": {
+    "pullUps": {
+      "answeredOn": "2031-03-12",
+      "reps": 3
+    },
+    "pushUps": {
+      "answeredOn": "2031-03-12",
+      "reps": null
+    }
+  },
   "daysPerWeek": 3,
   "defaultRestSec": null,
   "exercisePrefs": {
@@ -12,27 +22,25 @@
   "limitations": [
     {
       "active": true,
+      "note": "Fine below shoulder height",
       "region": "shoulder",
       "severity": "modify"
     },
     {
       "active": true,
+      "note": null,
       "region": "neck",
       "severity": "avoidLoading"
     },
     {
       "active": false,
+      "note": null,
       "region": "knee",
       "severity": "avoidLoading"
     }
   ],
   "locations": [
     {
-      "dumbbellIncrements": {
-        "maxLb": 50.0,
-        "minLb": 5.0,
-        "stepLb": 2.5
-      },
       "equipment": [
         "barbell",
         "dumbbells",
@@ -42,29 +50,111 @@
       ],
       "id": "gym",
       "isDefault": true,
-      "name": "Example Gym"
+      "name": "Example Gym",
+      "sizes": {
+        "bands": [],
+        "bars": [
+          {
+            "count": null,
+            "kind": "barbell",
+            "unit": "kg",
+            "weight": 20.0
+          }
+        ],
+        "dumbbellRange": {
+          "adjustable": false,
+          "count": 2,
+          "max": 50.0,
+          "min": 5.0,
+          "step": 2.5,
+          "unit": "lb"
+        },
+        "dumbbells": [],
+        "kettlebells": [],
+        "plates": [
+          {
+            "count": 4,
+            "unit": "kg",
+            "weight": 20.0
+          },
+          {
+            "count": null,
+            "unit": "lb",
+            "weight": 45.0
+          }
+        ],
+        "vest": null
+      },
+      "without": []
     },
     {
-      "dumbbellIncrements": {
-        "weightsLb": [
-          10.0,
-          12.5,
-          20.0
-        ]
-      },
       "equipment": [
-        "dumbbells"
+        "dumbbells",
+        "kettlebell",
+        "bands",
+        "weightedVest",
+        "sturdyChair"
       ],
       "id": "home",
       "isDefault": false,
-      "name": "Pretend Home"
+      "name": "Pretend Home",
+      "sizes": {
+        "bands": [
+          "light",
+          "heavy"
+        ],
+        "bars": [],
+        "dumbbellRange": null,
+        "dumbbells": [
+          {
+            "count": 2,
+            "unit": "lb",
+            "weight": 10.0
+          },
+          {
+            "count": 1,
+            "unit": "lb",
+            "weight": 12.5
+          }
+        ],
+        "kettlebells": [
+          {
+            "count": 1,
+            "unit": "kg",
+            "weight": 16.0
+          },
+          {
+            "count": 2,
+            "unit": "lb",
+            "weight": 44.0
+          }
+        ],
+        "plates": [],
+        "vest": {
+          "step": 2.5,
+          "unit": "lb",
+          "weight": 20.0
+        }
+      },
+      "without": [
+        "bench"
+      ]
     },
     {
-      "dumbbellIncrements": null,
       "equipment": [],
       "id": "park",
       "isDefault": false,
-      "name": "Made-up Park"
+      "name": "Made-up Park",
+      "sizes": {
+        "bands": [],
+        "bars": [],
+        "dumbbellRange": null,
+        "dumbbells": [],
+        "kettlebells": [],
+        "plates": [],
+        "vest": null
+      },
+      "without": []
     }
   ],
   "preferredDays": [
@@ -74,6 +164,39 @@
   ],
   "sessionMinutes": 45,
   "splitMode": "automatic",
+  "targets": [
+    {
+      "by": "2031-09-01",
+      "exerciseId": "pullups",
+      "measure": {
+        "kind": "reps",
+        "reps": 10
+      }
+    },
+    {
+      "by": null,
+      "exerciseId": "barbell-squat",
+      "measure": {
+        "kind": "load",
+        "reps": 5,
+        "unit": "kg",
+        "weight": 100.0
+      }
+    },
+    {
+      "by": null,
+      "exerciseId": "plank",
+      "measure": {
+        "kind": "seconds",
+        "seconds": 90
+      }
+    },
+    {
+      "by": null,
+      "exerciseId": "pushups",
+      "measure": null
+    }
+  ],
   "units": "lb",
   "version": 1
 }

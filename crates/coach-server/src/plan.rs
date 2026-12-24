@@ -492,7 +492,7 @@ mod tests {
                     "name": "Gym",
                     "isDefault": true,
                     "equipment": ["barbell", "dumbbells", "bench", "squatRack", "cableStation", "machine", "pullUpBar"],
-                    "dumbbellIncrements": { "minLb": 5, "maxLb": 100, "stepLb": 5 }
+                    "sizes": { "dumbbellRange": { "min": 5, "max": 100, "step": 5, "unit": "lb", "adjustable": false, "count": 2 } }
                 },
                 { "id": "home", "name": "Home", "isDefault": false, "equipment": [] }
             ],
@@ -542,7 +542,16 @@ mod tests {
         let (status, saved) = send(addr, "PUT", "/v1/fitness/plan", Some(&gym_plan(0))).await;
         assert_eq!(status, 200, "{saved}");
         assert_eq!(saved["version"], 1);
-        assert_eq!(saved["locations"][0]["dumbbellIncrements"]["maxLb"], 100.0);
+        assert_eq!(
+            saved["locations"][0]["sizes"]["dumbbellRange"]["max"],
+            100.0
+        );
+        // What nobody said stays unsaid.
+        assert_eq!(saved["locations"][1]["sizes"]["kettlebells"], json!([]));
+        assert_eq!(
+            (&saved["ability"], &saved["targets"]),
+            (&json!({}), &json!([]))
+        );
         // Retrying the same save succeeds without a new version.
         let (status, again) = send(addr, "PUT", "/v1/fitness/plan", Some(&gym_plan(0))).await;
         assert_eq!((status, &again["version"]), (200, &json!(1)));
@@ -1699,7 +1708,8 @@ mod tests {
                 name: preset.name.into(),
                 is_default: true,
                 equipment: preset.equipment,
-                dumbbell_increments: None,
+                without: Default::default(),
+                sizes: Default::default(),
             }],
             ..coach_core::plan::TrainingPlan::default()
         }

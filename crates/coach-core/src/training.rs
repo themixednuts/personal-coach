@@ -1437,8 +1437,8 @@ pub fn generate(
     let active: Vec<Limitation> = plan
         .limitations
         .iter()
-        .copied()
         .filter(|limitation| limitation.active)
+        .cloned()
         .collect();
     let volume = volume_row(minutes);
     let context = SessionContext {
@@ -1886,7 +1886,8 @@ mod tests {
             name: id[..1].to_uppercase() + &id[1..],
             is_default: default,
             equipment: equipment.iter().copied().collect(),
-            dumbbell_increments: None,
+            without: Default::default(),
+            sizes: Default::default(),
         }
     }
 
@@ -2089,16 +2090,19 @@ mod tests {
                 region: LimitationRegion::Knee,
                 severity: Severity::AvoidLoading,
                 active: true,
+                note: None,
             },
             Limitation {
                 region: LimitationRegion::Shoulder,
                 severity: Severity::Modify,
                 active: true,
+                note: None,
             },
             Limitation {
                 region: LimitationRegion::LowerBack,
                 severity: Severity::AvoidLoading,
                 active: false,
+                note: None,
             },
         ];
         let workout = run(
@@ -2724,6 +2728,7 @@ mod tests {
             region: LimitationRegion::Shoulder,
             severity: Severity::Modify,
             active: true,
+            note: None,
         }];
         let workout = run(&plan, &BTreeMap::new(), Today::default());
         let library = library();

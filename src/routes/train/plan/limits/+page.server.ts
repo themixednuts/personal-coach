@@ -21,7 +21,8 @@ export const actions: Actions = {
 			limitations: regions.flatMap((region): Limitation[] => {
 				const value = form.get(`limit:${region}`) as Limitation['severity'] | null;
 				const existing = current.limitations.find((l) => l.region === region);
-				if (value && severities.includes(value)) return [{ region, severity: value, active: true }];
+				if (value && severities.includes(value))
+					return [{ region, severity: value, active: true, note: existing?.note ?? null }];
 				return existing ? [{ ...existing, active: false }] : [];
 			})
 		}))

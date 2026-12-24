@@ -14,6 +14,7 @@ import {
 	startSession
 } from '#lib/server/plan.js';
 import { today as todayDate } from '#lib/server/nutrition.js';
+import { unknownSizes } from '#lib/fitness/gear.js';
 import { placeEquipmentLabel } from '#lib/fitness/labels.js';
 import { minuteChoices, readOverrides } from '#lib/fitness/overrides.js';
 import { readAnswers, setupPresets, setupSteps, type SetupStep } from '#lib/fitness/setup.js';
@@ -196,7 +197,8 @@ export const actions: Actions = {
 								name: starter.name,
 								isDefault: plan.locations.length === 0,
 								equipment: starter.equipment,
-								dumbbellIncrements: null
+								without: [],
+								sizes: unknownSizes
 							}
 						]
 			});

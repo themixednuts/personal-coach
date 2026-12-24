@@ -166,8 +166,18 @@ const REPLACED: [(&str, &str, Columns); 2] = [
 const REWORDED: [(&str, &str, &str, &str); 1] =
     [("device_token", "platform", "shortcuts", "appleHealth")];
 
+/// The training plan and its change are rewritten, so the feed's counter moves on: `dumbbell_weights_become_sizes`.
+fn without_plan(table: &str, rows: &[Row]) -> Vec<Row> {
+    let plan = |row: &Row| {
+        table == "training_plan"
+            || (table == "sqlite_sequence" && row["name"] == format!("{:?}", "sync_change"))
+            || (table == "sync_change" && row["entity_type"] == format!("{:?}", "trainingPlan"))
+    };
+    rows.iter().filter(|row| !plan(row)).cloned().collect()
+}
+
 fn reworded(table: &str, rows: &[Row]) -> Vec<Row> {
-    let mut rows = rows.to_vec();
+    let mut rows = without_plan(table, rows);
     for (_, column, old, new) in REWORDED.iter().filter(|(of, ..)| *of == table) {
         for value in rows.iter_mut().filter_map(|row| row.get_mut(*column)) {
             if *value == format!("{old:?}") {
@@ -206,7 +216,7 @@ fn assert_kept(old: &Rows, new: &Rows) {
             .get(table)
             .unwrap_or_else(|| panic!("the table {table} is gone"));
         let columns: Vec<&String> = before.iter().flat_map(|row| row.keys()).collect();
-        let mut after: Vec<BTreeMap<String, String>> = after
+        let mut after: Vec<BTreeMap<String, String>> = without_plan(table, after)
             .iter()
             .map(|row| {
                 let mut row = row.clone();
@@ -387,6 +397,51 @@ fn the_kitchen_ledger_keeps_prices_and_what_cooks_took() {
             line("Garlic", "cooked", Some(-3000)),
         ]
     );
+}
+
+/// Old plans listed only what the dumbbells weigh, in pounds.
+#[test]
+fn dumbbell_weights_become_sizes() {
+    let place = Place::old("sizes");
+    let read = |path: &Path| -> (u32, serde_json::Value, i64, i64) {
+        Connection::open(path)
+            .unwrap()
+            .query_row(
+                "SELECT p.version, p.payload, c.seq, (SELECT MAX(seq) FROM sync_change) FROM training_plan p
+                 JOIN sync_change c ON c.entity_type = 'trainingPlan' AND c.entity_id = p.id",
+                [],
+                |row| { let plan: String = row.get(1)?; Ok((row.get(0)?, plan, row.get(2)?, row.get(3)?)) },
+            )
+            .map(|(version, plan, seq, last)| (version, serde_json::from_str(&plan).unwrap(), seq, last))
+            .unwrap()
+    };
+    let (version, mut plan, _, last) = read(&place.database());
+    drop(Upgrade::new(&migrations()).open(&place.database()).unwrap());
+    let (new_version, new_plan, new_seq, _) = read(&place.database());
+
+    // An app that kept the old plan can't save over the new one, and hears about it.
+    assert_eq!(new_version, version + 1);
+    assert!(new_seq > last);
+
+    let sizes = [
+        serde_json::json!({ "dumbbellRange": {
+            "min": 5.0, "max": 50.0, "step": 2.5, "unit": "lb", "adjustable": false, "count": null
+        } }),
+        serde_json::json!({ "dumbbells": [
+            { "weight": 10.0, "unit": "lb", "count": null },
+            { "weight": 12.5, "unit": "lb", "count": null },
+            { "weight": 20.0, "unit": "lb", "count": null }
+        ] }),
+        serde_json::json!({}),
+    ];
+    for (at, sizes) in sizes.into_iter().enumerate() {
+        let place = plan["locations"][at].as_object_mut().unwrap();
+        place.remove("dumbbellIncrements").unwrap();
+        place.insert("sizes".into(), sizes);
+    }
+    assert_eq!(new_plan, plan, "nothing else changed");
+    let read: coach_core::plan::TrainingPlan = serde_json::from_value(new_plan).unwrap();
+    assert_eq!(read.validate(|_| true), []);
 }
 
 /// The database is exactly what `schema.rs` declares.

@@ -10,7 +10,9 @@ export type { Goal } from './contracts/food.js';
 
 export interface GoalInput {
 	version: number;
+	loseFat: boolean | null;
 	weightLb: string;
+	weightBy: string;
 	heightIn: string;
 	exercise: string;
 	calories: string;
@@ -31,7 +33,9 @@ export function goalInput(profile: Goal): GoalInput {
 	const g = profile.goal;
 	return {
 		version: profile.version,
+		loseFat: g.loseFat,
 		weightLb: text(g.weightLb),
+		weightBy: g.weightBy ?? '',
 		heightIn: text(g.heightIn),
 		exercise: g.exercise,
 		calories: text(g.calories),

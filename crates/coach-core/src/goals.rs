@@ -1,3 +1,4 @@
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 /// Cuisine ids the owner can prefer. A preference may only boost a recipe's rank; it never
@@ -23,7 +24,13 @@ pub const MAX_CUISINE_PREFERENCES: usize = 8;
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Goal {
+    /// Beside the training goal, not instead of it. `None` when the owner hasn't said. A weight
+    /// and a day may go with it.
+    pub lose_fat: Option<bool>,
+    /// The weight to reach, not the weight now.
     pub weight_lb: Option<f64>,
+    /// When to reach it. May be past; only ever there with `weight_lb`.
+    pub weight_by: Option<Date>,
     pub height_in: Option<f64>,
     pub exercise: String,
     pub calories: Option<u16>,
@@ -37,7 +44,11 @@ pub struct Goal {
 #[serde(rename_all = "camelCase")]
 pub struct GoalInput {
     pub version: u32,
+    #[serde(default)]
+    pub lose_fat: Option<bool>,
     pub weight_lb: String,
+    #[serde(default)]
+    pub weight_by: String,
     pub height_in: String,
     pub exercise: String,
     pub calories: String,
@@ -49,7 +60,8 @@ pub struct GoalInput {
 
 impl GoalInput {
     pub fn validate(&self) -> Result<Goal, &'static str> {
-        let goal = Goal {
+        let mut goal = Goal {
+            lose_fat: self.lose_fat,
             weight_lb: optional_number(&self.weight_lb, |value| {
                 value
                     .parse::<f64>()
@@ -57,6 +69,8 @@ impl GoalInput {
                     .filter(|value| (1.0..=1500.0).contains(value))
             })
             .ok_or("Enter a weight between 1 and 1500 lb.")?,
+            weight_by: optional_number(&self.weight_by, |value| value.parse().ok())
+                .ok_or("Choose a day for your weight goal.")?,
             height_in: optional_number(&self.height_in, |value| {
                 value
                     .parse::<f64>()
@@ -73,6 +87,9 @@ impl GoalInput {
                 .ok_or("Enter a positive whole number for fat.")?,
             cuisine_preferences: cuisine_preferences(&self.cuisine_preferences)?,
         };
+        if goal.weight_lb.is_none() {
+            goal.weight_by = None;
+        }
         if goal.exercise.encode_utf16().count() > 80 {
             return Err("Keep the exercise focus to 80 characters.");
         }
@@ -130,7 +147,9 @@ mod tests {
     fn input(cuisines: &[&str]) -> GoalInput {
         GoalInput {
             version: 0,
+            lose_fat: None,
             weight_lb: String::new(),
+            weight_by: String::new(),
             height_in: String::new(),
             exercise: String::new(),
             calories: String::new(),
@@ -180,6 +199,23 @@ mod tests {
     }
 
     #[test]
+    fn a_day_goes_with_a_weight_and_older_goals_have_none() {
+        let dated = |weight: &str, by: &str| GoalInput {
+            weight_lb: weight.into(),
+            weight_by: by.into(),
+            ..input(&[])
+        };
+        let by = |weight, day| dated(weight, day).validate().map(|goal| goal.weight_by);
+        assert_eq!(
+            by("170", "2031-09-01"),
+            Ok(Some(jiff::civil::date(2031, 9, 1)))
+        );
+        assert_eq!(by("170", ""), Ok(None));
+        assert_eq!(by("", "2031-09-01"), Ok(None));
+        assert_eq!(by("170", "soon"), Err("Choose a day for your weight goal."));
+    }
+
+    #[test]
     fn json_uses_camel_case_cuisine_preferences() {
         let goal: Goal = serde_json::from_value(serde_json::json!({
             "weightLb": null, "heightIn": null, "exercise": "", "calories": null,
@@ -187,6 +223,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(goal.cuisine_preferences, ["korean"]);
+        assert_eq!((goal.lose_fat, goal.weight_by), (None, None));
         assert_eq!(
             serde_json::to_value(&goal).unwrap()["cuisinePreferences"],
             serde_json::json!(["korean"])
