@@ -145,8 +145,40 @@
 	.frames .words {
 		padding-inline: 0;
 	}
-	@media (scripting: none) {
+	.scene {
+		container-type: inline-size;
+	}
+	/* With room, the picture sits beside its words and controls: one exercise fits the screen. */
+	@container (min-width: 42rem) {
 		.live {
+			display: grid;
+			grid-template: auto minmax(0, 1fr) / minmax(0, 1.3fr) minmax(0, 1fr);
+			padding: 0 var(--space-4) var(--space-4);
+			column-gap: var(--space-6);
+		}
+		.live > .picture {
+			grid-row: 1 / -1;
+			align-self: start;
+			border-radius: var(--radius-md);
+		}
+		.live > :is(.words, .controls) {
+			padding-inline: 0;
+		}
+		.live > .words {
+			min-height: 170px;
+			padding-top: 0;
+		}
+		.live > .controls {
+			align-content: start;
+			padding-bottom: 0;
+		}
+		.what {
+			font-size: 20px;
+			line-height: 26px;
+		}
+	}
+	@media (scripting: none) {
+		.scene .live {
 			display: none;
 		}
 	}

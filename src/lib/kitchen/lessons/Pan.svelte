@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * A skillet on a gas burner. `heat` drives the flame and, before the food goes in, the oil:
-	 * a thick puddle, a thin film, a shimmer, then smoke. With `meat`, it shows a piece of chicken
+	 * a small pool, a thin film, a shimmer, then smoke. With `meat`, it shows a piece of chicken
 	 * cooking, and `lift` raises its near edge to show the underside.
 	 */
 	import { blend, browning, clamp, lerp, noise, ramp, round } from './geometry.js';
@@ -49,6 +49,7 @@
 
 	// ---- Oil ----
 	const spread = $derived(meat ? 1 : ramp(heat, 0.08, 0.5));
+	const film = $derived(blob(lerp(27, 95, spread), lerp(0.34, 0.13, spread), 23, flat, [cx, cy + 5]));
 	const shimmer = $derived(meat ? 0 : ramp(heat, 0.5, 0.62) * (1 - 0.55 * ramp(heat, 0.82, 0.95)));
 	const smoke = $derived(meat ? ramp(meat.brown, 0.66, 0.9) : ramp(heat, 0.8, 0.95));
 	/** Slivers of light on the thin oil: each a lens along a ring around the middle. */
@@ -106,9 +107,13 @@
 		<linearGradient id="{uid}handle" x1="0" y1="0" x2=".4" y2="1">
 			<stop offset="0" stop-color="#54575f" /><stop offset="1" stop-color="#222429" />
 		</linearGradient>
-		<radialGradient id="{uid}oil" cx=".38" cy=".3" r=".85">
-			<stop offset="0" stop-color="#ffeaa0" /><stop offset=".45" stop-color="#f3c34c" /><stop offset="1" stop-color="#cf9426" />
+		<!-- Oil is clear: the pan shows through, and the edge is a little deeper in color. -->
+		<radialGradient id="{uid}oil" cx=".5" cy=".5" r=".5">
+			<stop offset="0" stop-color="#f5bf3f" stop-opacity={lerp(0.58, 0.16, spread)} /><stop offset=".7" stop-color="#f3ba3c" stop-opacity={lerp(0.64, 0.24, spread)} /><stop offset=".94" stop-color="#f7c855" stop-opacity={lerp(0.8, 0.46, spread)} /><stop offset="1" stop-color="#c98a22" stop-opacity=".6" />
 		</radialGradient>
+		<linearGradient id="{uid}rim" x1="0" y1="0" x2=".7" y2="1">
+			<stop offset="0" stop-color="#fff6d8" stop-opacity=".95" /><stop offset=".4" stop-color="#ffe3a0" stop-opacity=".35" /><stop offset="1" stop-color="#ffe3a0" stop-opacity=".12" />
+		</linearGradient>
 		<radialGradient id="{uid}top" cx=".36" cy=".26" r=".9">
 			<stop offset="0" stop-color="#fff" stop-opacity=".5" /><stop offset=".45" stop-color="#fff" stop-opacity="0" /><stop offset="1" stop-color="#7a2f1e" stop-opacity=".22" />
 		</radialGradient>
@@ -144,17 +149,19 @@
 	{#if heat > 0.05}<ellipse {...ring(96, cy + 5)} fill="#ff6a2b" opacity={0.12 * ramp(heat, 0.3, 1)} filter="url(#{uid}soft)" />{/if}
 
 	<g clip-path="url(#{uid}in)">
-		<path
-			d={blob(lerp(38, 97, spread), lerp(0.36, 0.08, spread), 7, flat, [cx, cy + 5])}
-			fill="url(#{uid}oil)"
-			opacity={meat ? 0.6 : lerp(1, 0.8, spread)}
-		/>
-		{#if spread < 0.95}
-			<path d={blob(lerp(26, 80, spread), 0.3, 7, flat, [cx - 5, cy + 1])} fill="#fff3c4" opacity={0.5 * (1 - spread)} filter="url(#{uid}soft)" />
+		<path d={film} fill="#120b02" opacity={0.4 * (1 - spread)} transform="translate(1.5 2.5)" />
+		<path d={film} fill="url(#{uid}oil)" opacity={meat ? 0.7 : 1} />
+		<path d={film} fill="none" stroke="url(#{uid}rim)" stroke-width={lerp(1.8, 1.2, spread)} opacity={meat ? 0.4 : 1} />
+		{#if !meat}
+			<!-- The ceiling light, mirrored: tight on a pool, stretched as the film thins. -->
+			<g fill="none" stroke="#fffbea" stroke-linecap="round" opacity={0.85 - 0.35 * spread}>
+				<path d="M{cx - lerp(23, 66, spread)} {cy + 2 - lerp(3, 18, spread)}Q{cx - lerp(17, 46, spread)} {cy + 2 - lerp(12, 40, spread)} {cx - lerp(3, 10, spread)} {cy + 2 - lerp(14, 46, spread)}" stroke-width={lerp(3.2, 2.2, spread)} />
+				<path d="M{cx + lerp(4, 6, spread)} {cy + 2 - lerp(14, 46.5, spread)}L{cx + lerp(7, 16, spread)} {cy + 2 - lerp(13.4, 45.5, spread)}" stroke-width={lerp(3, 2, spread)} />
+			</g>
 		{/if}
 		<g opacity={shimmer}>
-			<ellipse cx={cx - 30} cy={cy - 14} rx="46" ry="15" fill="#fff7cf" opacity=".55" filter="url(#{uid}haze)" />
-			<ellipse cx={cx + 34} cy={cy + 28} rx="38" ry="11" fill="#fff7cf" opacity=".45" filter="url(#{uid}haze)" />
+			<ellipse cx={cx - 30} cy={cy - 14} rx="46" ry="15" fill="#ffedb0" opacity=".26" filter="url(#{uid}haze)" />
+			<ellipse cx={cx + 34} cy={cy + 28} rx="38" ry="11" fill="#ffedb0" opacity=".2" filter="url(#{uid}haze)" />
 			{#each glints as g, i (i)}<path d={g.d} class="glint" opacity={round(0.68 + 0.32 * Math.sin(time * 3.3 + g.delay * 9))} transform="translate({round(Math.sin(time * 1.6 + g.delay * 5) * 3)} 0)" />{/each}
 		</g>
 

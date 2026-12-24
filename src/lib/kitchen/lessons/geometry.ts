@@ -66,6 +66,33 @@ export function hull(points: readonly Vec2[]): Vec2[] {
 	return [...half(sorted), ...half(sorted.reverse())];
 }
 
+/** Where a solid's own three axes point in the world. */
+export type Axes = readonly [Vec3, Vec3, Vec3];
+
+/** Turns a solid the short way round from one pose to another. */
+export function turnBetween(from: Axes, to: Axes, t: number): Axes {
+	if (t <= 0) return from;
+	if (t >= 1) return to;
+	// The rotation that takes `from` to `to`, as an axis and an angle.
+	const m = [0, 1, 2].map((r) =>
+		[0, 1, 2].map((c) => [0, 1, 2].reduce((sum, k) => sum + to[k][r] * from[k][c], 0))
+	);
+	const angle = Math.acos(clamp((m[0][0] + m[1][1] + m[2][2] - 1) / 2, -1, 1));
+	const raw = [m[2][1] - m[1][2], m[0][2] - m[2][0], m[1][0] - m[0][1]];
+	const size = Math.hypot(...raw) || 1;
+	const [x, y, z] = raw.map((n) => n / size);
+	const [c, s] = [Math.cos(angle * t), Math.sin(angle * t)];
+	const spin = ([a, b, d]: Vec3): Vec3 => {
+		const along = (x * a + y * b + z * d) * (1 - c);
+		return [
+			a * c + (y * d - z * b) * s + x * along,
+			b * c + (z * a - x * d) * s + y * along,
+			d * c + (x * b - y * a) * s + z * along
+		];
+	};
+	return [spin(from[0]), spin(from[1]), spin(from[2])];
+}
+
 /** The three faces of a box that this camera sees: its top, the side facing right and the left. */
 export function box(view: Camera, corner: Vec3, size: Vec3) {
 	const [x, y, z] = corner;

@@ -1,12 +1,17 @@
 <script lang="ts">
 	import Claw from './Claw.svelte';
-	import { readClaw, readDice, readEven, turnAt } from './model.js';
+	import { readClaw, readDice, readEven, readPrep, turnAt } from './model.js';
 	import Onion from './Onion.svelte';
+	import Prep from './Prep.svelte';
 	import Pieces from './Pieces.svelte';
 	import Scene from './Scene.svelte';
 	import Scrub from './Scrub.svelte';
 
 	let { level }: { level: 2 | 3 } = $props();
+
+	let ready = $state(0);
+	const prepStops = [0, 0.27, 0.56, 0.76, 0.89, 1];
+	const prepFrames = [0, 0.3, 0.56, 0.76, 0.89, 1];
 
 	let curl = $state(0);
 	const curls = [0, 0.6, 1];
@@ -18,6 +23,20 @@
 	let time = $state(0);
 	const times = [0, 0.45, 1];
 </script>
+
+<Scene
+	title="Get the onion ready"
+	{level}
+	tint="green"
+	now={ready}
+	reading={readPrep(ready)}
+	frames={prepFrames.map((a) => ({ show: a, reading: readPrep(a) }))}
+>
+	{#snippet picture(now, label)}<Prep at={now} {label} />{/snippet}
+	{#snippet controls()}
+		<Scrub bind:value={ready} label="Work through it" from="Whole" to="Ready to dice" says={readPrep(ready).title} stops={prepStops} seconds={16} />
+	{/snippet}
+</Scene>
 
 <Scene
 	title="Hold the onion like a claw"

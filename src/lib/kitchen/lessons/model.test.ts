@@ -7,6 +7,7 @@ import {
 	readEven,
 	readOil,
 	readPot,
+	readPrep,
 	readSear,
 	readWater,
 	sear,
@@ -36,16 +37,17 @@ describe('lesson words follow the picture', () => {
 
 	it('passes every stage in order, whichever slider it is', () => {
 		expect(along(readOil)).toEqual(['still', 'loose', 'shimmer', 'smoke']);
+		expect(along(readPrep)).toEqual(['root', 'trim', 'halve', 'open', 'peel', 'flat']);
 		expect(along(readClaw)).toEqual(['flat', 'half', 'claw']);
 		expect(along(readDice)).toEqual(['start', 'lengthwise', 'crosswise', 'done']);
 		expect(along(readEven)).toEqual(['raw', 'apart', 'even']);
 		expect(along((b) => readWater(b, false))).toEqual(['steam', 'simmer', 'boil']);
 	});
 
-	it('cooks harder under a lid at the same burner, and boils over at the top', () => {
+	it('cooks harder under a lid at the same burner, and spits at the top', () => {
 		expect(readWater(0.45, false).id).toBe('simmer');
 		expect(readWater(0.45, true).id).toBe('boil');
-		expect(readWater(1, true).id).toBe('over');
+		expect(readWater(1, true).id).toBe('spits');
 	});
 
 	it('has one right amount of bubbling for each food', () => {

@@ -15,7 +15,7 @@
 	// ---- Which pan is ready ----
 	const pans = [
 		{ name: 'Pan 1', heat: 0.95, look: 'Gray wisps rise from the oil' },
-		{ name: 'Pan 2', heat: 0.12, look: 'The oil sits in one thick blob' },
+		{ name: 'Pan 2', heat: 0.12, look: 'The oil sits in one small pool' },
 		{ name: 'Pan 3', heat: 0.7, look: 'Thin oil covers the pan, with fine bright ripples' }
 	];
 	let picked = $state<number | null>(null);
@@ -45,9 +45,9 @@
 <section class="pc-card">
 	<svelte:element this={`h${level}`} class="pc-headline">Before you start</svelte:element>
 	<ul class="pc-callout before">
-	<li>Use a steel or cast-iron pan. Most nonstick pans aren’t made for this much heat.</li>
-	<li>Pat the food dry. Water on the surface turns to steam and stops it browning.</li>
-	<li>Leave about an inch between pieces. A crowded pan steams.</li>
+		<li>Pat the food dry. Water on the surface turns to steam and stops it browning.</li>
+		<li>Use just enough oil to barely coat the bottom of the pan.</li>
+		<li>Leave at least a quarter inch between pieces. A crowded pan steams.</li>
 	</ul>
 </section>
 

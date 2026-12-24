@@ -17,12 +17,6 @@
 
 <style>
 	.lesson {
-		max-width: 34rem;
-	}
-	/* The still pictures sit side by side when there is room. */
-	@media (scripting: none) {
-		.lesson {
-			max-width: none;
-		}
+		max-width: 64rem;
 	}
 </style>

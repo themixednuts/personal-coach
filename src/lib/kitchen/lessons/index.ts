@@ -12,17 +12,21 @@ const source = {
 		name: 'Utah State Extension',
 		url: 'https://extension.usu.edu/fscreate/files/handout_moist_cooking.pdf'
 	},
-	utahDry: {
-		name: 'Utah State Extension',
-		url: 'https://extension.usu.edu/fscreate/files/2020-22-staff/Create-Amazing-Veggies-PR.pdf'
-	},
 	virginia: {
 		name: 'Virginia Tech Extension',
 		url: 'https://pubs.ext.vt.edu/FST/FST-268/FST-268.html'
 	},
-	pampered: {
-		name: 'Pampered Chef',
-		url: 'https://blog.pamperedchef.com/kitchen-tips-tools/how-to-sear-meat'
+	kentucky: {
+		name: 'University of Kentucky Extension',
+		url: 'https://publications.ca.uky.edu/sites/publications.ca.uky.edu/files/FCS3634.pdf'
+	},
+	idaho: {
+		name: 'University of Idaho Extension',
+		url: 'https://content-hub.uidaho.edu/api/public/content/2a52c57d369b4a43accffcbd587434bb?v=bd85a294'
+	},
+	purdue: {
+		name: 'Purdue Extension',
+		url: 'https://extension.purdue.edu/county/lawrence/com-dev/food-fun-4h/_docs/2023/july/knife_skills_and_practice.pdf'
 	},
 	fire: {
 		name: 'U.S. Fire Administration',
@@ -39,12 +43,12 @@ export const lessons: Record<
 	sear: {
 		title: 'How to sear',
 		about: 'When the oil is ready, and when to turn it',
-		sources: [source.pampered, source.utahDry, source.missState, source.fire, source.fda]
+		sources: [source.kentucky, source.idaho, source.fire, source.fda]
 	},
 	dice: {
 		title: 'How to dice an onion',
-		about: 'A safe grip, then two sets of cuts',
-		sources: [source.virginia, source.missState]
+		about: 'From a whole onion to even pieces',
+		sources: [source.purdue, source.virginia, source.missState]
 	},
 	simmer: {
 		title: 'Simmer or boil?',

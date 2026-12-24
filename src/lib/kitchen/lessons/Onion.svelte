@@ -5,6 +5,7 @@
 	 * the whole half (0) to a pile of dice and the root end (1).
 	 */
 	import { camera, clamp, hull, lerp, noise, path, ramp, box, type Vec2, type Vec3 } from './geometry.js';
+	import Knife from './Knife.svelte';
 	import { crosswise, lengthwise, turnAt } from './model.js';
 
 	let { at, label }: { at: number; label: string } = $props();
@@ -74,17 +75,12 @@
 	const fallen = $derived(across ? (second >= crosswise ? crosswise : index + (part > 0.62 ? 1 : 0)) : 0);
 	const end = $derived(fallen ? cutX[fallen - 1] : stem);
 
-	// The knife lies in the plane of its cut; `along` runs from the tip to the handle.
-	const blade: readonly Vec2[] = [[0, 1], [14, 0.2], [44, 0], [112, 0], [116, 3], [116, 31], [70, 30], [34, 22], [10, 9]];
-	const bevel: readonly Vec2[] = [[0, 1], [14, 0.2], [44, 0], [112, 0], [113, 5], [44, 5], [16, 5]];
-	const handle: readonly Vec2[] = [[116, 10], [124, 9], [150, 6], [176, 6], [184, 11], [183, 23], [174, 27], [150, 25], [130, 29], [116, 31]];
-	const placed = $derived((points: readonly Vec2[], side = 0) =>
-		points.map(([along, up]) => {
-			const [c, s] = [Math.cos(lean), Math.sin(lean)];
-			const [run, z] = [along * c - up * s, along * s + up * c + 0.6];
-			return view(across ? [cutX[index] + side, B + 22 - run, z] : [keep - 6 + run, cutY[index] + side, z]);
-		})
-	);
+	// The knife lies in the plane of its cut.
+	const place = $derived((along: number, up: number, side: number): Vec2 => {
+		const [c, s] = [Math.cos(lean), Math.sin(lean)];
+		const [run, z] = [along * c - up * s, along * s + up * c + 0.6];
+		return view(across ? [cutX[index] + side, B + 22 - run, z] : [keep - 6 + run, cutY[index] + side, z]);
+	});
 
 	/** The top line of a lengthwise cut, only where the edge has already been. */
 	function kerf(y: number, i: number) {
@@ -141,20 +137,6 @@
 	const bottom = $derived(path(hull(steps(0, 1, 40).map((k) => view([lerp(-A, Math.min(A, end + 6), k), -reach(lerp(-A, Math.min(A, end), k)) - 5, 0])).concat(steps(0, 1, 40).map((k) => view([lerp(-A, Math.min(A, end + 10), k), reach(lerp(-A, Math.min(A, end), k)), 0]))))));
 </script>
 
-{#snippet knife()}
-	<g>
-		<path d={path(placed(blade, 1.6))} fill="#7e848f" />
-		<path d={path(placed(blade))} fill="url(#{uid}steel)" />
-		<path d={path(placed(bevel))} fill="#f4f7fb" opacity=".85" />
-		<path d={path(placed(handle, 5))} fill="#15161a" />
-		<path d={path(placed(handle))} fill="#2c2e35" />
-		{#each [132, 150, 168] as x (x)}
-			{@const [c] = [placed([[x, 17]])[0]]}
-			<circle cx={c[0]} cy={c[1]} r="2.6" fill="#b9bec8" />
-		{/each}
-	</g>
-{/snippet}
-
 {#snippet flesh(d: string)}
 	<path {d} fill="url(#{uid}skin)" stroke="url(#{uid}skin)" stroke-width=".8" />
 {/snippet}
@@ -170,9 +152,6 @@
 		<radialGradient id="{uid}skin" gradientUnits="userSpaceOnUse" cx="104" cy="78" r="128">
 			<stop offset="0" stop-color="#fffdf3" /><stop offset=".42" stop-color="#f3efd0" /><stop offset=".8" stop-color="#d5d19a" /><stop offset="1" stop-color="#b5b277" />
 		</radialGradient>
-		<linearGradient id="{uid}steel" x1="0" y1="0" x2=".3" y2="1">
-			<stop offset="0" stop-color="#b3b9c4" /><stop offset=".5" stop-color="#e3e7ee" /><stop offset="1" stop-color="#c3c9d3" />
-		</linearGradient>
 		<linearGradient id="{uid}wood" x1="0" x2="1" y2=".5">
 			<stop offset="0" stop-color="#e3b98a" /><stop offset="1" stop-color="#cf9d68" />
 		</linearGradient>
@@ -199,7 +178,7 @@
 		{@render flesh(solid(-A, stem, y, B))}
 		{@render lines()}
 		{#each cutY as cut, i (i)}{#if cut > y}<path d={kerf(cut, i)} class="kerf" />{/if}{/each}
-		{@render knife()}
+		<Knife {place} />
 		{@render flesh(solid(-A, stem, -B, y))}
 		<path d={kerf(y, index)} class="kerf" />
 		<g clip-path="url(#{uid}near)">{@render lines()}</g>
@@ -230,7 +209,7 @@
 	{/each}
 
 	{#if across && shown}
-		{@render knife()}
+		<Knife {place} />
 		{#if crossing}
 			<!-- The slice coming off stands in front of the blade -->
 			{@const x = cutX[index]}

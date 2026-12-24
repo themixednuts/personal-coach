@@ -20,8 +20,8 @@ const oil: readonly (Reading & { upTo: number })[] = [
 		id: 'still',
 		tone: 'early',
 		word: 'Not yet',
-		title: 'The oil sits in a thick puddle',
-		text: 'Food put in now sticks and stews in its own juice.'
+		title: 'The oil sits in one small pool',
+		text: 'The pan is cold. Food put in now sticks and stews in its own juice.'
 	},
 	{
 		upTo: 0.58,
@@ -29,7 +29,7 @@ const oil: readonly (Reading & { upTo: number })[] = [
 		tone: 'early',
 		word: 'Almost',
 		title: 'The oil runs thin',
-		text: 'Tilt the pan: it slides like water and covers the bottom. Give it a little longer.'
+		text: 'Tilt the pan: it slides like water and barely coats the bottom. Give it a little longer.'
 	},
 	{
 		upTo: 0.8,
@@ -37,7 +37,7 @@ const oil: readonly (Reading & { upTo: number })[] = [
 		tone: 'right',
 		word: 'Ready',
 		title: 'The oil shimmers',
-		text: 'Fine ripples catch the light. Lay the food in now, away from you.'
+		text: 'It has spread into a thin film, and fine ripples catch the light. Lay the food in now.'
 	},
 	{
 		upTo: 1,
@@ -45,7 +45,7 @@ const oil: readonly (Reading & { upTo: number })[] = [
 		tone: 'over',
 		word: 'Too hot',
 		title: 'The oil smokes',
-		text: 'Turn the burner off. Let the pan cool down before you go on.'
+		text: 'Turn the burner off and let the pan cool. If the oil ever catches fire, cover the pan with a lid or a baking sheet: that puts it out.'
 	}
 ];
 export const readOil = (heat: number): Reading => pick(oil, heat);
@@ -116,6 +116,58 @@ export function readSear(heat: SearHeat, time: number): Reading {
 
 // ---- Dicing ----
 
+const prep: readonly (Reading & { upTo: number })[] = [
+	{
+		upTo: 0.14,
+		id: 'root',
+		tone: 'right',
+		word: 'Look',
+		title: 'Find the root end',
+		text: 'It’s the hairy one. The root holds the layers together, so it stays on.'
+	},
+	{
+		upTo: 0.35,
+		id: 'trim',
+		tone: 'right',
+		word: 'First cut',
+		title: 'Cut off the stem end',
+		text: 'That’s the end across from the root. Now the onion has a flat side to stand on.'
+	},
+	{
+		upTo: 0.65,
+		id: 'halve',
+		tone: 'right',
+		word: 'Halve it',
+		title: 'Stand it up and cut down through the root',
+		text: 'Go through the middle of the root, so each half keeps a piece of it.'
+	},
+	{
+		upTo: 0.8,
+		id: 'open',
+		tone: 'right',
+		word: 'Look',
+		title: 'Every layer meets at the root',
+		text: 'Without the root they slide apart while you cut.'
+	},
+	{
+		upTo: 0.96,
+		id: 'peel',
+		tone: 'right',
+		word: 'Peel',
+		title: 'Pull off the brown layers',
+		text: 'Start at the cut stem end and peel back toward the root.'
+	},
+	{
+		upTo: 1,
+		id: 'flat',
+		tone: 'right',
+		word: 'Ready',
+		title: 'Lay it flat side down',
+		text: 'A flat side can’t roll. A round onion can.'
+	}
+];
+export const readPrep = (at: number): Reading => pick(prep, at);
+
 export function readClaw(curl: number): Reading {
 	if (curl < 0.4)
 		return {
@@ -155,7 +207,7 @@ export function readDice(at: number): Reading {
 			tone: 'early',
 			word: 'Set up',
 			title: 'Flat side down, root end on',
-			text: 'The onion is halved through the root and peeled. The root holds the layers together.'
+			text: 'Hold it with the claw, and keep the root away from the knife.'
 		};
 	if (at <= turnAt)
 		return {
@@ -239,10 +291,10 @@ export function readWater(burner: number, lid: boolean): Reading {
 		};
 	if (lid && heat > 0.92)
 		return {
-			id: 'over',
+			id: 'spits',
 			tone: 'over',
-			word: 'Boils over',
-			title: 'It’s pushing up the lid',
+			word: 'Too high',
+			title: 'The lid rattles and water spits out',
 			text: 'A lid holds the heat in. Turn the burner down as soon as you cover the pot.'
 		};
 	return {

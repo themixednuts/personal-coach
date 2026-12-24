@@ -68,19 +68,19 @@
 		return `M${x} ${232 - h}C${x + w * 0.4} ${232 - h * 0.55} ${x + w} ${232 - h * 0.35} ${x + w * 0.8} 232Q${x} 236 ${x - w * 0.8} 232C${x - w} ${232 - h * 0.35} ${x - w * 0.4} ${232 - h * 0.55} ${x} ${232 - h}Z`;
 	};
 
-	/** The lid rattles only when the pot is about to boil over. */
+	/** Under a lid on high the steam lifts it: it rattles, and drops spit out from under the rim. */
 	const over = $derived(lid ? ramp(heat, 0.9, 1) : 0);
-	const lidLift = $derived(over * (3 + Math.abs(Math.sin(time * 16)) * 4));
-
-	/** Froth over the near side of the rim, running down in rounded drips. */
+	const lidLift = $derived(over * (2 + Math.abs(Math.sin(time * 16)) * 5));
 	const rim = (dx: number) => top + ry * Math.sqrt(Math.max(0, 1 - (dx / 99) ** 2));
-	const froth = Array.from({ length: 13 }, (_, i) => {
-		const dx = lerp(-93, 93, i / 12);
-		const w = 9 + noise(i * 3) * 3;
-		const length = i % 3 === 1 ? 26 + noise(i * 7 + 3) * 22 : 5 + noise(i * 7 + 3) * 10;
-		const [x, y] = [cx + dx, rim(dx) - 3];
-		return `M${x - w} ${y}A${w} ${w * 0.8} 0 0 1 ${x + w} ${y}C${x + w} ${y + length * 0.5} ${x + w * 0.62} ${y + length * 0.5} ${x + w * 0.62} ${y + length}A${w * 0.62} ${w * 0.62} 0 0 1 ${x - w * 0.62} ${y + length}C${x - w * 0.62} ${y + length * 0.5} ${x - w} ${y + length * 0.5} ${x - w} ${y}Z`;
-	}).join('');
+	const spits = Array.from({ length: 12 }, (_, i) => ({ side: i % 2 ? 1 : -1, phase: noise(i * 3), up: 8 + noise(i * 5) * 20, far: 16 + noise(i * 7) * 34, r: 1.6 + noise(i * 11) * 1.8 }));
+	const spat = $derived(
+		spits.map((s) => {
+			const life = (s.phase + time * 1.3) % 1;
+			return { x: round(cx + s.side * (96 + s.far * life)), y: round(top + 4 - s.up * 4 * life * (1 - life) + 26 * life * life), r: s.r, on: 1 - life * 0.6 };
+		})
+	);
+	/** Drops that ran down the glass. */
+	const runs = [-70, -38, 12, 46, 78].map((dx, i) => ({ x: cx + dx, y: rim(dx) + 2, l: 12 + noise(i * 7 + 3) * 26 }));
 
 	// ---- Food ----
 	const drift = $derived((i: number, amount: number): [number, number] => [
@@ -216,8 +216,12 @@
 		</g>
 		{#if over > 0.02}
 			<g opacity={over}>
-				<path d={froth} class="foam line" />
-				<path d={froth} class="foam" />
+				{#each runs as r, i (i)}<path d="M{r.x} {r.y}V{r.y + r.l}" class="run" /><ellipse cx={r.x} cy={r.y + r.l + 2} rx="3.4" ry="4.6" class="drop" />{/each}
+				{#each spat as d, i (i)}<circle cx={d.x} cy={d.y} r={d.r} class="drop" opacity={d.on} />{/each}
+				<g filter="url(#{uid}haze)" class="steam jet">
+					<path d="M{left - 2} {top - 4}Q{left - 26} {top - 14} {left - 46} {top - 38}" transform="translate({waft(3)})" />
+					<path d="M{right + 2} {top - 4}Q{right + 26} {top - 14} {right + 46} {top - 38}" transform="translate({waft(4)})" />
+				</g>
 			</g>
 		{/if}
 	{/if}
@@ -326,12 +330,16 @@
 		stroke: #d9dbd2;
 		stroke-width: 1.8;
 	}
-	.foam {
-		fill: light-dark(#ffffff, #dcebf5);
+	.drop {
+		fill: light-dark(#a8d6ee, #8fc6e6);
+		stroke: light-dark(#5fa3c9, #d6eefb);
+		stroke-width: 0.9;
 	}
-	.foam.line {
-		stroke: light-dark(#8fbdd8, #7fa9c4);
-		stroke-width: 3;
+	.run {
+		stroke: light-dark(#8cc4e4, #a8d2ea);
+		stroke-width: 2.6;
+		stroke-linecap: round;
+		opacity: 0.8;
 	}
 	.steam path {
 		fill: none;
