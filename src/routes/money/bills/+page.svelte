@@ -132,7 +132,7 @@
 		<form class="sheet-form" method="POST" action="?/add" data-form="add" data-clear use:enhance={write}>
 			<input type="hidden" name="requestId" value={keyFor(form, 'add', data.requestIds.add)} />
 			{#if view.revision !== null}<input type="hidden" name="revision" value={view.revision} />{/if}
-			<label class="pc-field"><span>Payee</span><input name="payee" required maxlength="100" placeholder="Landlord" autocomplete="off" /></label>
+			<label class="pc-field"><span>Payee</span><!-- svelte-ignore a11y_autofocus (the sheet was opened to write this) --><input name="payee" autofocus required maxlength="100" placeholder="Landlord" autocomplete="off" /></label>
 			<div class="pc-seg wide" role="radiogroup" aria-label="Direction">
 				<label><input type="radio" name="direction" value="outflow" checked /> Outflow</label>
 				<label><input type="radio" name="direction" value="inflow" /> Inflow</label>

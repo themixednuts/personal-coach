@@ -187,7 +187,7 @@
 
 		<div class="pc-cols"><div>
 		{#if overspent.length}
-			<section aria-label="Overspent">
+			<section class="over" aria-label="Overspent">
 				<ul class="pc-card is-flush pc-list">
 					{#each overspent as category (category.id)}
 						<li>
@@ -477,7 +477,8 @@
 			{@render hidden('category', plan.month, data.requestIds.category, revision)}
 			<label class="pc-field">
 				<span>Name</span>
-				<input name="name" required maxlength="80" placeholder="Groceries" autocomplete="off" />
+				<!-- svelte-ignore a11y_autofocus (the sheet was opened to write this) -->
+				<input name="name" autofocus required maxlength="80" placeholder="Groceries" autocomplete="off" />
 			</label>
 			<label class="pc-field">
 				<span>Group</span>
@@ -578,6 +579,9 @@
 	.overspent {
 		margin-top: 0;
 		color: var(--danger);
+	}
+	.over {
+		margin-top: var(--space-3);
 	}
 	.overspent .pc-row__title {
 		flex: 1;

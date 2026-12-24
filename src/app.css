@@ -2370,3 +2370,134 @@ button.pc-tick::after {
 		scroll-behavior: auto !important;
 	}
 }
+
+/* ---------- The owner's own words ---------- */
+/* A name without spaces breaks instead of widening its card, button or column. */
+:is(
+	.pc-title,
+	.pc-large-title,
+	.pc-headline,
+	.pc-hero__title,
+	.pc-hero__sub,
+	.pc-head__sub,
+	.pc-row__title,
+	.pc-row__sub,
+	.pc-row__meta,
+	.pc-caption,
+	.pc-card,
+	.pc-btn,
+	.pc-glance
+) {
+	overflow-wrap: anywhere;
+}
+
+/* And a button that names one ("Open Halden Health") grows downwards, never past its card. */
+.pc-actions .pc-btn {
+	max-width: 100%;
+	height: auto;
+	min-height: var(--tap);
+	padding-block: var(--space-2);
+	white-space: normal;
+}
+.pc-actions .pc-btn--sm {
+	min-height: var(--control);
+	padding-block: 6px;
+}
+.pc-actions .pc-btn--lg {
+	min-height: var(--button-lg);
+}
+
+/* ---------- More contrast, and the system's own colours ---------- */
+@media (prefers-contrast: more) {
+	:root {
+		--ink-2: light-dark(#26282e, #dcdde1);
+		--ink-3: light-dark(#3a3d45, #c6c8ce);
+		--hairline: light-dark(#8a8e97, #7d818a);
+		--line: light-dark(#5d616b, #a3a6ae);
+		--shadow-card: 0 0 0 1px var(--line);
+		--shadow-bar: 0 -1px 0 var(--line);
+	}
+	:is(.pc-btn, .pc-chip, .pc-iconbtn, .pc-seg, .pc-search):not(.pc-btn--primary, .pc-btn--plain) {
+		box-shadow: inset 0 0 0 1px var(--line);
+	}
+	.pc-switch {
+		box-shadow: inset 0 0 0 2px var(--line);
+	}
+}
+/* Backgrounds and shadows are gone here, so edges and choices are drawn with the system's colours. */
+@media (forced-colors: active) {
+	:is(
+		.pc-btn,
+		.pc-iconbtn,
+		.pc-chip,
+		.pc-seg,
+		.pc-search,
+		.pc-field,
+		.pc-input,
+		.pc-card,
+		.pc-glance,
+		.pc-hero,
+		.pc-pill,
+		.pc-tag,
+		.pc-tick,
+		.pc-radio,
+		.pc-switch,
+		.pc-tile,
+		.pc-key,
+		.pc-cell,
+		.pc-sheet,
+		.pc-tabbar,
+		.pc-quick,
+		.pc-bar,
+		.toast
+	) {
+		border: 1px solid CanvasText;
+	}
+	:is(.pc-btn, .pc-iconbtn, .pc-chip, .pc-tick, .pc-quick, .pc-key) {
+		border-color: ButtonText;
+	}
+	.pc-btn--plain {
+		border-color: transparent;
+	}
+	:is(
+		.pc-btn--primary,
+		.pc-quick,
+		.pc-tick.is-on,
+		.pc-radio.is-on,
+		.pc-switch:checked,
+		.pc-tile:is(.is-on, :has(input:checked)),
+		.pc-chip:is(
+			.is-on,
+			[aria-pressed='true'],
+			[aria-current='true'],
+			[aria-current='page'],
+			:has(input:checked)
+		),
+		.pc-seg
+			> :is(
+				[aria-checked='true'],
+				[aria-pressed='true'],
+				[aria-current='true'],
+				[aria-current='page'],
+				:has(input:checked)
+			)
+	) {
+		background: Highlight;
+		color: HighlightText;
+		forced-color-adjust: none;
+	}
+	.pc-bar > i,
+	.pc-dot,
+	.pc-toptabs > a[aria-current='page']::after,
+	.pc-switch::before {
+		background: CanvasText;
+		forced-color-adjust: none;
+	}
+	.pc-tick:not(.is-on) > svg {
+		visibility: hidden;
+	}
+	:is(.pc-btn, .pc-chip, .pc-iconbtn):is(:disabled, [aria-disabled='true']) {
+		border-color: GrayText;
+		color: GrayText;
+	}
+}

@@ -411,7 +411,8 @@
 					<div class="pc-fields">
 						<label class="pc-field">
 							<span>Next step</span>
-							<input name="text" maxlength="300" autocomplete="off" required value={lead.nextStep?.text ?? ''} placeholder="Send the repository link" />
+							<!-- svelte-ignore a11y_autofocus (the sheet was opened to write this) -->
+							<input name="text" autofocus maxlength="300" autocomplete="off" required value={lead.nextStep?.text ?? ''} placeholder="Send the repository link" />
 						</label>
 						<label class="pc-field">
 							<span>Due</span>
@@ -462,7 +463,8 @@
 		<div class="pc-fields">
 			<label class="pc-field">
 				<span>Company</span>
-				<input name="company" maxlength="120" autocomplete="off" required value={form && 'create' in form ? form.create?.company : ''} />
+				<!-- svelte-ignore a11y_autofocus (the sheet was opened to write this) -->
+				<input name="company" autofocus maxlength="120" autocomplete="off" required value={form && 'create' in form ? form.create?.company : ''} />
 			</label>
 			<label class="pc-field">
 				<span>Role</span>

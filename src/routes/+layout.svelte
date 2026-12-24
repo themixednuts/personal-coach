@@ -496,4 +496,12 @@
 			padding-top: var(--space-6);
 		}
 	}
+	/* Last, over the current item's own colours at either width. */
+	@media (forced-colors: active) {
+		:is(.pc-tab, .item)[aria-current='page'] {
+			background: Highlight;
+			color: HighlightText;
+			forced-color-adjust: none;
+		}
+	}
 </style>
