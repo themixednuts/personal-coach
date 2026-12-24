@@ -30,21 +30,30 @@ pub const MAX_SAMPLES: usize = 1000;
 const KCAL_PER_KJ: f64 = 1.0 / 4.184;
 // ---- The request ----
 
-/// The `type` a shortcut sends, however it is capitalised.
-fn sent_kind(name: &str) -> Option<Kind> {
-    match name.to_lowercase().as_str() {
-        "weight" | "body mass" => Some(Kind::Weight),
-        "workout" | "workouts" => Some(Kind::Workout),
-        _ => None,
-    }
-}
+type Read = fn(&mut Columns, Timestamp) -> Result<(Readings, Vec<Refusal>), String>;
 
-fn fields_of(kind: Kind) -> &'static [&'static str] {
-    match kind {
-        Kind::Weight => &["type", "value", "unit", "start", "source"],
-        Kind::Workout => &[
-            "type", "id", "activity", "start", "end", "kcal", "bpm", "distance", "source",
-        ],
+/// What a shortcut can send, by its `type`, however that is capitalised: the fields it takes and
+/// how they are read.
+fn sent_kind(name: &str) -> Option<(Kind, &'static [&'static str], Read)> {
+    match name.to_lowercase().as_str() {
+        "weight" | "body mass" => Some((
+            Kind::Weight,
+            &["type", "value", "unit", "start", "source"],
+            |columns, now| {
+                read_weights(columns, now).map(|(read, refused)| (Readings::Weight(read), refused))
+            },
+        )),
+        "workout" | "workouts" => Some((
+            Kind::Workout,
+            &[
+                "type", "id", "activity", "start", "end", "kcal", "bpm", "distance", "source",
+            ],
+            |columns, now| {
+                read_workouts(columns, now)
+                    .map(|(read, refused)| (Readings::Workout(read), refused))
+            },
+        )),
+        _ => None,
     }
 }
 
@@ -172,7 +181,7 @@ pub(super) fn read(body: &[u8], now: Timestamp) -> Result<Batch, Unreadable> {
         .map(Cell::text)
         .collect();
     types.dedup();
-    let kind = match types.as_slice() {
+    let (kind, taken, read) = match types.as_slice() {
         [] => {
             return Err(unread(
                 "The field “type” is missing. Send Weight or Workout.".into(),
@@ -192,14 +201,11 @@ pub(super) fn read(body: &[u8], now: Timestamp) -> Result<Batch, Unreadable> {
         kind: Some(kind),
         reason,
     };
-    if let Some(name) = fields
-        .keys()
-        .find(|name| !fields_of(kind).contains(&name.as_str()))
-    {
+    if let Some(name) = fields.keys().find(|name| !taken.contains(&name.as_str())) {
         return Err(unread(format!(
             "Personal Coach doesn't know the field {}. It takes {}.",
             quoted(name),
-            fields_of(kind).join(", ")
+            taken.join(", ")
         )));
     }
 
@@ -224,16 +230,7 @@ pub(super) fn read(body: &[u8], now: Timestamp) -> Result<Batch, Unreadable> {
         len: starts,
         left_out: Vec::new(),
     };
-    let (readings, refused) = match kind {
-        Kind::Weight => {
-            let (readings, refused) = read_weights(&mut columns, now).map_err(unread)?;
-            (Readings::Weight(readings), refused)
-        }
-        Kind::Workout => {
-            let (readings, refused) = read_workouts(&mut columns, now).map_err(unread)?;
-            (Readings::Workout(readings), refused)
-        }
-    };
+    let (readings, refused) = read(&mut columns, now).map_err(unread)?;
     Ok(Batch {
         kind,
         readings,

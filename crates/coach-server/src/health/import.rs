@@ -25,14 +25,14 @@ use axum::{
     routing::{get, post},
 };
 use coach_core::health_import::{
-    self, Batch, Counts, Kind, Readings, Refusal, Sent, Unreadable,
-    app::{Page, Unused},
+    self, Batch, Counts, Kind, Readings, Refusal, Sent, Unreadable, app::Page,
 };
-use drizzle::core::expr::{eq, is_null};
+use drizzle::core::expr::{eq, is_null, max};
+use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use serde_json::json;
 
-use super::{no_store, unavailable, workouts};
+use super::{no_store, readings, unavailable, workouts};
 use crate::auth::Caller;
 use crate::body;
 use crate::storage::{
@@ -43,6 +43,9 @@ use crate::storage::{
 /// The app's largest page, 5,000 workouts, is under 2 MB. The rest is for GPS routes, about 200 KB
 /// for an hour outdoors: they aren't kept, but refusing them would hold back the workouts.
 const MAX_BODY: usize = 64 * 1024 * 1024;
+/// Data this much older than what was dropped shows that the app has started again from the
+/// beginning.
+const SENT_AGAIN: SignedDuration = SignedDuration::from_hours(24);
 /// The receipt of "Send test".
 const TEST: &str = "test";
 const TEST_ANSWER: &str = "Test received. Personal Coach is ready. Tap Save in the app to start.";
@@ -158,7 +161,7 @@ fn storage_down(headers: &HeaderMap, error: StorageError) -> Response {
 async fn check() -> Response {
     (
         no_store(),
-        "This key works. It can add weight and workouts from Apple Health, and read nothing.",
+        "This key works. It can add data from Apple Health, and read nothing.",
     )
         .into_response()
 }
@@ -237,13 +240,24 @@ fn store(tx: &Tx<'_>, s: Schema, batch: Batch, sender: Option<&str>) -> DbResult
         Readings::Workout(readings) => {
             count(readings.into_iter().map(|one| workouts::import(tx, s, one)))?
         }
+        Readings::Measured(readings) => match readings::code(batch.kind) {
+            Some(code) => readings::import(tx, s, code, readings)?,
+            None => Counts::default(),
+        },
+        Readings::Sleep(readings) => readings::import_sleep(tx, s, readings)?,
     };
-    for id in &batch.deleted {
-        let removed = match batch.kind {
-            Kind::Weight => body::forget(tx, s, id)?,
-            Kind::Workout => workouts::forget(tx, s, id)?,
-        };
-        counts.deleted += usize::from(removed);
+    match (batch.kind, readings::code(batch.kind)) {
+        (_, Some(code)) => counts.deleted = readings::forget(tx, s, code, &batch.deleted)?,
+        (Kind::Sleep, _) => counts.deleted = readings::forget_sleep(tx, s, &batch.deleted)?,
+        (kind, _) => {
+            for id in &batch.deleted {
+                counts.deleted += usize::from(if kind == Kind::Weight {
+                    body::forget(tx, s, id)?
+                } else {
+                    workouts::forget(tx, s, id)?
+                });
+            }
+        }
     }
     let message = health_import::report(batch.kind, &counts, &batch.refused, &batch.left_out);
     let problem = !batch.refused.is_empty() || !batch.left_out.is_empty();
@@ -260,10 +274,6 @@ fn turn_page(tx: &Tx<'_>, s: Schema, page: Page, sender: Option<&str>) -> DbResu
         record(tx, s, TEST, sender, TEST_ANSWER, false)?;
         return Ok(Answer::words(TEST_ANSWER));
     }
-    for unused in page.unused {
-        let said = format!("{} isn't used yet.", unused.title());
-        record(tx, s, unused.as_str(), sender, &said, false)?;
-    }
     let mut all = Answer::words("");
     let mut messages = Vec::new();
     for batch in page.batches {
@@ -278,8 +288,19 @@ fn turn_page(tx: &Tx<'_>, s: Schema, page: Page, sender: Option<&str>) -> DbResu
         all.left_out.extend(said.left_out);
         messages.push(said.message);
     }
+    for held in page.held {
+        let kind = held.kind.clone();
+        let counts = readings::hold(tx, s, held)?;
+        all.added += counts.added;
+        all.already_there += counts.already_there;
+        all.deleted += counts.deleted;
+        all.late += counts.late;
+        messages.push(format!(
+            "{kind} is new to Personal Coach, so it's kept until an update can use it."
+        ));
+    }
     all.message = if messages.is_empty() {
-        "Nothing here that Personal Coach uses yet.".into()
+        "Nothing to change.".into()
     } else {
         messages.join(" ")
     };
@@ -311,11 +332,15 @@ fn record(
         None => None,
     };
     let at = now();
+    let (earlier, dropped_until) = earlier.map_or((None, None), |row| {
+        (row.problem.zip(row.problem_at), row.dropped_until)
+    });
     let (problem, problem_at) = if problem {
-        (Some(message.to_owned()), Some(at.clone()))
+        Some((message.to_owned(), at.clone()))
     } else {
-        earlier.map_or((None, None), |row| (row.problem, row.problem_at))
-    };
+        earlier
+    }
+    .unzip();
     tx.delete(receipts)
         .r#where(eq(receipts.kind, kind))
         .execute()?;
@@ -323,7 +348,8 @@ fn record(
         .values([InsertHealthReceipt::new(kind, at, message)
             .with_sender(nullable(device.map(|device| device.name)))
             .with_problem(nullable(problem))
-            .with_problem_at(nullable(problem_at))])
+            .with_problem_at(nullable(problem_at))
+            .with_dropped_until(nullable(dropped_until))])
         .execute()?;
     Ok(())
 }
@@ -339,15 +365,16 @@ struct Received {
     answer: String,
     problem: Option<String>,
     problem_at: Option<String>,
-    /// How many from Apple Health are here now, without removed ones.
-    kept: usize,
-    /// When the newest of them was measured or started.
+    /// When the oldest and the newest that is here was measured or started.
+    oldest_at: Option<String>,
     newest_at: Option<String>,
+    /// Some of it came before Personal Coach kept this kind, and hasn't come again.
+    send_again: bool,
 }
 
-/// The times of what's kept, of one kind.
-fn kept(tx: &Tx<'_>, s: Schema, kind: Kind) -> DbResult<Vec<String>> {
-    Ok(match kind {
+/// When the oldest and the newest of one kind from Apple Health was, without removed ones.
+fn oldest_and_newest(tx: &Tx<'_>, s: Schema, kind: Kind) -> DbResult<Option<(String, String)>> {
+    let times: Vec<String> = match kind {
         Kind::Weight => {
             let rows: Vec<SelectBodyWeight> = tx
                 .select(())
@@ -367,7 +394,18 @@ fn kept(tx: &Tx<'_>, s: Schema, kind: Kind) -> DbResult<Vec<String>> {
                 .all()?;
             rows.into_iter().map(|row| row.started_at).collect()
         }
-    })
+        _ => return readings::oldest_and_newest(tx, s, kind),
+    };
+    Ok(times.iter().min().cloned().zip(times.into_iter().max()))
+}
+
+/// Whether what was dropped until `dropped` is still missing, going by the oldest that is here.
+fn still_missing(dropped: &str, oldest: Option<&str>) -> bool {
+    let time = |text: &str| text.parse::<Timestamp>().ok();
+    match (time(dropped), oldest.and_then(time)) {
+        (Some(dropped), Some(oldest)) => dropped.duration_since(oldest) < SENT_AGAIN,
+        (dropped, _) => dropped.is_some(),
+    }
 }
 
 /// "Send test" in the app.
@@ -378,12 +416,12 @@ struct Tested {
     sender: Option<String>,
 }
 
-/// Something the app sends that isn't kept.
+/// A kind that is kept until a later version can read it.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct NotUsed {
-    /// What the app's own switch for it says.
-    name: &'static str,
+struct ForLater {
+    /// The app's name for it.
+    kind: String,
     received_at: String,
 }
 
@@ -402,7 +440,7 @@ async fn received(State(db): State<CoachDb>) -> Response {
                 let Some(row) = receipt(kind.as_str())? else {
                     continue;
                 };
-                let times = kept(tx, s, kind)?;
+                let (oldest_at, newest_at) = oldest_and_newest(tx, s, kind)?.unzip();
                 list.push(Received {
                     kind: kind.as_str(),
                     received_at: row.received_at,
@@ -410,24 +448,33 @@ async fn received(State(db): State<CoachDb>) -> Response {
                     answer: row.answer,
                     problem: row.problem,
                     problem_at: row.problem_at,
-                    kept: times.len(),
-                    newest_at: times.into_iter().max(),
+                    send_again: row
+                        .dropped_until
+                        .is_some_and(|dropped| still_missing(&dropped, oldest_at.as_deref())),
+                    oldest_at,
+                    newest_at,
                 });
             }
             let test = receipt(TEST)?.map(|row| Tested {
                 received_at: row.received_at,
                 sender: row.sender,
             });
-            let mut unused = Vec::new();
-            for kind in Unused::ALL {
-                if let Some(row) = receipt(kind.as_str())? {
-                    unused.push(NotUsed {
-                        name: kind.title(),
-                        received_at: row.received_at,
-                    });
-                }
-            }
-            Ok(json!({ "received": list, "test": test, "unused": unused }))
+            let held = s.health_held;
+            let later: Vec<(String, Option<String>)> = tx
+                .select((held.kind, max(held.received_at)))
+                .from(held)
+                .group_by(held.kind)
+                .all()?;
+            let later: Vec<ForLater> = later
+                .into_iter()
+                .filter_map(|(kind, at)| {
+                    Some(ForLater {
+                        kind,
+                        received_at: at?,
+                    })
+                })
+                .collect();
+            Ok(json!({ "received": list, "test": test, "later": later }))
         })
         .await;
     match found {

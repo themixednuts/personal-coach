@@ -7,11 +7,12 @@
 //!
 //! Nothing is guessed: what doesn't have one clear meaning is refused with the reason.
 //!
-//! To take another kind: add a `Kind` and its reading here, read it in each format, and say where
-//! it is stored in coach-server's `health::import`.
+//! To take another kind: add a `Kind` here, read it in `app`, and say where it is stored in
+//! coach-server's `health::import`. Until then it is held as it came (`app::Held`).
 
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
+use uuid::Uuid;
 
 use crate::body::{parse_weight_kg, parse_weight_lb};
 
@@ -33,20 +34,67 @@ const DATE_FIX: &str = "In the shortcut, set the date's format to ISO 8601 and t
 pub enum Kind {
     Weight,
     Workout,
+    Sleep,
+    HeartRate,
+    RestingHeartRate,
+    HeartRateVariability,
+    Steps,
+    ActiveEnergy,
+    ExerciseMinutes,
 }
 
 impl Kind {
-    pub const ALL: [Self; 2] = [Self::Weight, Self::Workout];
+    pub const ALL: [Self; 9] = [
+        Self::Weight,
+        Self::Workout,
+        Self::Sleep,
+        Self::HeartRate,
+        Self::RestingHeartRate,
+        Self::HeartRateVariability,
+        Self::Steps,
+        Self::ActiveEnergy,
+        Self::ExerciseMinutes,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Weight => "weight",
             Self::Workout => "workout",
+            Self::Sleep => "sleep_analysis",
+            Self::HeartRate => "heart_rate",
+            Self::RestingHeartRate => "resting_heart_rate",
+            Self::HeartRateVariability => "heart_rate_variability",
+            Self::Steps => "step_count",
+            Self::ActiveEnergy => "active_energy",
+            Self::ExerciseMinutes => "apple_exercise_time",
+        }
+    }
+
+    /// The one unit of a kind that is a plain number over time. The others have their own shape.
+    pub fn unit(self) -> Option<&'static str> {
+        match self {
+            Self::HeartRate | Self::RestingHeartRate => Some("count/min"),
+            Self::HeartRateVariability => Some("ms"),
+            Self::Steps => Some("count"),
+            Self::ActiveEnergy => Some("kcal"),
+            Self::ExerciseMinutes => Some("min"),
+            Self::Weight | Self::Workout | Self::Sleep => None,
         }
     }
 
     fn count(self, n: usize) -> String {
-        format!("{n} {}{}", self.as_str(), if n == 1 { "" } else { "s" })
+        let one = match self {
+            Self::Weight => "weight",
+            Self::Workout => "workout",
+            Self::Sleep => "sleep reading",
+            Self::HeartRate => "heart rate reading",
+            Self::RestingHeartRate => "resting heart rate reading",
+            Self::HeartRateVariability => "heart rate variability reading",
+            Self::Steps => "step reading",
+            Self::ActiveEnergy => "active energy reading",
+            Self::ExerciseMinutes => "exercise reading",
+        };
+        format!("{n} {one}{}", if n == 1 { "" } else { "s" })
     }
 }
 
@@ -75,10 +123,35 @@ pub struct WorkoutReading {
     pub source: Option<String>,
 }
 
+/// One number over a stretch of time, in its kind's `unit`. Times are in whole seconds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Measured {
+    pub id: Uuid,
+    pub started_at: Timestamp,
+    /// `None`: it is of one moment.
+    pub ended_at: Option<Timestamp>,
+    /// In thousandths, which is as fine as the app sends it.
+    pub thousandths: i64,
+    pub source: Option<String>,
+}
+
+/// One stretch of one night, as one device saw it. In whole seconds, like `Measured`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SleepStretch {
+    pub id: Uuid,
+    pub started_at: Timestamp,
+    pub ended_at: Timestamp,
+    /// "inBed", "asleep", "core", "deep", "rem", "awake", or a later word of the app's.
+    pub stage: String,
+    pub source: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Readings {
     Weight(Vec<WeightReading>),
     Workout(Vec<WorkoutReading>),
+    Measured(Vec<Measured>),
+    Sleep(Vec<SleepStretch>),
 }
 
 impl Readings {
@@ -86,6 +159,8 @@ impl Readings {
         match self {
             Self::Weight(readings) => readings.is_empty(),
             Self::Workout(readings) => readings.is_empty(),
+            Self::Measured(readings) => readings.is_empty(),
+            Self::Sleep(readings) => readings.is_empty(),
         }
     }
 }
@@ -116,6 +191,13 @@ impl Batch {
             readings: match kind {
                 Kind::Weight => Readings::Weight(Vec::new()),
                 Kind::Workout => Readings::Workout(Vec::new()),
+                Kind::Sleep => Readings::Sleep(Vec::new()),
+                Kind::HeartRate
+                | Kind::RestingHeartRate
+                | Kind::HeartRateVariability
+                | Kind::Steps
+                | Kind::ActiveEnergy
+                | Kind::ExerciseMinutes => Readings::Measured(Vec::new()),
             },
             deleted: Vec::new(),
             refused: Vec::new(),

@@ -5,22 +5,33 @@ import { Schema } from 'effect';
 export const HealthReceived = Schema.Struct({
 	received: Schema.Array(
 		Schema.Struct({
-			kind: Schema.Literals(['weight', 'workout']),
+			kind: Schema.Literals([
+				'weight',
+				'workout',
+				'sleep_analysis',
+				'heart_rate',
+				'resting_heart_rate',
+				'heart_rate_variability',
+				'step_count',
+				'active_energy',
+				'apple_exercise_time'
+			]),
 			receivedAt: Schema.String,
 			sender: Schema.NullOr(Schema.String),
 			answer: Schema.String,
 			problem: Schema.NullOr(Schema.String),
 			problemAt: Schema.NullOr(Schema.String),
-			kept: Schema.Number,
-			newestAt: Schema.NullOr(Schema.String)
+			oldestAt: Schema.NullOr(Schema.String),
+			newestAt: Schema.NullOr(Schema.String),
+			sendAgain: Schema.Boolean
 		})
 	),
 	/** The app's "Send test". */
 	test: Schema.NullOr(
 		Schema.Struct({ receivedAt: Schema.String, sender: Schema.NullOr(Schema.String) })
 	),
-	/** What the app also sends, which isn't kept. */
-	unused: Schema.Array(Schema.Struct({ name: Schema.String, receivedAt: Schema.String }))
+	/** Kinds that are kept until a later version can read them, by the app's names. */
+	later: Schema.Array(Schema.Struct({ kind: Schema.String, receivedAt: Schema.String }))
 });
 
 /** `GET /v1/health/workouts?from=&to=`, newest first. */

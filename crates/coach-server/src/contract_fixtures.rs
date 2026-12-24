@@ -1129,10 +1129,19 @@ async fn apple_health(world: &World) {
                 "activeKcal": 301.5, "avgHr": 141.2, "maxHr": 167, "distanceKm": 5.2,
                 "source": "Pretend Watch"
             }],
-            "metrics": [{
-                "name": "step_count", "units": "count",
-                "data": [{ "id": "example-steps", "date": "2031-03-11T12:00:00Z", "qty": 900 }]
-            }],
+            "metrics": [
+                {
+                    "name": "step_count", "units": "count",
+                    "data": [{
+                        "id": "00000000-0000-4000-8000-000000000001", "qty": 900,
+                        "date": "2031-03-11T12:00:00Z", "end": "2031-03-11T12:10:00Z",
+                    }]
+                },
+                {
+                    "name": "pretend_kind", "units": "",
+                    "data": [{ "id": "example-1", "date": "2031-03-11T12:00:00Z", "qty": 1 }]
+                }
+            ],
             "sleep": [], "deleted": []
         })
     };

@@ -28,6 +28,7 @@ use crate::storage::{
 use crate::sync::touch;
 
 mod import;
+mod readings;
 mod workouts;
 
 pub(crate) use import::Imported;

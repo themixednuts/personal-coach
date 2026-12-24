@@ -1,34 +1,47 @@
 {
+  "later": [
+    {
+      "kind": "pretend_kind",
+      "receivedAt": "2031-03-12T17:40:07.000Z"
+    }
+  ],
   "received": [
     {
       "answer": "1 weight added. 1 weight refused. Number 2: “1,234” could mean 1.234 or 1234.",
-      "kept": 2,
       "kind": "weight",
       "newestAt": "2031-03-12T12:20:00.000Z",
+      "oldestAt": "2031-03-12T12:00:00.000Z",
       "problem": "1 weight added. 1 weight refused. Number 2: “1,234” could mean 1.234 or 1234.",
       "problemAt": "2031-03-12T17:40:04.000Z",
       "receivedAt": "2031-03-12T17:40:04.000Z",
+      "sendAgain": false,
       "sender": "Apple Health key"
     },
     {
       "answer": "1 workout added.",
-      "kept": 3,
       "kind": "workout",
       "newestAt": "2031-03-12T11:29:00.000Z",
+      "oldestAt": "2031-03-10T23:00:00.000Z",
       "problem": null,
       "problemAt": null,
       "receivedAt": "2031-03-12T17:40:07.000Z",
+      "sendAgain": false,
+      "sender": "Apple Health key"
+    },
+    {
+      "answer": "1 step reading added.",
+      "kind": "step_count",
+      "newestAt": "2031-03-11T12:00:00.000Z",
+      "oldestAt": "2031-03-11T12:00:00.000Z",
+      "problem": null,
+      "problemAt": null,
+      "receivedAt": "2031-03-12T17:40:07.000Z",
+      "sendAgain": false,
       "sender": "Apple Health key"
     }
   ],
   "test": {
     "receivedAt": "2031-03-12T17:40:06.000Z",
     "sender": "Apple Health key"
-  },
-  "unused": [
-    {
-      "name": "Steps",
-      "receivedAt": "2031-03-12T17:40:07.000Z"
-    }
-  ]
+  }
 }

@@ -167,6 +167,11 @@ impl World {
         list["workouts"].as_array().unwrap().clone()
     }
 
+    /// The database itself, for what no answer shows.
+    fn db(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(self.dir.join("coach.sqlite3")).unwrap()
+    }
+
     async fn received(&self) -> Value {
         self.owner("GET", "/v1/health/received", None).await.1
     }
@@ -460,13 +465,12 @@ fn settings_shows_the_latest_import_and_keeps_the_last_problem() {
         assert_eq!(weight["sender"], "Apple Health key");
         assert_eq!(weight["answer"], "1 weight already there.");
         assert!(weight["problem"].as_str().unwrap().contains("1,234"));
-        assert_eq!(weight["kept"], 1);
+        assert_eq!(weight["oldestAt"], weight["newestAt"]);
         assert!(weight["newestAt"].is_string() && weight["problemAt"].is_string());
 
         // A request nothing could be read from is a problem too.
         world.post(&key, &json!({ "type": "Workout" })).await;
         let (_, body) = received().await;
-        assert_eq!(body["received"][1]["kept"], 0);
         assert_eq!(body["received"][1]["newestAt"], Value::Null);
         assert!(
             body["received"][1]["problem"]
@@ -543,17 +547,41 @@ fn the_apps_test_and_its_own_sample_page() {
 
         let sample = include_str!("../../../../coach-core/src/health_import/sample-payload.json");
         let (status, said) = world.app(&key, sample).await;
-        assert_eq!((status, said.as_str()), (200, "1 workout added."));
+        assert_eq!(
+            (status, said.as_str()),
+            (
+                200,
+                "1 workout added. 1 sleep reading added. 1 heart rate reading added. \
+                 1 step reading added."
+            )
+        );
         let received = world.received().await;
-        assert_eq!(received["received"][0]["kept"], 1);
-        let names: Vec<_> = received["unused"]
+        let kinds: Vec<_> = received["received"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|unused| unused["name"].as_str().unwrap())
+            .map(|one| (one["kind"].as_str().unwrap(), one["sendAgain"].clone()))
             .collect();
-        assert_eq!(names, ["Heart rate", "Steps", "Sleep"]);
-        assert_eq!(world.app(&key, sample).await.1, "1 workout already there.");
+        let fine = json!(false);
+        assert_eq!(
+            kinds,
+            [
+                ("workout", fine.clone()),
+                ("sleep_analysis", fine.clone()),
+                ("heart_rate", fine.clone()),
+                ("step_count", fine)
+            ]
+        );
+        assert_eq!(received["later"], json!([]));
+        assert_eq!(
+            received["received"][2]["newestAt"],
+            "2026-12-14T14:58:03.000Z"
+        );
+        assert_eq!(
+            world.app(&key, sample).await.1,
+            "1 workout already there. 1 sleep reading already there. \
+             1 heart rate reading already there. 1 step reading already there."
+        );
     });
 }
 
@@ -825,5 +853,166 @@ fn a_route_is_never_written_down() {
             }
         }
         assert!(files > 0);
+    });
+}
+
+fn uuid(n: usize) -> String {
+    format!("5E3B7F42-0000-4000-8000-{n:012}")
+}
+
+fn app_metric(name: &str, units: &str, data: Vec<Value>) -> Value {
+    let mut page = page();
+    page["metrics"] = json!([{ "name": name, "units": units, "data": data }]);
+    page
+}
+
+fn beat(n: usize) -> Value {
+    json!({ "id": uuid(n), "date": app_time(ago(n as i64 / 60 + 1)), "qty": 60 + n % 40, "source": "Apple Watch" })
+}
+
+#[test]
+fn every_kind_is_kept_once_and_goes_when_apple_health_deletes_it() {
+    on_a_big_stack(|| async {
+        let world = world("app-kinds").await;
+        let key = world.header().await;
+        for (name, units, noun) in [
+            ("heart_rate", "count/min", "heart rate reading"),
+            (
+                "resting_heart_rate",
+                "count/min",
+                "resting heart rate reading",
+            ),
+            (
+                "heart_rate_variability",
+                "ms",
+                "heart rate variability reading",
+            ),
+            ("step_count", "count", "step reading"),
+            ("active_energy", "kcal", "active energy reading"),
+            ("apple_exercise_time", "min", "exercise reading"),
+        ] {
+            // More than one statement holds, and one that was sent twice.
+            let beats = app_metric(name, units, (0..2500).map(beat).collect());
+            assert_eq!(
+                world.page(&key, &beats).await,
+                format!("2500 {noun}s added.")
+            );
+            assert_eq!(
+                world.page(&key, &beats).await,
+                format!("2500 {noun}s already there.")
+            );
+            let ids: Vec<String> = (0..1200).map(uuid).collect();
+            let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+            let said = world.page(&key, &gone(name, &ids)).await;
+            assert_eq!(
+                said,
+                format!("1200 {noun}s removed: deleted in Apple Health.")
+            );
+            assert_eq!(
+                world.page(&key, &gone(name, &ids)).await,
+                "Nothing to change."
+            );
+            // A page that was on its way when they were deleted.
+            assert_eq!(
+                world.page(&key, &beats).await,
+                format!(
+                    "1300 {noun}s already there. 1200 {noun}s left out: deleted in Apple Health."
+                )
+            );
+            // The next kind has the same identifiers, which Apple Health never does.
+            world
+                .db()
+                .execute("DELETE FROM health_deleted", [])
+                .unwrap();
+        }
+        let sleep = |n: usize, stage: &str| json!({ "id": uuid(n), "start": app_time(ago(9)), "end": app_time(ago(8)), "stage": stage });
+        let mut night = page();
+        night["sleep"] = json!([sleep(1, "core"), sleep(2, "deep"), sleep(3, "a later word")]);
+        assert_eq!(world.page(&key, &night).await, "3 sleep readings added.");
+        assert_eq!(
+            world.page(&key, &night).await,
+            "3 sleep readings already there."
+        );
+        let said = world.page(&key, &gone("sleep_analysis", &[&uuid(2)])).await;
+        assert_eq!(said, "1 sleep reading removed: deleted in Apple Health.");
+
+        let db = world.db();
+        let count = |sql: &str| db.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+        assert_eq!(count("SELECT count(*) FROM health_reading"), 6 * 1300);
+        assert_eq!(count("SELECT count(*) FROM health_sleep"), 2);
+        assert_eq!(count("SELECT count(*) FROM health_source"), 1);
+    });
+}
+
+#[test]
+fn a_kind_from_a_later_app_waits_and_holds_nothing_back() {
+    on_a_big_stack(|| async {
+        let world = world("app-later").await;
+        let key = world.header().await;
+        let mut both = app_weights(&[("A", ago(2), 81.4)]);
+        both["metrics"].as_array_mut().unwrap().push(json!({
+            "name": "vo2_max", "units": "mL/kg/min", "data": [
+                { "id": uuid(1), "date": app_time(ago(3)), "qty": 41.2, "lat": 12.345_678 },
+                { "date": app_time(ago(4)), "qty": 41.1 },
+            ],
+        }));
+        for said in ["1 weight added.", "1 weight already there."] {
+            assert_eq!(
+                world.page(&key, &both).await,
+                format!(
+                    "{said} vo2_max is new to Personal Coach, so it's kept until an update can use it."
+                )
+            );
+        }
+        let later = world.received().await["later"].clone();
+        assert_eq!(
+            (later.as_array().unwrap().len(), &later[0]["kind"]),
+            (1, &json!("vo2_max"))
+        );
+        let held = || -> Vec<(String, String)> {
+            world
+                .db()
+                .prepare("SELECT units, record FROM health_held")
+                .unwrap()
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        assert_eq!(held().len(), 2);
+        assert!(held().iter().all(|(units, record)| {
+            units == "mL/kg/min" && record.contains("\"qty\":41.") && !record.contains("lat")
+        }));
+        world.page(&key, &gone("vo2_max", &[&uuid(1)])).await;
+        assert_eq!(held().len(), 1);
+    });
+}
+
+#[test]
+fn what_was_dropped_before_is_asked_for_until_it_comes_again() {
+    on_a_big_stack(|| async {
+        let world = world("app-dropped").await;
+        let key = world.header().await;
+        world
+            .page(&key, &app_metric("heart_rate", "count/min", vec![beat(1)]))
+            .await;
+        world
+            .db()
+            .execute("UPDATE health_receipt SET dropped_until = received_at", [])
+            .unwrap();
+        let send_again = async || world.received().await["received"][0]["sendAgain"].clone();
+        assert_eq!(send_again().await, true);
+        // What is new since doesn't fill the gap.
+        world
+            .page(&key, &app_metric("heart_rate", "count/min", vec![beat(2)]))
+            .await;
+        assert_eq!(send_again().await, true);
+        world
+            .page(
+                &key,
+                &app_metric("heart_rate", "count/min", vec![beat(60 * 24 * 20)]),
+            )
+            .await;
+        assert_eq!(send_again().await, false);
     });
 }

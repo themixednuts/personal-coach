@@ -20,10 +20,11 @@ use crate::storage::{CoachDb, migrations};
 
 const OLD: &str = "20261222154516_real_warhawk";
 /// Every version there is a database of, `OLD` first.
-const VERSIONS: [&str; 3] = [
+const VERSIONS: [&str; 4] = [
     OLD,
     "20261222162209_silky_captain_america",
     "20261224044128_great_scream",
+    "20261224211851_big_toad",
 ];
 const CHILD: &str = "COACH_UPGRADE_TEST_DATABASE";
 
@@ -292,9 +293,10 @@ fn a_new_database_gets_the_declared_schema_and_no_copy() {
 
 #[test]
 fn every_old_database_keeps_every_row() {
-    for (at, version) in VERSIONS.into_iter().enumerate() {
-        assert_eq!(migrations()[at].tag(), version);
-        keeps_every_row(at, version);
+    for version in VERSIONS {
+        let mut tags = migrations().into_iter();
+        let at = tags.position(|migration| migration.tag() == version);
+        keeps_every_row(at.unwrap(), version);
     }
 }
 
@@ -387,6 +389,27 @@ fn the_kitchen_ledger_keeps_prices_and_what_cooks_took() {
 }
 
 /// The database is exactly what `schema.rs` declares.
+/// Until then the kinds below were answered with success and dropped.
+#[test]
+fn what_was_dropped_before_is_marked() {
+    let place = Place::of("dropped", "20261224211851_big_toad");
+    drop(CoachDb::open(&place.database()).unwrap());
+    let conn = Connection::open(place.database()).unwrap();
+    let marked: String = conn
+        .query_row(
+            "SELECT group_concat(kind, ' ') FROM (SELECT kind FROM health_receipt \
+             WHERE dropped_until = received_at ORDER BY kind)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        marked,
+        "active_energy apple_exercise_time heart_rate heart_rate_variability resting_heart_rate \
+         sleep_analysis step_count"
+    );
+}
+
 fn assert_declared(db: &Drizzle<Schema>) {
     let live = db.introspect().unwrap();
     let diff = diff_with(&live, &Schema::new().to_snapshot(), &DiffOptions::new()).unwrap();

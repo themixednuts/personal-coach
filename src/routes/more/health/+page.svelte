@@ -9,11 +9,11 @@
 	 * the owner is in the other app.
 	 */
 	import { enhance, type SubmitFunction } from '$app/forms';
-	import { Check, ChevronRight, Dumbbell, Scale, Workflow } from '@lucide/svelte';
+	import { Activity, Check, ChevronRight, Dumbbell, Flame, Footprints, Heart, HeartPulse, Moon, Scale, Timer, Workflow } from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
-	import { dayTime } from '#lib/dates.js';
+	import { dayTime, fullDate } from '#lib/dates.js';
 	import { lastUsed } from '#lib/devices.js';
-	import { latestProblem, sentUnused, type Received } from '#lib/health.js';
+	import { healthKinds, inWords, latestProblem, type HealthKind } from '#lib/health.js';
 	import ImportAddress from '#lib/health/ImportAddress.svelte';
 	import { ago } from '#lib/money/labels.js';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
@@ -25,18 +25,29 @@
 
 	let { data, form }: PageProps = $props();
 
-	const kinds = [
-		{ kind: 'weight', name: 'Weight', one: 'weight', many: 'weights', where: '/train/body', icon: Scale },
-		{ kind: 'workout', name: 'Workouts', one: 'workout', many: 'workouts', where: '/train/history', icon: Dumbbell }
-	] as const;
-	const receipt = (kind: Received['kind']) => data.mail?.received.find((r) => r.kind === kind) ?? null;
+	/** Each kind's icon, and where Coach shows it. */
+	const looks: Record<HealthKind, { icon: typeof Scale; where?: string }> = {
+		weight: { icon: Scale, where: '/train/body' },
+		workout: { icon: Dumbbell, where: '/train/history' },
+		sleep_analysis: { icon: Moon },
+		heart_rate: { icon: Heart },
+		resting_heart_rate: { icon: HeartPulse },
+		heart_rate_variability: { icon: Activity },
+		step_count: { icon: Footprints },
+		active_energy: { icon: Flame },
+		apple_exercise_time: { icon: Timer }
+	};
+	const names = (kinds: readonly HealthKind[]) => inWords(kinds.map((kind) => healthKinds[kind]));
+	const here = $derived(data.mail?.received ?? []);
+	const absent = $derived((Object.keys(healthKinds) as HealthKind[]).filter((kind) => !here.some((r) => r.kind === kind)));
+	const again = $derived(here.filter((r) => r.sendAgain).map((r) => r.kind));
+	const later = $derived(data.mail?.later.map(({ kind }) => kind) ?? []);
 	const arrived = $derived(!!data.mail?.received.length);
 	/** The test, until something real arrives after it. */
 	const test = $derived.by(() => {
 		const at = data.mail?.test?.receivedAt;
 		return at && !data.mail?.received.some((r) => r.receivedAt > at) ? at : null;
 	});
-	const unused = $derived(data.mail ? sentUnused(data.mail.unused, data.now) : null);
 
 	// The owner comes back from the app to see whether it worked, or has this page open on the PC.
 	$effect(() => {
@@ -85,6 +96,23 @@
 	<PageHeader title="Apple Health" back={{ href: '/more', label: 'Settings' }} />
 	<p class="pc-sr" role="status">{test ? 'Test received.' : ''}</p>
 
+	{#if again.length}
+		<section aria-labelledby="again-h">
+			<div class="pc-card stack">
+				<h2 class="pc-headline" id="again-h">Send your older data once more</h2>
+				<p class="pc-callout">
+					Coach didn't keep {names(again)} before its last update. All of it is still in Apple Health.
+				</p>
+				<ol class="again">
+					<li>In Actually Free Health Data, tap <b>Destinations</b>, then <b>Webhook</b>.</li>
+					<li>To go back further, change <b>Send history from</b> to an earlier day.</li>
+					<li>Tap <b>Send everything again</b>, then <b>Send again</b>. Keep the app open until it's done.</li>
+				</ol>
+				<p class="pc-callout">Nothing shows twice. This message goes away when the older data is here.</p>
+			</div>
+		</section>
+	{/if}
+
 	<section aria-labelledby="arrived-h">
 		<div class="pc-sh"><h2 class="pc-sh__title" id="arrived-h">What arrived</h2></div>
 		{#if data.mail}
@@ -99,35 +127,33 @@
 						</span>
 					</li>
 				{/if}
-				{#each kinds as { kind, name, one, many, where, icon: Icon } (kind)}
-					{@const last = receipt(kind)}
-					{@const problem = last && latestProblem(last, data.now)}
+				{#each here as last (last.kind)}
+					{@const { icon: Icon, where } = looks[last.kind]}
+					{@const problem = latestProblem(last, data.now)}
 					<li>
-						<a class="pc-row top" href={where}>
+						<svelte:element this={where ? 'a' : 'div'} class="pc-row top" href={where}>
 							<span class="pc-row__lead"><Icon size={20} aria-hidden="true" /></span>
 							<span class="pc-row__body">
-								<span class="pc-row__title">{name}</span>
-								{#if last}
-									<span class="pc-row__sub">Last received {ago(last.receivedAt, data.now)}, {dayTime(last.receivedAt)}</span>
-									<span class="pc-row__meta">
-										{last.kept
-											? `${last.kept} ${last.kept === 1 ? one : many} here from Apple Health${last.newestAt ? `, newest ${dayTime(last.newestAt)}` : ''}`
-											: `No ${many} here from Apple Health`}
-									</span>
-									{#if problem}<span class="pc-error">{dayTime(problem.at)}: {problem.text}</span>{/if}
-								{:else}
-									<span class="pc-row__sub">Nothing received yet</span>
-								{/if}
+								<span class="pc-row__title">{healthKinds[last.kind]}</span>
+								<span class="pc-row__sub">Last received {ago(last.receivedAt, data.now)}, {dayTime(last.receivedAt)}</span>
+								<span class="pc-row__meta">
+									{last.oldestAt && last.newestAt ? `From ${fullDate(last.oldestAt)}, newest ${dayTime(last.newestAt)}` : 'None of it is here now'}
+								</span>
+								{#if problem}<span class="pc-error">{dayTime(problem.at)}: {problem.text}</span>{/if}
 							</span>
-							<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
-						</a>
+							{#if where}<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />{/if}
+						</svelte:element>
 					</li>
+				{:else}
+					<li class="pc-row"><span class="pc-row__body"><span class="pc-row__sub">Nothing received yet</span></span></li>
 				{/each}
 			</ul>
-			{#if unused}
+			{#if here.length && absent.length}
+				<p class="pc-section-note">Nothing received yet: {names(absent)}.</p>
+			{/if}
+			{#if later.length}
 				<p class="pc-section-note">
-					The app also sends {unused}. Coach doesn't use that yet and keeps none of it. To stop it, tap Webhook under Destinations in the app
-					and turn it off under Send.
+					The app also sent something new to Coach: {later.join(', ')}. It's kept, without any places in it, until an update of Coach can use it.
 				</p>
 			{/if}
 		{:else}
@@ -151,7 +177,7 @@
 					</li>
 					<li>
 						<h3>Pick your data</h3>
-						<p>Turn off everything except <b>Workouts</b> and <b>Body weight</b>. Leave <b>Include GPS routes</b> off.</p>
+						<p>Leave every type on. Leave <b>Include GPS routes</b> off: Coach never keeps those.</p>
 						<p>Tap <b>Allow Health access</b>, then turn on everything iOS lists and allow it.</p>
 					</li>
 					<li>
@@ -186,8 +212,8 @@
 					<li>
 						<h3>Save</h3>
 						<p>
-							<b>Send history from</b> starts 30 days back. Pick an earlier day if you want more, then tap <b>Save</b> at the top. Your weight and
-							workouts start to arrive.
+							<b>Send history from</b> starts 30 days back. Pick an earlier day if you want more, then tap <b>Save</b> at the top. Your data
+							starts to arrive. Years of it take a while, so keep the app open.
 						</p>
 					</li>
 				</ol>
@@ -228,10 +254,10 @@
 		<div class="pc-sh"><h2 class="pc-sh__title" id="know-h">Good to know</h2></div>
 		<ul class="pc-card know">
 			<li>New data comes by itself when iOS lets the app run, and Tailscale has to be on. To send it right away, open the app.</li>
-			<li>A weight or workout you delete in Apple Health goes away here too. What you log in Coach yourself never does.</li>
-			<li>One you remove here stays removed. Apple Health keeps its own copy.</li>
+			<li>What you delete in Apple Health goes away here too. What you log in Coach yourself never does.</li>
+			<li>A weight or workout you remove here stays removed. Apple Health keeps its own copy.</li>
 			<li>A workout you also logged in Train shows with that session and counts once.</li>
-			<li>Coach doesn't use sleep, steps, heart rate or the other types yet. It never keeps GPS routes.</li>
+			<li>Coach keeps every type the app sends, but doesn't plan with sleep, steps, heart rate and the others yet. It never keeps GPS routes.</li>
 		</ul>
 	</section>
 
@@ -355,6 +381,13 @@
 		color: var(--ink-2);
 		font-size: 14px;
 		line-height: 20px;
+	}
+	.again {
+		display: grid;
+		gap: var(--space-2);
+		padding-left: var(--space-5);
+		font-size: 15px;
+		line-height: 22px;
 	}
 	.know {
 		display: grid;

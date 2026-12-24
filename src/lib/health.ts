@@ -1,7 +1,22 @@
 /** What arrived from Apple Health, in words. Unknown measures are said to be unknown, never zero. */
 
+/** Every kind Coach keeps, in the order it lists them, with what each is called. */
+export const healthKinds = {
+	weight: 'Weight',
+	workout: 'Workouts',
+	sleep_analysis: 'Sleep',
+	heart_rate: 'Heart rate',
+	resting_heart_rate: 'Resting heart rate',
+	heart_rate_variability: 'Heart rate variability',
+	step_count: 'Steps',
+	active_energy: 'Active energy',
+	apple_exercise_time: 'Exercise minutes'
+} as const;
+
+export type HealthKind = keyof typeof healthKinds;
+
 export type Received = {
-	readonly kind: 'weight' | 'workout';
+	readonly kind: HealthKind;
 	readonly receivedAt: string;
 	/** The paired device's name when it sent this. */
 	readonly sender: string | null;
@@ -9,16 +24,18 @@ export type Received = {
 	readonly answer: string;
 	readonly problem: string | null;
 	readonly problemAt: string | null;
-	/** How many from Apple Health are here now. */
-	readonly kept: number;
+	/** When the oldest and the newest that is here now was measured or started. */
+	readonly oldestAt: string | null;
 	readonly newestAt: string | null;
+	/** Some of it came before Coach kept this kind, and hasn't come again. */
+	readonly sendAgain: boolean;
 };
 
 /** Everything Settings › Apple Health shows of what arrived. */
 export type HealthMail = {
 	readonly received: readonly Received[];
 	readonly test: { readonly receivedAt: string; readonly sender: string | null } | null;
-	readonly unused: readonly { readonly name: string; readonly receivedAt: string }[];
+	readonly later: readonly { readonly kind: string; readonly receivedAt: string }[];
 };
 
 export type HealthWorkout = {
@@ -42,14 +59,10 @@ const thisWeek = (at: string, now: number) => now - Date.parse(at) < weekMs;
 export const latestProblem = ({ problem, problemAt }: Received, now: number) =>
 	problem && problemAt && thisWeek(problemAt, now) ? { text: problem, at: problemAt } : null;
 
-/** What the app has lately sent for nothing: "heart rate, steps and sleep". */
-export function sentUnused(unused: HealthMail['unused'], now: number) {
-	const names = unused
-		.filter(({ receivedAt }) => thisWeek(receivedAt, now))
-		.map(({ name }) => name.toLowerCase());
-	return names.length > 1
-		? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
-		: (names[0] ?? null);
+/** "heart rate, steps and sleep" */
+export function inWords(names: readonly string[]) {
+	const all = names.map((name) => name.toLowerCase());
+	return all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : (all[0] ?? '');
 }
 
 /** "141 bpm average, 176 highest", with what is known of the two. */

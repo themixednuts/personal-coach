@@ -1307,13 +1307,89 @@ pub struct HealthSample {
 #[SQLiteIndex(name = "health_sample_weight")]
 pub struct HealthSampleWeight(HealthSample::body_weight_id);
 
-/// The latest of each kind from Apple Health, for Settings > Apple Health: what was imported,
-/// a test, and what came along unused (`coach_core::health_import::app::Unused`).
+/// One number over time from Apple Health, as it was measured (`health::readings` says why each
+/// one is kept). Times are whole seconds since 1970, and `value` is in thousandths of the kind's
+/// unit (`coach_core::health_import::Kind::unit`): there are millions of these. A row never changes.
+#[SQLiteTable(
+    without_rowid,
+    check(name = "health_reading_span", expr = "ended_at > started_at")
+)]
+pub struct HealthReading {
+    /// 1 heart rate, 2 resting heart rate, 3 heart rate variability, 4 steps, 5 active energy,
+    /// 6 exercise minutes.
+    #[column(primary, check = "kind BETWEEN 1 AND 6")]
+    pub kind: i64,
+    #[column(primary)]
+    pub started_at: i64,
+    /// Apple Health's own identifier.
+    #[column(primary, check = "length(id) = 16")]
+    pub id: Vec<u8>,
+    /// NULL: it is of one moment.
+    pub ended_at: Option<i64>,
+    #[column(check = "value >= 0")]
+    pub value: i64,
+    #[column(references = HealthSource::id)]
+    pub source_id: Option<i64>,
+}
+
+/// One stretch of a night, as one device or app saw it. Times as in `HealthReading`.
+#[SQLiteTable(
+    without_rowid,
+    check(name = "health_sleep_span", expr = "ended_at >= started_at")
+)]
+pub struct HealthSleep {
+    #[column(primary)]
+    pub started_at: i64,
+    /// Apple Health's own identifier.
+    #[column(primary, check = "length(id) = 16")]
+    pub id: Vec<u8>,
+    pub ended_at: i64,
+    /// inBed, asleep, core, deep, rem or awake, or a later word of the app's.
+    #[column(check = "length(stage) BETWEEN 1 AND 40")]
+    pub stage: String,
+    #[column(references = HealthSource::id)]
+    pub source_id: Option<i64>,
+}
+
+/// The watch, phone or app a sample came from.
+#[SQLiteTable]
+pub struct HealthSource {
+    #[column(primary)]
+    pub id: i64,
+    #[column(unique, check = "length(name) BETWEEN 1 AND 120")]
+    pub name: String,
+}
+
+/// Identifiers of samples that were deleted in Apple Health, so a late copy doesn't come back.
+/// Those of weights and workouts are in `HealthSample`.
+#[SQLiteTable(without_rowid)]
+pub struct HealthDeleted {
+    #[column(primary, check = "length(id) = 16")]
+    pub id: Vec<u8>,
+}
+
+/// What came of a kind this version can't read, as it came but without places, for the version
+/// that can.
+#[SQLiteTable(without_rowid)]
+pub struct HealthHeld {
+    /// The app's name for it.
+    #[column(primary, check = "length(kind) BETWEEN 1 AND 100")]
+    pub kind: String,
+    /// Apple Health's identifier, or a hash of the record when it has none.
+    #[column(primary, check = "length(id) BETWEEN 1 AND 100")]
+    pub id: String,
+    pub units: String,
+    #[column(check = "json_valid(record)")]
+    pub record: String,
+    pub received_at: String,
+}
+
+/// The latest of each kind from Apple Health, for Settings > Apple Health, and of a test.
 #[SQLiteTable(without_rowid)]
 pub struct HealthReceipt {
     #[column(
         primary,
-        check = "kind IN ('weight', 'workout', 'test', 'heart_rate', 'resting_heart_rate', 'heart_rate_variability', 'step_count', 'active_energy', 'apple_exercise_time', 'sleep_analysis', 'other')"
+        check = "kind IN ('weight', 'workout', 'sleep_analysis', 'heart_rate', 'resting_heart_rate', 'heart_rate_variability', 'step_count', 'active_energy', 'apple_exercise_time', 'test')"
     )]
     pub kind: String,
     pub received_at: String,
@@ -1324,6 +1400,9 @@ pub struct HealthReceipt {
     /// The latest answer that refused or left out something.
     pub problem: Option<String>,
     pub problem_at: Option<String>,
+    /// Until then this kind was answered with success and not kept, so the app has to send it
+    /// again.
+    pub dropped_until: Option<String>,
 }
 
 /// Explicit owner check-off for a schedule block (`PUT/DELETE /v1/schedule/blocks/{id}/done`).
@@ -1539,6 +1618,11 @@ pub struct Schema {
     pub health_workout_started: HealthWorkoutStarted,
     pub health_sample: HealthSample,
     pub health_sample_weight: HealthSampleWeight,
+    pub health_reading: HealthReading,
+    pub health_sleep: HealthSleep,
+    pub health_source: HealthSource,
+    pub health_deleted: HealthDeleted,
+    pub health_held: HealthHeld,
     pub health_receipt: HealthReceipt,
     pub schedule_block_done: ScheduleBlockDone,
     pub cook: Cook,

@@ -3,9 +3,9 @@ import { assert, describe, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import {
 	besideSessions,
+	inWords,
 	latestProblem,
 	measures,
-	sentUnused,
 	type HealthWorkout
 } from '#lib/health.js';
 import { fakeCoachApi, json } from './effect/testing.js';
@@ -30,11 +30,16 @@ const receipt = {
 	answer: '1 workout added.',
 	problem: '1 workout refused.',
 	problemAt: '2026-12-05T18:09:58.000Z',
-	kept: 3,
-	newestAt: run.startedAt
+	oldestAt: run.startedAt,
+	newestAt: run.startedAt,
+	sendAgain: false
 };
 
-const mail = { received: [receipt], test: null, unused: [] };
+const mail = {
+	received: [receipt],
+	test: null,
+	later: [{ kind: 'vo2_max', receivedAt: run.startedAt }]
+};
 
 describe('calls to /v1/health', () => {
 	it.effect('reads what arrived and the workouts, and removes one', () =>
@@ -89,15 +94,9 @@ it('a problem shows for a week, with its own time', () => {
 	assert.isNull(latestProblem({ ...receipt, problem: null, problemAt: null }, now));
 });
 
-it('names what was sent for nothing in the last week', () => {
-	const now = Date.parse('2026-12-10T18:00:00Z');
-	const at = (name: string, receivedAt: string) => ({ name, receivedAt });
-	const steps = at('Steps', '2026-12-10T17:00:00Z');
-	const sleep = at('Sleep', '2026-12-09T17:00:00Z');
-	const old = at('Heart rate', '2026-11-09T17:00:00Z');
-	assert.isNull(sentUnused([old], now));
-	assert.strictEqual(sentUnused([old, steps], now), 'steps');
-	assert.strictEqual(sentUnused([steps, sleep], now), 'steps and sleep');
-	const three = [at('Heart rate', steps.receivedAt), steps, sleep];
-	assert.strictEqual(sentUnused(three, now), 'heart rate, steps and sleep');
+it('lists kinds as a sentence would', () => {
+	assert.strictEqual(inWords([]), '');
+	assert.strictEqual(inWords(['Steps']), 'steps');
+	assert.strictEqual(inWords(['Steps', 'Sleep']), 'steps and sleep');
+	assert.strictEqual(inWords(['Heart rate', 'Steps', 'Sleep']), 'heart rate, steps and sleep');
 });

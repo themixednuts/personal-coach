@@ -10,10 +10,17 @@
 //! ```
 //!
 //! Every record has Apple Health's own `id`. "Send test" sends the same shape, empty, with
-//! `"test": true`. The app may add fields, so ones that aren't known are skipped. A workout's
-//! GPS `route` is one of them: it is passed over while reading and never held.
+//! `"test": true`.
+//!
+//! The app moves past whatever is answered with success and never sends it again by itself, and an
+//! error holds back every kind that comes after. So a kind Personal Coach doesn't know yet, or one
+//! in a unit it doesn't know, is neither dropped nor refused: it is handed on as it came (`Held`),
+//! to be read by a later version.
+//!
+//! Places are the exception. A workout's GPS `route`, and anything else named like a place, is
+//! passed over while reading and never held.
 
-use std::{collections::BTreeSet, fmt};
+use std::{collections::BTreeMap, fmt};
 
 use jiff::Timestamp;
 use serde::{
@@ -21,15 +28,18 @@ use serde::{
     de::{IgnoredAny, MapAccess, SeqAccess, Visitor},
 };
 use serde_json::{Map, Value};
+use uuid::Uuid;
 
 use super::{
-    Batch, CLOCK_SLACK, Kind, Readings, Refusal, Unreadable, WeightReading, WorkoutReading,
-    body_weight, identifier, possible, quoted, span, whole, words,
+    Batch, CLOCK_SLACK, Kind, Measured, Readings, Refusal, SleepStretch, Unreadable, WeightReading,
+    WorkoutReading, body_weight, identifier, possible, quoted, span, whole, words,
 };
 
 const FORMAT: &str = "open-health-export/v1";
 const WEIGHT: &str = "weight_body_mass";
 const WORKOUTS: &str = "workouts";
+/// Beyond any day's steps, so only a mistake is refused.
+const MOST: f64 = 1_000_000.0;
 
 /// One request: a page of what is new since the last one that was answered with success.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -37,93 +47,134 @@ pub struct Page {
     /// "Send test" was pressed. Nothing else is in it.
     pub test: bool,
     pub batches: Vec<Batch>,
-    /// What came along that Personal Coach has no use for yet.
-    pub unused: BTreeSet<Unused>,
+    pub held: Vec<Held>,
 }
 
-/// Kinds the app can send that Personal Coach doesn't keep yet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Unused {
-    HeartRate,
-    RestingHeartRate,
-    HeartRateVariability,
-    Steps,
-    ActiveEnergy,
-    ExerciseMinutes,
-    Sleep,
-    /// One this version doesn't know by name.
-    Other,
+/// Records of one kind that Personal Coach can't read yet, without places.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    /// The app's name for it.
+    pub kind: String,
+    pub units: String,
+    pub records: Vec<HeldRecord>,
+    /// Apple Health's identifiers of what was deleted there.
+    pub deleted: Vec<String>,
 }
 
-impl Unused {
-    pub const ALL: [Self; 8] = [
-        Self::HeartRate,
-        Self::RestingHeartRate,
-        Self::HeartRateVariability,
-        Self::Steps,
-        Self::ActiveEnergy,
-        Self::ExerciseMinutes,
-        Self::Sleep,
-        Self::Other,
-    ];
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldRecord {
+    /// `None` when it came without one.
+    pub id: Option<String>,
+    pub json: String,
+}
 
-    /// The app's name for it in a page.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::HeartRate => "heart_rate",
-            Self::RestingHeartRate => "resting_heart_rate",
-            Self::HeartRateVariability => "heart_rate_variability",
-            Self::Steps => "step_count",
-            Self::ActiveEnergy => "active_energy",
-            Self::ExerciseMinutes => "apple_exercise_time",
-            Self::Sleep => "sleep_analysis",
-            Self::Other => "other",
-        }
-    }
-
-    /// What the app's own switch for it says.
-    pub fn title(self) -> &'static str {
-        match self {
-            Self::HeartRate => "Heart rate",
-            Self::RestingHeartRate => "Resting heart rate",
-            Self::HeartRateVariability => "Heart rate variability",
-            Self::Steps => "Steps",
-            Self::ActiveEnergy => "Active energy",
-            Self::ExerciseMinutes => "Exercise minutes",
-            Self::Sleep => "Sleep",
-            Self::Other => "Something new",
-        }
-    }
-
-    fn sent(name: &str) -> Self {
-        Self::ALL
+/// What the app calls each kind.
+fn known(name: &str) -> Option<Kind> {
+    match name {
+        WEIGHT => Some(Kind::Weight),
+        WORKOUTS => Some(Kind::Workout),
+        _ => Kind::ALL
             .into_iter()
-            .find(|kind| kind.as_str() == name)
-            .unwrap_or(Self::Other)
+            .find(|kind| kind.as_str() == name && !matches!(kind, Kind::Weight | Kind::Workout)),
+    }
+}
+
+/// Whether a field or a kind with this name says where someone was.
+fn is_place(name: &str) -> bool {
+    let name: String = name
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    ["route", "location", "coordinate", "gps", "polyline", "latl"]
+        .iter()
+        .any(|part| name.contains(part))
+        || name.starts_with("geo")
+        || [
+            "lat",
+            "lon",
+            "lng",
+            "long",
+            "latitude",
+            "longitude",
+            "alt",
+            "altitude",
+            "place",
+            "address",
+        ]
+        .contains(&name.as_str())
+}
+
+fn without_places(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            fields.retain(|name, _| !is_place(name));
+            fields.values_mut().for_each(without_places);
+        }
+        Value::Array(items) => items.iter_mut().for_each(without_places),
+        _ => {}
     }
 }
 
 // ---- The request ----
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Default)]
 struct Body {
-    #[serde(default)]
     exported_at: Option<String>,
-    #[serde(default)]
     test: bool,
-    #[serde(default)]
     workouts: Vec<Record>,
-    #[serde(default)]
     metrics: Vec<Series>,
-    #[serde(default)]
-    sleep: Vec<IgnoredAny>,
-    #[serde(default)]
+    sleep: Vec<Record>,
     deleted: Vec<Record>,
+    /// Lists and objects this version doesn't know.
+    others: Vec<(String, Value)>,
+}
+
+impl<'de> Deserialize<'de> for Body {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Parts;
+        impl<'de> Visitor<'de> for Parts {
+            type Value = Body;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a page")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Body, A::Error> {
+                let mut body = Body::default();
+                while let Some(name) = map.next_key::<String>()? {
+                    match name.as_str() {
+                        "exportedAt" => body.exported_at = map.next_value()?,
+                        "test" => body.test = map.next_value()?,
+                        "workouts" => body.workouts = map.next_value()?,
+                        "metrics" => body.metrics = map.next_value()?,
+                        "sleep" => body.sleep = map.next_value()?,
+                        "deleted" => body.deleted = map.next_value()?,
+                        "schema" | "app" | "batch" => {
+                            map.next_value::<IgnoredAny>()?;
+                        }
+                        place if is_place(place) => {
+                            map.next_value::<IgnoredAny>()?;
+                        }
+                        _ => {
+                            let mut value: Value = map.next_value()?;
+                            without_places(&mut value);
+                            if value.is_array() || value.is_object() {
+                                body.others.push((name, value));
+                            }
+                        }
+                    }
+                }
+                Ok(body)
+            }
+        }
+        deserializer.deserialize_map(Parts)
+    }
 }
 
 #[derive(Deserialize)]
 struct Series {
+    #[serde(default)]
     name: String,
     #[serde(default)]
     units: String,
@@ -131,24 +182,10 @@ struct Series {
     data: Vec<Record>,
 }
 
-/// One record, with only the fields that are read. Values keep whatever type they came with, so
-/// one that is wrong costs its own record and not the page.
+/// One record, without places. Values keep whatever type they came with, so one that is wrong
+/// costs its own record and not the page.
 #[derive(Debug, Default)]
 struct Record(Map<String, Value>);
-
-const FIELDS: [&str; 11] = [
-    "id",
-    "type",
-    "start",
-    "end",
-    "date",
-    "qty",
-    "activeKcal",
-    "distanceKm",
-    "avgHr",
-    "maxHr",
-    "source",
-];
 
 impl<'de> Deserialize<'de> for Record {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -169,10 +206,12 @@ impl<'de> Visitor<'de> for Fields {
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Record, A::Error> {
         let mut fields = Map::new();
         while let Some(name) = map.next_key::<String>()? {
-            if FIELDS.contains(&name.as_str()) {
-                fields.insert(name, map.next_value()?);
-            } else {
+            if is_place(&name) {
                 map.next_value::<IgnoredAny>()?;
+            } else {
+                let mut value = map.next_value()?;
+                without_places(&mut value);
+                fields.insert(name, value);
             }
         }
         Ok(Record(fields))
@@ -217,15 +256,41 @@ impl Record {
         identifier(self.text("id").unwrap_or_default())
     }
 
-    fn moment(&self, field: &str, latest: Timestamp) -> Result<Timestamp, String> {
+    fn uuid(&self) -> Result<Uuid, String> {
+        Uuid::try_parse(&self.id()?)
+            .map_err(|_| "Its “id” isn't an Apple Health identifier.".into())
+    }
+
+    fn source(&self) -> Option<String> {
+        words(self.text("source")?, 120)
+    }
+
+    fn date(&self, field: &str) -> Result<Timestamp, String> {
         let text = self.text(field).unwrap_or_default();
         if text.is_empty() {
             return Err("Its date is missing.".into());
         }
-        let at = text
-            .parse()
-            .map_err(|_| format!("The date {} isn't one exact moment.", quoted(text)))?;
-        possible(at, text, latest)
+        text.parse()
+            .map_err(|_| format!("The date {} isn't one exact moment.", quoted(text)))
+    }
+
+    fn moment(&self, field: &str, latest: Timestamp) -> Result<Timestamp, String> {
+        let at = self.date(field)?;
+        possible(at, self.text(field).unwrap_or_default(), latest)
+    }
+
+    /// From when until when, in whole seconds as the app sends them.
+    fn stretch(&self, start: &str, latest: Timestamp) -> Result<(Timestamp, Timestamp), String> {
+        let whole = |at: Timestamp| Timestamp::from_second(at.as_second()).unwrap_or(at);
+        let started_at = whole(self.moment(start, latest)?);
+        let ended_at = match self.0.get("end") {
+            None | Some(Value::Null) => started_at,
+            Some(_) => whole(self.date("end")?),
+        };
+        if ended_at < started_at {
+            return Err("It ends before it starts.".into());
+        }
+        Ok((started_at, ended_at))
     }
 
     /// A measure Apple Health may not have. `scale` turns it into the unit that is kept.
@@ -242,6 +307,13 @@ impl Record {
         }
     }
 
+    fn quantity(&self) -> Result<f64, String> {
+        self.0
+            .get("qty")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| "It has no number.".into())
+    }
+
     /// How a report names it: the owner can't see the page, so its time says more than its place.
     fn which(&self, field: &str, at: usize) -> String {
         self.text(field)
@@ -253,16 +325,42 @@ impl Record {
     }
 
     fn weight(&self, units: &str, latest: Timestamp) -> Result<WeightReading, String> {
-        let amount = self
-            .0
-            .get("qty")
-            .and_then(Value::as_f64)
-            .ok_or("It has no number.")?;
+        let amount = self.quantity()?;
         Ok(WeightReading {
             id: Some(self.id()?),
             measured_at: self.moment("date", latest)?,
             weight_tenths_lb: body_weight(amount, units)?,
-            source: self.text("source").and_then(|text| words(text, 120)),
+            source: self.source(),
+        })
+    }
+
+    /// Kept as it was measured: whether a value makes sense is for whoever reads it to say.
+    fn measured(&self, latest: Timestamp) -> Result<Measured, String> {
+        let amount = self.quantity()?;
+        if !(0.0..=MOST).contains(&amount) {
+            return Err(format!("{amount} isn't likely."));
+        }
+        let (started_at, ended_at) = self.stretch("date", latest)?;
+        Ok(Measured {
+            id: self.uuid()?,
+            started_at,
+            ended_at: (ended_at > started_at).then_some(ended_at),
+            thousandths: (amount * 1000.0).round() as i64,
+            source: self.source(),
+        })
+    }
+
+    fn sleep(&self, latest: Timestamp) -> Result<SleepStretch, String> {
+        let (started_at, ended_at) = self.stretch("start", latest)?;
+        Ok(SleepStretch {
+            id: self.uuid()?,
+            started_at,
+            ended_at,
+            stage: self
+                .text("stage")
+                .and_then(|text| words(text, 40))
+                .ok_or("Its “stage” is empty.")?,
+            source: self.source(),
         })
     }
 
@@ -293,9 +391,33 @@ impl Record {
             avg_bpm: keep("average heart rate", "avgHr", 1.0, super::MOST_BPM),
             max_bpm: keep("maximum heart rate", "maxHr", 1.0, super::MOST_BPM),
             distance_m: keep("distance", "distanceKm", 1000.0, super::MOST_METRES),
-            source: self.text("source").and_then(|text| words(text, 120)),
+            source: self.source(),
         })
     }
+
+    fn held(self) -> HeldRecord {
+        HeldRecord {
+            id: self.id().ok(),
+            json: Value::Object(self.0).to_string(),
+        }
+    }
+}
+
+/// Reads every record. One that can't be read is named by `field`, its start.
+fn sort_out<T>(
+    records: &[Record],
+    field: &str,
+    mut read: impl FnMut(&Record, &str) -> Result<T, String>,
+) -> (Vec<T>, Vec<Refusal>) {
+    let (mut readings, mut refused) = (Vec::with_capacity(records.len()), Vec::new());
+    for (at, record) in records.iter().enumerate() {
+        let which = record.which(field, at);
+        match read(record, &which) {
+            Ok(reading) => readings.push(reading),
+            Err(reason) => refused.push(Refusal { which, reason }),
+        }
+    }
+    (readings, refused)
 }
 
 /// Reads one page. Its refusals are for good: the app doesn't send a page again once it is
@@ -324,72 +446,71 @@ pub(super) fn read(format: &str, body: &[u8], now: Timestamp) -> Result<Page, Un
         + CLOCK_SLACK;
 
     let mut page = Page::default();
-    if !body.sleep.is_empty() {
-        page.unused.insert(Unused::Sleep);
-    }
-
     let mut left_out = Vec::new();
-    let mut refused = Vec::new();
-    let mut workouts = Vec::new();
-    for (at, sent) in body.workouts.iter().enumerate() {
-        let which = sent.which("start", at);
-        let read = sent.workout(latest, |what, reason| {
+    let (workouts, refused) = sort_out(&body.workouts, "start", |record, which| {
+        record.workout(latest, |what, reason| {
             left_out.push(format!("{which} has no {what}: {reason}"));
-        });
-        match read {
-            Ok(workout) => workouts.push(workout),
-            Err(reason) => refused.push(Refusal { which, reason }),
-        }
-    }
+        })
+    });
     page.add(Batch {
-        kind: Kind::Workout,
         readings: Readings::Workout(workouts),
-        deleted: Vec::new(),
         refused,
         left_out,
+        ..Batch::empty(Kind::Workout)
     });
-
-    let mut refused = Vec::new();
-    let mut weights = Vec::new();
-    for series in &body.metrics {
-        if series.name != WEIGHT {
-            if !series.data.is_empty() {
-                page.unused.insert(Unused::sent(&series.name));
+    let (sleep, refused) = sort_out(&body.sleep, "start", |record, _| record.sleep(latest));
+    page.add(Batch {
+        readings: Readings::Sleep(sleep),
+        refused,
+        ..Batch::empty(Kind::Sleep)
+    });
+    for series in body.metrics {
+        match known(&series.name) {
+            Some(Kind::Weight) => {
+                let (weights, refused) = sort_out(&series.data, "date", |record, _| {
+                    record.weight(&series.units, latest)
+                });
+                page.add(Batch {
+                    readings: Readings::Weight(weights),
+                    refused,
+                    ..Batch::empty(Kind::Weight)
+                });
             }
-            continue;
-        }
-        for sent in &series.data {
-            match sent.weight(&series.units, latest) {
-                Ok(weight) => weights.push(weight),
-                Err(reason) => refused.push(Refusal {
-                    which: sent.which("date", weights.len() + refused.len()),
-                    reason,
-                }),
+            Some(kind) if kind.unit() == Some(series.units.as_str()) => {
+                let (measured, refused) =
+                    sort_out(&series.data, "date", |record, _| record.measured(latest));
+                page.add(Batch {
+                    readings: Readings::Measured(measured),
+                    refused,
+                    ..Batch::empty(kind)
+                });
             }
+            _ => page.hold(&series.name, &series.units, series.data),
         }
     }
-    page.add(Batch {
-        kind: Kind::Weight,
-        readings: Readings::Weight(weights),
-        deleted: Vec::new(),
-        refused,
-        left_out: Vec::new(),
-    });
-
-    for gone in &body.deleted {
-        let kind = match gone.text("type") {
-            Some(WORKOUTS) => Kind::Workout,
-            Some(WEIGHT) => Kind::Weight,
-            // Nothing of any other kind was kept.
-            _ => continue,
+    for (name, value) in body.others {
+        let records = match value {
+            Value::Array(items) => items,
+            one => vec![one],
         };
-        let Ok(id) = gone.id() else { continue };
-        match page.batches.iter_mut().find(|batch| batch.kind == kind) {
-            Some(batch) => batch.deleted.push(id),
-            None => page.batches.push(Batch {
-                deleted: vec![id],
-                ..Batch::empty(kind)
-            }),
+        let records = records.into_iter().map(|record| match record {
+            Value::Object(fields) => Record(fields),
+            bare => Record(Map::from_iter([("value".to_owned(), bare)])),
+        });
+        page.hold(&name, "", records.collect());
+    }
+
+    let mut gone: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for record in &body.deleted {
+        if let (Some(name), Ok(id)) = (record.text("type"), record.id()) {
+            gone.entry(name).or_default().push(id);
+        }
+    }
+    for (name, ids) in gone {
+        match known(name) {
+            Some(kind) => page.batch(kind).deleted = ids,
+            None if is_place(name) => {}
+            None => page.held(name).deleted = ids,
         }
     }
     Ok(page)
@@ -401,6 +522,42 @@ impl Page {
         if !batch.readings.is_empty() || !batch.refused.is_empty() {
             self.batches.push(batch);
         }
+    }
+
+    fn batch(&mut self, kind: Kind) -> &mut Batch {
+        let at = self.batches.iter().position(|batch| batch.kind == kind);
+        let at = at.unwrap_or_else(|| {
+            self.batches.push(Batch::empty(kind));
+            self.batches.len() - 1
+        });
+        &mut self.batches[at]
+    }
+
+    fn held(&mut self, name: &str) -> &mut Held {
+        let kind = words(name, 100).unwrap_or_else(|| "unnamed".into());
+        let at = self.held.iter().position(|held| held.kind == kind);
+        let at = at.unwrap_or_else(|| {
+            self.held.push(Held {
+                kind,
+                ..Held::default()
+            });
+            self.held.len() - 1
+        });
+        &mut self.held[at]
+    }
+
+    fn hold(&mut self, name: &str, units: &str, records: Vec<Record>) {
+        let records: Vec<HeldRecord> = records
+            .into_iter()
+            .filter(|record| !record.0.is_empty())
+            .map(Record::held)
+            .collect();
+        if is_place(name) || records.is_empty() {
+            return;
+        }
+        let held = self.held(name);
+        held.units = words(units, 40).unwrap_or_default();
+        held.records.extend(records);
     }
 }
 
@@ -440,7 +597,7 @@ mod tests {
             .iter()
             .find_map(|batch| match &batch.readings {
                 Readings::Weight(readings) => Some(readings.as_slice()),
-                Readings::Workout(_) => None,
+                _ => None,
             })
             .unwrap_or_default()
     }
@@ -450,7 +607,7 @@ mod tests {
             .iter()
             .find_map(|batch| match &batch.readings {
                 Readings::Workout(readings) => Some(readings.as_slice()),
-                Readings::Weight(_) => None,
+                _ => None,
             })
             .unwrap_or_default()
     }
@@ -472,13 +629,41 @@ mod tests {
                 source: Some("Apple Watch".into()),
             }]
         );
+        let kinds: Vec<Kind> = page.batches.iter().map(|batch| batch.kind).collect();
         assert_eq!(
-            page.unused.iter().copied().collect::<Vec<_>>(),
-            [Unused::HeartRate, Unused::Steps, Unused::Sleep]
+            kinds,
+            [Kind::Workout, Kind::Sleep, Kind::HeartRate, Kind::Steps]
         );
-        // The heart rate sample it deletes was never kept.
-        assert_eq!(page.batches.len(), 1);
-        assert!(page.batches[0].refused.is_empty() && page.batches[0].left_out.is_empty());
+        assert!(page.held.is_empty());
+        assert!(
+            page.batches
+                .iter()
+                .all(|batch| batch.refused.is_empty() && batch.left_out.is_empty())
+        );
+        assert_eq!(
+            page.batches[1].readings,
+            Readings::Sleep(vec![SleepStretch {
+                id: "B7C8D9E0-1111-4222-8333-444455556666".parse().unwrap(),
+                started_at: "2026-12-14T06:10:00Z".parse().unwrap(),
+                ended_at: "2026-12-14T06:45:00Z".parse().unwrap(),
+                stage: "deep".into(),
+                source: Some("Apple Watch".into()),
+            }])
+        );
+        assert_eq!(
+            page.batches[2].deleted,
+            ["0C6B1D0E-2F5A-4E7B-9A51-3D3E8F9B6A11"]
+        );
+        assert_eq!(
+            page.batches[3].readings,
+            Readings::Measured(vec![Measured {
+                id: "A1B2C3D4-0000-4000-8000-000000000001".parse().unwrap(),
+                started_at: "2026-12-14T07:00:00Z".parse().unwrap(),
+                ended_at: Some("2026-12-14T07:10:00Z".parse().unwrap()),
+                thousandths: 1_204_000,
+                source: Some("iPhone".into()),
+            }])
+        );
     }
 
     #[test]
@@ -566,37 +751,116 @@ mod tests {
             }]),
             json!([]),
         );
-        body["moods"] = json!([{ "id": "m1" }]);
-        let new = json!({ "name": "vo2_max", "units": "x", "data": [{ "id": "v" }] });
-        body["metrics"].as_array_mut().unwrap().push(new);
-        let page = page(&body);
-        assert_eq!(workouts(&page).len(), 1);
-        assert!(page.batches[0].left_out.is_empty());
-        assert!(page.unused.contains(&Unused::Other));
-        let record: Record = serde_json::from_value(body["workouts"][0].clone()).unwrap();
+        let read = page(&body);
+        assert_eq!(workouts(&read).len(), 1);
+        assert!(read.batches[0].left_out.is_empty());
+        let record: Record = serde_json::from_value(body["workouts"][0].take()).unwrap();
         assert!(!record.0.contains_key("route"), "{record:?}");
     }
 
     #[test]
-    fn deletions_are_read_for_the_kinds_that_are_kept() {
+    fn a_kind_from_a_later_version_is_held_as_it_came_without_places() {
+        let mut body = sent(json!([]), json!([]));
+        body["metrics"] = json!([
+            { "name": "vo2_max", "units": "mL/kg/min", "data": [
+                { "id": "v1", "date": "2026-12-20T06:00:00Z", "qty": 41.2,
+                  "extra": { "test": "walk", "lat": 1.5 }, "location": [1.5, 2.5] },
+                { "date": "2026-12-20T07:00:00Z", "qty": 41.3 },
+            ] },
+            // A kind it knows, in a unit it doesn't.
+            { "name": "heart_rate", "units": "Hz", "data": [{ "id": "h1", "qty": 1.1 }] },
+            { "name": "workout_routes", "units": "", "data": [{ "id": "r1", "points": [1.5] }] },
+        ]);
+        body["moods"] = json!([{ "id": "m1", "label": "calm" }]);
+        body["routes"] = json!([{ "id": "r1", "points": [1.5] }]);
+        body["timeZone"] = json!("Europe/Lisbon");
+        body["deleted"] = json!([{ "type": "vo2_max", "id": "v0" }]);
+        let page = page(&body);
+        assert!(page.batches.is_empty());
+        let held: Vec<_> = page
+            .held
+            .iter()
+            .map(|held| (held.kind.as_str(), held.units.as_str(), held.records.len()))
+            .collect();
+        assert_eq!(
+            held,
+            [
+                ("vo2_max", "mL/kg/min", 2),
+                ("heart_rate", "Hz", 1),
+                ("moods", "", 1)
+            ]
+        );
+        assert_eq!(page.held[0].deleted, ["V0"]);
+        assert_eq!(page.held[0].records[1].id, None);
+        let record: Value = serde_json::from_str(&page.held[0].records[0].json).unwrap();
+        assert_eq!(
+            record,
+            json!({ "id": "v1", "date": "2026-12-20T06:00:00Z", "qty": 41.2,
+                    "extra": { "test": "walk" } })
+        );
+    }
+
+    #[test]
+    fn measures_are_kept_as_they_came_and_only_mistakes_are_refused() {
+        let id = |n: u32| format!("5E3B7F42-0000-4000-8000-{n:012}");
+        let at = "2026-12-20T06:00:00Z";
+        let mut body = sent(json!([]), json!([]));
+        body["metrics"] = json!([{ "name": "active_energy", "units": "kcal", "data": [
+            { "id": id(1), "date": at, "end": "2026-12-20T06:01:00Z", "qty": 0.123 },
+            { "id": id(2), "date": at, "end": at, "qty": 0 },
+            { "id": id(3), "date": at, "end": "2026-12-20T05:00:00Z", "qty": 1 },
+            { "id": id(4), "date": at, "qty": -1 },
+            { "id": "five", "date": at, "qty": 1 },
+            { "id": id(6), "date": "2031-01-01T00:00:00Z", "qty": 1 },
+            { "id": id(7), "date": at },
+        ] }]);
+        body["sleep"] = json!([
+            { "id": id(8), "start": "2026-12-19T23:00:00Z", "end": at, "stage": "snoring" },
+            { "id": id(10), "start": "2026-12-20T05:59:59.2Z", "end": "2026-12-20T05:59:59.9Z",
+              "stage": "awake" },
+            { "id": id(9), "start": "2026-12-19T23:00:00Z", "end": at },
+        ]);
+        let page = page(&body);
+        let Readings::Sleep(sleep) = &page.batches[0].readings else {
+            panic!()
+        };
+        assert_eq!(sleep[0].stage, "snoring");
+        assert_eq!(sleep[1].started_at, sleep[1].ended_at);
+        assert_eq!((sleep.len(), page.batches[0].refused.len()), (2, 1));
+        let Readings::Measured(energy) = &page.batches[1].readings else {
+            panic!()
+        };
+        let kept: Vec<_> = energy
+            .iter()
+            .map(|one| (one.thousandths, one.ended_at.is_some()))
+            .collect();
+        assert_eq!(kept, [(123, true), (0, false)]);
+        assert_eq!(page.batches[1].refused.len(), 5);
+    }
+
+    #[test]
+    fn deletions_are_read_for_every_kind() {
         let mut body = sent(json!([]), json!([]));
         body["deleted"] = json!([
             { "type": WEIGHT, "id": "d1" }, { "type": "heart_rate", "id": "d2" },
             { "type": WORKOUTS, "id": "d3" }, { "type": WEIGHT }, null,
+            { "type": "workout_routes", "id": "d4" },
         ]);
         let page = page(&body);
         let deleted: Vec<_> = page
             .batches
             .iter()
-            .map(|batch| (batch.kind, batch.deleted.clone()))
+            .map(|batch| (batch.kind, batch.deleted.join(" ")))
             .collect();
         assert_eq!(
             deleted,
             [
-                (Kind::Weight, vec!["D1".to_owned()]),
-                (Kind::Workout, vec!["D3".to_owned()])
+                (Kind::HeartRate, "D2".to_owned()),
+                (Kind::Weight, "D1".to_owned()),
+                (Kind::Workout, "D3".to_owned())
             ]
         );
+        assert!(page.held.is_empty());
     }
 
     #[test]
