@@ -334,7 +334,7 @@
           "path": "/v1/fitness/plan/sets"
         }
       ],
-      "description": "Logs one set: reps for a dynamic exercise or durationSec for a hold, and the load in pounds when there is one. Give rpe only when the owner states it; never estimate it. Pass workoutSessionId to log against the workout in progress.",
+      "description": "Logs one set: reps for a dynamic exercise or durationSec for a hold, and the load when there is one. Give rpe only when the owner states it; never estimate it. Pass workoutSessionId to log against the workout in progress.",
       "exposure": "agents",
       "inputSchema": {
         "additionalProperties": false,
@@ -350,11 +350,33 @@
             "minLength": 1,
             "type": "string"
           },
+          "kind": {
+            "description": "warmup counts toward no total.",
+            "enum": [
+              "work",
+              "warmup"
+            ],
+            "type": "string"
+          },
+          "loadKg": {
+            "description": "Load in kilograms, instead of loadLb.",
+            "maximum": 680.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
           "loadLb": {
             "description": "Load in pounds; leave out for bodyweight.",
             "maximum": 100000.0,
             "minimum": 0.0,
             "type": "number"
+          },
+          "loadMode": {
+            "description": "On a bodyweight exercise: added (a vest or belt) or assisted (taken off by a band or machine).",
+            "enum": [
+              "added",
+              "assisted"
+            ],
+            "type": "string"
           },
           "reps": {
             "maximum": 500,
@@ -372,6 +394,14 @@
             "minimum": 1.0,
             "multipleOf": 0.5,
             "type": "number"
+          },
+          "side": {
+            "description": "For a one-sided set.",
+            "enum": [
+              "left",
+              "right"
+            ],
+            "type": "string"
           },
           "workoutSessionId": {
             "format": "uuid",
@@ -591,7 +621,7 @@
           "path": "/v1/pantry"
         }
       ],
-      "description": "Adds an item to the fridge, freezer or pantry, by name or barcode. The owner can undo it from the toast.",
+      "description": "Adds an item to the fridge, freezer or pantry, by name or barcode. Leave quantity out when the owner didn't say how much; never guess it. The owner can undo it from the toast.",
       "exposure": "agents",
       "inputSchema": {
         "additionalProperties": false,
@@ -648,6 +678,7 @@
             "type": "object"
           },
           "quantity": {
+            "description": "Leave out when it isn't known.",
             "exclusiveMinimum": 0.0,
             "maximum": 10000.0,
             "type": "number"
@@ -665,7 +696,6 @@
           }
         },
         "required": [
-          "quantity",
           "location"
         ],
         "type": "object"
@@ -695,6 +725,686 @@
       "tier": 2,
       "tierName": "log",
       "title": "Add to pantry"
+    },
+    {
+      "annotations": {
+        "consequentialHint": false,
+        "readOnlyHint": true,
+        "untrustedContentHint": true
+      },
+      "calls": [
+        {
+          "method": "GET",
+          "path": "/v1/pantry"
+        }
+      ],
+      "description": "Reads what is in the fridge, freezer and pantry, soonest date first. A null quantity means there is some, but not how much; 0 means it ran out. Use an item's id and version with set_pantry_amount or use_pantry_item.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "location": {
+            "enum": [
+              "fridge",
+              "freezer",
+              "pantry"
+            ],
+            "type": "string"
+          },
+          "q": {
+            "description": "Only items whose name contains this.",
+            "maxLength": 80,
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "list_pantry",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "approximate": {
+                  "type": "boolean"
+                },
+                "expiresOn": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "leftovers": {
+                  "type": "boolean"
+                },
+                "location": {
+                  "enum": [
+                    "fridge",
+                    "freezer",
+                    "pantry"
+                  ],
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "openedOn": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "quantity": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "unit": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "id",
+                "version",
+                "name",
+                "quantity",
+                "approximate",
+                "unit",
+                "location",
+                "expiresOn",
+                "openedOn",
+                "leftovers"
+              ],
+              "type": "object"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "ok": {
+            "const": true
+          },
+          "total": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "ok",
+          "total",
+          "items"
+        ],
+        "type": "object"
+      },
+      "requestId": "none",
+      "route": null,
+      "tier": 1,
+      "tierName": "read",
+      "title": "What is in the kitchen"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "PATCH",
+          "path": "/v1/pantry/{id}"
+        }
+      ],
+      "description": "Corrects how much of an item there is, as the owner says. null means some, but not how much; 0 means it ran out. Set approximate for a rough amount.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "approximate": {
+            "type": "boolean"
+          },
+          "id": {
+            "description": "An item id from list_pantry.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "unit": {
+            "description": "Leave out to keep the item's unit.",
+            "maxLength": 20,
+            "minLength": 1,
+            "type": "string"
+          },
+          "version": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "quantity"
+        ],
+        "type": "object"
+      },
+      "name": "set_pantry_amount",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Set how much is left"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/pantry/{id}/consume"
+        }
+      ],
+      "description": "Takes some of an item out of the kitchen: used, or threwOut. Without an amount, all of it.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "description": "Leave out for all of it.",
+            "exclusiveMinimum": 0.0,
+            "maximum": 100000.0,
+            "type": "number"
+          },
+          "id": {
+            "description": "An item id from list_pantry.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "used",
+              "threwOut"
+            ],
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "unit": {
+            "description": "Leave out for the item's own unit.",
+            "maxLength": 20,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "name": "use_pantry_item",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Use or throw out an item"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/pantry/{id}/eat"
+        }
+      ],
+      "description": "Takes servings of leftovers and logs them to the diary with the recipe's own nutrition, when it is known.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "day": {
+            "description": "The diary day, YYYY-MM-DD; today when left out.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "id": {
+            "description": "A leftovers item id from list_pantry.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "servings": {
+            "maximum": 50.0,
+            "minimum": 0.05,
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "servings"
+        ],
+        "type": "object"
+      },
+      "name": "eat_leftovers",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Eat leftovers"
+    },
+    {
+      "annotations": {
+        "consequentialHint": false,
+        "readOnlyHint": true,
+        "untrustedContentHint": true
+      },
+      "calls": [
+        {
+          "method": "GET",
+          "path": "/v1/shopping"
+        }
+      ],
+      "description": "Reads the shopping list: open lines, then the ones ticked in the last day.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "get_shopping_list",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "quantity": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "recipe": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ticked": {
+                  "type": "boolean"
+                },
+                "unit": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "quantity",
+                "unit",
+                "recipe",
+                "ticked"
+              ],
+              "type": "object"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok",
+          "items"
+        ],
+        "type": "object"
+      },
+      "requestId": "none",
+      "route": null,
+      "tier": 1,
+      "tierName": "read",
+      "title": "The shopping list"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/shopping"
+        }
+      ],
+      "description": "Adds something to buy. Leave the amount out when the owner didn't say it.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "What to buy.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "quantity": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 10000.0,
+            "type": "number"
+          },
+          "ranOut": {
+            "description": "The kitchen ran out of it; not added twice while it is listed.",
+            "type": "boolean"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "unit": {
+            "description": "e.g. each, g, can.",
+            "maxLength": 20,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "add_shopping_item",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Add to the shopping list"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/shopping/{id}/tick"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/shopping/{id}/untick"
+        }
+      ],
+      "description": "Ticks a line as bought, or clears the tick. With a location, what was bought also goes in the kitchen.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "A line id from get_shopping_list.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "location": {
+            "enum": [
+              "fridge",
+              "freezer",
+              "pantry"
+            ],
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "ticked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "ticked"
+        ],
+        "type": "object"
+      },
+      "name": "tick_shopping_item",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Tick off a shopping line"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/shopping/recipes/{recipeId}"
+        }
+      ],
+      "description": "Adds what the open recipe needs and the kitchen lacks to the shopping list. Doing it again adds nothing twice.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "recipeId": {
+            "description": "Defaults to the recipe on screen.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "add_recipe_to_shopping",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": "^/food/recipes/[^/]+(/cook)?$",
+      "tier": 2,
+      "tierName": "log",
+      "title": "Add what a recipe is missing"
     },
     {
       "annotations": {
@@ -774,11 +1484,15 @@
           "path": "/v1/cooking/recipes/{recipeId}/complete"
         }
       ],
-      "description": "Records cooking the open recipe: logs the servings eaten when its nutrition is known and, if deductPantry, takes its ingredients out of the pantry. The owner confirms in the app first.",
+      "description": "Records cooking the open recipe: logs the servings eaten when its nutrition is known and, if deductPantry, takes its ingredients out of the pantry. A recipe cooked in the last hours is refused unless again is true. The owner confirms first.",
       "exposure": "agents",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "again": {
+            "description": "The owner cooked it a second time, not the same time twice.",
+            "type": "boolean"
+          },
           "deductPantry": {
             "type": "boolean"
           },
@@ -961,27 +1675,83 @@
         {
           "method": "PATCH",
           "path": "/v1/pantry/{id}"
-        },
-        {
-          "method": "DELETE",
-          "path": "/v1/pantry/{id}"
         }
       ],
-      "description": "Sets how many of a pantry item are left; 0 removes it (it can be restored).",
+      "description": "Moves an item, or changes its name, its dates or what one of it holds.",
       "exposure": "owner",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "each": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "amount": {
+                    "exclusiveMinimum": 0.0,
+                    "maximum": 100000.0,
+                    "type": "number"
+                  },
+                  "unit": {
+                    "maxLength": 20,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "amount",
+                  "unit"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What one of it holds: 1 can is 400 g."
+          },
+          "expiresOn": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null clears it."
+          },
           "id": {
             "description": "The pantry item.",
             "maxLength": 120,
             "minLength": 1,
             "type": "string"
           },
-          "quantity": {
-            "maximum": 10000.0,
-            "minimum": 0.0,
-            "type": "number"
+          "location": {
+            "enum": [
+              "fridge",
+              "freezer",
+              "pantry"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          },
+          "openedOn": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null when it isn't open."
           },
           "requestId": {
             "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
@@ -995,12 +1765,11 @@
         },
         "required": [
           "id",
-          "version",
-          "quantity"
+          "version"
         ],
         "type": "object"
       },
-      "name": "set_pantry_quantity",
+      "name": "update_pantry_item",
       "outputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -1024,7 +1793,799 @@
       "route": null,
       "tier": 2,
       "tierName": "log",
-      "title": "Change a pantry count"
+      "title": "Edit a pantry item"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/pantry/{id}/check"
+        }
+      ],
+      "description": "Notes that an item is still there as it was recorded.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The pantry item.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "check_pantry_item",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Still there"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/pantry/events/{event}/undo"
+        }
+      ],
+      "description": "Takes back one change to a pantry item, unless something later settled it.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "event": {
+            "description": "The change, from the item's history.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event"
+        ],
+        "type": "object"
+      },
+      "name": "undo_pantry_change",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Undo a pantry change"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/cooking/cooks/{cookId}/undo"
+        }
+      ],
+      "description": "Takes a cooked meal out of the diary and puts back exactly what it took from the kitchen.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cookId": {
+            "description": "The cook.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cookId"
+        ],
+        "type": "object"
+      },
+      "name": "undo_recipe_cook",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 3,
+      "tierName": "confirm",
+      "title": "Undo a cook"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/cooking/cooks/{cookId}/leftovers"
+        }
+      ],
+      "description": "Puts servings of a finished cook in the kitchen.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cookId": {
+            "description": "The cook.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "location": {
+            "enum": [
+              "fridge",
+              "freezer",
+              "pantry"
+            ],
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "servings": {
+            "maximum": 100.0,
+            "minimum": 0.05,
+            "type": "number"
+          }
+        },
+        "required": [
+          "cookId",
+          "servings",
+          "location"
+        ],
+        "type": "object"
+      },
+      "name": "keep_leftovers",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Keep leftovers"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "DELETE",
+          "path": "/v1/shopping/{id}"
+        }
+      ],
+      "description": "Removes a line from the shopping list. It can be restored.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The line.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "remove_shopping_item",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Remove a shopping line"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/shopping/{id}/restore"
+        }
+      ],
+      "description": "Brings back a removed shopping line.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The line.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "restore_shopping_item",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Restore a shopping line"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "PUT",
+          "path": "/v1/fitness/plan/sets/{id}"
+        }
+      ],
+      "description": "Replaces what was logged for a set with what was really done, against the version shown.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "durationSec": {
+            "maximum": 3600,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "id": {
+            "description": "The set.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "kind": {
+            "description": "warmup counts toward no total.",
+            "enum": [
+              "work",
+              "warmup"
+            ],
+            "type": "string"
+          },
+          "loadKg": {
+            "description": "Load in kilograms, instead of loadLb.",
+            "maximum": 680.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "loadLb": {
+            "description": "Load in pounds; leave out for bodyweight.",
+            "maximum": 100000.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "loadMode": {
+            "description": "On a bodyweight exercise: added (a vest or belt) or assisted (taken off by a band or machine).",
+            "enum": [
+              "added",
+              "assisted"
+            ],
+            "type": "string"
+          },
+          "reps": {
+            "maximum": 500,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "rpe": {
+            "description": "The owner's own rating of perceived exertion, 1 to 10 in half steps; leave out when they gave none.",
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "multipleOf": 0.5,
+            "type": "number"
+          },
+          "side": {
+            "description": "For a one-sided set.",
+            "enum": [
+              "left",
+              "right"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version"
+        ],
+        "type": "object"
+      },
+      "name": "correct_training_set",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Correct a set"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "DELETE",
+          "path": "/v1/fitness/plan/sets/{id}"
+        }
+      ],
+      "description": "Removes a logged set; it counts nowhere. It can be restored.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The set.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "remove_training_set",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Remove a set"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/fitness/plan/sets/{id}/restore"
+        }
+      ],
+      "description": "Brings back a removed set.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The set.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "restore_training_set",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Restore a set"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/fitness/plan/sessions/{id}/reopen"
+        }
+      ],
+      "description": "Puts a finished workout back in progress.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The workout.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "reopen_workout",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Reopen a workout"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "DELETE",
+          "path": "/v1/fitness/plan/sessions/{id}"
+        }
+      ],
+      "description": "Removes a workout with its sets; they count nowhere. It can be restored.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The workout.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "remove_workout",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Remove a workout"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/fitness/plan/sessions/{id}/restore"
+        }
+      ],
+      "description": "Brings back a removed workout and the sets removed with it.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The workout.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "restore_workout",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Restore a workout"
     },
     {
       "annotations": {
@@ -1038,7 +2599,7 @@
           "path": "/v1/pantry/{id}"
         }
       ],
-      "description": "Removes a pantry item. It can be restored.",
+      "description": "Removes a pantry item that was never there. It can be restored.",
       "exposure": "owner",
       "inputSchema": {
         "additionalProperties": false,

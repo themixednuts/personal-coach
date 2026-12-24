@@ -203,12 +203,15 @@ fn sets_reps_loads_holds_and_sets_by_reps() {
     let out = w.parse("20 kg for 8 goblet squat");
     assert_eq!(
         one(&out).1,
-        &json!({"exerciseId": "goblet-squat", "reps": 8, "loadLb": 44.1})
+        &json!({"exerciseId": "goblet-squat", "reps": 8, "loadKg": 20.0})
     );
-    assert_eq!(out.proposals[0].assumptions, ["20 kg is 44.1 lb"]);
+    assert_eq!(
+        out.proposals[0].line,
+        "Log a set: Goblet Squat, 8 reps at 20 kg"
+    );
 
     let in_kg = w.parse_with("back squat 5 at 100", None, None, WeightUnit::Kg);
-    assert_eq!(one(&in_kg).1["loadLb"], 220.5);
+    assert_eq!(one(&in_kg).1["loadKg"], 100.0);
     assert!(
         in_kg.proposals[0]
             .assumptions
@@ -335,6 +338,37 @@ fn weight_money_and_pantry() {
         one(&w.parse("bought 2 cans of beans to the fridge")).1,
         &json!({"name": "beans", "quantity": 2.0, "unit": "can", "location": "fridge"})
     );
+}
+
+#[test]
+fn the_shopping_list_takes_what_was_said() {
+    let w = World::new();
+    for (text, input) in [
+        ("add milk to my shopping list", json!({"name": "milk"})),
+        (
+            "put some brown rice on the grocery list",
+            json!({"name": "brown rice"}),
+        ),
+        (
+            "add 2 cans of beans to the shopping list",
+            json!({"name": "beans", "quantity": 2.0, "unit": "can"}),
+        ),
+        (
+            "we ran out of eggs",
+            json!({"name": "eggs", "ranOut": true}),
+        ),
+        (
+            "out of olive oil",
+            json!({"name": "olive oil", "ranOut": true}),
+        ),
+    ] {
+        let out = w.parse(text);
+        assert_eq!(one(&out), ("add_shopping_item", &input), "{text}");
+        assert_eq!(out.rule, Some("P2"));
+    }
+    for text in ["add to my shopping list", "out of", "put it on the shelf"] {
+        assert_ne!(w.parse(text).rule, Some("P2"), "{text}");
+    }
 }
 
 #[test]

@@ -15,7 +15,14 @@ export const globalToolNames = [
 	'log_training_set',
 	'log_body_weight',
 	'log_food',
-	'add_pantry_item'
+	'add_pantry_item',
+	'list_pantry',
+	'set_pantry_amount',
+	'use_pantry_item',
+	'eat_leftovers',
+	'get_shopping_list',
+	'add_shopping_item',
+	'tick_shopping_item'
 ] as const satisfies readonly ActionName[];
 
 export function useWebMcp(

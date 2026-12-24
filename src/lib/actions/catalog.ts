@@ -20,6 +20,10 @@ import { Schema } from 'effect';
 
 /** Literal sets the API accepts. `webmcp.test.ts` checks them against the server contracts. */
 export const pantryLocations = ['fridge', 'freezer', 'pantry'] as const;
+export const takings = ['used', 'threwOut'] as const;
+export const setKinds = ['work', 'warmup'] as const;
+export const sides = ['left', 'right'] as const;
+export const loadModes = ['added', 'assisted'] as const;
 export const usdaSources = ['fdcFoundation', 'fdcSrLegacy'] as const;
 export const careerStages = [
 	'sourced',
@@ -62,6 +66,41 @@ const PricePaid = {
 		Schema.Finite.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(10_000))
 	),
 	unit: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20)))
+};
+
+/** What was done in a set. */
+const SetFields = {
+	reps: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 500 }))),
+	durationSec: Schema.optionalKey(
+		Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3600 }))
+	),
+	loadLb: Schema.optionalKey(Amount('Load in pounds; leave out for bodyweight.')),
+	loadKg: Schema.optionalKey(
+		Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 680 })).annotate({
+			description: 'Load in kilograms, instead of loadLb.'
+		})
+	),
+	loadMode: Schema.optionalKey(
+		Schema.Literals(loadModes).annotate({
+			description:
+				'On a bodyweight exercise: added (a vest or belt) or assisted (taken off by a band or machine).'
+		})
+	),
+	kind: Schema.optionalKey(
+		Schema.Literals(setKinds).annotate({ description: 'warmup counts toward no total.' })
+	),
+	side: Schema.optionalKey(
+		Schema.Literals(sides).annotate({ description: 'For a one-sided set.' })
+	),
+	rpe: Schema.optionalKey(
+		Schema.Finite.check(
+			Schema.isBetween({ minimum: 1, maximum: 10 }, { message: rpeMessage }),
+			Schema.isMultipleOf(0.5, { message: rpeMessage })
+		).annotate({
+			description:
+				"The owner's own rating of perceived exertion, 1 to 10 in half steps; leave out when they gave none."
+		})
+	)
 };
 
 /** Every write answers with this. `ok: false` carries a code an agent can act on. */
@@ -107,6 +146,40 @@ export const SuggestOutput = Schema.Struct({
 			href: Schema.String
 		})
 	).check(Schema.isMaxLength(10))
+});
+
+export const PantryOutput = Schema.Struct({
+	ok: Schema.Literal(true),
+	total: Schema.Number,
+	/** At most 100 items, soonest date first. */
+	items: Schema.Array(
+		Schema.Struct({
+			id: Schema.String,
+			version: Schema.Number,
+			name: Schema.String,
+			quantity: Schema.NullOr(Schema.Number),
+			approximate: Schema.Boolean,
+			unit: Schema.String,
+			location: Schema.Literals(pantryLocations),
+			expiresOn: Schema.NullOr(Schema.String),
+			openedOn: Schema.NullOr(Schema.String),
+			leftovers: Schema.Boolean
+		})
+	).check(Schema.isMaxLength(100))
+});
+
+export const ShoppingOutput = Schema.Struct({
+	ok: Schema.Literal(true),
+	items: Schema.Array(
+		Schema.Struct({
+			id: Schema.String,
+			name: Schema.String,
+			quantity: Schema.NullOr(Schema.Number),
+			unit: Schema.NullOr(Schema.String),
+			recipe: Schema.NullOr(Schema.String),
+			ticked: Schema.Boolean
+		})
+	).check(Schema.isMaxLength(100))
 });
 
 /**
@@ -209,24 +282,11 @@ export const actions = {
 		name: 'log_training_set',
 		title: 'Log a set',
 		description:
-			'Logs one set: reps for a dynamic exercise or durationSec for a hold, and the load in pounds when there is one. Give rpe only when the owner states it; never estimate it. Pass workoutSessionId to log against the workout in progress.',
+			'Logs one set: reps for a dynamic exercise or durationSec for a hold, and the load when there is one. Give rpe only when the owner states it; never estimate it. Pass workoutSessionId to log against the workout in progress.',
 		tier: 'log',
 		input: Schema.Struct({
 			exerciseId: Id('An exercise id, e.g. barbell-squat.'),
-			reps: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 500 }))),
-			durationSec: Schema.optionalKey(
-				Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3600 }))
-			),
-			loadLb: Schema.optionalKey(Amount('Load in pounds; leave out for bodyweight.')),
-			rpe: Schema.optionalKey(
-				Schema.Finite.check(
-					Schema.isBetween({ minimum: 1, maximum: 10 }, { message: rpeMessage }),
-					Schema.isMultipleOf(0.5, { message: rpeMessage })
-				).annotate({
-					description:
-						"The owner's own rating of perceived exertion, 1 to 10 in half steps; leave out when they gave none."
-				})
-			),
+			...SetFields,
 			workoutSessionId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
 			requestId: Schema.optionalKey(RequestId)
 		})
@@ -269,16 +329,140 @@ export const actions = {
 		name: 'add_pantry_item',
 		title: 'Add to pantry',
 		description:
-			'Adds an item to the fridge, freezer or pantry, by name or barcode. The owner can undo it from the toast.',
+			"Adds an item to the fridge, freezer or pantry, by name or barcode. Leave quantity out when the owner didn't say how much; never guess it. The owner can undo it from the toast.",
 		tier: 'log',
 		input: Schema.Struct({
 			name: Schema.optionalKey(Text(80, 'Item name. Give a name or a barcode.')),
 			barcode: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^\d{6,14}$/u))),
-			quantity: Schema.Finite.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(10_000)),
+			quantity: Schema.optionalKey(
+				Schema.Finite.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(10_000)).annotate({
+					description: "Leave out when it isn't known."
+				})
+			),
 			unit: Schema.optionalKey(Text(20, 'e.g. each, g, ml, can.')),
 			location: Schema.Literals(pantryLocations),
 			expiresOn: Schema.optionalKey(Day),
 			price: Schema.optionalKey(Schema.Struct(PricePaid)),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	list_pantry: action({
+		name: 'list_pantry',
+		title: 'What is in the kitchen',
+		description:
+			"Reads what is in the fridge, freezer and pantry, soonest date first. A null quantity means there is some, but not how much; 0 means it ran out. Use an item's id and version with set_pantry_amount or use_pantry_item.",
+		tier: 'read',
+		untrusted: true,
+		input: Schema.Struct({
+			q: Schema.optionalKey(
+				Schema.String.check(Schema.isMaxLength(80)).annotate({
+					description: 'Only items whose name contains this.'
+				})
+			),
+			location: Schema.optionalKey(Schema.Literals(pantryLocations))
+		}),
+		output: PantryOutput
+	}),
+	set_pantry_amount: action({
+		name: 'set_pantry_amount',
+		title: 'Set how much is left',
+		description:
+			'Corrects how much of an item there is, as the owner says. null means some, but not how much; 0 means it ran out. Set approximate for a rough amount.',
+		tier: 'log',
+		input: Schema.Struct({
+			id: Id('An item id from list_pantry.'),
+			version: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+			quantity: Schema.NullOr(
+				Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(100_000))
+			),
+			approximate: Schema.optionalKey(Schema.Boolean),
+			unit: Schema.optionalKey(Text(20, "Leave out to keep the item's unit.")),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	use_pantry_item: action({
+		name: 'use_pantry_item',
+		title: 'Use or throw out an item',
+		description:
+			'Takes some of an item out of the kitchen: used, or threwOut. Without an amount, all of it.',
+		tier: 'log',
+		input: Schema.Struct({
+			id: Id('An item id from list_pantry.'),
+			amount: Schema.optionalKey(
+				Schema.Finite.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(100_000)).annotate({
+					description: 'Leave out for all of it.'
+				})
+			),
+			unit: Schema.optionalKey(Text(20, "Leave out for the item's own unit.")),
+			kind: Schema.Literals(takings),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	eat_leftovers: action({
+		name: 'eat_leftovers',
+		title: 'Eat leftovers',
+		description:
+			"Takes servings of leftovers and logs them to the diary with the recipe's own nutrition, when it is known.",
+		tier: 'log',
+		input: Schema.Struct({
+			id: Id('A leftovers item id from list_pantry.'),
+			servings: Schema.Finite.check(Schema.isBetween({ minimum: 0.05, maximum: 50 })),
+			day: Schema.optionalKey(
+				Day.annotate({ description: 'The diary day, YYYY-MM-DD; today when left out.' })
+			),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	get_shopping_list: action({
+		name: 'get_shopping_list',
+		title: 'The shopping list',
+		description: 'Reads the shopping list: open lines, then the ones ticked in the last day.',
+		tier: 'read',
+		untrusted: true,
+		input: Schema.Record(Schema.String, Schema.Never),
+		output: ShoppingOutput
+	}),
+	add_shopping_item: action({
+		name: 'add_shopping_item',
+		title: 'Add to the shopping list',
+		description: "Adds something to buy. Leave the amount out when the owner didn't say it.",
+		tier: 'log',
+		input: Schema.Struct({
+			name: Text(120, 'What to buy.'),
+			quantity: Schema.optionalKey(
+				Schema.Finite.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(10_000))
+			),
+			unit: Schema.optionalKey(Text(20, 'e.g. each, g, can.')),
+			ranOut: Schema.optionalKey(
+				Schema.Boolean.annotate({
+					description: 'The kitchen ran out of it; not added twice while it is listed.'
+				})
+			),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	tick_shopping_item: action({
+		name: 'tick_shopping_item',
+		title: 'Tick off a shopping line',
+		description:
+			'Ticks a line as bought, or clears the tick. With a location, what was bought also goes in the kitchen.',
+		tier: 'log',
+		input: Schema.Struct({
+			id: Id('A line id from get_shopping_list.'),
+			ticked: Schema.Boolean,
+			location: Schema.optionalKey(Schema.Literals(pantryLocations)),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	add_recipe_to_shopping: action({
+		name: 'add_recipe_to_shopping',
+		title: 'Add what a recipe is missing',
+		description:
+			'Adds what the open recipe needs and the kitchen lacks to the shopping list. Doing it again adds nothing twice.',
+		tier: 'log',
+		route: /^\/food\/recipes\/[^/]+(\/cook)?$/,
+		input: Schema.Struct({
+			recipeId: Schema.optionalKey(Id('Defaults to the recipe on screen.')),
 			requestId: Schema.optionalKey(RequestId)
 		})
 	}),
@@ -299,13 +483,18 @@ export const actions = {
 		name: 'complete_recipe_cook',
 		title: 'I cooked this',
 		description:
-			'Records cooking the open recipe: logs the servings eaten when its nutrition is known and, if deductPantry, takes its ingredients out of the pantry. The owner confirms in the app first.',
+			'Records cooking the open recipe: logs the servings eaten when its nutrition is known and, if deductPantry, takes its ingredients out of the pantry. A recipe cooked in the last hours is refused unless again is true. The owner confirms first.',
 		tier: 'confirm',
 		route: /^\/food\/recipes\/[^/]+(\/cook)?$/,
 		input: Schema.Struct({
 			recipeId: Schema.optionalKey(Id('Defaults to the recipe on screen.')),
 			servingsEaten: Schema.Finite.check(Schema.isBetween({ minimum: 0.05, maximum: 50 })),
 			deductPantry: Schema.Boolean,
+			again: Schema.optionalKey(
+				Schema.Boolean.annotate({
+					description: 'The owner cooked it a second time, not the same time twice.'
+				})
+			),
 			requestId: Schema.optionalKey(RequestId)
 		})
 	}),
@@ -327,26 +516,175 @@ export const actions = {
 		exposure: 'owner',
 		input: Schema.Struct({ id: Id('The reading.'), requestId: Schema.optionalKey(RequestId) })
 	}),
-	set_pantry_quantity: action({
-		name: 'set_pantry_quantity',
-		title: 'Change a pantry count',
-		description: 'Sets how many of a pantry item are left; 0 removes it (it can be restored).',
+	update_pantry_item: action({
+		name: 'update_pantry_item',
+		title: 'Edit a pantry item',
+		description: 'Moves an item, or changes its name, its dates or what one of it holds.',
 		tier: 'log',
 		exposure: 'owner',
 		input: Schema.Struct({
 			id: Id('The pantry item.'),
 			version: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-			quantity: Schema.Finite.check(
-				Schema.isGreaterThanOrEqualTo(0),
-				Schema.isLessThanOrEqualTo(10_000)
+			name: Schema.optionalKey(Text(80, 'The new name.')),
+			location: Schema.optionalKey(Schema.Literals(pantryLocations)),
+			expiresOn: Schema.optionalKey(Schema.NullOr(Day)),
+			openedOn: Schema.optionalKey(Schema.NullOr(Day)),
+			each: Schema.optionalKey(
+				Schema.NullOr(
+					Schema.Struct({
+						amount: Schema.Finite.check(
+							Schema.isGreaterThan(0),
+							Schema.isLessThanOrEqualTo(100_000)
+						),
+						unit: Text(20, 'e.g. g, ml.')
+					})
+				)
 			),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	check_pantry_item: action({
+		name: 'check_pantry_item',
+		title: 'Still there',
+		description: 'Notes that an item is still there as it was recorded.',
+		tier: 'log',
+		exposure: 'owner',
+		input: Schema.Struct({
+			id: Id('The pantry item.'),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	undo_pantry_change: action({
+		name: 'undo_pantry_change',
+		title: 'Undo a pantry change',
+		description: 'Takes back one change to a pantry item, unless something later settled it.',
+		tier: 'log',
+		exposure: 'owner',
+		input: Schema.Struct({
+			event: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	undo_recipe_cook: action({
+		name: 'undo_recipe_cook',
+		title: 'Undo a cook',
+		description:
+			'Takes a cooked meal out of the diary and puts back exactly what it took from the kitchen.',
+		tier: 'confirm',
+		exposure: 'owner',
+		input: Schema.Struct({
+			cookId: Id('The cook.'),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	keep_leftovers: action({
+		name: 'keep_leftovers',
+		title: 'Keep leftovers',
+		description: 'Puts servings of a finished cook in the kitchen.',
+		tier: 'log',
+		exposure: 'owner',
+		input: Schema.Struct({
+			cookId: Id('The cook.'),
+			servings: Schema.Finite.check(Schema.isBetween({ minimum: 0.05, maximum: 100 })),
+			location: Schema.Literals(pantryLocations),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	remove_shopping_item: action({
+		name: 'remove_shopping_item',
+		title: 'Remove a shopping line',
+		description: 'Removes a line from the shopping list. It can be restored.',
+		tier: 'log',
+		exposure: 'owner',
+		input: Schema.Struct({
+			id: Id('The line.'),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	restore_shopping_item: action({
+		name: 'restore_shopping_item',
+		title: 'Restore a shopping line',
+		description: 'Brings back a removed shopping line.',
+		tier: 'log',
+		exposure: 'owner',
+		input: Schema.Struct({
+			id: Id('The line.'),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	correct_training_set: action({
+		name: 'correct_training_set',
+		title: 'Correct a set',
+		description:
+			'Replaces what was logged for a set with what was really done, against the version shown.',
+		tier: 'log',
+		exposure: 'owner',
+		input: Schema.Struct({
+			id: Id('The set.'),
+			version: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+			...SetFields,
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	remove_training_set: action({
+		name: 'remove_training_set',
+		title: 'Remove a set',
+		description: 'Removes a logged set; it counts nowhere. It can be restored.',
+		tier: 'log',
+		exposure: 'owner',
+		input: Schema.Struct({
+			id: Id('The set.'),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	restore_training_set: action({
+		name: 'restore_training_set',
+		title: 'Restore a set',
+		description: 'Brings back a removed set.',
+		tier: 'log',
+		exposure: 'owner',
+		input: Schema.Struct({
+			id: Id('The set.'),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	reopen_workout: action({
+		name: 'reopen_workout',
+		title: 'Reopen a workout',
+		description: 'Puts a finished workout back in progress.',
+		tier: 'log',
+		exposure: 'owner',
+		input: Schema.Struct({
+			id: Id('The workout.'),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	remove_workout: action({
+		name: 'remove_workout',
+		title: 'Remove a workout',
+		description: 'Removes a workout with its sets; they count nowhere. It can be restored.',
+		tier: 'log',
+		exposure: 'owner',
+		input: Schema.Struct({
+			id: Id('The workout.'),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	restore_workout: action({
+		name: 'restore_workout',
+		title: 'Restore a workout',
+		description: 'Brings back a removed workout and the sets removed with it.',
+		tier: 'log',
+		exposure: 'owner',
+		input: Schema.Struct({
+			id: Id('The workout.'),
 			requestId: Schema.optionalKey(RequestId)
 		})
 	}),
 	remove_pantry_item: action({
 		name: 'remove_pantry_item',
 		title: 'Remove a pantry item',
-		description: 'Removes a pantry item. It can be restored.',
+		description: 'Removes a pantry item that was never there. It can be restored.',
 		tier: 'log',
 		exposure: 'owner',
 		input: Schema.Struct({ id: Id('The pantry item.'), requestId: Schema.optionalKey(RequestId) })

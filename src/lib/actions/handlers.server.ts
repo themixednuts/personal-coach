@@ -17,7 +17,7 @@ import {
 	restoreLead,
 	updateLead
 } from '#lib/server/career.js';
-import { completeCook, readCookRecipe } from '#lib/server/cooking.js';
+import { completeCook, keepLeftovers, readCookRecipe, undoCook } from '#lib/server/cooking.js';
 import { CoachValidationError, type CoachError } from '#lib/server/effect/errors.js';
 import { validationError } from '#lib/server/effect/form.js';
 import type { CoachApi } from '#lib/server/effect/http.js';
@@ -27,13 +27,40 @@ import { addCash, completeCash, discardChange, restoreChange } from '#lib/server
 import { logFood, today } from '#lib/server/nutrition.js';
 import {
 	addPantryItem,
+	checkPantryItem,
+	consumePantryItem,
+	eatLeftovers,
+	listPantry,
 	removePantryItem,
 	restorePantryItem,
 	setPantryPrice,
-	updatePantryItem
+	undoPantryChange,
+	updatePantryItem,
+	type PantryChanges,
+	type PantryItem,
+	type PantryLocation
 } from '#lib/server/pantry.js';
+import {
+	addMissing,
+	addShopping,
+	readShopping,
+	removeShopping,
+	restoreShopping,
+	tickShopping,
+	untickShopping
+} from '#lib/server/shopping.js';
 import { linkIngredient, loadUsdaSource, rejectIngredientFood } from '#lib/server/ingredients.js';
-import { recordSet } from '#lib/server/plan.js';
+import {
+	correctSet,
+	recordSet,
+	removeSession,
+	removeSet,
+	reopenSession,
+	restoreSession,
+	restoreSet,
+	type SetFields
+} from '#lib/server/plan.js';
+import { amountText } from '#lib/kitchen/amounts.js';
 import { suggest } from '#lib/server/recipes.js';
 import { actions, careerStages, decodeInput, type ActionName } from './catalog.js';
 
@@ -67,6 +94,42 @@ type Handler = (
 ) => Effect.Effect<ActionResult, CoachError, CoachApi>;
 
 const id = () => crypto.randomUUID();
+
+const pantryHref = '/food/pantry';
+const shoppingHref = '/food/shopping';
+
+/** Undo for the change an item's answer came from. */
+const undoLast = (item: PantryItem): { undo?: Undo } =>
+	item.lastEvent === null
+		? {}
+		: { undo: { tool: 'undo_pantry_change', input: { event: item.lastEvent }, label: 'Undo' } };
+
+const noRecipe = () =>
+	invalid('Open a recipe or pass recipeId.', { recipeId: 'Open a recipe or pass recipeId.' });
+
+/** A set as an action gives it. */
+type SetInput = {
+	reps?: number;
+	durationSec?: number;
+	loadLb?: number;
+	loadKg?: number;
+	loadMode?: 'added' | 'assisted';
+	kind?: 'work' | 'warmup';
+	side?: 'left' | 'right';
+	rpe?: number;
+};
+const setFields = (input: SetInput): SetFields => ({
+	...(input.durationSec !== undefined
+		? { durationSec: String(input.durationSec) }
+		: { reps: num(input.reps) }),
+	...(input.loadKg !== undefined
+		? { loadKg: String(input.loadKg) }
+		: { loadLb: num(input.loadLb) }),
+	...(input.loadMode ? { loadMode: input.loadMode } : {}),
+	...(input.kind ? { kind: input.kind } : {}),
+	...(input.side ? { side: input.side } : {}),
+	rpe: num(input.rpe)
+});
 
 const handlers = {
 	get_today_agenda: () =>
@@ -136,32 +199,28 @@ const handlers = {
 			})
 		),
 
-	log_training_set: (input: {
-		exerciseId: string;
-		reps?: number;
-		durationSec?: number;
-		loadLb?: number;
-		rpe?: number;
-		workoutSessionId?: string;
-		requestId?: string;
-	}) =>
-		Effect.as(
+	log_training_set: (
+		input: SetInput & { exerciseId: string; workoutSessionId?: string; requestId?: string }
+	) => {
+		const setId = input.requestId ?? id();
+		return Effect.as(
 			recordSet({
-				requestId: input.requestId ?? id(),
+				requestId: setId,
 				exerciseId: input.exerciseId,
-				...(input.durationSec !== undefined
-					? { durationSec: String(input.durationSec) }
-					: { reps: num(input.reps) }),
-				loadLb: num(input.loadLb),
-				rpe: num(input.rpe),
+				...setFields(input),
 				...(input.workoutSessionId ? { workoutSessionId: input.workoutSessionId } : {})
 			}),
 			{
 				ok: true as const,
+				id: setId,
 				message: 'Set logged.',
-				href: input.workoutSessionId ? `/train/workout?session=${input.workoutSessionId}` : '/train'
+				href: input.workoutSessionId
+					? `/train/workout?session=${input.workoutSessionId}`
+					: '/train',
+				undo: { tool: 'remove_training_set' as const, input: { id: setId }, label: 'Undo' }
 			}
-		),
+		);
+	},
 
 	log_body_weight: (input: { weightLb: number; note?: string; requestId?: string }) =>
 		Effect.map(
@@ -214,9 +273,9 @@ const handlers = {
 	add_pantry_item: (input: {
 		name?: string;
 		barcode?: string;
-		quantity: number;
+		quantity?: number;
 		unit?: string;
-		location: 'fridge' | 'freezer' | 'pantry';
+		location: PantryLocation;
 		expiresOn?: string;
 		price?: { cents: number; amount?: number; unit?: string };
 		requestId?: string;
@@ -226,7 +285,7 @@ const handlers = {
 					addPantryItem({
 						requestId: input.requestId ?? id(),
 						location: input.location,
-						quantity: input.quantity,
+						...(input.quantity !== undefined ? { quantity: input.quantity } : {}),
 						...(input.name ? { name: input.name } : {}),
 						...(input.barcode ? { barcode: input.barcode } : {}),
 						...(input.unit ? { unit: input.unit } : {}),
@@ -249,6 +308,186 @@ const handlers = {
 					})
 				),
 
+	list_pantry: (input: { q?: string; location?: PantryLocation }) =>
+		Effect.map(listPantry, (all) => {
+			const q = (input.q ?? '').trim().toLowerCase();
+			const items = all.filter(
+				(item) =>
+					item.name.toLowerCase().includes(q) &&
+					(!input.location || item.location === input.location)
+			);
+			return {
+				ok: true as const,
+				total: items.length,
+				items: items.slice(0, 100).map((item) => ({
+					id: item.id,
+					version: item.version,
+					name: clip(item.name, 120),
+					quantity: item.quantity,
+					approximate: item.approximate,
+					unit: item.unit,
+					location: item.location,
+					expiresOn: item.expiresOn,
+					openedOn: item.openedOn,
+					leftovers: item.cookId !== null
+				}))
+			};
+		}),
+
+	set_pantry_amount: (input: {
+		id: string;
+		version: number;
+		quantity: number | null;
+		approximate?: boolean;
+		unit?: string;
+	}) =>
+		Effect.map(
+			updatePantryItem(input.id, {
+				version: input.version,
+				quantity: input.quantity,
+				...(input.approximate === undefined ? {} : { approximate: input.approximate }),
+				...(input.unit ? { unit: input.unit } : {})
+			}),
+			(item) => ({
+				ok: true as const,
+				id: item.id,
+				item,
+				message:
+					item.quantity === 0
+						? `${clip(item.name, 60)} ran out.`
+						: `${clip(item.name, 60)}: ${amountText(item)}.`,
+				href: pantryHref,
+				...undoLast(item)
+			})
+		),
+
+	use_pantry_item: (input: {
+		id: string;
+		amount?: number;
+		unit?: string;
+		kind: 'used' | 'threwOut';
+		requestId?: string;
+	}) =>
+		Effect.map(
+			consumePantryItem(input.id, {
+				requestId: input.requestId ?? id(),
+				kind: input.kind,
+				...(input.amount !== undefined ? { amount: input.amount } : {}),
+				...(input.unit ? { unit: input.unit } : {})
+			}),
+			(item) => ({
+				ok: true as const,
+				id: item.id,
+				item,
+				message:
+					input.kind === 'threwOut'
+						? `Threw out ${input.amount === undefined ? '' : 'some '}${clip(item.name, 60)}.`
+						: item.quantity === 0
+							? `${clip(item.name, 60)} is all gone.`
+							: `${clip(item.name, 60)}: ${amountText(item)} left.`,
+				href: pantryHref,
+				...undoLast(item)
+			})
+		),
+
+	eat_leftovers: (input: { id: string; servings: number; day?: string; requestId?: string }) =>
+		Effect.map(
+			eatLeftovers(input.id, {
+				requestId: input.requestId ?? id(),
+				servings: input.servings,
+				...(input.day ? { day: input.day } : {})
+			}),
+			({ item, foodLogged }) => ({
+				ok: true as const,
+				id: item.id,
+				item,
+				foodLogged,
+				message: foodLogged
+					? `Logged ${clip(item.name, 60)}.`
+					: `Taken from the ${item.location}. Not logged: the recipe has no nutrition.`,
+				href: foodLogged ? `/food?day=${input.day ?? today()}#diary` : pantryHref,
+				...undoLast(item)
+			})
+		),
+
+	get_shopping_list: () =>
+		Effect.map(readShopping, (lines) => ({
+			ok: true as const,
+			items: lines.slice(0, 100).map((line) => ({
+				id: line.id,
+				name: clip(line.name, 120),
+				quantity: line.quantity,
+				unit: line.unit,
+				recipe: line.recipeName ? clip(line.recipeName, 120) : null,
+				ticked: line.tickedAt !== null
+			}))
+		})),
+
+	add_shopping_item: (input: {
+		name: string;
+		quantity?: number;
+		unit?: string;
+		ranOut?: boolean;
+		requestId?: string;
+	}) =>
+		Effect.map(
+			addShopping({
+				requestId: input.requestId ?? id(),
+				name: input.name,
+				...(input.quantity !== undefined ? { quantity: input.quantity } : {}),
+				...(input.quantity !== undefined && input.unit ? { unit: input.unit } : {}),
+				reason: input.ranOut ? 'ranOut' : 'manual'
+			}),
+			(line) => ({
+				ok: true as const,
+				id: line.id,
+				line,
+				message: `${clip(line.name, 60)} is on your shopping list.`,
+				href: shoppingHref,
+				undo: { tool: 'remove_shopping_item' as const, input: { id: line.id }, label: 'Undo' }
+			})
+		),
+
+	tick_shopping_item: (input: { id: string; ticked: boolean; location?: PantryLocation }) =>
+		Effect.map(
+			input.ticked ? tickShopping(input.id, input.location) : untickShopping(input.id),
+			(line) => ({
+				ok: true as const,
+				id: line.id,
+				line,
+				message: input.ticked
+					? line.itemId
+						? `${clip(line.name, 60)} is in your kitchen.`
+						: `Ticked off ${clip(line.name, 60)}.`
+					: `${clip(line.name, 60)} is back on the list.`,
+				href: shoppingHref,
+				...(input.ticked
+					? {
+							undo: {
+								tool: 'tick_shopping_item' as const,
+								input: { id: line.id, ticked: false },
+								label: 'Undo'
+							}
+						}
+					: {})
+			})
+		),
+
+	add_recipe_to_shopping: (input: { recipeId?: string }, context: Context) => {
+		const recipeId = input.recipeId ?? context.recipeId;
+		if (!recipeId) return noRecipe();
+		return Effect.map(addMissing(recipeId), ({ added, already }) => ({
+			ok: true as const,
+			added,
+			message: added
+				? `Added ${added} to your shopping list.`
+				: already
+					? 'Already on your shopping list.'
+					: 'Nothing is missing for this recipe.',
+			href: shoppingHref
+		}));
+	},
+
 	add_career_log: (
 		input: { leadId?: string; text: string; requestId?: string },
 		context: Context
@@ -269,22 +508,24 @@ const handlers = {
 	},
 
 	complete_recipe_cook: (
-		input: { recipeId?: string; servingsEaten: number; deductPantry: boolean; requestId?: string },
+		input: {
+			recipeId?: string;
+			servingsEaten: number;
+			deductPantry: boolean;
+			again?: boolean;
+			requestId?: string;
+		},
 		context: Context
 	) => {
 		const recipeId = input.recipeId ?? context.recipeId;
-		if (!recipeId)
-			return Effect.fail(
-				new CoachValidationError({
-					message: 'Open a recipe or pass recipeId.',
-					fields: { recipeId: 'Open a recipe or pass recipeId.' }
-				})
-			);
+		if (!recipeId) return noRecipe();
 		return Effect.map(
 			completeCook(recipeId, {
 				requestId: input.requestId ?? id(),
 				servingsEaten: input.servingsEaten,
-				deductPantry: input.deductPantry
+				deductPantry: input.deductPantry,
+				day: today(),
+				...(input.again ? { again: true } : {})
 			}),
 			(receipt) => ({
 				ok: true as const,
@@ -325,25 +566,145 @@ const handlers = {
 			href: '/train/body'
 		}),
 
-	set_pantry_quantity: (input: { id: string; version: number; quantity: number }) =>
-		input.quantity <= 0
-			? Effect.as(removePantryItem(input.id), {
-					ok: true as const,
-					removed: true,
-					message: 'Used up.',
-					href: '/food/pantry',
-					undo: { tool: 'restore_pantry_item', input: { id: input.id }, label: 'Undo' }
-				})
-			: Effect.map(
-					updatePantryItem(input.id, { version: input.version, quantity: input.quantity }),
-					(item) => ({
-						ok: true as const,
-						removed: false,
-						id: item.id,
-						message: `${clip(item.name, 60)}: ${item.quantity ?? 'some'} ${item.unit}.`,
-						href: '/food/pantry'
-					})
-				),
+	update_pantry_item: (
+		input: Omit<PantryChanges, 'quantity' | 'unit' | 'approximate'> & {
+			id: string;
+			requestId?: string;
+		}
+	) => {
+		const { id: itemId, requestId: _, ...changes } = input;
+		return Effect.map(updatePantryItem(itemId, changes), (item) => ({
+			ok: true as const,
+			id: item.id,
+			item,
+			message: changes.location
+				? `Moved ${clip(item.name, 60)} to the ${item.location}.`
+				: `Saved ${clip(item.name, 60)}.`,
+			href: `${pantryHref}/${encodeURIComponent(item.id)}`,
+			...undoLast(item)
+		}));
+	},
+
+	check_pantry_item: (input: { id: string; requestId?: string }) =>
+		Effect.map(checkPantryItem(input.id, input.requestId ?? id()), (item) => ({
+			ok: true as const,
+			id: item.id,
+			item,
+			message: `${clip(item.name, 60)} is still there.`,
+			href: pantryHref
+		})),
+
+	undo_pantry_change: (input: { event: number; requestId?: string }) =>
+		Effect.map(undoPantryChange(input.event, input.requestId ?? id()), (item) => ({
+			ok: true as const,
+			id: item.id,
+			item,
+			message: item.deletedAt
+				? `Undone. ${clip(item.name, 60)} isn't in your kitchen.`
+				: `Undone. ${clip(item.name, 60)}: ${amountText(item)}.`,
+			href: pantryHref
+		})),
+
+	undo_recipe_cook: (input: { cookId: string }) =>
+		Effect.map(undoCook(input.cookId), (cook) => {
+			const back = cook.taken.filter((line) => line.returned).length;
+			const kept = cook.taken.flatMap((line) => line.kept ?? []);
+			return {
+				ok: true as const,
+				id: cook.id,
+				cook,
+				message: [
+					back
+						? `Put ${back} ${back === 1 ? 'ingredient' : 'ingredients'} back.`
+						: 'Taken out of the diary.',
+					...kept.slice(0, 3)
+				].join(' '),
+				href: pantryHref
+			};
+		}),
+
+	keep_leftovers: (input: {
+		cookId: string;
+		servings: number;
+		location: PantryLocation;
+		requestId?: string;
+	}) =>
+		Effect.map(
+			keepLeftovers(input.cookId, {
+				requestId: input.requestId ?? id(),
+				servings: input.servings,
+				location: input.location
+			}),
+			(item) => ({
+				ok: true as const,
+				id: item.id,
+				item,
+				message: `Kept ${amountText(item)} in the ${item.location}.`,
+				href: pantryHref,
+				undo: { tool: 'remove_pantry_item' as const, input: { id: item.id }, label: 'Undo' }
+			})
+		),
+
+	remove_shopping_item: (input: { id: string }) =>
+		Effect.as(removeShopping(input.id), {
+			ok: true as const,
+			message: 'Off your shopping list.',
+			href: shoppingHref,
+			undo: { tool: 'restore_shopping_item', input: { id: input.id }, label: 'Undo' }
+		}),
+
+	restore_shopping_item: (input: { id: string }) =>
+		Effect.as(restoreShopping(input.id), {
+			ok: true as const,
+			message: 'Back on your shopping list.',
+			href: shoppingHref
+		}),
+
+	correct_training_set: (input: SetInput & { id: string; version: number }) =>
+		Effect.map(correctSet(input.id, { version: input.version, ...setFields(input) }), (set) => ({
+			ok: true as const,
+			id: set.id,
+			set,
+			message: 'Set corrected.',
+			href: '/train'
+		})),
+
+	remove_training_set: (input: { id: string }) =>
+		Effect.as(removeSet(input.id), {
+			ok: true as const,
+			message: 'Set removed.',
+			href: '/train',
+			undo: { tool: 'restore_training_set', input: { id: input.id }, label: 'Undo' }
+		}),
+
+	restore_training_set: (input: { id: string }) =>
+		Effect.as(restoreSet(input.id), {
+			ok: true as const,
+			message: 'Set restored.',
+			href: '/train'
+		}),
+
+	reopen_workout: (input: { id: string }) =>
+		Effect.as(reopenSession(input.id), {
+			ok: true as const,
+			message: 'The workout is in progress again.',
+			href: `/train/workout?session=${encodeURIComponent(input.id)}`
+		}),
+
+	remove_workout: (input: { id: string }) =>
+		Effect.as(removeSession(input.id), {
+			ok: true as const,
+			message: 'Workout removed.',
+			href: '/train',
+			undo: { tool: 'restore_workout', input: { id: input.id }, label: 'Undo' }
+		}),
+
+	restore_workout: (input: { id: string }) =>
+		Effect.as(restoreSession(input.id), {
+			ok: true as const,
+			message: 'Workout restored.',
+			href: `/train/workout?session=${encodeURIComponent(input.id)}`
+		}),
 
 	remove_pantry_item: (input: { id: string }) =>
 		Effect.as(removePantryItem(input.id), {

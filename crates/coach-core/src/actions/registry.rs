@@ -24,6 +24,10 @@ use super::schema::{
 };
 
 pub const PANTRY_LOCATIONS: &[&str] = &["fridge", "freezer", "pantry"];
+pub const TAKING: &[&str] = &["used", "threwOut"];
+pub const SET_KINDS: &[&str] = &["work", "warmup"];
+pub const SIDES: &[&str] = &["left", "right"];
+pub const LOAD_MODES: &[&str] = &["added", "assisted"];
 pub const CAREER_STAGES: &[&str] = &[
     "sourced",
     "applied",
@@ -213,6 +217,69 @@ fn suggest_output() -> Ty {
     ])
 }
 
+fn pantry_output() -> Ty {
+    object(vec![
+        req("ok", Ty::True),
+        req("total", any_number()),
+        req(
+            "items",
+            array(
+                object(vec![
+                    req("id", string()),
+                    req("version", any_number()),
+                    req("name", string()),
+                    req("quantity", nullable(any_number())),
+                    req("approximate", Ty::Boolean),
+                    req("unit", string()),
+                    req("location", Ty::Enum(PANTRY_LOCATIONS)),
+                    req("expiresOn", nullable(string())),
+                    req("openedOn", nullable(string())),
+                    req("leftovers", Ty::Boolean),
+                ]),
+                Some(100),
+            ),
+        ),
+    ])
+}
+
+fn shopping_output() -> Ty {
+    object(vec![
+        req("ok", Ty::True),
+        req(
+            "items",
+            array(
+                object(vec![
+                    req("id", string()),
+                    req("name", string()),
+                    req("quantity", nullable(any_number())),
+                    req("unit", nullable(string())),
+                    req("recipe", nullable(string())),
+                    req("ticked", Ty::Boolean),
+                ]),
+                Some(100),
+            ),
+        ),
+    ])
+}
+
+/// What was done in a set.
+fn set_fields() -> Vec<Field> {
+    vec![
+        opt("reps", int(0, 500)),
+        opt("durationSec", int(1, 3600)),
+        opt("loadLb", amount()).describe("Load in pounds; leave out for bodyweight."),
+        opt("loadKg", number(0.0, 680.0)).describe("Load in kilograms, instead of loadLb."),
+        opt("loadMode", Ty::Enum(LOAD_MODES)).describe(
+            "On a bodyweight exercise: added (a vest or belt) or assisted (taken off by a band or machine).",
+        ),
+        opt("kind", Ty::Enum(SET_KINDS)).describe("warmup counts toward no total."),
+        opt("side", Ty::Enum(SIDES)).describe("For a one-sided set."),
+        opt("rpe", stepped_number(1.0, 10.0, 0.5)).describe(
+            "The owner's own rating of perceived exertion, 1 to 10 in half steps; leave out when they gave none.",
+        ),
+    ]
+}
+
 fn build() -> Vec<ActionSpec> {
     use Exposure::{Agents, Owner};
     use Tier::{Confirm, Log, Read};
@@ -275,29 +342,29 @@ fn build() -> Vec<ActionSpec> {
             object(vec![
                 id_field("id", "A block id from get_today_agenda."),
                 req("done", Ty::Boolean),
-                opt("time", pattern(r"^\d{2}:\d{2}$"))
-                    .describe("With done: false, the time a career step was due, to bring it back."),
+                opt("time", pattern(r"^\d{2}:\d{2}$")).describe(
+                    "With done: false, the time a career step was due, to bring it back.",
+                ),
                 request_id(),
             ]),
         ),
         spec(
             "log_training_set",
             "Log a set",
-            "Logs one set: reps for a dynamic exercise or durationSec for a hold, and the load in pounds when there is one. Give rpe only when the owner states it; never estimate it. Pass workoutSessionId to log against the workout in progress.",
+            "Logs one set: reps for a dynamic exercise or durationSec for a hold, and the load when there is one. Give rpe only when the owner states it; never estimate it. Pass workoutSessionId to log against the workout in progress.",
             Log,
             Agents,
             &[call("POST", "/v1/fitness/plan/sets")],
-            object(vec![
-                id_field("exerciseId", "An exercise id, e.g. barbell-squat."),
-                opt("reps", int(0, 500)),
-                opt("durationSec", int(1, 3600)),
-                opt("loadLb", amount()).describe("Load in pounds; leave out for bodyweight."),
-                opt("rpe", stepped_number(1.0, 10.0, 0.5)).describe(
-                    "The owner's own rating of perceived exertion, 1 to 10 in half steps; leave out when they gave none.",
-                ),
-                opt("workoutSessionId", uuid()),
-                request_id(),
-            ]),
+            object(
+                [id_field(
+                    "exerciseId",
+                    "An exercise id, e.g. barbell-squat.",
+                )]
+                .into_iter()
+                .chain(set_fields())
+                .chain([opt("workoutSessionId", uuid()), request_id()])
+                .collect(),
+            ),
         ),
         spec(
             "log_body_weight",
@@ -336,14 +403,15 @@ fn build() -> Vec<ActionSpec> {
         spec(
             "add_pantry_item",
             "Add to pantry",
-            "Adds an item to the fridge, freezer or pantry, by name or barcode. The owner can undo it from the toast.",
+            "Adds an item to the fridge, freezer or pantry, by name or barcode. Leave quantity out when the owner didn't say how much; never guess it. The owner can undo it from the toast.",
             Log,
             Agents,
             &[call("POST", "/v1/pantry")],
             object(vec![
                 opt("name", text(1, 80)).describe("Item name. Give a name or a barcode."),
                 opt("barcode", pattern(r"^\d{6,14}$")),
-                req("quantity", positive_number(10_000.0)),
+                opt("quantity", positive_number(10_000.0))
+                    .describe("Leave out when it isn't known."),
                 opt("unit", text(1, 20)).describe("e.g. each, g, ml, can."),
                 req("location", Ty::Enum(PANTRY_LOCATIONS)),
                 opt("expiresOn", day()).describe("A date, YYYY-MM-DD."),
@@ -351,6 +419,128 @@ fn build() -> Vec<ActionSpec> {
                 request_id(),
             ]),
         ),
+        ActionSpec {
+            untrusted: true,
+            output: pantry_output(),
+            ..spec(
+                "list_pantry",
+                "What is in the kitchen",
+                "Reads what is in the fridge, freezer and pantry, soonest date first. A null quantity means there is some, but not how much; 0 means it ran out. Use an item's id and version with set_pantry_amount or use_pantry_item.",
+                Read,
+                Agents,
+                &[call("GET", "/v1/pantry")],
+                object(vec![
+                    opt("q", max_text(80)).describe("Only items whose name contains this."),
+                    opt("location", Ty::Enum(PANTRY_LOCATIONS)),
+                ]),
+            )
+        },
+        spec(
+            "set_pantry_amount",
+            "Set how much is left",
+            "Corrects how much of an item there is, as the owner says. null means some, but not how much; 0 means it ran out. Set approximate for a rough amount.",
+            Log,
+            Agents,
+            &[call("PATCH", "/v1/pantry/{id}")],
+            object(vec![
+                id_field("id", "An item id from list_pantry."),
+                req("version", int_at_least(0)),
+                req("quantity", nullable(amount())),
+                opt("approximate", Ty::Boolean),
+                opt("unit", text(1, 20)).describe("Leave out to keep the item's unit."),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "use_pantry_item",
+            "Use or throw out an item",
+            "Takes some of an item out of the kitchen: used, or threwOut. Without an amount, all of it.",
+            Log,
+            Agents,
+            &[call("POST", "/v1/pantry/{id}/consume")],
+            object(vec![
+                id_field("id", "An item id from list_pantry."),
+                opt("amount", positive_number(100_000.0)).describe("Leave out for all of it."),
+                opt("unit", text(1, 20)).describe("Leave out for the item's own unit."),
+                req("kind", Ty::Enum(TAKING)),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "eat_leftovers",
+            "Eat leftovers",
+            "Takes servings of leftovers and logs them to the diary with the recipe's own nutrition, when it is known.",
+            Log,
+            Agents,
+            &[call("POST", "/v1/pantry/{id}/eat")],
+            object(vec![
+                id_field("id", "A leftovers item id from list_pantry."),
+                req("servings", number(0.05, 50.0)),
+                opt("day", day()).describe("The diary day, YYYY-MM-DD; today when left out."),
+                request_id(),
+            ]),
+        ),
+        ActionSpec {
+            untrusted: true,
+            output: shopping_output(),
+            ..spec(
+                "get_shopping_list",
+                "The shopping list",
+                "Reads the shopping list: open lines, then the ones ticked in the last day.",
+                Read,
+                Agents,
+                &[call("GET", "/v1/shopping")],
+                object(vec![]),
+            )
+        },
+        spec(
+            "add_shopping_item",
+            "Add to the shopping list",
+            "Adds something to buy. Leave the amount out when the owner didn't say it.",
+            Log,
+            Agents,
+            &[call("POST", "/v1/shopping")],
+            object(vec![
+                req("name", text(1, 120)).describe("What to buy."),
+                opt("quantity", positive_number(10_000.0)),
+                opt("unit", text(1, 20)).describe("e.g. each, g, can."),
+                opt("ranOut", Ty::Boolean)
+                    .describe("The kitchen ran out of it; not added twice while it is listed."),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "tick_shopping_item",
+            "Tick off a shopping line",
+            "Ticks a line as bought, or clears the tick. With a location, what was bought also goes in the kitchen.",
+            Log,
+            Agents,
+            &[
+                call("POST", "/v1/shopping/{id}/tick"),
+                call("POST", "/v1/shopping/{id}/untick"),
+            ],
+            object(vec![
+                id_field("id", "A line id from get_shopping_list."),
+                req("ticked", Ty::Boolean),
+                opt("location", Ty::Enum(PANTRY_LOCATIONS)),
+                request_id(),
+            ]),
+        ),
+        ActionSpec {
+            route: Some("^/food/recipes/[^/]+(/cook)?$"),
+            ..spec(
+                "add_recipe_to_shopping",
+                "Add what a recipe is missing",
+                "Adds what the open recipe needs and the kitchen lacks to the shopping list. Doing it again adds nothing twice.",
+                Log,
+                Agents,
+                &[call("POST", "/v1/shopping/recipes/{recipeId}")],
+                object(vec![
+                    opt("recipeId", id()).describe("Defaults to the recipe on screen."),
+                    request_id(),
+                ]),
+            )
+        },
         ActionSpec {
             route: Some("^/career$"),
             ..spec(
@@ -372,7 +562,7 @@ fn build() -> Vec<ActionSpec> {
             ..spec(
                 "complete_recipe_cook",
                 "I cooked this",
-                "Records cooking the open recipe: logs the servings eaten when its nutrition is known and, if deductPantry, takes its ingredients out of the pantry. The owner confirms in the app first.",
+                "Records cooking the open recipe: logs the servings eaten when its nutrition is known and, if deductPantry, takes its ingredients out of the pantry. A recipe cooked in the last hours is refused unless again is true. The owner confirms first.",
                 Confirm,
                 Agents,
                 &[call("POST", "/v1/cooking/recipes/{recipeId}/complete")],
@@ -380,6 +570,8 @@ fn build() -> Vec<ActionSpec> {
                     opt("recipeId", id()).describe("Defaults to the recipe on screen."),
                     req("servingsEaten", number(0.05, 50.0)),
                     req("deductPantry", Ty::Boolean),
+                    opt("again", Ty::Boolean)
+                        .describe("The owner cooked it a second time, not the same time twice."),
                     request_id(),
                 ]),
             )
@@ -404,26 +596,156 @@ fn build() -> Vec<ActionSpec> {
             object(vec![id_field("id", "The reading."), request_id()]),
         ),
         spec(
-            "set_pantry_quantity",
-            "Change a pantry count",
-            "Sets how many of a pantry item are left; 0 removes it (it can be restored).",
+            "update_pantry_item",
+            "Edit a pantry item",
+            "Moves an item, or changes its name, its dates or what one of it holds.",
             Log,
             Owner,
-            &[
-                call("PATCH", "/v1/pantry/{id}"),
-                call("DELETE", "/v1/pantry/{id}"),
-            ],
+            &[call("PATCH", "/v1/pantry/{id}")],
             object(vec![
                 id_field("id", "The pantry item."),
                 req("version", int_at_least(0)),
-                req("quantity", number(0.0, 10_000.0)),
+                opt("name", text(1, 80)),
+                opt("location", Ty::Enum(PANTRY_LOCATIONS)),
+                opt("expiresOn", nullable(day())).describe("null clears it."),
+                opt("openedOn", nullable(day())).describe("null when it isn't open."),
+                opt(
+                    "each",
+                    nullable(object(vec![
+                        req("amount", positive_number(100_000.0)),
+                        req("unit", text(1, 20)),
+                    ])),
+                )
+                .describe("What one of it holds: 1 can is 400 g."),
                 request_id(),
             ]),
         ),
         spec(
+            "check_pantry_item",
+            "Still there",
+            "Notes that an item is still there as it was recorded.",
+            Log,
+            Owner,
+            &[call("POST", "/v1/pantry/{id}/check")],
+            object(vec![id_field("id", "The pantry item."), request_id()]),
+        ),
+        spec(
+            "undo_pantry_change",
+            "Undo a pantry change",
+            "Takes back one change to a pantry item, unless something later settled it.",
+            Log,
+            Owner,
+            &[call("POST", "/v1/pantry/events/{event}/undo")],
+            object(vec![
+                req("event", int_at_least(1)).describe("The change, from the item's history."),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "undo_recipe_cook",
+            "Undo a cook",
+            "Takes a cooked meal out of the diary and puts back exactly what it took from the kitchen.",
+            Confirm,
+            Owner,
+            &[call("POST", "/v1/cooking/cooks/{cookId}/undo")],
+            object(vec![id_field("cookId", "The cook."), request_id()]),
+        ),
+        spec(
+            "keep_leftovers",
+            "Keep leftovers",
+            "Puts servings of a finished cook in the kitchen.",
+            Log,
+            Owner,
+            &[call("POST", "/v1/cooking/cooks/{cookId}/leftovers")],
+            object(vec![
+                id_field("cookId", "The cook."),
+                req("servings", number(0.05, 100.0)),
+                req("location", Ty::Enum(PANTRY_LOCATIONS)),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "remove_shopping_item",
+            "Remove a shopping line",
+            "Removes a line from the shopping list. It can be restored.",
+            Log,
+            Owner,
+            &[call("DELETE", "/v1/shopping/{id}")],
+            object(vec![id_field("id", "The line."), request_id()]),
+        ),
+        spec(
+            "restore_shopping_item",
+            "Restore a shopping line",
+            "Brings back a removed shopping line.",
+            Log,
+            Owner,
+            &[call("POST", "/v1/shopping/{id}/restore")],
+            object(vec![id_field("id", "The line."), request_id()]),
+        ),
+        spec(
+            "correct_training_set",
+            "Correct a set",
+            "Replaces what was logged for a set with what was really done, against the version shown.",
+            Log,
+            Owner,
+            &[call("PUT", "/v1/fitness/plan/sets/{id}")],
+            object(
+                [id_field("id", "The set."), req("version", int_at_least(1))]
+                    .into_iter()
+                    .chain(set_fields())
+                    .chain([request_id()])
+                    .collect(),
+            ),
+        ),
+        spec(
+            "remove_training_set",
+            "Remove a set",
+            "Removes a logged set; it counts nowhere. It can be restored.",
+            Log,
+            Owner,
+            &[call("DELETE", "/v1/fitness/plan/sets/{id}")],
+            object(vec![id_field("id", "The set."), request_id()]),
+        ),
+        spec(
+            "restore_training_set",
+            "Restore a set",
+            "Brings back a removed set.",
+            Log,
+            Owner,
+            &[call("POST", "/v1/fitness/plan/sets/{id}/restore")],
+            object(vec![id_field("id", "The set."), request_id()]),
+        ),
+        spec(
+            "reopen_workout",
+            "Reopen a workout",
+            "Puts a finished workout back in progress.",
+            Log,
+            Owner,
+            &[call("POST", "/v1/fitness/plan/sessions/{id}/reopen")],
+            object(vec![id_field("id", "The workout."), request_id()]),
+        ),
+        spec(
+            "remove_workout",
+            "Remove a workout",
+            "Removes a workout with its sets; they count nowhere. It can be restored.",
+            Log,
+            Owner,
+            &[call("DELETE", "/v1/fitness/plan/sessions/{id}")],
+            object(vec![id_field("id", "The workout."), request_id()]),
+        ),
+        spec(
+            "restore_workout",
+            "Restore a workout",
+            "Brings back a removed workout and the sets removed with it.",
+            Log,
+            Owner,
+            &[call("POST", "/v1/fitness/plan/sessions/{id}/restore")],
+            object(vec![id_field("id", "The workout."), request_id()]),
+        ),
+        spec(
             "remove_pantry_item",
             "Remove a pantry item",
-            "Removes a pantry item. It can be restored.",
+            "Removes a pantry item that was never there. It can be restored.",
             Log,
             Owner,
             &[call("DELETE", "/v1/pantry/{id}")],

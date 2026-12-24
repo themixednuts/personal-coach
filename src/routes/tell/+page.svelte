@@ -44,6 +44,7 @@
 		reps: 'Reps',
 		durationSec: 'Seconds',
 		loadLb: 'Load (lb)',
+		loadKg: 'Load (kg)',
 		amountCents: 'Amount (cents)',
 		quantity: 'Quantity',
 		calories: 'Calories',

@@ -7,7 +7,8 @@
 //! conversion of a number in the text (kg → lb, dollars → cents), the one labelled default
 //! (a food quantity of 1), or stored data (USDA nutrition, a scheduled step). Nothing else.
 //!
-//! Rules, first full match wins: W1 body weight · M1 cash expense · P1 pantry · D1 a
+//! Rules, first full match wins: W1 body weight · M1 cash expense · P1 pantry · P2 shopping
+//! list · D1 a
 //! scheduled item done · S5 a number for the open exercise · S3 sets × reps · S2 set with
 //! load · S4 hold · S1 set · F1 food. Text that no rule reads as a whole is split into parts
 //! (",", ";", "and", "then"); it is proposed only if every part matches fully.
@@ -225,6 +226,7 @@ fn rule_label(rule: &str) -> &'static str {
         "W1" => "Weight + number",
         "M1" => "Money + amount",
         "P1" => "+ number + item",
+        "P2" => "Item + shopping list",
         "D1" => "Did + a scheduled item",
         "S1" => "Move + number",
         "S2" => "Move + number + load",
@@ -794,6 +796,89 @@ fn rule_pantry(t: &[String], transcript: &str) -> Option<ParseOutcome> {
     ))
 }
 
+// ---- P2: shopping list ----
+
+const RAN_OUT: &[&[&str]] = &[
+    &["we", "are", "out", "of"],
+    &["we", "ran", "out", "of"],
+    &["i", "am", "out", "of"],
+    &["i", "ran", "out", "of"],
+    &["ran", "out", "of"],
+    &["out", "of"],
+];
+
+/// "Add 2 cans of beans to my shopping list", or "we ran out of milk". What ran out is only
+/// listed: which carton in the kitchen it was isn't known from the words.
+fn rule_shopping(t: &[String], transcript: &str) -> Option<ParseOutcome> {
+    let starts = |words: &[&str]| t.len() > words.len() && t.iter().zip(words).all(|(a, b)| a == b);
+    let ran_out = RAN_OUT.iter().find(|cue| starts(cue));
+    let body = match ran_out {
+        Some(cue) => &t[cue.len()..],
+        None => {
+            if !t.first().is_some_and(|w| w == "add" || w == "put") {
+                return None;
+            }
+            let at = t.iter().rposition(|w| w == "to" || w == "on")?;
+            let list: Vec<&str> = t[at + 1..]
+                .iter()
+                .map(String::as_str)
+                .filter(|w| !["the", "my", "our"].contains(w))
+                .collect();
+            if list != ["shopping", "list"] && list != ["grocery", "list"] {
+                return None;
+            }
+            t.get(1..at)?
+        }
+    };
+    let quantity = body.first().and_then(|w| num(w));
+    let rest = &body[usize::from(quantity.is_some())..];
+    let (unit, name) = match rest.first().and_then(|w| item_unit(w)) {
+        Some(unit) if quantity.is_some() && rest.len() > 1 => (Some(unit), &rest[1..]),
+        _ => (None, rest),
+    };
+    let name: Vec<String> = name
+        .iter()
+        .enumerate()
+        .filter(|(at, w)| !(*at == 0 && ["of", "some", "more", "the"].contains(&w.as_str())))
+        .map(|(_, w)| w.clone())
+        .collect();
+    let name = join(&name);
+    if name.is_empty()
+        || name.chars().count() > 120
+        || quantity.is_some_and(|q| !(q > 0.0 && q <= 10_000.0))
+    {
+        return None;
+    }
+    let amount = quantity.map_or_else(String::new, |q| {
+        let unit = unit
+            .as_deref()
+            .map_or_else(String::new, |unit| format!(" {unit}"));
+        format!("{}{unit} ", fmt_num(q))
+    });
+    let mut draft = Draft::new(
+        "add_shopping_item",
+        format!("Shopping list: {amount}{name}"),
+        "Rule P2: something for the shopping list, or something that ran out.".into(),
+    );
+    draft.set("name", json!(name));
+    if let Some(quantity) = quantity {
+        draft.number("quantity", quantity, Provenance::Text, "said");
+        draft.set("unit", json!(unit.unwrap_or_else(|| "each".into())));
+    }
+    if ran_out.is_some() {
+        draft.set("ranOut", json!(true));
+        draft
+            .assumptions
+            .push("Only listed; mark it gone on the kitchen screen.".into());
+    }
+    Some(matched(
+        transcript,
+        "P2",
+        draft.reason.clone(),
+        vec![draft.done()],
+    ))
+}
+
 // ---- D1: a scheduled item done ----
 
 const DONE_CUES: &[&[&str]] = &[
@@ -1288,32 +1373,27 @@ fn set_proposals(
             Some(unit) => (unit, true),
             None => (ctx.units, false),
         };
-        let lb = match unit {
-            WeightUnit::Lb => {
-                draft.number("loadLb", load.value, Provenance::Text, "said");
-                load.value
-            }
-            WeightUnit::Kg => {
-                let lb = kg_to_lb(load.value);
-                let detail = format!("{} kg is {} lb", fmt_num(load.value), fmt_num(lb));
-                draft.assumptions.push(detail.clone());
-                draft.number("loadLb", lb, Provenance::Conversion, detail);
-                lb
-            }
+        // Kept in the unit it was said in; the server converts it.
+        let (name, field, most) = match unit {
+            WeightUnit::Lb => ("lb", "loadLb", 1500.0),
+            WeightUnit::Kg => ("kg", "loadKg", 680.0),
         };
-        if !(0.0..=100_000.0).contains(&lb) {
+        if !(0.0..=most).contains(&load.value) {
             return Err((
-                format!("{} lb isn't a load the coach can log.", fmt_num(lb)),
-                "loadLb",
+                format!(
+                    "{} {name} isn't a load the coach can log.",
+                    fmt_num(load.value)
+                ),
+                field,
             ));
         }
+        draft.number(field, load.value, Provenance::Text, "said");
         if !stated {
-            draft.assumptions.push(format!(
-                "In {} (your unit setting).",
-                if unit == WeightUnit::Kg { "kg" } else { "lb" }
-            ));
+            draft
+                .assumptions
+                .push(format!("In {name} (your unit setting)."));
         }
-        load_text = format!(" at {} lb", fmt_num(lb));
+        load_text = format!(" at {} {name}", fmt_num(load.value));
     }
     if let Some(session) = ctx
         .session
@@ -1644,6 +1724,7 @@ fn single(t: &[String], transcript: &str, ctx: &ParseContext<'_>) -> Option<Pars
     rule_weight(t, transcript)
         .or_else(|| rule_money(t, transcript))
         .or_else(|| rule_pantry(t, transcript))
+        .or_else(|| rule_shopping(t, transcript))
         .or_else(|| rule_done(t, transcript, ctx))
         .or_else(|| rule_set(t, transcript, ctx))
         .or_else(|| rule_food(t, transcript, ctx))

@@ -92,7 +92,7 @@ const samples: Record<
 		input: { recipeId: 'pollo-guisado', servingsEaten: 1, deductPantry: false },
 		method: 'POST',
 		path: /^\/v1\/cooking\/recipes\/pollo-guisado\/complete$/,
-		body: ['requestId', 'servingsEaten', 'deductPantry']
+		body: ['requestId', 'servingsEaten', 'deductPantry', 'day']
 	},
 	remove_body_weight: { input: { id: 'w1' }, method: 'DELETE', path: /^\/v1\/body\/weight\/w1$/ },
 	restore_body_weight: {
@@ -100,11 +100,108 @@ const samples: Record<
 		method: 'POST',
 		path: /^\/v1\/body\/weight\/w1\/restore$/
 	},
-	set_pantry_quantity: {
-		input: { id: 'p1', version: 2, quantity: 3 },
+	list_pantry: { input: { q: 'egg' }, method: 'GET', path: /^\/v1\/pantry$/ },
+	set_pantry_amount: {
+		input: { id: 'p1', version: 2, quantity: null },
 		method: 'PATCH',
 		path: /^\/v1\/pantry\/p1$/,
 		body: ['version', 'quantity']
+	},
+	use_pantry_item: {
+		input: { id: 'p1', amount: 2, kind: 'threwOut' },
+		method: 'POST',
+		path: /^\/v1\/pantry\/p1\/consume$/,
+		body: ['requestId', 'amount', 'kind']
+	},
+	eat_leftovers: {
+		input: { id: 'p1', servings: 1 },
+		method: 'POST',
+		path: /^\/v1\/pantry\/p1\/eat$/,
+		body: ['requestId', 'servings']
+	},
+	get_shopping_list: { input: {}, method: 'GET', path: /^\/v1\/shopping$/ },
+	add_shopping_item: {
+		input: { name: 'Milk', quantity: 2, unit: 'carton', ranOut: true },
+		method: 'POST',
+		path: /^\/v1\/shopping$/,
+		body: ['requestId', 'name', 'quantity', 'unit', 'reason']
+	},
+	tick_shopping_item: {
+		input: { id: 's1', ticked: true, location: 'fridge' },
+		method: 'POST',
+		path: /^\/v1\/shopping\/s1\/tick$/,
+		body: ['location']
+	},
+	add_recipe_to_shopping: {
+		input: { recipeId: 'pollo-guisado' },
+		method: 'POST',
+		path: /^\/v1\/shopping\/recipes\/pollo-guisado$/
+	},
+	update_pantry_item: {
+		input: { id: 'p1', version: 2, location: 'freezer', expiresOn: null },
+		method: 'PATCH',
+		path: /^\/v1\/pantry\/p1$/,
+		body: ['version', 'location', 'expiresOn']
+	},
+	check_pantry_item: {
+		input: { id: 'p1' },
+		method: 'POST',
+		path: /^\/v1\/pantry\/p1\/check$/,
+		body: ['requestId']
+	},
+	undo_pantry_change: {
+		input: { event: 7 },
+		method: 'POST',
+		path: /^\/v1\/pantry\/events\/7\/undo$/,
+		body: ['requestId']
+	},
+	undo_recipe_cook: {
+		input: { cookId: 'cook-1' },
+		method: 'POST',
+		path: /^\/v1\/cooking\/cooks\/cook-1\/undo$/
+	},
+	keep_leftovers: {
+		input: { cookId: 'cook-1', servings: 2, location: 'fridge' },
+		method: 'POST',
+		path: /^\/v1\/cooking\/cooks\/cook-1\/leftovers$/,
+		body: ['requestId', 'servings', 'location']
+	},
+	remove_shopping_item: { input: { id: 's1' }, method: 'DELETE', path: /^\/v1\/shopping\/s1$/ },
+	restore_shopping_item: {
+		input: { id: 's1' },
+		method: 'POST',
+		path: /^\/v1\/shopping\/s1\/restore$/
+	},
+	correct_training_set: {
+		input: { id: uuid, version: 1, reps: 10, loadKg: 22.5, side: 'left' },
+		method: 'PUT',
+		path: new RegExp(`^/v1/fitness/plan/sets/${uuid}$`),
+		body: ['version', 'reps', 'loadKg', 'side', 'rpe']
+	},
+	remove_training_set: {
+		input: { id: uuid },
+		method: 'DELETE',
+		path: new RegExp(`^/v1/fitness/plan/sets/${uuid}$`)
+	},
+	restore_training_set: {
+		input: { id: uuid },
+		method: 'POST',
+		path: new RegExp(`^/v1/fitness/plan/sets/${uuid}/restore$`)
+	},
+	reopen_workout: {
+		input: { id: 'w1' },
+		method: 'POST',
+		path: /^\/v1\/fitness\/plan\/sessions\/w1\/reopen$/
+	},
+	remove_workout: {
+		input: { id: 'w1' },
+		method: 'DELETE',
+		path: /^\/v1\/fitness\/plan\/sessions\/w1$/
+	},
+	restore_workout: {
+		input: { id: 'w1' },
+		method: 'POST',
+		path: /^\/v1\/fitness\/plan\/sessions\/w1\/restore$/
 	},
 	remove_pantry_item: { input: { id: 'p1' }, method: 'DELETE', path: /^\/v1\/pantry\/p1$/ },
 	restore_pantry_item: { input: { id: 'p1' }, method: 'POST', path: /^\/v1\/pantry\/p1\/restore$/ },
@@ -254,12 +351,88 @@ const item = {
 	cookId: null,
 	addedAt: '2026-12-01T12:00:00.000Z',
 	seenAt: '2026-12-01T12:00:00.000Z',
+	lastEvent: 7,
 	deletedAt: null,
 	unit: 'each',
 	location: 'fridge',
 	expiresOn: null,
 	version: 1,
 	price: null
+};
+
+const line = {
+	id: 's1',
+	name: 'Milk',
+	foodKey: 'milk',
+	quantity: 2,
+	unit: 'carton',
+	reason: 'ranOut',
+	recipeId: null,
+	createdAt: '2026-12-01T12:00:00.000Z',
+	tickedAt: null,
+	itemId: null,
+	version: 1
+};
+const cook = {
+	id: 'cook-1',
+	recipeId: 'pollo-guisado',
+	recipeName: 'Pollo guisado',
+	startedAt: '2026-12-01T12:00:00.000Z',
+	finishedAt: '2026-12-01T13:00:00.000Z',
+	abandonedAt: null,
+	undoneAt: '2026-12-01T14:00:00.000Z',
+	receipt: null,
+	taken: [],
+	inDiary: false,
+	leftoversUsed: false
+};
+const set = {
+	id: uuid,
+	version: 2,
+	kind: 'work',
+	side: 'left',
+	reps: 10,
+	durationSec: null,
+	loadLb: 49.6,
+	loadKg: 22.5,
+	loadMode: null,
+	rpe: null,
+	performedAt: '2026-12-01T12:00:00Z',
+	workoutSessionId: null
+};
+const session = {
+	id: 'w1',
+	version: 3,
+	startedAt: '2026-12-01T12:00:00.000Z',
+	finishedAt: null,
+	logged: [],
+	workout: {
+		title: 'Upper body',
+		dayType: 'upper',
+		locationId: 'home',
+		locationName: 'Home',
+		minutes: 30,
+		includeWarmup: true,
+		exercises: [],
+		rationale: {
+			policy: 'training-context',
+			evidence: [],
+			inputs: {
+				goal: 'general',
+				experienceUsed: 'beginner',
+				windowDays: 7,
+				locationSource: 'plan',
+				minutesSource: 'plan',
+				activeLimitations: []
+			},
+			split: 'fullBody',
+			dayTypeSource: 'split',
+			dayTypes: [],
+			areaSets: [],
+			candidates: 0,
+			excluded: []
+		}
+	}
 };
 
 /** Fake API answers good enough for each action to succeed. */
@@ -282,8 +455,22 @@ const answer = (seen: Seen) => {
 	if (/^\/v1\/schedule\/blocks\/[^/]+\/done$/.test(path) && seen.method === 'PUT')
 		return json({ id: 'fitness:2026-12-10:workout' });
 	if (path === '/v1/body/weight') return json({ id: 'w1', weightLb: 181.4 }, 201);
-	if (path === '/v1/pantry' || (path.startsWith('/v1/pantry/') && seen.method === 'PATCH'))
+	if (path === '/v1/pantry' && seen.method === 'GET') return json([item]);
+	if (path.endsWith('/eat')) return json({ item, foodLogged: true });
+	if (path === '/v1/cooking/cooks/cook-1/undo') return json(cook);
+	if (
+		path === '/v1/pantry' ||
+		(path.startsWith('/v1/pantry/') && seen.method === 'PATCH') ||
+		/\/(consume|check|undo|leftovers)$/.test(path)
+	)
 		return json(item, 201);
+	if (path === '/v1/shopping' && seen.method === 'GET')
+		return json([{ ...line, recipeName: null }]);
+	if (path.startsWith('/v1/shopping/recipes/'))
+		return json({ lines: [line], added: 1, already: 0 });
+	if (path === '/v1/shopping' || path.endsWith('/tick')) return json(line, 201);
+	if (path.startsWith('/v1/fitness/plan/sets/') && seen.method === 'PUT') return json(set);
+	if (/\/sessions\/w1\/(reopen|restore)$/.test(path)) return json(session);
 	if (path === '/v1/money/cash') return json({ outcome: 'needsDetails', change }, 201);
 	if (path.endsWith('/details'))
 		return json(
@@ -395,13 +582,21 @@ describe('action JSON Schemas', () => {
 		assert.deepStrictEqual([...agentActions].sort(), [
 			'add_career_log',
 			'add_pantry_item',
+			'add_recipe_to_shopping',
+			'add_shopping_item',
 			'complete_recipe_cook',
+			'eat_leftovers',
+			'get_shopping_list',
 			'get_today_agenda',
+			'list_pantry',
 			'log_body_weight',
 			'log_food',
 			'log_training_set',
 			'mark_schedule_block_done',
-			'suggest_recipes'
+			'set_pantry_amount',
+			'suggest_recipes',
+			'tick_shopping_item',
+			'use_pantry_item'
 		]);
 	});
 });
@@ -468,7 +663,12 @@ describe('actions match the API contracts', () => {
 });
 
 describe('the server applies the tier', () => {
-	for (const name of ['complete_recipe_cook', 'clear_sample_leads', 'load_usda_source'] as const)
+	for (const name of [
+		'complete_recipe_cook',
+		'undo_recipe_cook',
+		'clear_sample_leads',
+		'load_usda_source'
+	] as const)
 		it.effect(`${name} without the owner confirming changes nothing`, () =>
 			Effect.gen(function* () {
 				const api = fakeCoachApi(answer);
