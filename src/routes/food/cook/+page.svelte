@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { enhance, type SubmitFunction } from '$app/forms';
 	import { page } from '$app/state';
-	import { CookingPot, Link, Search, SlidersHorizontal, X } from '@lucide/svelte';
+	import { ChevronRight, CookingPot, GraduationCap, Link, Search, SlidersHorizontal, X } from '@lucide/svelte';
 	import DishCard from '#lib/kitchen/DishCard.svelte';
 	import { costText, macroFitText, meals, recipeFacts, type Meal, type Suggestion } from '#lib/recipes.js';
 	import { goto } from '$app/navigation';
@@ -237,6 +237,12 @@
 			</nav>
 		</section>
 	{/if}
+
+	<div class="pc-card is-flush learn"><a class="pc-row" href="/food/lessons">
+		<span class="pc-row__lead"><GraduationCap size={20} aria-hidden="true" /></span>
+		<span class="pc-row__body"><span class="pc-row__title">Cooking lessons</span><span class="pc-row__meta">Heat, cutting, and when it’s cooked</span></span>
+		<span class="pc-row__chev"><ChevronRight size={18} aria-hidden="true" /></span>
+	</a></div>
 </div>
 
 <Sheet id="cook-filters" title="Filters">
@@ -280,6 +286,9 @@
 		padding-block: var(--space-2);
 	}
 	.pc-empty {
+		margin-top: var(--space-5);
+	}
+	.learn {
 		margin-top: var(--space-5);
 	}
 	.pager {
