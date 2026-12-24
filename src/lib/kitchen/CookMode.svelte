@@ -77,7 +77,7 @@
 	function onkeydown(event: KeyboardEvent) {
 		if (event.metaKey || event.ctrlKey || event.altKey) return;
 		if ((event.target as HTMLElement | null)?.closest('input, textarea, select, dialog[open]')) return;
-		const target = event.key === 'ArrowRight' ? recipe.next : event.key === 'ArrowLeft' ? recipe.back : null;
+		const target = event.key === 'ArrowRight' ? (last ? null : recipe.next) : event.key === 'ArrowLeft' ? recipe.back : null;
 		if (!target) return;
 		event.preventDefault();
 		goto(stepUrl(target), { replaceState: true });
