@@ -5,7 +5,7 @@
   "contentFingerprint": "e2031f6debebf985d39f423b1c6ae8cf487b3537611a3443e88a79570426ec9f",
   "cookMinutes": null,
   "course": "main",
-  "createdAt": "2031-03-10T13:00:23.000Z",
+  "createdAt": "2031-03-10T13:00:32.000Z",
   "cuisine": "mexican",
   "declaredNutrition": {
     "basis": "page",
@@ -196,7 +196,7 @@
   "sources": [
     {
       "canonicalUrl": "https://recipes.example.com/bean-bowl",
-      "createdAt": "2031-03-10T13:00:23.000Z",
+      "createdAt": "2031-03-10T13:00:32.000Z",
       "id": "00000000-0000-4000-8000-000000000003",
       "sourceId": "import",
       "sourceKey": "96ccb7430e6879b895e64553b82d8b1b6de8ecae3889b1587a4661476928a518",
@@ -221,12 +221,12 @@
     "Main"
   ],
   "totalMinutes": 35,
-  "updatedAt": "2031-03-10T13:00:23.000Z",
+  "updatedAt": "2031-03-10T13:00:32.000Z",
   "variationLabel": "recipes.example.com",
   "variations": [
     {
       "builtIn": false,
-      "createdAt": "2031-03-10T13:00:23.000Z",
+      "createdAt": "2031-03-10T13:00:32.000Z",
       "derivedFromRecipeId": null,
       "id": "00000000-0000-4000-8000-000000000002",
       "name": "Example Bean Bowl",
@@ -238,7 +238,7 @@
     },
     {
       "builtIn": false,
-      "createdAt": "2031-03-10T13:00:27.000Z",
+      "createdAt": "2031-03-10T13:00:36.000Z",
       "derivedFromRecipeId": "00000000-0000-4000-8000-000000000002",
       "id": "00000000-0000-4000-8000-000000000004",
       "name": "Example Bean Bowl",

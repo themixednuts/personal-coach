@@ -1,0 +1,1121 @@
+use coach_core::food::Source;
+use serde_json::{Value, json};
+
+use super::*;
+use crate::foods::tests::{Answer, Fake, fetched, temp_db};
+use crate::storage::CoachDb;
+
+async fn body(response: Response) -> (StatusCode, Value) {
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+fn reply<T: IntoResponse>(result: Result<T, Reply>) -> Response {
+    match result {
+        Ok(value) => value.into_response(),
+        Err(reply) => reply.into_response(),
+    }
+}
+
+async fn post_item(foods: &Foods, input: Value) -> (StatusCode, Value) {
+    body(reply(
+        add(
+            State(foods.clone()),
+            Json(serde_json::from_value(input).unwrap()),
+        )
+        .await,
+    ))
+    .await
+}
+
+async fn patch_item(foods: &Foods, id: &str, input: Value) -> (StatusCode, Value) {
+    body(reply(
+        update(
+            State(foods.clone()),
+            Path(id.to_owned()),
+            Json(serde_json::from_value(input).unwrap()),
+        )
+        .await,
+    ))
+    .await
+}
+
+async fn use_some(foods: &Foods, id: &str, input: Value) -> (StatusCode, Value) {
+    body(reply(
+        consume(
+            State(foods.clone()),
+            Path(id.to_owned()),
+            Json(serde_json::from_value(input).unwrap()),
+        )
+        .await,
+    ))
+    .await
+}
+
+async fn listed(foods: &Foods, include_deleted: bool) -> Value {
+    let query = ListQuery {
+        location: None,
+        include_deleted,
+    };
+    body(reply(list(State(foods.clone()), Query(query)).await))
+        .await
+        .1
+}
+
+async fn price_item(foods: &Foods, id: &str, input: Value) -> (StatusCode, Value) {
+    body(reply(
+        add_price(
+            State(foods.clone()),
+            Path(id.to_owned()),
+            Json(serde_json::from_value(input).unwrap()),
+        )
+        .await,
+    ))
+    .await
+}
+
+async fn prices_listed(foods: &Foods, include_deleted: bool) -> Vec<Value> {
+    let Json(page) = crate::prices::list(
+        State(foods.db().clone()),
+        Query(crate::prices::ListQuery {
+            ingredient_id: None,
+            include_deleted: Some(include_deleted.to_string()),
+            limit: None,
+            offset: None,
+        }),
+    )
+    .await
+    .unwrap();
+    page.items
+        .into_iter()
+        .map(|item| serde_json::to_value(item).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn prices_paid_are_recorded_once_per_item_and_follow_the_items_ingredient() {
+    let (foods, _off, path) = setup("pantry-prices", Answer::Missing);
+    let today = today().to_string();
+
+    // With the add: amount and unit default to what is added.
+    let input = json!({"requestId": "pantry-price-1", "name": "Tomato paste", "quantity": 6,
+        "unit": "oz", "location": "pantry", "price": {"cents": 129}});
+    let (status, paste) = post_item(&foods, input.clone()).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(
+        paste["price"],
+        json!({"id": paste["price"]["id"], "ingredientId": "tomato-paste", "cents": 129,
+            "amount": 6.0, "unit": "oz", "observedOn": today, "deletedAt": null})
+    );
+    assert_eq!(post_item(&foods, input.clone()).await.1["id"], paste["id"]);
+    let mut changed = input;
+    changed["price"]["cents"] = json!(139);
+    assert_eq!(post_item(&foods, changed).await.0, StatusCode::CONFLICT);
+    for bad in [
+        json!({"cents": 0}),
+        json!({"cents": 100, "amount": 0}),
+        json!({"cents": 100, "unit": " "}),
+    ] {
+        let (status, _) = post_item(
+            &foods,
+            json!({"requestId": "pantry-price-bad", "name": "Beans", "quantity": 1,
+                "unit": "can", "location": "pantry", "price": bad}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let (status, _) = post_item(
+        &foods,
+        json!({"requestId": "pantry-price-unkeyed", "name": "(optional)", "quantity": 1,
+            "unit": "each", "location": "pantry", "price": {"cents": 100}}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "no ingredient to price"
+    );
+
+    // Afterwards, once per item; a package size other than the stock.
+    let (_, milk) = post_item(
+        &foods,
+        json!({"requestId": "pantry-price-2", "name": "Milk", "quantity": 0.5, "unit": "l",
+            "location": "fridge"}),
+    )
+    .await;
+    assert_eq!(milk["price"], Value::Null);
+    let id = milk["id"].as_str().unwrap();
+    let priced = json!({"requestId": "price-milk-1", "cents": 249, "amount": 1, "unit": "litre"});
+    let (status, item) = price_item(&foods, id, priced.clone()).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(
+        (
+            &item["price"]["cents"],
+            &item["price"]["amount"],
+            &item["price"]["unit"]
+        ),
+        (&json!(249), &json!(1.0), &json!("l"))
+    );
+    assert_eq!(price_item(&foods, id, priced).await.0, StatusCode::OK);
+    assert_eq!(
+        price_item(
+            &foods,
+            id,
+            json!({"requestId": "price-milk-1", "cents": 259})
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        price_item(
+            &foods,
+            id,
+            json!({"requestId": "price-milk-2", "cents": 259})
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT,
+        "one price per item"
+    );
+    assert_eq!(
+        price_item(
+            &foods,
+            "nope",
+            json!({"requestId": "price-nope-1", "cents": 1})
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+
+    // Renaming moves the price to the new name's ingredient.
+    let (status, renamed) =
+        patch_item(&foods, id, json!({"version": 1, "name": "Whole milk"})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(renamed["price"]["ingredientId"], "whole-milk");
+
+    // Listed under /v1/prices, newest first; removing the item keeps the price.
+    assert_eq!(
+        remove(State(foods.clone()), Path(id.to_owned()))
+            .await
+            .unwrap(),
+        StatusCode::NO_CONTENT
+    );
+    let listed = prices_listed(&foods, false).await;
+    assert_eq!(
+        listed
+            .iter()
+            .map(|p| (
+                p["ingredientName"].as_str().unwrap(),
+                p["origin"].as_str().unwrap(),
+                p["current"].as_bool().unwrap()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("whole milk", "pantryItem", true),
+            ("tomato paste", "pantryAdd", true)
+        ]
+    );
+    assert_eq!(listed[0]["pantryItemName"], "Whole milk");
+
+    // A mistaken price: soft delete, then restore.
+    let price_id = listed[1]["id"].as_str().unwrap().to_owned();
+    let db = foods.db().clone();
+    assert_eq!(
+        crate::prices::remove(State(db.clone()), Path(price_id.clone()))
+            .await
+            .unwrap(),
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(prices_listed(&foods, false).await.len(), 1);
+    let all = prices_listed(&foods, true).await;
+    assert_eq!((all.len(), &all[1]["current"]), (2, &json!(false)));
+    crate::prices::restore(State(db), Path(price_id))
+        .await
+        .unwrap();
+    assert_eq!(prices_listed(&foods, false).await.len(), 2);
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn a_deleted_price_can_be_replaced() {
+    let (foods, _off, path) = setup("pantry-reprice", Answer::Missing);
+    let (_, item) = post_item(
+        &foods,
+        json!({"requestId": "reprice-item", "name": "Milk", "quantity": 1, "unit": "l",
+            "location": "fridge", "price": {"cents": 9249}}),
+    )
+    .await;
+    let id = item["id"].as_str().unwrap();
+    let db = foods.db().clone();
+    let delete = async |price: &Value| {
+        let price = price["id"].as_str().unwrap().to_owned();
+        crate::prices::remove(State(db.clone()), Path(price)).await
+    };
+    let restore = async |price: &Value| {
+        let price = price["id"].as_str().unwrap().to_owned();
+        crate::prices::restore(State(db.clone()), Path(price)).await
+    };
+    let mistake = item["price"].clone();
+    delete(&mistake).await.unwrap();
+
+    let second = json!({"requestId": "reprice-second", "cents": 259});
+    let (status, item) = price_item(&foods, id, second.clone()).await;
+    assert_eq!(status, StatusCode::CREATED, "{item}");
+    assert_eq!(
+        (&item["price"]["cents"], &item["price"]["deletedAt"]),
+        (&json!(259), &Value::Null)
+    );
+    // Sending it again adds nothing, and there is still only one at a time.
+    assert_eq!(price_item(&foods, id, second).await.0, StatusCode::OK);
+    let third = json!({"requestId": "reprice-third", "cents": 269});
+    assert_eq!(
+        price_item(&foods, id, third.clone()).await.0,
+        StatusCode::CONFLICT
+    );
+
+    // The list shows the price that counts, and both stay in the history.
+    assert_eq!(listed(&foods, false).await[0]["price"]["cents"], 259);
+    assert_eq!(prices_listed(&foods, false).await.len(), 1);
+    assert_eq!(prices_listed(&foods, true).await.len(), 2);
+
+    // The mistake can't come back beside it, only instead of it.
+    let (status, message) = restore(&mistake).await.unwrap_err();
+    assert_eq!(status, StatusCode::CONFLICT, "{message}");
+    delete(&item["price"]).await.unwrap();
+    restore(&mistake).await.unwrap();
+    delete(&mistake).await.unwrap();
+    // Deleted twice, it can be priced a third time.
+    assert_eq!(price_item(&foods, id, third).await.0, StatusCode::CREATED);
+    let _ = std::fs::remove_file(path);
+}
+
+fn setup(name: &str, answer: Answer) -> (Foods, std::sync::Arc<Fake>, std::path::PathBuf) {
+    let (db, path) = temp_db(name);
+    let off = Fake::new(Source::OpenFoodFacts, answer);
+    (Foods::new(db, vec![off.clone()]), off, path)
+}
+
+#[tokio::test]
+async fn scanned_items_are_prefilled_from_the_product() {
+    let (foods, off, path) = setup(
+        "pantry-scan",
+        Answer::Found(fetched(Source::OpenFoodFacts, "Rolled oats")),
+    );
+    let input = json!({
+        "requestId": "pantry-0001",
+        "barcode": "(01)00036000291452(17)270615",
+        "location": "pantry"
+    });
+    let (status, item) = post_item(&foods, input.clone()).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(item["name"], "Rolled oats");
+    assert_eq!(item["quantity"], 400.0);
+    assert_eq!(item["unit"], "g");
+    assert_eq!(item["gtin"], "00036000291452");
+    assert!(item["productId"].is_string());
+    assert_eq!(item["expiresOn"], "2027-06-15", "from GS1 AI (17)");
+    assert_eq!(item["version"], 1);
+
+    let (status, retry) = post_item(&foods, input.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(retry["id"], item["id"]);
+    assert_eq!(off.calls(), 1, "a retry doesn't look the product up again");
+    let mut changed = input;
+    changed["location"] = json!("fridge");
+    assert_eq!(post_item(&foods, changed).await.0, StatusCode::CONFLICT);
+
+    // Typed values win over the product's.
+    let (status, typed) = post_item(
+        &foods,
+        json!({"requestId": "pantry-0002", "barcode": "036000291452", "name": "Oats (open bag)",
+               "quantity": "0.25", "unit": "kg", "location": "pantry", "expiresOn": "2027-01-01"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(
+        (
+            &typed["name"],
+            &typed["quantity"],
+            &typed["unit"],
+            &typed["expiresOn"]
+        ),
+        (
+            &json!("Oats (open bag)"),
+            &json!(0.25),
+            &json!("kg"),
+            &json!("2027-01-01")
+        )
+    );
+    drop(foods);
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn unknown_or_unreachable_barcodes_need_a_name() {
+    let (foods, off, path) = setup("pantry-unknown", Answer::Missing);
+    let scan =
+        |id: &str| json!({"requestId": id, "barcode": "4006381333931", "location": "pantry"});
+    let (status, _) = post_item(&foods, scan("pantry-0001")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let mut named = scan("pantry-0002");
+    named["name"] = json!("Mystery crackers");
+    named["quantity"] = json!(1);
+    named["unit"] = json!("box");
+    let (status, item) = post_item(&foods, named).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(item["gtin"], "04006381333931");
+    assert!(item["productId"].is_null());
+
+    off.answer(Answer::Down);
+    let (status, _) = post_item(
+        &foods,
+        json!({"requestId": "pantry-0003",
+        "barcode": "96385074", "location": "pantry"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+
+    let (status, garlic) = post_item(
+        &foods,
+        json!({"requestId": "pantry-0004",
+        "name": "Garlic", "quantity": 5, "unit": "Cloves", "location": "pantry"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert!(garlic["gtin"].is_null());
+    assert_eq!(garlic["unit"], "clove");
+
+    for bad in [
+        json!({"requestId": "pantry-0005", "name": "Garlic", "quantity": 0, "unit": "clove",
+            "location": "pantry"}),
+        json!({"requestId": "pantry-0006", "name": "Garlic", "quantity": 1, "location": "pantry"}),
+        json!({"requestId": "pantry-0007", "quantity": 1, "unit": "each", "location": "pantry"}),
+        json!({"requestId": "pantry-0008", "name": "Eggs", "quantity": 6, "unit": "each",
+               "location": "fridge", "expiresOn": "2027-02-30"}),
+        json!({"requestId": "pantry-0009", "name": "Rice", "quantity": 9000, "unit": "kg",
+               "location": "pantry"}),
+        json!({"requestId": "short", "name": "Eggs", "quantity": 6, "unit": "each", "location": "fridge"}),
+    ] {
+        assert_eq!(
+            post_item(&foods, bad).await.0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    drop(foods);
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn edits_need_the_current_version_and_use_converts_only_exact_units() {
+    let (foods, _, path) = setup("pantry-edit", Answer::Missing);
+    let (_, rice) = post_item(
+        &foods,
+        json!({"requestId": "pantry-0001", "name": "Rice",
+        "quantity": 1, "unit": "kg", "location": "pantry", "expiresOn": "2027-03-01"}),
+    )
+    .await;
+    let id = rice["id"].as_str().unwrap().to_owned();
+
+    let edit = json!({"version": 1, "quantity": 900, "unit": "g", "expiresOn": null});
+    let (status, edited) = patch_item(&foods, &id, edit.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        (&edited["quantity"], &edited["unit"]),
+        (&json!(900.0), &json!("g"))
+    );
+    assert!(edited["expiresOn"].is_null());
+    assert_eq!(edited["version"], 2);
+    let (status, retried) = patch_item(&foods, &id, edit).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a repeated edit that already applied succeeds"
+    );
+    assert_eq!(retried["version"], 2);
+    let (status, _) = patch_item(&foods, &id, json!({"version": 1, "location": "fridge"})).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let used = json!({"requestId": "use-000001", "amount": 0.2, "unit": "kg"});
+    let (status, after) = use_some(&foods, &id, used.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(after["quantity"], 700.0);
+    assert_eq!(after["version"], 3);
+    let (_, again) = use_some(&foods, &id, used).await;
+    assert_eq!(again["quantity"], 700.0, "a retry doesn't subtract twice");
+    let (status, _) = use_some(
+        &foods,
+        &id,
+        json!({"requestId": "use-000001", "amount": 0.3, "unit": "kg"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let refused = consume(
+        State(foods.clone()),
+        Path(id.clone()),
+        Json(
+            serde_json::from_value(json!({"requestId": "use-000002", "amount": 1, "unit": "cup"}))
+                .unwrap(),
+        ),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        refused.0,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "cups of rice need a density"
+    );
+    assert!(refused.1.contains("tracked in g"));
+    let (_, after) = use_some(
+        &foods,
+        &id,
+        json!({"requestId": "use-000003", "amount": 2, "unit": "lb"}),
+    )
+    .await;
+    assert_eq!(
+        after["quantity"], 0.0,
+        "using more than is left stops at zero"
+    );
+
+    let (status, _) = patch_item(&foods, "nope", json!({"version": 1, "quantity": 1})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    drop(foods);
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn removed_items_can_be_restored() {
+    let (foods, _, path) = setup("pantry-remove", Answer::Missing);
+    let (_, milk) = post_item(
+        &foods,
+        json!({"requestId": "pantry-0001", "name": "Milk",
+        "quantity": 1, "unit": "l", "location": "fridge", "expiresOn": "2026-12-09"}),
+    )
+    .await;
+    let (_, beans) = post_item(
+        &foods,
+        json!({"requestId": "pantry-0002", "name": "Black beans",
+        "quantity": 2, "unit": "can", "location": "pantry"}),
+    )
+    .await;
+    let id = milk["id"].as_str().unwrap().to_owned();
+    let order: Vec<_> = listed(&foods, false)
+        .await
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["name"].clone())
+        .collect();
+    assert_eq!(
+        order,
+        [json!("Milk"), json!("Black beans")],
+        "soonest expiry first"
+    );
+
+    assert_eq!(
+        remove(State(foods.clone()), Path(id.clone())).await,
+        Ok(StatusCode::NO_CONTENT)
+    );
+    let visible = listed(&foods, false).await;
+    assert_eq!(visible.as_array().unwrap().len(), 1);
+    assert_eq!(visible[0]["id"], beans["id"]);
+    let all = listed(&foods, true).await;
+    assert!(
+        all.as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == milk["id"] && item["deletedAt"].is_string())
+    );
+    let (status, _) = patch_item(&foods, &id, json!({"version": 1, "quantity": 0.5})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "restore before editing");
+    let (status, _) = use_some(
+        &foods,
+        &id,
+        json!({"requestId": "use-000001", "amount": 100, "unit": "ml"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    assert_eq!(
+        restore(State(foods.clone()), Path(id.clone())).await,
+        Ok(StatusCode::NO_CONTENT)
+    );
+    let (status, used) = use_some(
+        &foods,
+        &id,
+        json!({"requestId": "use-000002", "amount": 250, "unit": "ml"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(used["quantity"], 0.75);
+    assert!(used["deletedAt"].is_null());
+    assert_eq!(
+        remove(State(foods.clone()), Path("nope".into()))
+            .await
+            .unwrap_err()
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    drop(foods);
+    let _ = std::fs::remove_file(path);
+}
+
+// ---- Through the routes, with cooking and shopping ----
+
+/// The kitchen's own routes over a new database.
+pub struct Kitchen {
+    pub db: CoachDb,
+    app: Router,
+    path: std::path::PathBuf,
+}
+
+impl Drop for Kitchen {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+impl Kitchen {
+    pub async fn new(name: &str) -> Self {
+        let (db, path) = temp_db(name);
+        let foods = Foods::new(db.clone(), Vec::new());
+        let app = Router::new()
+            .nest("/v1/pantry", routes(foods))
+            .nest("/v1/cooking", crate::cooking::routes(db.clone()))
+            .nest("/v1/shopping", crate::shopping::routes(db.clone()));
+        Self { db, app, path }
+    }
+
+    pub async fn send(&self, method: &str, path: &str, input: Value) -> (u16, Value) {
+        let request = axum::http::Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(input.to_string()))
+            .unwrap();
+        let response = tower::ServiceExt::oneshot(self.app.clone(), request)
+            .await
+            .unwrap();
+        let status = response.status().as_u16();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let value = serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| json!(String::from_utf8_lossy(&bytes)));
+        (status, value)
+    }
+
+    /// A recipe for 4 whose nutrition the page declares: 300 kcal a serving.
+    pub async fn recipe(&self, id: &'static str, lines: &'static [&'static str]) {
+        self.db
+            .write(move |tx, s| {
+                let mut draft =
+                    crate::recipes::nutrition::test_support::draft(id, id, Some(4), lines);
+                draft.declared_nutrition = Some(coach_core::recipe::DeclaredNutrition {
+                    basis: coach_core::recipe::DeclaredNutritionBasis::Page,
+                    serving_size: None,
+                    per_serving: coach_core::food::Nutrients {
+                        kcal: Some(300.0),
+                        protein_g: Some(20.0),
+                        carbs_g: Some(30.0),
+                        fat_g: Some(10.0),
+                        ..Default::default()
+                    },
+                });
+                crate::recipes::store::ingest_draft(tx, s, draft).map(|_| ())
+            })
+            .await
+            .unwrap();
+    }
+
+    pub async fn add(&self, request_id: &str, name: &str, quantity: Value, unit: &str) -> String {
+        let (status, item) = self
+            .send(
+                "POST",
+                "/v1/pantry",
+                json!({"requestId": request_id, "name": name, "quantity": quantity,
+                    "unit": unit, "location": "pantry"}),
+            )
+            .await;
+        assert_eq!(status, 201, "{item}");
+        item["id"].as_str().unwrap().to_owned()
+    }
+
+    pub async fn pantry(&self) -> Vec<Value> {
+        let (_, items) = self.send("GET", "/v1/pantry", Value::Null).await;
+        items.as_array().unwrap().clone()
+    }
+
+    pub async fn quantity(&self, id: &str) -> Value {
+        let (_, items) = self
+            .send("GET", "/v1/pantry?includeDeleted=true", Value::Null)
+            .await;
+        let items = items.as_array().unwrap();
+        items.iter().find(|item| item["id"] == id).unwrap()["quantity"].clone()
+    }
+
+    async fn history(&self, id: &str) -> Vec<Value> {
+        let path = format!("/v1/pantry/{id}/history");
+        let (_, lines) = self.send("GET", &path, Value::Null).await;
+        lines.as_array().unwrap().clone()
+    }
+
+    async fn undo(&self, line: &Value, request_id: &str) -> (u16, Value) {
+        let path = format!("/v1/pantry/events/{}/undo", line["seq"]);
+        self.send("POST", &path, json!({ "requestId": request_id }))
+            .await
+    }
+
+    async fn cook(&self, recipe: &str, request_id: &str, more: Value) -> (u16, Value) {
+        let mut input = json!({"requestId": request_id, "day": "2026-12-20"});
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let path = format!("/v1/cooking/recipes/{recipe}/complete");
+        self.send("POST", &path, input).await
+    }
+
+    async fn meals(&self) -> usize {
+        let day = "2026-12-20".to_owned();
+        self.db.food_entries(day).await.unwrap().len()
+    }
+}
+
+fn kinds(lines: &[Value]) -> Vec<&str> {
+    lines.iter().map(|l| l["kind"].as_str().unwrap()).collect()
+}
+
+#[tokio::test]
+async fn an_unknown_amount_is_never_zero() {
+    let kitchen = Kitchen::new("kitchen-unknown").await;
+    let (_, flour) = kitchen
+        .send(
+            "POST",
+            "/v1/pantry",
+            json!({"requestId": "flour-0001", "name": "Flour", "location": "pantry"}),
+        )
+        .await;
+    assert_eq!(
+        (&flour["quantity"], &flour["unit"]),
+        (&Value::Null, &json!("each"))
+    );
+    let id = flour["id"].as_str().unwrap();
+    let consume = format!("/v1/pantry/{id}/consume");
+    let some = json!({"requestId": "flour-use-1", "amount": 1});
+    let (_, after) = kitchen.send("POST", &consume, some).await;
+    assert_eq!(after["quantity"], Value::Null, "some of it is still some");
+    let patch = json!({"version": 2, "quantity": 300, "unit": "g", "approximate": true});
+    let (_, counted) = kitchen
+        .send("PATCH", &format!("/v1/pantry/{id}"), patch)
+        .await;
+    assert_eq!(
+        (&counted["quantity"], &counted["approximate"]),
+        (&json!(300.0), &json!(true))
+    );
+    let half = json!({"requestId": "flour-use-2", "amount": 100, "unit": "g"});
+    let (_, after) = kitchen.send("POST", &consume, half).await;
+    assert_eq!(
+        (&after["quantity"], &after["approximate"]),
+        (&json!(200.0), &json!(true))
+    );
+
+    let gone = json!({"requestId": "flour-gone-1"});
+    let (_, after) = kitchen.send("POST", &consume, gone.clone()).await;
+    assert_eq!(
+        (&after["quantity"], &after["approximate"]),
+        (&json!(0.0), &json!(false))
+    );
+    let (_, again) = kitchen.send("POST", &consume, gone).await;
+    assert_eq!(again["version"], after["version"]);
+    let tiny = json!({"requestId": "flour-use-3", "amount": 0.0001, "unit": "g"});
+    assert_eq!(kitchen.send("POST", &consume, tiny).await.0, 422);
+}
+
+#[tokio::test]
+async fn each_change_is_in_the_history_and_can_be_undone_once() {
+    let kitchen = Kitchen::new("kitchen-history").await;
+    let rice = kitchen.add("rice-00001", "Rice", json!(1000), "g").await;
+    let consume = format!("/v1/pantry/{rice}/consume");
+    kitchen
+        .send(
+            "POST",
+            &consume,
+            json!({"requestId": "rice-use-1", "amount": 200}),
+        )
+        .await;
+    kitchen
+        .send(
+            "POST",
+            &consume,
+            json!({"requestId": "rice-use-2", "amount": 1, "unit": "lb", "kind": "threwOut"}),
+        )
+        .await;
+    kitchen
+        .send(
+            "PATCH",
+            &format!("/v1/pantry/{rice}"),
+            json!({"version": 3, "location": "freezer"}),
+        )
+        .await;
+    let lines = kitchen.history(&rice).await;
+    assert_eq!(kinds(&lines), ["moved", "threwOut", "used", "added"]);
+    assert_eq!(
+        lines[0]["details"],
+        json!([{"field": "location", "from": "pantry", "to": "freezer"}])
+    );
+    assert_eq!(
+        (
+            &lines[1]["amount"],
+            &lines[1]["amountUnit"],
+            &lines[1]["before"],
+            &lines[1]["after"]
+        ),
+        (&json!(1.0), &json!("lb"), &json!(800.0), &json!(346.408))
+    );
+
+    // The older use, with a later one standing.
+    let (status, item) = kitchen.undo(&lines[2], "undo-rice-1").await;
+    assert_eq!((status, &item["quantity"]), (200, &json!(546.408)));
+    assert_eq!(item["location"], "freezer");
+    let (_, again) = kitchen.undo(&lines[2], "undo-rice-1").await;
+    assert_eq!(again["quantity"], 546.408, "a resend");
+    let (status, why) = kitchen.undo(&lines[2], "undo-rice-2").await;
+    assert_eq!((status, why), (409, json!("That was already undone.")));
+
+    // Counting settles everything before it.
+    let version = item["version"].clone();
+    kitchen
+        .send(
+            "PATCH",
+            &format!("/v1/pantry/{rice}"),
+            json!({"version": version, "quantity": 400}),
+        )
+        .await;
+    let lines = kitchen.history(&rice).await;
+    assert_eq!(kinds(&lines[..2]), ["counted", "undone"]);
+    let threw = lines.iter().find(|l| l["kind"] == "threwOut").unwrap();
+    assert_eq!(threw["canUndo"], false);
+    let (status, why) = kitchen.undo(threw, "undo-rice-3").await;
+    assert_eq!(status, 409);
+    assert!(why.as_str().unwrap().contains("counted"), "{why}");
+    assert_eq!(kitchen.quantity(&rice).await, 400.0);
+    // The count itself can be taken back.
+    let (status, item) = kitchen.undo(&lines[0], "undo-rice-4").await;
+    assert_eq!((status, &item["quantity"]), (200, &json!(546.408)));
+
+    // Looking again changes nothing but when it was last seen.
+    let check = json!({"requestId": "rice-check"});
+    let path = format!("/v1/pantry/{rice}/check");
+    let (_, seen) = kitchen.send("POST", &path, check.clone()).await;
+    kitchen.send("POST", &path, check).await;
+    assert_eq!(seen["quantity"], 546.408);
+    assert!(seen["seenAt"].as_str() >= item["seenAt"].as_str());
+    let lines = kitchen.history(&rice).await;
+    assert_eq!(kinds(&lines[..2]), ["checked", "undone"]);
+}
+
+const STEW: &[&str] = &["4 eggs", "200 g rice", "2 cloves garlic"];
+
+#[tokio::test]
+async fn undoing_a_cook_puts_back_exactly_what_it_took_once() {
+    let kitchen = Kitchen::new("kitchen-undo-cook").await;
+    kitchen.recipe("stew", STEW).await;
+    let eggs = kitchen.add("eggs-old-1", "Eggs", json!(3), "each").await;
+    let more = kitchen.add("eggs-new-1", "Eggs", json!(12), "each").await;
+    let rice = kitchen.add("rice-00001", "Rice", json!(150), "g").await;
+
+    let (status, receipt) = kitchen.cook("stew", "cook-stew-1", json!({})).await;
+    assert_eq!(status, 201, "{receipt}");
+    assert_eq!(receipt["pantryShort"][0]["short"], 50.0);
+    assert_eq!(receipt["pantrySkipped"][0]["reason"], "notInPantry");
+    let left = async || {
+        (
+            kitchen.quantity(&eggs).await,
+            kitchen.quantity(&more).await,
+            kitchen.quantity(&rice).await,
+        )
+    };
+    assert_eq!(left().await, (json!(0.0), json!(11.0), json!(0.0)));
+    assert_eq!(kitchen.meals().await, 1);
+
+    // More was used, and the rice counted, before undoing.
+    kitchen
+        .send(
+            "POST",
+            &format!("/v1/pantry/{more}/consume"),
+            json!({"requestId": "egg-snack", "amount": 2}),
+        )
+        .await;
+    kitchen
+        .send(
+            "PATCH",
+            &format!("/v1/pantry/{rice}"),
+            json!({"version": 2, "quantity": 500}),
+        )
+        .await;
+    let path = "/v1/cooking/cooks/cook-stew-1";
+    let (_, before) = kitchen.send("GET", path, Value::Null).await;
+    assert_eq!(before["taken"].as_array().unwrap().len(), 3);
+    assert_eq!(before["inDiary"], true);
+    let (status, undone) = kitchen
+        .send("POST", &format!("{path}/undo"), json!({}))
+        .await;
+    assert_eq!(status, 200, "{undone}");
+    let returned: Vec<_> = undone["taken"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["name"].as_str().unwrap(),
+                t["returned"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(returned, [("Eggs", true), ("Eggs", true), ("Rice", false)]);
+    assert!(
+        undone["taken"][2]["kept"]
+            .as_str()
+            .unwrap()
+            .contains("counted")
+    );
+    assert_eq!(left().await, (json!(3.0), json!(10.0), json!(500.0)));
+    assert_eq!(kitchen.meals().await, 0);
+
+    let (status, again) = kitchen
+        .send("POST", &format!("{path}/undo"), json!({}))
+        .await;
+    assert_eq!((status, &again), (200, &undone), "undone once");
+    assert_eq!(left().await, (json!(3.0), json!(10.0), json!(500.0)));
+    // It can be cooked again the same day without asking.
+    assert_eq!(kitchen.cook("stew", "cook-stew-2", json!({})).await.0, 201);
+}
+
+#[tokio::test]
+async fn the_same_cook_is_recorded_once_and_a_second_one_only_on_purpose() {
+    let kitchen = Kitchen::new("kitchen-twice").await;
+    kitchen.recipe("stew", STEW).await;
+    let eggs = kitchen.add("eggs-00001", "Eggs", json!(12), "each").await;
+    let start = "/v1/cooking/recipes/stew/start";
+    let (_, tab) = kitchen
+        .send("POST", start, json!({"requestId": "tab-one-1"}))
+        .await;
+    let (_, other) = kitchen
+        .send("POST", start, json!({"requestId": "tab-two-1"}))
+        .await;
+    assert_eq!(tab["id"], other["id"], "both tabs are in one cook");
+
+    let (status, _) = kitchen.cook("stew", "tab-one-1", json!({})).await;
+    assert_eq!(status, 201);
+    let (status, again) = kitchen.cook("stew", "tab-one-1", json!({})).await;
+    assert_eq!((status, &again["id"]), (200, &json!("tab-one-1")));
+    // A page from before cooks were shared sends an id of its own.
+    let (status, asked) = kitchen.cook("stew", "stale-page-1", json!({})).await;
+    assert_eq!((status, &asked["code"]), (409, &json!("cookedAlready")));
+    // Also just after midnight.
+    let (status, _) = kitchen
+        .cook("stew", "stale-page-1", json!({"day": "2026-12-21"}))
+        .await;
+    assert_eq!(status, 409);
+    assert_eq!(kitchen.quantity(&eggs).await, 8.0);
+
+    let (status, _) = kitchen
+        .cook("stew", "really-twice", json!({"again": true}))
+        .await;
+    assert_eq!(status, 201);
+    assert_eq!(kitchen.quantity(&eggs).await, 4.0);
+    assert_eq!(kitchen.meals().await, 2);
+}
+
+#[tokio::test]
+async fn a_started_cook_comes_back_and_abandoning_it_takes_nothing() {
+    let kitchen = Kitchen::new("kitchen-abandon").await;
+    kitchen.recipe("stew", STEW).await;
+    let eggs = kitchen.add("eggs-00001", "Eggs", json!(12), "each").await;
+    let start = "/v1/cooking/recipes/stew/start";
+    let begin = json!({"requestId": "cook-left-1"});
+    kitchen.send("POST", start, begin.clone()).await;
+    let path = "/v1/cooking/cooks/cook-left-1";
+    let timer = json!({"id": "t1", "label": "Rice", "seconds": 600,
+        "endsAt": "2026-12-20T18:10:00Z", "leftSeconds": null});
+    let (status, moved) = kitchen
+        .send(
+            "PATCH",
+            path,
+            json!({"version": 1, "step": 2, "timers": [timer]}),
+        )
+        .await;
+    assert_eq!((status, &moved["step"]), (200, &json!(2)));
+    let (_, view) = kitchen
+        .send("GET", "/v1/cooking/recipes/stew", Value::Null)
+        .await;
+    assert_eq!(view["cook"], moved);
+    // A tab that was behind gets where it is now.
+    let (status, now) = kitchen
+        .send("PATCH", path, json!({"version": 1, "step": 5}))
+        .await;
+    assert_eq!((status, &now), (409, &moved));
+
+    let abandon = format!("{path}/abandon");
+    for _ in 0..2 {
+        assert_eq!(kitchen.send("POST", &abandon, json!({})).await.0, 204);
+    }
+    let (_, view) = kitchen
+        .send("GET", "/v1/cooking/recipes/stew", Value::Null)
+        .await;
+    assert_eq!(view["cook"], Value::Null);
+    assert_eq!(kitchen.quantity(&eggs).await, 12.0);
+    assert_eq!(kitchen.send("POST", start, begin).await.0, 409, "it ended");
+    // The page left open after all: finishing it still counts.
+    assert_eq!(kitchen.cook("stew", "cook-left-1", json!({})).await.0, 201);
+    assert_eq!(kitchen.quantity(&eggs).await, 8.0);
+    assert_eq!(kitchen.send("POST", &abandon, json!({})).await.0, 409);
+}
+
+#[tokio::test]
+async fn leftovers_are_eaten_by_the_serving_and_hold_their_cook() {
+    let kitchen = Kitchen::new("kitchen-leftovers").await;
+    kitchen.recipe("stew", STEW).await;
+    let eggs = kitchen.add("eggs-00001", "Eggs", json!(4), "each").await;
+    kitchen.cook("stew", "cook-stew-1", json!({})).await;
+    let keep = json!({"requestId": "keep-stew-1", "servings": 3, "location": "fridge"});
+    let path = "/v1/cooking/cooks/cook-stew-1";
+    let leftovers = format!("{path}/leftovers");
+    let (status, box_) = kitchen.send("POST", &leftovers, keep.clone()).await;
+    assert_eq!(status, 201, "{box_}");
+    assert_eq!(kitchen.send("POST", &leftovers, keep).await.0, 200);
+    assert_eq!(
+        (&box_["quantity"], &box_["unit"], &box_["cookId"]),
+        (&json!(3.0), &json!("serving"), &json!("cook-stew-1"))
+    );
+    // A stew called "eggs" would be no eggs for a recipe: leftovers aren't ingredients.
+    let id = box_["id"].as_str().unwrap();
+    let eat = format!("/v1/pantry/{id}/eat");
+    let two = json!({"requestId": "eat-stew-01", "servings": 2, "day": "2026-12-20"});
+    let (_, eaten) = kitchen.send("POST", &eat, two.clone()).await;
+    assert_eq!(
+        (&eaten["foodLogged"], &eaten["item"]["quantity"]),
+        (&json!(true), &json!(1.0))
+    );
+    kitchen.send("POST", &eat, two).await;
+    let entries = kitchen.db.food_entries("2026-12-20".into()).await.unwrap();
+    assert_eq!(entries.len(), 2, "the cook's meal and this one, once");
+    assert!(entries.iter().any(|(_, entry)| entry.calories == Some(600)));
+    let many = json!({"requestId": "eat-stew-02", "servings": 2});
+    assert_eq!(kitchen.send("POST", &eat, many).await.0, 422);
+
+    // It was eaten, so it was cooked.
+    let undo = format!("{path}/undo");
+    let (status, why) = kitchen.send("POST", &undo, json!({})).await;
+    assert_eq!(status, 409);
+    assert!(why.as_str().unwrap().contains("leftovers"), "{why}");
+    assert_eq!(kitchen.quantity(&eggs).await, 0.0);
+
+    // Taking the meal back frees it, and undoing removes the leftovers.
+    let lines = kitchen.history(id).await;
+    let (_, item) = kitchen.undo(&lines[0], "undo-eat-01").await;
+    assert_eq!(item["quantity"], 3.0);
+    assert_eq!(kitchen.meals().await, 1);
+    assert_eq!(kitchen.send("POST", &undo, json!({})).await.0, 200);
+    assert_eq!(
+        (kitchen.meals().await, kitchen.quantity(&eggs).await),
+        (0, json!(4.0))
+    );
+    let names: Vec<Value> = kitchen
+        .pantry()
+        .await
+        .iter()
+        .map(|i| i["name"].clone())
+        .collect();
+    assert_eq!(names, ["Eggs"]);
+}
+
+#[tokio::test]
+async fn what_was_added_before_is_offered_as_it_was_added() {
+    let kitchen = Kitchen::new("kitchen-past").await;
+    let milk = kitchen.add("milk-00001", "Milk", json!(1), "l").await;
+    kitchen
+        .send(
+            "POST",
+            &format!("/v1/pantry/{milk}/consume"),
+            json!({"requestId": "milk-gone-1"}),
+        )
+        .await;
+    kitchen.add("rice-00001", "Rice", json!(500), "g").await;
+    let (_, past) = kitchen.send("GET", "/v1/pantry/past", Value::Null).await;
+    let past: Vec<_> = past
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["name"].clone(),
+                p["quantity"].clone(),
+                p["inKitchen"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        past,
+        [
+            (json!("Rice"), json!(500.0), json!(true)),
+            (json!("Milk"), json!(1.0), json!(false)),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn groceries_from_money_are_offered_until_put_away() {
+    let kitchen = Kitchen::new("kitchen-bought").await;
+    let days = |n: i32| {
+        today()
+            .checked_sub(jiff::ToSpan::days(n))
+            .unwrap()
+            .to_string()
+    };
+    let (recent, old) = (days(3), days(40));
+    kitchen
+        .db
+        .write(move |tx, s| {
+            for (id, name, on) in [("p1", "olive oil", &recent), ("p2", "rice", &old)] {
+                let ingredient = ingredients::ensure(tx, s, name)?.unwrap();
+                tx.insert(s.price_observation)
+                    .values([crate::storage::InsertPriceObservation::new(
+                        id,
+                        format!("request-{id}"),
+                        "{}",
+                        ingredient,
+                        on,
+                        899,
+                        500_000,
+                        "ml",
+                        Origin::GROCERY,
+                    )
+                    .with_source_transaction_id(id)])
+                    .execute()?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (_, bought) = kitchen.send("GET", "/v1/pantry/bought", Value::Null).await;
+    assert_eq!(bought.as_array().unwrap().len(), 1, "{bought}");
+    assert_eq!(
+        (&bought[0]["name"], &bought[0]["quantity"]),
+        (&json!("Olive oil"), &json!(500.0))
+    );
+    let request = bought[0]["requestId"].as_str().unwrap();
+    kitchen.add(request, "Olive oil", json!(500), "ml").await;
+    let (_, bought) = kitchen.send("GET", "/v1/pantry/bought", Value::Null).await;
+    assert_eq!(bought, json!([]));
+}

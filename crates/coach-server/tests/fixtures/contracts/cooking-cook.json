@@ -1,0 +1,119 @@
+{
+  "abandonedAt": null,
+  "finishedAt": "2031-03-10T13:00:44.000Z",
+  "id": "00000000-0000-4000-8000-000000000001",
+  "inDiary": true,
+  "leftoversUsed": false,
+  "receipt": {
+    "day": "2031-03-12",
+    "deductPantry": true,
+    "foodLogEntry": {
+      "calories": 619,
+      "carbsG": null,
+      "fatG": 0,
+      "name": "Example Bean Bowl",
+      "portion": "1.5 servings (1 bowl)",
+      "proteinG": 27,
+      "source": "estimate"
+    },
+    "foodLogged": true,
+    "foodSkippedReason": null,
+    "id": "00000000-0000-4000-8000-000000000001",
+    "pantryDeducted": [
+      {
+        "approximate": true,
+        "basis": "1 cup is about 170 g (USDA)",
+        "deducted": 340.0,
+        "itemId": "00000000-0000-4000-8000-000000000002",
+        "itemName": "Examplebeans",
+        "line": "2 cups examplebeans, rinsed",
+        "lowEnd": false,
+        "position": 0,
+        "remaining": 60.0,
+        "unit": "g"
+      },
+      {
+        "approximate": false,
+        "basis": null,
+        "deducted": 0.5,
+        "itemId": "00000000-0000-4000-8000-000000000003",
+        "itemName": "Pretendoil",
+        "line": "1 to 2 tbsp pretendoil",
+        "lowEnd": true,
+        "position": 1,
+        "remaining": 0.0,
+        "unit": "tbsp"
+      }
+    ],
+    "pantryShort": [
+      {
+        "line": "1 to 2 tbsp pretendoil",
+        "needed": 1.0,
+        "position": 1,
+        "short": 0.5,
+        "unit": "tbsp"
+      }
+    ],
+    "pantrySkipped": [
+      {
+        "batches": [
+          {
+            "id": "00000000-0000-4000-8000-000000000004",
+            "name": "Pretendoil",
+            "unit": "bottle"
+          }
+        ],
+        "line": "1 to 2 tbsp pretendoil",
+        "position": 1,
+        "reason": "unitMismatch"
+      },
+      {
+        "batches": [],
+        "line": "3 inventedpeppers",
+        "position": 2,
+        "reason": "notInPantry"
+      },
+      {
+        "batches": [],
+        "line": "salt to taste",
+        "position": 3,
+        "reason": "toTaste"
+      },
+      {
+        "batches": [],
+        "line": "1/4 cup cilantro, for garnish (optional)",
+        "position": 4,
+        "reason": "optional"
+      }
+    ],
+    "recipeId": "00000000-0000-4000-8000-000000000005",
+    "recipeName": "Example Bean Bowl",
+    "servingsEaten": 1.5
+  },
+  "recipeId": "00000000-0000-4000-8000-000000000005",
+  "recipeName": "Example Bean Bowl",
+  "startedAt": "2031-03-10T13:00:44.000Z",
+  "taken": [
+    {
+      "amount": 340.0,
+      "approximate": true,
+      "basis": "1 cup is about 170 g (USDA)",
+      "itemId": "00000000-0000-4000-8000-000000000002",
+      "kept": null,
+      "name": "Examplebeans",
+      "returned": false,
+      "unit": "g"
+    },
+    {
+      "amount": 0.5,
+      "approximate": false,
+      "basis": null,
+      "itemId": "00000000-0000-4000-8000-000000000003",
+      "kept": null,
+      "name": "Pretendoil",
+      "returned": false,
+      "unit": "tbsp"
+    }
+  ],
+  "undoneAt": null
+}

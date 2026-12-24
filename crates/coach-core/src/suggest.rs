@@ -10,7 +10,7 @@
 //!
 //! Each dish is represented by its best variation for the request. Pantry matching is exact on
 //! a deterministic name key ([`match_key`]); anything else is missing, never guessed. Amounts
-//! are compared only through exact unit conversions (`crate::units`).
+//! are compared by the same rules cooking takes them by (`crate::kitchen`).
 
 use std::{
     cmp::{Ordering, Reverse},
@@ -21,12 +21,10 @@ use serde::Serialize;
 
 use crate::{
     ingredient_line::IngredientUsage,
+    kitchen::{self, COUNT_UNIT, Stock, norm_unit},
     recipe_identity::{ingredient_name_key, without_descriptors},
-    units::{Quantity, canonical_unit},
+    units::Quantity,
 };
-
-/// The unit a line without one is counted in ("2 eggs").
-const COUNT_UNIT: &str = "each";
 
 /// Default pantry staples when the owner has not customized `/v1/preferences`.
 pub const DEFAULT_PANTRY_STAPLES: &[&str] = &["water", "salt", "black pepper"];
@@ -75,10 +73,6 @@ pub fn normalize_pantry_staples(entries: &[String]) -> Result<Vec<String>, &'sta
 /// the readable spaced `match_key` on `LineFact.key`.
 pub fn compact_key(key: &str) -> String {
     key.chars().filter(|c| !c.is_whitespace()).collect()
-}
-
-fn norm_unit(unit: &str) -> String {
-    canonical_unit(unit).unwrap_or_else(|| unit.to_owned())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -141,29 +135,6 @@ pub fn match_key(name: &str, brand: Option<&str>) -> Option<String> {
     (!kept.is_empty()).then(|| without_descriptors(&kept.join(" ")))
 }
 
-/// One pantry item with stock.
-#[derive(Clone, Debug)]
-pub struct Stock {
-    pub key: String,
-    pub quantity: Quantity,
-    /// A canonical unit (`units::canonical_unit`).
-    pub unit: String,
-}
-
-impl Stock {
-    /// `None` for an empty item or a name with no key.
-    pub fn new(name: &str, brand: Option<&str>, quantity: Quantity, unit: &str) -> Option<Self> {
-        if quantity.is_zero() {
-            return None;
-        }
-        Some(Self {
-            key: match_key(name, brand)?,
-            quantity,
-            unit: norm_unit(unit),
-        })
-    }
-}
-
 /// Pantry stock by space-folded match key.
 #[derive(Debug, Default)]
 pub struct Pantry {
@@ -180,6 +151,31 @@ impl Pantry {
                 .push(stock);
         }
         Self { by_key }
+    }
+
+    /// The pantry as one recipe goes through it.
+    pub fn open(&self) -> Shelf<'_> {
+        Shelf {
+            pantry: self,
+            taken_from: HashMap::new(),
+        }
+    }
+}
+
+/// The pantry with what a recipe's earlier lines took already gone.
+pub struct Shelf<'p> {
+    pantry: &'p Pantry,
+    taken_from: HashMap<String, Vec<Stock>>,
+}
+
+impl Shelf<'_> {
+    /// The batches an ingredient matches, to take from.
+    pub fn batches(&mut self, key: &str) -> &mut [Stock] {
+        let key = compact_key(key);
+        match self.pantry.by_key.get(&key) {
+            Some(stocks) => self.taken_from.entry(key).or_insert_with(|| stocks.clone()),
+            None => &mut [],
+        }
     }
 }
 
@@ -277,12 +273,12 @@ pub struct Request<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LineState {
-    /// Exactly converted stock covers the amount.
+    /// Stock covers the amount.
     Enough,
-    /// In the pantry, but the amount can't be compared (no amount on the line, or no exact
-    /// unit conversion).
+    /// In the pantry, but the amount can't be compared (no amount on the line or the batch, or
+    /// units that don't meet).
     AmountUnknown,
-    /// Exactly converted stock is less than the amount.
+    /// Stock is less than the amount.
     Short,
     /// Not in the pantry.
     None,
@@ -374,12 +370,73 @@ pub struct Suggestion<'c> {
     pub reasons: Vec<String>,
 }
 
-pub fn staple_keys(staples: &[String]) -> HashSet<String> {
-    staples
-        .iter()
-        .filter_map(|entry| match_key(entry, None))
-        .map(|key| compact_key(&key))
-        .collect()
+/// The owner's staples, matched by name key. A kind of salt or water is that staple too, and
+/// "salt and pepper" is two of them.
+#[derive(Clone, Debug, Default)]
+pub struct Staples(HashSet<String>);
+
+const SALTS: &[&str] = &[
+    "kosher",
+    "sea",
+    "table",
+    "coarse",
+    "fine",
+    "flaky",
+    "iodized",
+    "rock",
+    "himalayan",
+    "pink",
+];
+const WATERS: &[&str] = &[
+    "warm", "hot", "cold", "cool", "boiling", "lukewarm", "tepid", "tap", "ice", "iced",
+];
+
+impl Staples {
+    pub fn new(entries: &[String]) -> Self {
+        Self(
+            entries
+                .iter()
+                .filter_map(|entry| match_key(entry, None))
+                .map(|key| compact_key(&key))
+                .collect(),
+        )
+    }
+
+    /// Why a line isn't something to have or to buy.
+    pub fn not_counted(&self, line: &Line, key: Option<&str>) -> Option<NotCountedReason> {
+        match line.usage {
+            IngredientUsage::Optional => Some(NotCountedReason::Optional),
+            IngredientUsage::Garnish => Some(NotCountedReason::Garnish),
+            _ if key.is_some_and(|key| self.contains(key)) => Some(NotCountedReason::Staple),
+            IngredientUsage::ToTaste if line.quantity.is_none() => Some(NotCountedReason::ToTaste),
+            _ => None,
+        }
+    }
+
+    pub fn contains(&self, key: &str) -> bool {
+        if self.0.contains(&compact_key(key)) {
+            return true;
+        }
+        let words: Vec<&str> = key.split_whitespace().collect();
+        match words.as_slice() {
+            ["salt", "pepper"]
+            | ["salt", "and", "pepper"]
+            | ["salt", "black", "pepper"]
+            | ["salt", "and", "black", "pepper"] => {
+                self.0.contains("salt") && self.0.contains("blackpepper")
+            }
+            [kinds @ .., "salt"] => {
+                self.0.contains("salt") && kinds.iter().all(|kind| SALTS.contains(kind))
+            }
+            [kinds @ .., "water"] => {
+                self.0.contains("water") && kinds.iter().all(|kind| WATERS.contains(kind))
+            }
+            [kind, "black", "pepper"] => {
+                self.0.contains("blackpepper") && ["ground", "cracked"].contains(kind)
+            }
+            _ => false,
+        }
+    }
 }
 
 /// Every matching dish, fully ordered. The caller pages the result.
@@ -393,7 +450,7 @@ pub fn suggest<'c>(
     for candidate in candidates {
         *variation_counts.entry(&candidate.dish_id).or_default() += 1;
     }
-    let staples = staple_keys(request.pantry_staples);
+    let staples = Staples::new(request.pantry_staples);
     let mut ranked: Vec<(&Candidate, Breakdown)> = candidates
         .iter()
         .filter(|candidate| passes_filters(candidate, request))
@@ -451,118 +508,33 @@ fn passes_filters(candidate: &Candidate, request: &Request<'_>) -> bool {
     true
 }
 
-/// The pantry state of one line, and the shortfall in the line's unit when it is exactly
-/// known (`Short`, or `None` with an amount).
+/// The pantry state of one line, and the shortfall in the line's unit when it is known
+/// (`Short`, or `None` with an amount). It takes what the line needs from the shelf, so two
+/// lines for one ingredient ("1 cup milk" + "1 cup milk") don't count the same stock twice.
 pub fn line_state(
     line: &Line,
     key: Option<&str>,
-    pantry: &Pantry,
+    shelf: &mut Shelf<'_>,
 ) -> (LineState, Option<Quantity>) {
-    let stocks = key.map(compact_key).and_then(|key| pantry.by_key.get(&key));
-    let Some(stocks) = stocks.filter(|stocks| !stocks.is_empty()) else {
+    let batches = key.map_or(&mut [][..], |key| shelf.batches(key));
+    if batches.is_empty() {
         return (LineState::None, line.quantity);
-    };
-    let Some(need) = line.quantity else {
-        return (LineState::AmountUnknown, None);
-    };
-    let unit = line
-        .unit
-        .as_deref()
-        .map(norm_unit)
-        .unwrap_or_else(|| COUNT_UNIT.to_owned());
-    let mut have = 0i64;
-    let mut uncomparable = false;
-    for stock in stocks {
-        let stock_unit = norm_unit(&stock.unit);
-        match stock.quantity.convert(&stock_unit, &unit) {
-            Some(converted) => have += converted.milli(),
-            None => uncomparable = true,
-        }
     }
-    if have >= need.milli() {
-        (LineState::Enough, None)
-    } else if uncomparable {
-        (LineState::AmountUnknown, None)
-    } else {
-        let shortfall = Quantity::from_milli(need.milli() - have);
-        (LineState::Short, shortfall)
-    }
-}
-
-/// Evaluates one line against mutable remaining stock for a single recipe so repeated lines
-/// for the same ingredient ("1 cup milk" + "1 cup milk") don't double-count the same pantry
-/// quantity.
-pub fn consume_line_state(
-    line: &Line,
-    key: Option<&str>,
-    pantry: &Pantry,
-    remaining: &mut HashMap<String, Vec<(Quantity, String)>>,
-) -> (LineState, Option<Quantity>) {
-    let Some(compact) = key.map(compact_key) else {
-        return (LineState::None, line.quantity);
-    };
-    let Some(initial) = pantry.by_key.get(&compact).filter(|s| !s.is_empty()) else {
-        return (LineState::None, line.quantity);
-    };
-    let stocks = remaining.entry(compact).or_insert_with(|| {
-        initial
-            .iter()
-            .map(|stock| (stock.quantity, norm_unit(&stock.unit)))
-            .collect()
-    });
     let Some(need) = line.quantity else {
-        return if stocks.iter().any(|(qty, _)| !qty.is_zero()) {
-            (LineState::AmountUnknown, None)
-        } else {
+        return if batches.iter().all(Stock::is_empty) {
             (LineState::Short, None)
+        } else {
+            (LineState::AmountUnknown, None)
         };
     };
-    let unit = line
-        .unit
-        .as_deref()
-        .map(norm_unit)
-        .unwrap_or_else(|| COUNT_UNIT.to_owned());
-    let mut have = 0i64;
-    let mut uncomparable = false;
-    for (qty, stock_unit) in stocks.iter() {
-        match qty.convert(stock_unit, &unit) {
-            Some(converted) => have += converted.milli(),
-            None if !qty.is_zero() => uncomparable = true,
-            None => {}
-        }
-    }
-    if have >= need.milli() {
-        let mut left_milli = need.milli();
-        for (qty, stock_unit) in stocks.iter_mut() {
-            if left_milli <= 0 {
-                break;
-            }
-            let Some(avail) = qty.convert(stock_unit, &unit) else {
-                continue;
-            };
-            if avail.milli() <= left_milli {
-                left_milli -= avail.milli();
-                *qty = Quantity::ZERO;
-            } else {
-                if let Some(take) = Quantity::from_milli(left_milli)
-                    .and_then(|amount| amount.convert(&unit, stock_unit))
-                {
-                    *qty = qty.saturating_sub(take);
-                }
-                left_milli = 0;
-            }
-        }
+    let unit = line.unit.as_deref().unwrap_or(COUNT_UNIT);
+    let taken = kitchen::take(need, unit, &line.line, batches);
+    if taken.short.is_none() {
         (LineState::Enough, None)
-    } else if uncomparable {
-        (LineState::AmountUnknown, None)
+    } else if taken.uncounted.is_empty() && taken.other_unit.is_empty() {
+        (LineState::Short, taken.short)
     } else {
-        for (qty, stock_unit) in stocks.iter_mut() {
-            if qty.convert(stock_unit, &unit).is_some() {
-                *qty = Quantity::ZERO;
-            }
-        }
-        let shortfall = Quantity::from_milli(need.milli() - have);
-        (LineState::Short, shortfall)
+        (LineState::AmountUnknown, None)
     }
 }
 
@@ -601,38 +573,17 @@ fn assess(
     pantry: &Pantry,
     prices: &[PackagePrice],
     request: &Request<'_>,
-    staples: &HashSet<String>,
+    staples: &Staples,
 ) -> Breakdown {
     let mut missing = Vec::new();
     let mut amount_unknown = Vec::new();
     let mut not_counted = Vec::new();
-    let mut remaining_stock: HashMap<String, Vec<(Quantity, String)>> = HashMap::new();
+    let mut shelf = pantry.open();
     let mut need_count = 0;
     let mut have_count = 0;
     for line in &candidate.lines {
-        if let Some(reason) = match line.usage {
-            IngredientUsage::Optional => Some(NotCountedReason::Optional),
-            IngredientUsage::Garnish => Some(NotCountedReason::Garnish),
-            _ => None,
-        } {
-            not_counted.push(LineRef {
-                position: line.position,
-                line: line.line.clone(),
-                usage: line.usage,
-                reason,
-            });
-            continue;
-        }
         let key = line.key();
-        if let Some(reason) = key
-            .as_deref()
-            .is_some_and(|key| staples.contains(&compact_key(key)))
-            .then_some(NotCountedReason::Staple)
-            .or_else(|| {
-                (line.usage == IngredientUsage::ToTaste && line.quantity.is_none())
-                    .then_some(NotCountedReason::ToTaste)
-            })
-        {
+        if let Some(reason) = staples.not_counted(line, key.as_deref()) {
             not_counted.push(LineRef {
                 position: line.position,
                 line: line.line.clone(),
@@ -642,8 +593,7 @@ fn assess(
             continue;
         }
         need_count += 1;
-        let (state, shortfall) =
-            consume_line_state(line, key.as_deref(), pantry, &mut remaining_stock);
+        let (state, shortfall) = line_state(line, key.as_deref(), &mut shelf);
         let mut fact = LineFact {
             position: line.position,
             line: line.line.clone(),
@@ -893,7 +843,7 @@ mod tests {
     }
 
     fn stock(name: &str, quantity: f64, unit: &str) -> Stock {
-        Stock::new(name, None, q(quantity).unwrap(), unit).unwrap()
+        Stock::new(name, None, q(quantity), unit).unwrap()
     }
 
     fn candidate(id: &str, dish: &str, lines: Vec<Line>) -> Candidate {
@@ -972,7 +922,7 @@ mod tests {
         ]);
         let state = |line: Line| {
             let key = line.key();
-            line_state(&line, key.as_deref(), &pantry)
+            line_state(&line, key.as_deref(), &mut pantry.open())
         };
         assert_eq!(
             state(line("500 g flour", 500.0, Some("g"), "flour")),
@@ -1731,6 +1681,38 @@ mod tests {
             },
         );
         assert_eq!(ids(&cook_now), ["boiled-egg"]);
+    }
+
+    #[test]
+    fn a_kind_of_salt_or_water_is_that_staple() {
+        let staples = Staples::new(&default_pantry_staples());
+        let is = |line: &str| {
+            let key = match_key(line, None).unwrap();
+            staples.contains(&key)
+        };
+        for line in [
+            "Salt",
+            "Kosher salt",
+            "Fine sea salt",
+            "Boiling water",
+            "Salt and pepper",
+            "Salt and black pepper",
+            "Freshly ground black pepper",
+        ] {
+            assert!(is(line), "{line}");
+        }
+        for line in [
+            "Garlic salt",
+            "Celery salt",
+            "Coconut water",
+            "Red pepper",
+            "Rose water",
+        ] {
+            assert!(!is(line), "{line}");
+        }
+        let only_salt = Staples::new(&["Salt".to_owned()]);
+        assert!(!only_salt.contains("salt pepper"), "pepper isn't one here");
+        assert!(!Staples::new(&["Kosher salt".to_owned()]).contains("salt"));
     }
 
     #[test]

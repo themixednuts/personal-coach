@@ -6,6 +6,74 @@
   "day": "2031-03-11",
   "items": [
     {
+      "area": "Mexican",
+      "breakdown": {
+        "amountUnknown": [
+          {
+            "key": "pretendoil",
+            "line": "1 to 2 tbsp pretendoil",
+            "position": 1,
+            "state": "amountUnknown"
+          }
+        ],
+        "costCents": 320,
+        "haveCount": 2,
+        "macroFit": {
+          "basis": "page",
+          "fit": "fits",
+          "kcal": 413,
+          "proteinG": 18
+        },
+        "minutes": 35,
+        "missing": [
+          {
+            "costCents": 320,
+            "key": "inventedpepper",
+            "line": "3 inventedpeppers",
+            "position": 2,
+            "state": "none"
+          }
+        ],
+        "needCount": 3,
+        "notCounted": [
+          {
+            "line": "salt to taste",
+            "position": 3,
+            "reason": "toTaste",
+            "usage": "toTaste"
+          },
+          {
+            "line": "1/4 cup cilantro, for garnish (optional)",
+            "position": 4,
+            "reason": "optional",
+            "usage": "optional"
+          }
+        ],
+        "preferredCuisineRank": null,
+        "pricedCents": 320,
+        "unpricedCount": 0
+      },
+      "course": "main",
+      "cuisine": "mexican",
+      "dishId": "00000000-0000-4000-8000-000000000001",
+      "dishName": "Example Bean Bowl",
+      "id": "00000000-0000-4000-8000-000000000002",
+      "imageUrl": "/v1/recipes/00000000-0000-4000-8000-000000000002/image",
+      "name": "Example Bean Bowl",
+      "reasons": [
+        "Have 2 of 3",
+        "$3.20 to buy",
+        "+18 g protein",
+        "Fits 2,300 kcal left",
+        "35 min"
+      ],
+      "servings": 4,
+      "sourceName": "recipes.example.com",
+      "totalMinutes": 35,
+      "variationCount": 2,
+      "variationLabel": "recipes.example.com"
+    },
+    {
       "area": null,
       "breakdown": {
         "amountUnknown": [
@@ -36,9 +104,9 @@
       },
       "course": null,
       "cuisine": null,
-      "dishId": "00000000-0000-4000-8000-000000000001",
+      "dishId": "00000000-0000-4000-8000-000000000003",
       "dishName": "Example Mystery Stew",
-      "id": "00000000-0000-4000-8000-000000000002",
+      "id": "00000000-0000-4000-8000-000000000004",
       "imageUrl": null,
       "name": "Example Mystery Stew",
       "reasons": [
@@ -48,80 +116,6 @@
       "sourceName": "recipes.example.com",
       "totalMinutes": null,
       "variationCount": 1,
-      "variationLabel": "recipes.example.com"
-    },
-    {
-      "area": "Mexican",
-      "breakdown": {
-        "amountUnknown": [
-          {
-            "key": "examplebean",
-            "line": "2 cups examplebeans, rinsed",
-            "position": 0,
-            "state": "amountUnknown"
-          }
-        ],
-        "costCents": null,
-        "haveCount": 1,
-        "macroFit": {
-          "basis": "page",
-          "fit": "fits",
-          "kcal": 413,
-          "proteinG": 18
-        },
-        "minutes": 35,
-        "missing": [
-          {
-            "key": "pretendoil",
-            "line": "1 to 2 tbsp pretendoil",
-            "position": 1,
-            "state": "short"
-          },
-          {
-            "costCents": 320,
-            "key": "inventedpepper",
-            "line": "3 inventedpeppers",
-            "position": 2,
-            "state": "none"
-          }
-        ],
-        "needCount": 3,
-        "notCounted": [
-          {
-            "line": "salt to taste",
-            "position": 3,
-            "reason": "toTaste",
-            "usage": "toTaste"
-          },
-          {
-            "line": "1/4 cup cilantro, for garnish (optional)",
-            "position": 4,
-            "reason": "optional",
-            "usage": "optional"
-          }
-        ],
-        "preferredCuisineRank": null,
-        "pricedCents": 320,
-        "unpricedCount": 1
-      },
-      "course": "main",
-      "cuisine": "mexican",
-      "dishId": "00000000-0000-4000-8000-000000000003",
-      "dishName": "Example Bean Bowl",
-      "id": "00000000-0000-4000-8000-000000000004",
-      "imageUrl": "/v1/recipes/00000000-0000-4000-8000-000000000004/image",
-      "name": "Example Bean Bowl",
-      "reasons": [
-        "Have 1 of 3",
-        "$3.20 to buy + 1 unpriced",
-        "+18 g protein",
-        "Fits 2,300 kcal left",
-        "35 min"
-      ],
-      "servings": 4,
-      "sourceName": "recipes.example.com",
-      "totalMinutes": 35,
-      "variationCount": 2,
       "variationLabel": "recipes.example.com"
     }
   ],

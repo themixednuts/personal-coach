@@ -1,0 +1,155 @@
+//! Cooked meals kept in the kitchen. A leftover is a batch of servings that names the cook it
+//! came from (`POST /v1/cooking/cooks/{id}/leftovers`). Eating some takes them from the batch
+//! and logs the cook's own nutrition for them, when it was known.
+
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode,
+};
+use coach_core::cooking::servings_of;
+use coach_core::kitchen::EventKind;
+use coach_core::sync::EntityType;
+use coach_core::units::Quantity;
+use drizzle::core::expr::eq;
+use serde::{Deserialize, Serialize};
+
+use super::ledger::{self, Line};
+use super::{Item, Reply, find, find_row, invalid, not_found, unavailable, valid_date};
+use crate::foods::{Foods, today, valid_request_id};
+use crate::storage::{DbResult, InsertFoodLog, Schema, SelectCook, SelectFoodLog, Tx, vanished};
+use crate::sync::touch;
+
+/// The unit leftovers are kept in.
+pub const SERVING: &str = "serving";
+
+fn meal_id(request_id: &str) -> String {
+    format!("leftover:{request_id}")
+}
+
+/// Takes the meal a ledger line logged out of the diary, if it logged one.
+pub fn remove_meal(tx: &Tx<'_>, s: Schema, request_id: &str) -> DbResult<()> {
+    let id = meal_id(request_id);
+    let removed = tx
+        .delete(s.food_log)
+        .r#where(eq(s.food_log.request_id, &id))
+        .execute()?;
+    if removed > 0 {
+        touch(tx, s, EntityType::FoodLog, &id)?;
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Meal {
+    request_id: String,
+    servings: Quantity,
+    /// The diary day. Today when left out.
+    #[serde(default)]
+    day: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Eaten {
+    item: Item,
+    /// False when the recipe's nutrition wasn't known: the diary never gets a made-up meal.
+    food_logged: bool,
+}
+
+enum Outcome {
+    Saved(Box<Eaten>),
+    Missing,
+    NotLeftovers,
+    TooMany(Quantity),
+    Conflict,
+}
+
+/// `POST /{id}/eat {requestId, servings, day?}`.
+pub async fn eat(
+    State(foods): State<Foods>,
+    Path(id): Path<String>,
+    Json(input): Json<Meal>,
+) -> Result<Json<Eaten>, Reply> {
+    if !valid_request_id(&input.request_id) {
+        return Err(invalid("Reload and try again."));
+    }
+    if input.servings.is_zero() {
+        return Err(invalid("Enter how many servings you ate."));
+    }
+    let day = match input.day.as_deref().map(str::trim) {
+        None | Some("") => today().to_string(),
+        Some(day) if valid_date(day) => day.to_owned(),
+        Some(_) => return Err(invalid("Choose a valid diary day (YYYY-MM-DD).")),
+    };
+    let outcome = foods
+        .db()
+        .write(move |tx, s| {
+            let meal = meal_id(&input.request_id);
+            let saved = |tx: &Tx<'_>| -> DbResult<Outcome> {
+                let logged: Option<SelectFoodLog> = tx
+                    .select(())
+                    .from(s.food_log)
+                    .r#where(eq(s.food_log.request_id, &meal))
+                    .get()?;
+                Ok(Outcome::Saved(Box::new(Eaten {
+                    item: find(tx, s, &id)?.ok_or_else(|| vanished("the leftovers"))?,
+                    food_logged: logged.is_some(),
+                })))
+            };
+            if let Some(receipt) = ledger::receipt(tx, s, &input.request_id)? {
+                return if receipt.item_id == id
+                    && receipt.amount_milli == Some(input.servings.milli())
+                {
+                    saved(tx)
+                } else {
+                    Ok(Outcome::Conflict)
+                };
+            }
+            let Some(row) = find_row(tx, s, &id)?.filter(|row| row.deleted_at.is_none()) else {
+                return Ok(Outcome::Missing);
+            };
+            let Some(cook_id) = row.cook_id.clone() else {
+                return Ok(Outcome::NotLeftovers);
+            };
+            let mut next = ledger::snapshot(&row);
+            if let Some(have) = next.quantity {
+                if input.servings > have {
+                    return Ok(Outcome::TooMany(have));
+                }
+                next.quantity = Some(have.saturating_sub(input.servings));
+            }
+            let line = Line {
+                asked: Some((input.servings, SERVING)),
+                ..Line::new(&input.request_id, EventKind::Used)
+            };
+            ledger::write(tx, s, &row, &next, &line)?;
+            let cook: Option<SelectCook> = tx
+                .select(())
+                .from(s.cook)
+                .r#where(eq(s.cook.id, &cook_id))
+                .get()?;
+            if let Some(serving) = cook.and_then(|cook| cook.serving) {
+                let entry = servings_of(&serving, input.servings.as_f64());
+                tx.insert(s.food_log)
+                    .values([InsertFoodLog::new(&meal, &day, entry)])
+                    .execute()?;
+                touch(tx, s, EntityType::FoodLog, &meal)?;
+            }
+            saved(tx)
+        })
+        .await
+        .map_err(unavailable)?;
+    match outcome {
+        Outcome::Saved(eaten) => Ok(Json(*eaten)),
+        Outcome::Missing => Err(not_found()),
+        Outcome::NotLeftovers => Err(invalid("Only leftovers are kept in servings.")),
+        Outcome::TooMany(have) if have.is_zero() => Err(invalid("There are no servings left.")),
+        Outcome::TooMany(have) => Err(invalid(format!("Only {have} left."))),
+        Outcome::Conflict => Err((
+            StatusCode::CONFLICT,
+            "This was already recorded with a different amount. Reload to record another.".into(),
+        )),
+    }
+}

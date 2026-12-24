@@ -73,7 +73,15 @@ pub fn target(method: Method, path: &str, body: &Value, request_id: &str) -> Opt
         (Post, ["cooking", "recipes", _, "complete"]) => (Request, E::FoodLog, Id::New),
         (Post, ["pantry"]) => (Request, E::PantryItem, Id::New),
         (Patch, ["pantry", id]) => (Versioned, E::PantryItem, Id::Known(id)),
-        (Post, ["pantry", id, "consume" | "price"]) => (Request, E::PantryItem, Id::Known(id)),
+        (Post, ["pantry", id, "consume" | "price" | "check" | "eat"]) => {
+            (Request, E::PantryItem, Id::Known(id))
+        }
+        (Post, ["cooking", "cooks", _, "leftovers"]) => (Request, E::PantryItem, Id::New),
+        (Post, ["shopping"]) => (Request, E::ShoppingItem, Id::New),
+        (Patch, ["shopping", id]) => (Versioned, E::ShoppingItem, Id::Known(id)),
+        (Delete, ["shopping", id]) | (Post, ["shopping", id, "restore" | "tick" | "untick"]) => {
+            (Absolute, E::ShoppingItem, Id::Known(id))
+        }
         (Delete, ["pantry", id]) | (Post, ["pantry", id, "restore"]) => {
             (Absolute, E::PantryItem, Id::Known(id))
         }
@@ -122,7 +130,10 @@ pub fn target(method: Method, path: &str, body: &Value, request_id: &str) -> Opt
         entity_id,
         lane,
         moves_version: kind == Versioned
-            || matches!(segments.last(), Some(&("consume" | "finish"))),
+            || matches!(
+                segments.last(),
+                Some(&("consume" | "eat" | "finish" | "tick" | "untick"))
+            ),
     })
 }
 

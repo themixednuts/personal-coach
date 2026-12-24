@@ -12,14 +12,14 @@
       "breakdown": {
         "amountUnknown": [
           {
-            "key": "examplebean",
-            "line": "2 cups examplebeans, rinsed",
-            "position": 0,
+            "key": "pretendoil",
+            "line": "1 to 2 tbsp pretendoil",
+            "position": 1,
             "state": "amountUnknown"
           }
         ],
-        "costCents": null,
-        "haveCount": 1,
+        "costCents": 320,
+        "haveCount": 2,
         "macroFit": {
           "basis": "page",
           "fit": null,
@@ -28,12 +28,6 @@
         },
         "minutes": 35,
         "missing": [
-          {
-            "key": "pretendoil",
-            "line": "1 to 2 tbsp pretendoil",
-            "position": 1,
-            "state": "short"
-          },
           {
             "costCents": 320,
             "key": "inventedpepper",
@@ -59,7 +53,7 @@
         ],
         "preferredCuisineRank": null,
         "pricedCents": 320,
-        "unpricedCount": 1
+        "unpricedCount": 0
       },
       "course": "main",
       "cuisine": "mexican",
@@ -69,8 +63,8 @@
       "imageUrl": "/v1/recipes/00000000-0000-4000-8000-000000000002/image",
       "name": "Example Bean Bowl",
       "reasons": [
-        "Have 1 of 3",
-        "$3.20 to buy + 1 unpriced",
+        "Have 2 of 3",
+        "$3.20 to buy",
         "+18 g protein",
         "35 min"
       ],

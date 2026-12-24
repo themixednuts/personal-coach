@@ -20,7 +20,7 @@ use crate::{
     units::{Dimension, Quantity, base_factor, canonical_unit},
 };
 
-const CONTAINERS: &[&str] = &[
+pub(crate) const CONTAINERS: &[&str] = &[
     "can", "jar", "tin", "package", "packet", "bag", "box", "carton", "bottle",
 ];
 const SIZE_WORDS: &[&str] = &["small", "medium", "large", "jumbo"];
@@ -221,7 +221,7 @@ fn words(text: &str) -> Vec<String> {
 
 /// A size stated in parentheses on the line, as an amount of a mass or volume unit:
 /// "1 (15 oz) can beans", "1 can (10.75 ounces) soup".
-fn stated_size(line: &str) -> Option<(f64, String)> {
+pub(crate) fn stated_size(line: &str) -> Option<(f64, String)> {
     let mut rest = line;
     while let Some(open) = rest.find('(') {
         let after = &rest[open + 1..];

@@ -21,7 +21,7 @@ use coach_core::{
     recipe_identity::fold_text,
     suggest::{
         Breakdown, Candidate, Line, Meal, PackagePrice, Pantry, PerServing, Remaining, Request,
-        Stock, suggest,
+        suggest,
     },
     units::Quantity,
 };
@@ -33,8 +33,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{Recipes, Reply, invalid, nutrition, store::image_url, unavailable};
 use crate::storage::{
-    DbResult, Schema, SelectDish, SelectFoodLog, SelectFoodProduct, SelectPantryItem,
-    SelectPersonalGoal, SelectRecipe, SelectRecipeIngredient, SelectRecipeSource, Tx,
+    DbResult, Schema, SelectDish, SelectFoodLog, SelectPersonalGoal, SelectRecipe,
+    SelectRecipeIngredient, SelectRecipeSource, Tx,
 };
 
 const DEFAULT_LIMIT: usize = 6;
@@ -205,36 +205,7 @@ fn load(tx: &Tx<'_>, s: Schema, day: &str) -> DbResult<Loaded> {
         rows.insert(row.id.clone(), (row, source_name));
     }
 
-    let pantry_items: Vec<SelectPantryItem> = tx
-        .select(())
-        .from(s.pantry_item)
-        .r#where(is_null(s.pantry_item.deleted_at))
-        .all()?;
-    let products: Vec<SelectFoodProduct> = tx.select(()).from(s.food_product).all()?;
-    let mut brand_by_id: HashMap<String, String> = HashMap::new();
-    let mut brand_by_gtin: HashMap<String, String> = HashMap::new();
-    for product in products {
-        if let Some(brand) = product.payload.brand {
-            brand_by_id.insert(product.id, brand.clone());
-            if let Some(gtin) = product.gtin {
-                brand_by_gtin.insert(gtin, brand);
-            }
-        }
-    }
-    let pantry = Pantry::new(pantry_items.into_iter().filter_map(|row| {
-        let brand = row
-            .product_id
-            .as_deref()
-            .and_then(|id| brand_by_id.get(id))
-            .or_else(|| row.gtin.as_deref().and_then(|gtin| brand_by_gtin.get(gtin)))
-            .map(String::as_str);
-        Stock::new(
-            &row.name,
-            brand,
-            Quantity::from_milli(row.quantity_milli)?,
-            &row.unit,
-        )
-    }));
+    let pantry = crate::pantry::stock::pantry(tx, s)?;
 
     let goal: Option<SelectPersonalGoal> = tx
         .select(())
@@ -476,10 +447,10 @@ mod tests {
                     format!("request-{name}"),
                     "{}",
                     name,
-                    milli,
                     unit,
                     "pantry",
-                )])
+                )
+                .with_quantity_milli(milli)])
                 .execute()?;
             Ok(())
         })
@@ -868,9 +839,10 @@ mod tests {
         db.write_fixture(move |tx, s| {
             let item = format!("item-paid-{key}-{days_ago}");
             tx.insert(s.pantry_item)
-                .values([InsertPantryItem::new(
-                    &item, &item, "{}", key, 0, unit, "pantry",
-                )])
+                .values([
+                    InsertPantryItem::new(&item, &item, "{}", key, unit, "pantry")
+                        .with_quantity_milli(0),
+                ])
                 .execute()?;
             let ingredient = crate::ingredients::ensure(tx, s, key)?.unwrap();
             let observed_on = crate::foods::today()

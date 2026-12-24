@@ -340,7 +340,7 @@ const handlers = {
 						ok: true as const,
 						removed: false,
 						id: item.id,
-						message: `${clip(item.name, 60)}: ${item.quantity} ${item.unit}.`,
+						message: `${clip(item.name, 60)}: ${item.quantity ?? 'some'} ${item.unit}.`,
 						href: '/food/pantry'
 					})
 				),

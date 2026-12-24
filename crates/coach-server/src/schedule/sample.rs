@@ -5,7 +5,7 @@ use coach_core::schedule::{
 use coach_core::suggest::grouped;
 use drizzle::core::{
     desc,
-    expr::{alias, count, eq, gt, is_null},
+    expr::{alias, count, eq, gt, is_null, or},
 };
 
 use super::ScheduleSources;
@@ -129,7 +129,13 @@ impl ScheduleSource for DbPreviewSchedule {
                     let (stocked,): (i64,) = tx
                         .select(alias(count(items.id), "stocked"))
                         .from(items)
-                        .r#where((is_null(items.deleted_at), gt(items.quantity_milli, 0i64)))
+                        .r#where((
+                            is_null(items.deleted_at),
+                            or(
+                                is_null(items.quantity_milli),
+                                gt(items.quantity_milli, 0i64),
+                            ),
+                        ))
                         .get::<(i64,), _, _>()?;
                     let stocked = stocked.unsigned_abs();
                     if stocked == 0 {

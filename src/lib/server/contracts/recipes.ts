@@ -202,6 +202,26 @@ export const ImportedRecipe = Schema.Struct({ id: Schema.String });
 
 const Clip = Schema.Struct({ title: Schema.String, url: Schema.String, publisher: Schema.String });
 
+/** A timer of a cook under way: it runs until `endsAt`, or is paused with `leftSeconds` to go. */
+export const CookTimer = Schema.Struct({
+	id: Schema.String,
+	label: Schema.String,
+	seconds: Schema.Number,
+	endsAt: text,
+	leftSeconds: num
+});
+export type CookTimer = typeof CookTimer.Type;
+
+/** `POST /v1/cooking/recipes/{id}/start` and `PATCH /v1/cooking/cooks/{id}`. */
+export const OpenCook = Schema.Struct({
+	id: Schema.String,
+	step: Schema.Number,
+	timers: Schema.Array(CookTimer),
+	startedAt: Schema.String,
+	version: Schema.Number
+});
+export type OpenCook = typeof OpenCook.Type;
+
 /** `GET /v1/cooking/recipes/{id}?step=`: cook mode's read model for any library recipe (Wave 1.3). */
 export const CookRecipe = Schema.Struct({
 	id: Schema.NonEmptyString,
@@ -252,12 +272,22 @@ export const CookRecipe = Schema.Struct({
 	stepCount: Schema.Number,
 	back: num,
 	next: num,
-	clip: Schema.NullOr(Clip)
+	clip: Schema.NullOr(Clip),
+	/** The cook of it under way. */
+	cook: Schema.NullOr(OpenCook)
 });
 export type CookRecipe = typeof CookRecipe.Type;
 
 /** `POST /v1/cooking/recipes/{id}/complete`: what was logged and what left the pantry. */
+const PantryBatch = Schema.Struct({
+	id: Schema.String,
+	name: Schema.String,
+	unit: Schema.String
+});
+
 export const CookReceipt = Schema.Struct({
+	/** The cook's, to undo it or keep its leftovers. */
+	id: Schema.String,
 	recipeName: Schema.String,
 	servingsEaten: Schema.Number,
 	foodLogged: Schema.Boolean,
@@ -270,11 +300,61 @@ export const CookReceipt = Schema.Struct({
 			itemName: Schema.String,
 			deducted: Schema.Number,
 			unit: Schema.String,
-			remaining: Schema.Number
+			remaining: Schema.Number,
+			/** Worked out with an average weight; `basis` says which and from where. */
+			approximate: Schema.Boolean,
+			basis: text,
+			/** The line gave a range; the lower amount was taken. */
+			lowEnd: Schema.Boolean
+		})
+	),
+	/** Lines that needed more than there was. */
+	pantryShort: Schema.Array(
+		Schema.Struct({
+			position: Schema.Number,
+			line: Schema.String,
+			needed: Schema.Number,
+			short: Schema.Number,
+			unit: Schema.String
 		})
 	),
 	pantrySkipped: Schema.Array(
-		Schema.Struct({ position: Schema.Number, line: Schema.String, reason: Schema.String })
+		Schema.Struct({
+			position: Schema.Number,
+			line: Schema.String,
+			reason: Schema.String,
+			/** The ones to look at, when the amount or the unit is the problem. */
+			batches: Schema.Array(PantryBatch)
+		})
 	)
 });
 export type CookReceipt = typeof CookReceipt.Type;
+
+/** `GET /v1/cooking/cooks/{id}` and `POST .../undo`: what a cook took, and what can go back. */
+export const Cook = Schema.Struct({
+	id: Schema.String,
+	recipeId: Schema.String,
+	recipeName: Schema.String,
+	startedAt: Schema.String,
+	finishedAt: text,
+	abandonedAt: text,
+	undoneAt: text,
+	receipt: Schema.NullOr(CookReceipt),
+	taken: Schema.Array(
+		Schema.Struct({
+			itemId: Schema.String,
+			name: Schema.String,
+			amount: Schema.Number,
+			unit: Schema.String,
+			approximate: Schema.Boolean,
+			basis: text,
+			returned: Schema.Boolean,
+			/** Why it can't go back; null when it can, or did. */
+			kept: text
+		})
+	),
+	inDiary: Schema.Boolean,
+	/** Some of its leftovers were eaten or thrown out, so it can't be undone. */
+	leftoversUsed: Schema.Boolean
+});
+export type Cook = typeof Cook.Type;

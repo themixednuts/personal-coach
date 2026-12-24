@@ -61,14 +61,30 @@ export type Goal = typeof Goal.Type;
 
 export const pantryLocations = ['fridge', 'freezer', 'pantry'] as const;
 
+/** One batch of a food: its own amount, dates and place. */
 export const PantryItem = Schema.Struct({
 	id: Schema.String,
 	gtin: Schema.NullOr(Schema.String),
 	name: Schema.String,
-	quantity: Schema.Number,
+	/** Batches of one food share this. */
+	foodKey: Schema.NullOr(Schema.String),
+	/** Null when there is some, but not how much. Zero means it ran out. */
+	quantity: num,
+	/** About right: a rough count, or worked out with an average weight. */
+	approximate: Schema.Boolean,
 	unit: Schema.String,
+	/** What one unit holds, as the owner entered it: 1 can is 400 g. */
+	each: Schema.NullOr(Schema.Struct({ amount: Schema.Number, unit: Schema.String })),
 	location: Schema.Literals(pantryLocations),
+	/** Only what the owner entered or the barcode carried. */
 	expiresOn: Schema.NullOr(Schema.String),
+	openedOn: Schema.NullOr(Schema.String),
+	/** Leftovers: the cook they came from. */
+	cookId: Schema.NullOr(Schema.String),
+	addedAt: Schema.String,
+	/** When the owner last said how much there is, or that it is still there. */
+	seenAt: Schema.String,
+	deletedAt: Schema.NullOr(Schema.String),
 	version: Schema.Number,
 	/**
 	 * What the owner paid (Wave 2A), or null. `amount unit` is what the price bought. A price
@@ -153,6 +169,102 @@ export type IngredientDetail = typeof IngredientDetail.Type;
 
 /** `GET /v1/pantry`: soonest expiry first. */
 export const Pantry = Schema.Array(PantryItem);
+
+/** `GET /v1/pantry/{id}/history`: every change to a batch, newest first. */
+export const PantryHistory = Schema.Array(
+	Schema.Struct({
+		seq: Schema.Number,
+		kind: Schema.Literals([
+			'added',
+			'used',
+			'cooked',
+			'counted',
+			'checked',
+			'threwOut',
+			'moved',
+			'opened',
+			'edited',
+			'removed',
+			'restored',
+			'undone'
+		]),
+		/** As it was asked for; null when it was all of it. */
+		amount: num,
+		amountUnit: Schema.NullOr(Schema.String),
+		/** The batch's unit then, for `before` and `after`. Null amounts weren't known. */
+		unit: Schema.String,
+		before: num,
+		after: num,
+		approximate: Schema.Boolean,
+		/** How the asked amount became the batch's unit, with its source. */
+		basis: Schema.NullOr(Schema.String),
+		details: Schema.Array(
+			Schema.Struct({
+				field: Schema.Literals(['name', 'location', 'expiresOn', 'openedOn', 'each']),
+				from: Schema.NullOr(Schema.String),
+				to: Schema.NullOr(Schema.String)
+			})
+		),
+		cook: Schema.NullOr(
+			Schema.Struct({ id: Schema.String, recipeId: Schema.String, recipeName: Schema.String })
+		),
+		undoes: num,
+		undone: Schema.Boolean,
+		canUndo: Schema.Boolean,
+		createdAt: Schema.String
+	})
+);
+export type PantryEvent = (typeof PantryHistory.Type)[number];
+
+/** `GET /v1/pantry/past`: each food as it was added last, newest first. */
+export const PantryPast = Schema.Array(
+	Schema.Struct({
+		foodKey: Schema.String,
+		name: Schema.String,
+		quantity: num,
+		unit: Schema.String,
+		location: Schema.Literals(pantryLocations),
+		productId: Schema.NullOr(Schema.String),
+		addedAt: Schema.String,
+		inKitchen: Schema.Boolean
+	})
+);
+export type PastItem = (typeof PantryPast.Type)[number];
+
+/** `GET /v1/pantry/bought`: groceries itemised in Money that haven't been put away. */
+export const PantryBought = Schema.Array(
+	Schema.Struct({
+		/** Add it with this as the `requestId`, so it is put away once. */
+		requestId: Schema.String,
+		name: Schema.String,
+		quantity: Schema.Number,
+		unit: Schema.String,
+		boughtOn: Schema.String
+	})
+);
+export type BoughtItem = (typeof PantryBought.Type)[number];
+
+export const ShoppingLine = Schema.Struct({
+	id: Schema.String,
+	name: Schema.String,
+	/** Lines and pantry items for one food share this. */
+	foodKey: Schema.String,
+	quantity: num,
+	unit: Schema.NullOr(Schema.String),
+	reason: Schema.Literals(['recipe', 'ranOut', 'manual']),
+	recipeId: Schema.NullOr(Schema.String),
+	createdAt: Schema.String,
+	tickedAt: Schema.NullOr(Schema.String),
+	/** The pantry item ticking it made. */
+	itemId: Schema.NullOr(Schema.String),
+	version: Schema.Number
+});
+
+/** `GET /v1/shopping`: open lines, then those ticked in the last day. */
+export const ShoppingList = Schema.Array(
+	Schema.Struct({ ...ShoppingLine.fields, recipeName: Schema.NullOr(Schema.String) })
+);
+export type ShoppingLine = (typeof ShoppingList.Type)[number];
 
 /** `GET /v1/preferences`. `tabOrder` holds API tab ids (fitness, nutrition, finance…). */
 export const VoicePreferences = Schema.Struct({

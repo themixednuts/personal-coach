@@ -1,0 +1,52 @@
+[
+  {
+    "addedAt": "2031-03-10T13:00:23.000Z",
+    "foodKey": "pretendflour",
+    "inKitchen": true,
+    "location": "pantry",
+    "name": "Pretendflour",
+    "productId": null,
+    "quantity": null,
+    "unit": "each"
+  },
+  {
+    "addedAt": "2031-03-10T13:00:21.000Z",
+    "foodKey": "inventedpepper",
+    "inKitchen": false,
+    "location": "freezer",
+    "name": "Inventedpeppers",
+    "productId": null,
+    "quantity": 4.0,
+    "unit": "each"
+  },
+  {
+    "addedAt": "2031-03-10T13:00:19.000Z",
+    "foodKey": "pretendoil",
+    "inKitchen": true,
+    "location": "pantry",
+    "name": "Pretendoil",
+    "productId": null,
+    "quantity": 0.5,
+    "unit": "tbsp"
+  },
+  {
+    "addedAt": "2031-03-10T13:00:18.000Z",
+    "foodKey": "leftoversomething",
+    "inKitchen": true,
+    "location": "fridge",
+    "name": "Leftover something",
+    "productId": null,
+    "quantity": 1.5,
+    "unit": "cup"
+  },
+  {
+    "addedAt": "2031-03-10T13:00:17.000Z",
+    "foodKey": "examplebean",
+    "inKitchen": true,
+    "location": "pantry",
+    "name": "Examplebeans",
+    "productId": "00000000-0000-4000-8000-000000000001",
+    "quantity": 400.0,
+    "unit": "g"
+  }
+]

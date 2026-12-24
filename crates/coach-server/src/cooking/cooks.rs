@@ -1,0 +1,875 @@
+//! Cooks: each time a recipe is made, from starting it to what it did.
+//!
+//! - `POST /recipes/{id}/start {requestId}` → the cook under way, or a new one. A recipe has at
+//!   most one, so every tab is in the same one.
+//! - `PATCH /cooks/{id} {version, step?, timers?}` → where it is. 409 with the cook as it now
+//!   is when `version` is stale.
+//! - `POST /cooks/{id}/abandon` → stops one that wasn't finished. Nothing was taken yet.
+//! - `POST /recipes/{id}/complete {requestId, servingsEaten?, deductPantry?, day?, again?}` →
+//!   logs the meal when its nutrition is known and takes its ingredients out of the kitchen.
+//!   `requestId` is the cook's id when it was started. Sending it again gives the same receipt.
+//!   409 `cookedAlready` when the recipe was just cooked: `again: true` records a second one.
+//! - `GET /cooks/{id}` → what it took, and what of that can go back.
+//! - `POST /cooks/{id}/undo` → takes the meal out of the diary and puts back exactly what it
+//!   took. A batch the owner has counted, changed or removed since is left alone and named.
+//!   409 once leftovers were eaten or thrown out: then it really was cooked.
+//! - `POST /cooks/{id}/leftovers {requestId, servings, location}` → servings to keep.
+
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use coach_core::{
+    cooking::{
+        CookCompleteReceipt, CookTimer, PantryBatch, PantryDeduction, PantryShort, PantrySkip,
+        PantrySkipReason,
+    },
+    ingredient_line::IngredientUsage,
+    kitchen::{self, COUNT_UNIT, EventKind, Snapshot, Stock},
+    suggest::{Line as RecipeLine, NotCountedReason, Staples},
+    sync::EntityType,
+    units::Quantity,
+};
+use drizzle::core::{
+    asc, desc,
+    expr::{and, eq, gte, is_not_null, is_null, or},
+};
+use jiff::SignedDuration;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use super::{Reply, invalid, meal_entry, no_store, not_found, unavailable};
+use crate::clock;
+use crate::foods::{today, valid_request_id};
+use crate::pantry::{
+    self, Location,
+    ledger::{self, Line, Undone},
+    leftovers::SERVING,
+    stock,
+};
+use crate::preferences::current_pantry_staples;
+use crate::recipes::nutrition;
+use crate::storage::{
+    CoachDb, DbResult, InsertCook, InsertFoodLog, Schema, SelectCook, SelectPantryEvent,
+    SelectPantryItem, SelectRecipe, SelectRecipeIngredient, Tx, UpdateCook, now, set_nullable,
+    time_text, vanished,
+};
+use crate::sync::touch;
+
+/// Two tabs finishing one cook around midnight choose different days. This far apart it is
+/// still taken for the same cook, until the owner says it isn't.
+const SAME_COOK: SignedDuration = SignedDuration::from_hours(3);
+
+const MAX_TIMERS: usize = 20;
+const MAX_STEP: u32 = 500;
+
+pub fn meal_id(cook_id: &str) -> String {
+    format!("cook:{cook_id}")
+}
+
+fn unknown_cook() -> Reply {
+    (StatusCode::NOT_FOUND, "Unknown cook.".into())
+}
+
+fn conflict(message: &str) -> Reply {
+    (StatusCode::CONFLICT, message.into())
+}
+
+fn find(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<SelectCook>> {
+    tx.select(()).from(s.cook).r#where(eq(s.cook.id, id)).get()
+}
+
+fn find_recipe(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<SelectRecipe>> {
+    tx.select(())
+        .from(s.recipe)
+        .r#where(and(eq(s.recipe.id, id), is_null(s.recipe.deleted_at)))
+        .get()
+}
+
+// ---- Views ----
+
+/// A cook under way.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenCook {
+    id: String,
+    step: u32,
+    timers: Vec<CookTimer>,
+    started_at: String,
+    version: u32,
+}
+
+impl From<SelectCook> for OpenCook {
+    fn from(row: SelectCook) -> Self {
+        Self {
+            id: row.id,
+            step: row.step,
+            timers: row.timers,
+            started_at: row.started_at,
+            version: row.version,
+        }
+    }
+}
+
+/// The recipe's cook under way.
+pub fn open(tx: &Tx<'_>, s: Schema, recipe_id: &str) -> DbResult<Option<OpenCook>> {
+    Ok(open_row(tx, s, recipe_id)?.map(OpenCook::from))
+}
+
+fn open_row(tx: &Tx<'_>, s: Schema, recipe_id: &str) -> DbResult<Option<SelectCook>> {
+    tx.select(())
+        .from(s.cook)
+        .r#where((
+            eq(s.cook.recipe_id, recipe_id),
+            is_null(s.cook.finished_at),
+            is_null(s.cook.abandoned_at),
+        ))
+        .get()
+}
+
+/// Something a cook took from one batch.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TakenFrom {
+    item_id: String,
+    name: String,
+    amount: Quantity,
+    unit: String,
+    approximate: bool,
+    basis: Option<String>,
+    /// It was put back.
+    returned: bool,
+    /// Why it can't be put back. Null when it can, or was.
+    kept: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CookView {
+    id: String,
+    recipe_id: String,
+    recipe_name: String,
+    started_at: String,
+    finished_at: Option<String>,
+    abandoned_at: Option<String>,
+    undone_at: Option<String>,
+    receipt: Option<CookCompleteReceipt>,
+    taken: Vec<TakenFrom>,
+    /// Its meal is in the diary.
+    in_diary: bool,
+    /// Leftovers of it that were eaten or thrown out, so it can't be undone.
+    leftovers_used: bool,
+}
+
+/// What a cook took, in the order it took it.
+fn taken_lines(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Vec<SelectPantryEvent>> {
+    tx.select(())
+        .from(s.pantry_event)
+        .r#where(and(
+            eq(s.pantry_event.cook_id, id),
+            eq(s.pantry_event.kind, EventKind::Cooked.as_str()),
+        ))
+        .order_by(asc(s.pantry_event.seq))
+        .all()
+}
+
+/// The batches of its leftovers that are still in the kitchen.
+fn leftovers(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Vec<SelectPantryItem>> {
+    tx.select(())
+        .from(s.pantry_item)
+        .r#where(eq(s.pantry_item.cook_id, id))
+        .all()
+}
+
+fn leftovers_used(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<bool> {
+    for item in leftovers(tx, s, id)? {
+        if ledger::taken_from(tx, s, &item.id)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn view(tx: &Tx<'_>, s: Schema, row: SelectCook) -> DbResult<CookView> {
+    let recipe: Option<SelectRecipe> = tx
+        .select(())
+        .from(s.recipe)
+        .r#where(eq(s.recipe.id, &row.recipe_id))
+        .get()?;
+    let mut taken = Vec::new();
+    for line in taken_lines(tx, s, &row.id)? {
+        let state = ledger::state(tx, s, &line)?;
+        // Lines from before the ledger kept the change have what was taken as the amount.
+        let milli = line
+            .change_milli
+            .map(|change| -change)
+            .or(line.amount_milli);
+        taken.push(TakenFrom {
+            item_id: line.item_id,
+            name: state.name,
+            amount: milli.and_then(Quantity::from_milli).unwrap_or_default(),
+            unit: line.unit,
+            approximate: line.approximate,
+            basis: line.basis,
+            returned: state.undone,
+            kept: state.kept,
+        });
+    }
+    let meal: Option<crate::storage::SelectFoodLog> = tx
+        .select(())
+        .from(s.food_log)
+        .r#where(eq(s.food_log.request_id, meal_id(&row.id)))
+        .get()?;
+    Ok(CookView {
+        leftovers_used: leftovers_used(tx, s, &row.id)?,
+        in_diary: meal.is_some(),
+        taken,
+        receipt: receipt(&row),
+        recipe_name: recipe.map_or_else(String::new, |recipe| recipe.name),
+        recipe_id: row.recipe_id,
+        started_at: row.started_at,
+        finished_at: row.finished_at,
+        abandoned_at: row.abandoned_at,
+        undone_at: row.undone_at,
+        id: row.id,
+    })
+}
+
+fn receipt(row: &SelectCook) -> Option<CookCompleteReceipt> {
+    row.response.clone().map(|receipt| CookCompleteReceipt {
+        id: row.id.clone(),
+        ..receipt
+    })
+}
+
+pub async fn one(State(db): State<CoachDb>, Path(id): Path<String>) -> Result<Response, Reply> {
+    let found = db
+        .read(move |tx, s| find(tx, s, &id)?.map(|row| view(tx, s, row)).transpose())
+        .await
+        .map_err(unavailable)?;
+    let cook = found.ok_or_else(unknown_cook)?;
+    Ok((no_store(), Json(cook)).into_response())
+}
+
+// ---- Under way ----
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Start {
+    request_id: String,
+}
+
+pub async fn start(
+    State(db): State<CoachDb>,
+    Path(recipe_id): Path<String>,
+    Json(input): Json<Start>,
+) -> Result<Response, Reply> {
+    if !valid_request_id(&input.request_id) {
+        return Err(invalid("Reload and try again."));
+    }
+    let cook = db
+        .write(move |tx, s| {
+            if find_recipe(tx, s, &recipe_id)?.is_none() {
+                return Ok(Err(not_found()));
+            }
+            if let Some(open) = open(tx, s, &recipe_id)? {
+                return Ok(Ok(open));
+            }
+            // A resent start whose cook has ended since.
+            if find(tx, s, &input.request_id)?.is_some() {
+                return Ok(Err(conflict("That cook has ended. Reload to start again.")));
+            }
+            let at = now();
+            tx.insert(s.cook)
+                .values([InsertCook::new(&input.request_id, &recipe_id, Vec::new())
+                    .with_started_at(&at)
+                    .with_updated_at(&at)])
+                .execute()?;
+            let open = open(tx, s, &recipe_id)?.ok_or_else(|| vanished("the new cook"))?;
+            Ok(Ok(open))
+        })
+        .await
+        .map_err(unavailable)??;
+    Ok((no_store(), Json(cook)).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Progress {
+    version: u32,
+    #[serde(default)]
+    step: Option<u32>,
+    #[serde(default)]
+    timers: Option<Vec<CookTimer>>,
+}
+
+pub async fn progress(
+    State(db): State<CoachDb>,
+    Path(id): Path<String>,
+    Json(input): Json<Progress>,
+) -> Result<Response, Reply> {
+    if input
+        .step
+        .is_some_and(|step| !(1..=MAX_STEP).contains(&step))
+    {
+        return Err(invalid("Choose one of the recipe's steps."));
+    }
+    if input
+        .timers
+        .as_ref()
+        .is_some_and(|timers| timers.len() > MAX_TIMERS)
+    {
+        return Err(invalid("Stop a timer before starting another."));
+    }
+    let (status, cook) = db
+        .write(move |tx, s| {
+            let Some(row) = find(tx, s, &id)? else {
+                return Ok(Err(unknown_cook()));
+            };
+            if row.finished_at.is_some() || row.abandoned_at.is_some() {
+                return Ok(Err(conflict("This cook has ended.")));
+            }
+            let step = input.step.unwrap_or(row.step);
+            let timers = input.timers.unwrap_or_else(|| row.timers.clone());
+            if (step, &timers) == (row.step, &row.timers) {
+                return Ok(Ok((StatusCode::OK, OpenCook::from(row))));
+            }
+            if row.version != input.version {
+                return Ok(Ok((StatusCode::CONFLICT, OpenCook::from(row))));
+            }
+            tx.update(s.cook)
+                .set(
+                    UpdateCook::default()
+                        .with_step(step)
+                        .with_timers(timers)
+                        .with_version(row.version + 1)
+                        .with_updated_at(now()),
+                )
+                .r#where(eq(s.cook.id, &id))
+                .execute()?;
+            let row = find(tx, s, &id)?.ok_or_else(|| vanished("the cook"))?;
+            Ok(Ok((StatusCode::OK, OpenCook::from(row))))
+        })
+        .await
+        .map_err(unavailable)??;
+    Ok((status, no_store(), Json(cook)).into_response())
+}
+
+pub async fn abandon(
+    State(db): State<CoachDb>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, Reply> {
+    db.write(move |tx, s| {
+        let Some(row) = find(tx, s, &id)? else {
+            return Ok(Err(unknown_cook()));
+        };
+        if row.finished_at.is_some() {
+            return Ok(Err(conflict(
+                "You already recorded cooking this. Undo that instead.",
+            )));
+        }
+        if row.abandoned_at.is_none() {
+            end_open(tx, s, &row.recipe_id)?;
+        }
+        Ok(Ok(StatusCode::NO_CONTENT))
+    })
+    .await
+    .map_err(unavailable)?
+}
+
+/// Stops the recipe's cook under way, if there is one.
+fn end_open(tx: &Tx<'_>, s: Schema, recipe_id: &str) -> DbResult<()> {
+    if let Some(open) = open_row(tx, s, recipe_id)? {
+        let at = now();
+        tx.update(s.cook)
+            .set(
+                UpdateCook::default()
+                    .with_abandoned_at(&at)
+                    .with_updated_at(&at)
+                    .with_version(open.version + 1),
+            )
+            .r#where(eq(s.cook.id, &open.id))
+            .execute()?;
+    }
+    Ok(())
+}
+
+// ---- Finishing ----
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Complete {
+    request_id: String,
+    #[serde(default)]
+    servings_eaten: Option<f64>,
+    #[serde(default)]
+    deduct_pantry: Option<bool>,
+    #[serde(default)]
+    day: Option<String>,
+    /// The owner knows it was just cooked, and cooked it again.
+    #[serde(default)]
+    again: bool,
+}
+
+/// What a retry must match.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CompleteRequest {
+    recipe_id: String,
+    servings_eaten_hundredths: u32,
+    deduct_pantry: bool,
+    day: String,
+}
+
+enum Completed {
+    Created(Box<CookCompleteReceipt>),
+    Existing(Box<CookCompleteReceipt>),
+    Conflict,
+    /// Another tab, or the owner earlier today, already recorded it.
+    Already {
+        id: String,
+        finished_at: String,
+        day: String,
+    },
+    Missing,
+}
+
+pub async fn complete(
+    State(db): State<CoachDb>,
+    Path(id): Path<String>,
+    Json(input): Json<Complete>,
+) -> Result<Response, Reply> {
+    if !valid_request_id(&input.request_id) {
+        return Err(invalid("Reload and try again."));
+    }
+    let servings_eaten = input.servings_eaten.unwrap_or(1.0);
+    if !servings_eaten.is_finite() || !(0.01..=100.0).contains(&servings_eaten) {
+        return Err(invalid("Enter servings eaten between 0.01 and 100."));
+    }
+    let servings_eaten_hundredths = (servings_eaten * 100.0).round() as u32;
+    let servings_eaten = f64::from(servings_eaten_hundredths) / 100.0;
+    let deduct_pantry = input.deduct_pantry.unwrap_or(true);
+    let day = match input.day.as_deref().map(str::trim) {
+        None | Some("") => today().to_string(),
+        Some(raw) if raw.len() == 10 && raw.parse::<jiff::civil::Date>().is_ok() => raw.to_owned(),
+        Some(_) => return Err(invalid("Choose a valid diary day (YYYY-MM-DD).")),
+    };
+    let request = CompleteRequest {
+        recipe_id: id.clone(),
+        servings_eaten_hundredths,
+        deduct_pantry,
+        day: day.clone(),
+    };
+    let request_body =
+        serde_json::to_string(&request).map_err(|error| unavailable(error.into()))?;
+    let (cook_id, again) = (input.request_id, input.again);
+
+    let outcome = db
+        .write(move |tx, s| {
+            let started = find(tx, s, &cook_id)?;
+            if let Some(row) = &started
+                && let Some(receipt) = receipt(row)
+            {
+                return Ok(if row.request_body.as_deref() == Some(&request_body) {
+                    Completed::Existing(Box::new(receipt))
+                } else {
+                    Completed::Conflict
+                });
+            }
+            let Some(recipe) = find_recipe(tx, s, &id)? else {
+                return Ok(Completed::Missing);
+            };
+            if started
+                .as_ref()
+                .is_some_and(|row| row.recipe_id != recipe.id)
+            {
+                return Ok(Completed::Conflict);
+            }
+            if !again && let Some(last) = just_cooked(tx, s, &recipe.id, &day)? {
+                return Ok(Completed::Already {
+                    finished_at: last.finished_at.unwrap_or_default(),
+                    day: last.day.unwrap_or_default(),
+                    id: last.id,
+                });
+            }
+            // Another tab's cook of it under way is this one.
+            end_open(tx, s, &recipe.id)?;
+            if started.is_none() {
+                let at = now();
+                tx.insert(s.cook)
+                    .values([InsertCook::new(&cook_id, &recipe.id, Vec::new())
+                        .with_started_at(&at)
+                        .with_updated_at(&at)
+                        .with_abandoned_at(&at)])
+                    .execute()?;
+            }
+
+            let (computed, _) = nutrition::for_recipe(tx, s, &recipe)?;
+            let (food_logged, food_log_entry, food_skipped_reason) =
+                match meal_entry(&recipe, &computed, servings_eaten) {
+                    Ok(entry) => {
+                        let meal = meal_id(&cook_id);
+                        tx.insert(s.food_log)
+                            .values([InsertFoodLog::new(&meal, &day, entry.clone())])
+                            .execute()?;
+                        touch(tx, s, EntityType::FoodLog, &meal)?;
+                        (true, Some(entry), None)
+                    }
+                    Err(reason) => (false, None, Some(reason)),
+                };
+            let mut receipt = CookCompleteReceipt {
+                id: cook_id.clone(),
+                recipe_id: recipe.id.clone(),
+                recipe_name: recipe.name.clone(),
+                day: day.clone(),
+                servings_eaten,
+                food_logged,
+                food_log_entry,
+                food_skipped_reason,
+                deduct_pantry,
+                pantry_deducted: Vec::new(),
+                pantry_short: Vec::new(),
+                pantry_skipped: Vec::new(),
+            };
+            if deduct_pantry {
+                take_ingredients(tx, s, &recipe.id, &mut receipt)?;
+            }
+
+            let at = now();
+            let mut done = UpdateCook::default()
+                .with_abandoned_at(set_nullable(None::<&str>))
+                .with_finished_at(&at)
+                .with_updated_at(&at)
+                .with_version(started.map_or(1, |row| row.version + 1))
+                .with_day(&day)
+                .with_request_body(&request_body)
+                .with_response(receipt.clone());
+            if let Ok(serving) = meal_entry(&recipe, &computed, 1.0) {
+                done = done.with_serving(serving);
+            }
+            tx.update(s.cook)
+                .set(done)
+                .r#where(eq(s.cook.id, &cook_id))
+                .execute()?;
+            Ok(Completed::Created(Box::new(receipt)))
+        })
+        .await
+        .map_err(unavailable)?;
+
+    Ok(match outcome {
+        Completed::Created(receipt) => {
+            (StatusCode::CREATED, no_store(), Json(receipt)).into_response()
+        }
+        Completed::Existing(receipt) => (StatusCode::OK, no_store(), Json(receipt)).into_response(),
+        Completed::Conflict => {
+            conflict("This cook was already recorded with different details. Reload and try again.")
+                .into_response()
+        }
+        Completed::Already {
+            id,
+            finished_at,
+            day,
+        } => (
+            StatusCode::CONFLICT,
+            no_store(),
+            Json(json!({
+                "code": "cookedAlready",
+                "message": "You already recorded cooking this.",
+                "cookId": id,
+                "finishedAt": finished_at,
+                "day": day,
+            })),
+        )
+            .into_response(),
+        Completed::Missing => not_found().into_response(),
+    })
+}
+
+/// A cook of this recipe that this one is most likely the same as.
+fn just_cooked(tx: &Tx<'_>, s: Schema, recipe_id: &str, day: &str) -> DbResult<Option<SelectCook>> {
+    let since = time_text(clock::now() - SAME_COOK);
+    let cook = s.cook;
+    tx.select(())
+        .from(cook)
+        .r#where((
+            eq(cook.recipe_id, recipe_id),
+            is_not_null(cook.finished_at),
+            is_null(cook.undone_at),
+            or(eq(cook.day, day), gte(cook.finished_at, since)),
+        ))
+        .order_by(desc(cook.finished_at))
+        .limit(1)
+        .get()
+}
+
+fn batch(stock: &Stock) -> PantryBatch {
+    PantryBatch {
+        id: stock.id.clone(),
+        name: stock.name.clone(),
+        unit: stock.unit.clone(),
+    }
+}
+
+/// Takes the recipe's ingredients out of the kitchen and says what it did in the receipt.
+fn take_ingredients(
+    tx: &Tx<'_>,
+    s: Schema,
+    recipe_id: &str,
+    receipt: &mut CookCompleteReceipt,
+) -> DbResult<()> {
+    let ingredients: Vec<SelectRecipeIngredient> = tx
+        .select(())
+        .from(s.recipe_ingredient)
+        .r#where(eq(s.recipe_ingredient.recipe_id, recipe_id))
+        .order_by(asc(s.recipe_ingredient.position))
+        .all()?;
+    let staples = Staples::new(&current_pantry_staples(tx, s)?);
+    let pantry = stock::pantry(tx, s)?;
+    let mut shelf = pantry.open();
+    for row in ingredients {
+        let usage = IngredientUsage::parse(&row.usage).unwrap_or(IngredientUsage::Needed);
+        let line = RecipeLine {
+            position: row.position,
+            line: row.line,
+            item: row.item,
+            quantity: row.quantity_milli.and_then(Quantity::from_milli),
+            unit: row.unit,
+            usage,
+        };
+        let mut skip = |reason, batches| {
+            receipt.pantry_skipped.push(PantrySkip {
+                position: line.position,
+                line: line.line.clone(),
+                reason,
+                batches,
+            });
+        };
+        let key = line.key();
+        let reason = match staples.not_counted(&line, key.as_deref()) {
+            Some(NotCountedReason::Optional) => Some(PantrySkipReason::Optional),
+            Some(NotCountedReason::Garnish) => Some(PantrySkipReason::Garnish),
+            Some(NotCountedReason::Staple) => Some(PantrySkipReason::Staple),
+            Some(NotCountedReason::ToTaste) => Some(PantrySkipReason::ToTaste),
+            None if key.is_none() => Some(PantrySkipReason::NoMatchKey),
+            None if line.quantity.is_none_or(Quantity::is_zero) => {
+                Some(PantrySkipReason::NoQuantity)
+            }
+            None => None,
+        };
+        let (Some(key), Some(need), None) = (key, line.quantity, reason) else {
+            skip(reason.unwrap_or(PantrySkipReason::NoMatchKey), Vec::new());
+            continue;
+        };
+        let unit = line.unit.as_deref().unwrap_or(COUNT_UNIT);
+        let batches = shelf.batches(&key);
+        let taken = kitchen::take(need, unit, &line.line, batches);
+        if let Some(short) = taken.short {
+            for (reason, which) in [
+                (PantrySkipReason::AmountUnknown, &taken.uncounted),
+                (PantrySkipReason::UnitMismatch, &taken.other_unit),
+            ] {
+                if !which.is_empty() {
+                    skip(
+                        reason,
+                        which.iter().map(|at| batch(&batches[*at])).collect(),
+                    );
+                }
+            }
+            if !taken.takes.is_empty() {
+                receipt.pantry_short.push(PantryShort {
+                    position: line.position,
+                    line: line.line.clone(),
+                    needed: need,
+                    short,
+                    unit: unit.to_owned(),
+                });
+            } else if taken.uncounted.is_empty() && taken.other_unit.is_empty() {
+                skip(PantrySkipReason::NotInPantry, Vec::new());
+            }
+        }
+        for (nth, take) in taken.takes.into_iter().enumerate() {
+            let stock = &batches[take.batch];
+            let item = pantry::find_row(tx, s, &stock.id)?
+                .ok_or_else(|| vanished("an ingredient's batch"))?;
+            let next = Snapshot {
+                quantity: Some(take.left),
+                approximate: take.approximate && !take.left.is_zero(),
+                ..ledger::snapshot(&item)
+            };
+            let request_id = format!("{}:{}:{nth}", meal_id(&receipt.id), line.position);
+            let estimated = take.approximate && !item.approximate;
+            let entry = Line {
+                approximate: estimated,
+                basis: take.basis.as_deref(),
+                cook_id: Some(&receipt.id),
+                ..Line::new(&request_id, EventKind::Cooked)
+            };
+            ledger::write(tx, s, &item, &next, &entry)?;
+            receipt.pantry_deducted.push(PantryDeduction {
+                position: line.position,
+                line: line.line.clone(),
+                item_id: item.id,
+                item_name: item.name,
+                deducted: take.taken,
+                unit: item.unit,
+                remaining: take.left,
+                approximate: estimated,
+                basis: take.basis,
+                low_end: row.quantity_max_milli.is_some(),
+            });
+        }
+    }
+    Ok(())
+}
+
+// ---- Undo ----
+
+/// Takes a cook back: its meal, the ingredients it took, and leftovers nobody has touched.
+pub async fn undo(State(db): State<CoachDb>, Path(id): Path<String>) -> Result<Response, Reply> {
+    let cook = db
+        .write(move |tx, s| {
+            let Some(row) = find(tx, s, &id)? else {
+                return Ok(Err(unknown_cook()));
+            };
+            if row.finished_at.is_none() {
+                return Ok(Err(conflict("This cook wasn't finished.")));
+            }
+            if row.undone_at.is_none() {
+                if leftovers_used(tx, s, &id)? {
+                    return Ok(Err(conflict(
+                        "Some of its leftovers were eaten or thrown out. Undo that first.",
+                    )));
+                }
+                // The newest first, so that a batch taken from twice ends as it began.
+                for line in taken_lines(tx, s, &id)?.into_iter().rev() {
+                    // One that can't go back stays as it is, and the answer says why.
+                    let (Undone::Done | Undone::Refused(_) | Undone::Missing) =
+                        ledger::undo(tx, s, line.seq, &format!("undo:{}", line.seq))?;
+                }
+                for item in leftovers(tx, s, &id)? {
+                    if item.deleted_at.is_none() {
+                        let next = Snapshot {
+                            removed: true,
+                            ..ledger::snapshot(&item)
+                        };
+                        let request_id = format!("undo:{id}:{}", item.id);
+                        let line = Line::new(&request_id, EventKind::Removed);
+                        ledger::write(tx, s, &item, &next, &line)?;
+                    }
+                }
+                let meal = meal_id(&id);
+                let removed = tx
+                    .delete(s.food_log)
+                    .r#where(eq(s.food_log.request_id, &meal))
+                    .execute()?;
+                if removed > 0 {
+                    touch(tx, s, EntityType::FoodLog, &meal)?;
+                }
+                let at = now();
+                tx.update(s.cook)
+                    .set(
+                        UpdateCook::default()
+                            .with_undone_at(&at)
+                            .with_updated_at(&at)
+                            .with_version(row.version + 1),
+                    )
+                    .r#where(eq(s.cook.id, &id))
+                    .execute()?;
+            }
+            let row = find(tx, s, &id)?.ok_or_else(|| vanished("the cook"))?;
+            Ok(Ok(view(tx, s, row)?))
+        })
+        .await
+        .map_err(unavailable)??;
+    Ok((no_store(), Json(cook)).into_response())
+}
+
+// ---- Leftovers ----
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Keep {
+    request_id: String,
+    servings: Quantity,
+    location: Location,
+}
+
+pub async fn keep(
+    State(db): State<CoachDb>,
+    Path(id): Path<String>,
+    Json(input): Json<Keep>,
+) -> Result<Response, Reply> {
+    if !valid_request_id(&input.request_id) {
+        return Err(invalid("Reload and try again."));
+    }
+    if input.servings.is_zero() || input.servings.as_f64() > 100.0 {
+        return Err(invalid("Enter how many servings are left, up to 100."));
+    }
+    let body = json!({
+        "cookId": id,
+        "servings": input.servings,
+        "location": input.location,
+    })
+    .to_string();
+    let (status, item) = db
+        .write(move |tx, s| {
+            let existing: Option<SelectPantryItem> = tx
+                .select(())
+                .from(s.pantry_item)
+                .r#where(eq(s.pantry_item.request_id, &input.request_id))
+                .get()?;
+            if let Some(existing) = existing {
+                return if existing.request_body == body {
+                    let item = pantry::sync_record(tx, s, &existing.id)?;
+                    Ok(Ok((StatusCode::OK, item)))
+                } else {
+                    Ok(Err(conflict(
+                        "These leftovers were already saved with different details.",
+                    )))
+                };
+            }
+            let Some(row) = find(tx, s, &id)? else {
+                return Ok(Err(unknown_cook()));
+            };
+            if row.finished_at.is_none() || row.undone_at.is_some() {
+                return Ok(Err(conflict("Finish cooking before saving leftovers.")));
+            }
+            let recipe: Option<SelectRecipe> = tx
+                .select(())
+                .from(s.recipe)
+                .r#where(eq(s.recipe.id, &row.recipe_id))
+                .get()?;
+            let recipe = recipe.ok_or_else(|| vanished("the cook's recipe"))?;
+            let item = pantry::insert(
+                tx,
+                s,
+                pantry::NewBatch {
+                    request_id: &input.request_id,
+                    request_body: &body,
+                    product_id: None,
+                    gtin: None,
+                    cook_id: Some(&id),
+                    batch: Snapshot {
+                        name: recipe.name.chars().take(120).collect(),
+                        quantity: Some(input.servings),
+                        approximate: false,
+                        unit: SERVING.to_owned(),
+                        location: input.location.as_str().to_owned(),
+                        expires_on: None,
+                        opened_on: None,
+                        each: None,
+                        removed: false,
+                    },
+                },
+            )?;
+            Ok(Ok((
+                StatusCode::CREATED,
+                pantry::sync_record(tx, s, &item)?,
+            )))
+        })
+        .await
+        .map_err(unavailable)??;
+    Ok((status, no_store(), Json(item)).into_response())
+}

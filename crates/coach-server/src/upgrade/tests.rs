@@ -19,6 +19,8 @@ use super::*;
 use crate::storage::{CoachDb, migrations};
 
 const OLD: &str = "20261222154516_real_warhawk";
+/// Every version there is a database of, `OLD` first.
+const VERSIONS: [&str; 2] = [OLD, "20261222162209_silky_captain_america"];
 const CHILD: &str = "COACH_UPGRADE_TEST_DATABASE";
 
 struct Place(PathBuf);
@@ -34,8 +36,13 @@ impl Place {
 
     /// With the old database in it.
     fn old(name: &str) -> Self {
+        Self::of(name, OLD)
+    }
+
+    /// With the database of one version in it.
+    fn of(name: &str, version: &str) -> Self {
         let place = Self::new(name);
-        fs::copy(old_database(), place.database()).unwrap();
+        fs::copy(database_of(version), place.database()).unwrap();
         place
     }
 
@@ -66,13 +73,19 @@ impl Drop for Place {
 }
 
 fn old_database() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/databases")
-        .join(format!("{OLD}.sqlite3"))
+    database_of(OLD)
 }
 
+fn database_of(version: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/databases")
+        .join(format!("{version}.sqlite3"))
+}
+
+type Row = BTreeMap<String, String>;
+
 /// Every table's rows, each a value by column name.
-type Rows = BTreeMap<String, Vec<BTreeMap<String, String>>>;
+type Rows = BTreeMap<String, Vec<Row>>;
 
 fn rows(path: &Path) -> Rows {
     let conn = Connection::open(path).unwrap();
@@ -113,10 +126,59 @@ fn rows(path: &Path) -> Rows {
     tables.iter().map(read).collect()
 }
 
+/// Which column became which.
+type Columns = &'static [(&'static str, &'static str)];
+
+/// Tables a later one took over: the old name, the new one, and their columns.
+const REPLACED: [(&str, &str, Columns); 2] = [
+    (
+        "cook_completion",
+        "cook",
+        &[
+            ("request_id", "id"),
+            ("request_body", "request_body"),
+            ("recipe_id", "recipe_id"),
+            ("day", "day"),
+            ("response", "response"),
+            ("created_at", "finished_at"),
+        ],
+    ),
+    (
+        "pantry_consumption",
+        "pantry_event",
+        &[
+            ("request_id", "request_id"),
+            ("item_id", "item_id"),
+            ("amount_milli", "amount_milli"),
+            ("unit", "amount_unit"),
+            ("created_at", "created_at"),
+        ],
+    ),
+];
+
+fn renamed<'a>(
+    rows: &[Row],
+    columns: &'a [(&'a str, &'a str)],
+    name: impl Fn(&'a (&'a str, &'a str)) -> &'a str,
+) -> Vec<Vec<String>> {
+    rows.iter()
+        .map(|row| columns.iter().map(|c| row[name(c)].clone()).collect())
+        .collect()
+}
+
 /// Fails unless every row of `old` is in `new` with the same values. `new` may have tables and
 /// columns of its own, and its list of migrations grows.
 fn assert_kept(old: &Rows, new: &Rows) {
     for (table, before) in old {
+        if let Some((_, target, columns)) = REPLACED.iter().find(|(from, ..)| from == table) {
+            assert!(!new.contains_key(table), "{table} is still there");
+            let mut before = renamed(before, columns, |(from, _)| from);
+            let mut after = renamed(&new[*target], columns, |(_, to)| to);
+            before.sort();
+            after.sort();
+            assert_eq!(before, after, "{table} isn't all in {target}");
+            continue;
+        }
         let after = new
             .get(table)
             .unwrap_or_else(|| panic!("the table {table} is gone"));
@@ -130,7 +192,8 @@ fn assert_kept(old: &Rows, new: &Rows) {
             })
             .collect();
         after.sort();
-        if table == Tracking::SQLITE.table.as_ref() {
+        // SQLite's own counters, and the list of migrations.
+        if table == "sqlite_sequence" || table == Tracking::SQLITE.table.as_ref() {
             after.retain(|row| before.contains(row));
         }
         assert_eq!(before, &after, "{table} changed");
@@ -207,12 +270,19 @@ fn a_new_database_gets_the_declared_schema_and_no_copy() {
 }
 
 #[test]
-fn the_old_database_keeps_every_row() {
-    let old = rows(&old_database());
+fn every_old_database_keeps_every_row() {
+    for (at, version) in VERSIONS.into_iter().enumerate() {
+        assert_eq!(migrations()[at].tag(), version);
+        keeps_every_row(at, version);
+    }
+}
+
+fn keeps_every_row(at: usize, version: &str) {
+    let old = rows(&database_of(version));
     for (table, rows) in &old {
         assert!(!rows.is_empty(), "{table} has no data to lose");
     }
-    let place = Place::old("real");
+    let place = Place::of("real", version);
     let migrations = migrations();
     let db = Upgrade::new(&migrations).open(&place.database()).unwrap();
     assert_declared(&db);
@@ -224,14 +294,14 @@ fn the_old_database_keeps_every_row() {
                 "SELECT hash FROM {} WHERE name = ?1",
                 Tracking::SQLITE.table
             ),
-            [OLD],
+            [version],
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(hash, migrations[0].hash());
+    assert_eq!(hash, migrations[at].hash());
     drop(db);
     assert_kept(&old, &rows(&place.database()));
-    if migrations.len() > 1 {
+    if migrations.len() > at + 1 {
         assert_eq!(
             rows(&place.copy(migrations.last().unwrap().tag())),
             old,
@@ -240,6 +310,59 @@ fn the_old_database_keeps_every_row() {
     }
     // The server can work with it.
     CoachDb::open(&place.database()).unwrap();
+}
+
+/// `pantry_item` was rebuilt, and prices point at its rows.
+#[test]
+fn the_kitchen_ledger_keeps_prices_and_what_cooks_took() {
+    let place = Place::of("ledger", VERSIONS[1]);
+    let priced = |path: &Path| -> Vec<(String, String, i64)> {
+        Connection::open(path)
+            .unwrap()
+            .prepare(
+                "SELECT i.name, p.id, p.price_cents FROM price_observation p
+                 JOIN pantry_item i ON i.id = p.pantry_item_id ORDER BY i.name",
+            )
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let before = priced(&place.database());
+    assert!(before.len() >= 2);
+    drop(Upgrade::new(&migrations()).open(&place.database()).unwrap());
+    assert_eq!(priced(&place.database()), before);
+
+    let conn = Connection::open(place.database()).unwrap();
+    let lines: Vec<(String, String, Option<i64>, bool)> = conn
+        .prepare(
+            "SELECT i.name, e.kind, e.change_milli, e.cook_id IS NOT NULL FROM pantry_event e
+             JOIN pantry_item i ON i.id = e.item_id WHERE e.created_at < '2031' ORDER BY e.seq",
+        )
+        .unwrap()
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let line =
+        |name: &str, kind: &str, change| (name.into(), kind.into(), change, kind == "cooked");
+    assert_eq!(
+        lines,
+        [
+            // Uses by hand kept what was asked for, not what there was.
+            line("White rice", "used", None),
+            line("White rice", "used", None),
+            line("Black beans", "used", None),
+            // The onion was edited, the garlic never.
+            line("Yellow onion", "cooked", None),
+            line("Garlic", "cooked", Some(-3000)),
+            line("Yellow onion", "cooked", None),
+            line("Garlic", "cooked", Some(-3000)),
+        ]
+    );
 }
 
 /// The database is exactly what `schema.rs` declares.

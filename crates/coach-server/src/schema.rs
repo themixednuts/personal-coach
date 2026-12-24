@@ -30,8 +30,8 @@ pub struct TrainingPlan {
 
 /// A pinned workout: the session `coach_core::training::generate` produced when it was
 /// started (`workout`, the generated JSON), edited in place, with the context needed to plan
-/// swapped-in exercises. At most one is unfinished at a time. A row is deleted only when it's
-/// discarded with no sets logged.
+/// swapped-in exercises. At most one is unfinished at a time. One with sets is only ever
+/// soft-deleted, and its sets then count nowhere; one without any is really removed.
 #[SQLiteTable]
 pub struct WorkoutSession {
     #[column(primary)]
@@ -50,13 +50,14 @@ pub struct WorkoutSession {
     #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
     pub started_at: String,
     pub finished_at: Option<String>,
+    pub deleted_at: Option<String>,
 }
 
 #[SQLiteIndex(name = "workout_session_finished")]
 pub struct WorkoutSessionFinished(WorkoutSession::finished_at, WorkoutSession::started_at);
 
-/// One logged set of a library exercise. Rows are never changed; the row is the receipt for
-/// its `request_id`. `recorded_at` and `performed_at` use SQLite's `YYYY-MM-DD HH:MM:SS`.
+/// One logged set of a library exercise, and the receipt for its `request_id`. Corrected in
+/// place and only soft-deleted. `recorded_at` and `performed_at` use SQLite's `YYYY-MM-DD HH:MM:SS`.
 #[SQLiteTable(check(
     name = "training_set_effort",
     expr = "(reps IS NULL) <> (duration_sec IS NULL)"
@@ -81,6 +82,24 @@ pub struct TrainingSet {
     pub performed_at: Option<String>,
     #[column(references = WorkoutSession::id)]
     pub workout_session_id: Option<String>,
+    /// Warm-up sets are kept, but count toward no total.
+    #[column(default = "work", check = "kind IN ('work', 'warmup')")]
+    pub kind: String,
+    /// Which side a one-sided set was for. Null for both at once.
+    #[column(check = "side IN ('left', 'right')")]
+    pub side: Option<String>,
+    /// How the load relates to the lifter's own weight: added (a vest) or taken off (a band or
+    /// an assisted machine). Null for an ordinary load.
+    #[column(check = "load_mode IN ('added', 'assisted')")]
+    pub load_mode: Option<String>,
+    /// The load exactly as typed, when it was typed in kilograms. `load_tenths_lb` is the same
+    /// load to the nearest tenth of a pound.
+    #[column(check = "load_kg_hundredths BETWEEN 0 AND 100000")]
+    pub load_kg_hundredths: Option<u32>,
+    #[column(default = 1, check = "version >= 1")]
+    pub version: u32,
+    pub updated_at: Option<String>,
+    pub deleted_at: Option<String>,
 }
 
 #[SQLiteIndex(name = "training_set_exercise")]
@@ -330,8 +349,12 @@ pub struct FoodBarcodeMiss {
     pub checked_at: String,
 }
 
-/// Pantry inventory. Quantities are thousandths of `unit`. Rows are only soft-deleted.
-#[SQLiteTable]
+/// Pantry inventory: each row is one batch, with its own dates and place. Quantities are
+/// thousandths of `unit`. Every change is also a `PantryEvent`. Rows are only soft-deleted.
+#[SQLiteTable(check(
+    name = "pantry_item_each",
+    expr = "(each_milli IS NULL) = (each_unit IS NULL)"
+))]
 pub struct PantryItem {
     #[column(primary)]
     pub id: String,
@@ -344,12 +367,14 @@ pub struct PantryItem {
     pub gtin: Option<String>,
     #[column(check = "length(name) BETWEEN 1 AND 120")]
     pub name: String,
+    /// Null when the owner has some but not how much. Never the same as 0, which is "ran out".
     #[column(check = "quantity_milli >= 0")]
-    pub quantity_milli: i64,
+    pub quantity_milli: Option<i64>,
     #[column(check = "length(unit) BETWEEN 1 AND 24")]
     pub unit: String,
     #[column(check = "location IN ('pantry', 'fridge', 'freezer')")]
     pub location: String,
+    /// Only what the owner entered or the barcode carried, never an estimate.
     #[column(check = "expires_on GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'")]
     pub expires_on: Option<String>,
     #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
@@ -359,6 +384,19 @@ pub struct PantryItem {
     pub deleted_at: Option<String>,
     #[column(default = 1, check = "version >= 1")]
     pub version: u32,
+    /// The amount is about right: a rough count, or one worked out with an estimated weight.
+    #[column(default = false)]
+    pub approximate: bool,
+    #[column(check = "opened_on GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'")]
+    pub opened_on: Option<String>,
+    /// What one `unit` of this batch holds ("1 can is 400 g"), as the owner entered it.
+    #[column(check = "each_milli > 0")]
+    pub each_milli: Option<i64>,
+    #[column(check = "length(each_unit) BETWEEN 1 AND 24")]
+    pub each_unit: Option<String>,
+    /// Leftovers: the cook they came from.
+    #[column(references = Cook::id)]
+    pub cook_id: Option<String>,
 }
 
 #[SQLiteIndex(name = "pantry_item_list")]
@@ -367,21 +405,102 @@ pub struct PantryItemList(PantryItem::location, PantryItem::expires_on);
 #[SQLiteIndex(name = "pantry_item_gtin")]
 pub struct PantryItemGtin(PantryItem::gtin);
 
-/// One row per "used some" action; `request_id` makes retries safe.
-#[SQLiteTable(without_rowid)]
-pub struct PantryConsumption {
-    #[column(primary)]
+/// The pantry's ledger: one row per change to a batch. Rows never change; undoing one adds
+/// another that names it. `request_id` makes retries safe.
+#[SQLiteTable(check(
+    name = "pantry_event_undone",
+    expr = "(kind = 'undone') = (undoes IS NOT NULL)"
+))]
+pub struct PantryEvent {
+    #[column(primary, autoincrement)]
+    pub seq: i64,
+    #[column(unique, check = "length(request_id) BETWEEN 1 AND 200")]
     pub request_id: String,
     #[column(references = PantryItem::id)]
     pub item_id: String,
+    #[column(
+        check = "kind IN ('added', 'used', 'cooked', 'counted', 'checked', 'threwOut', 'moved', 'opened', 'edited', 'removed', 'restored', 'undone')"
+    )]
+    pub kind: String,
+    /// The amount as it was asked for: 1 cup, of a batch kept in grams.
     #[column(check = "amount_milli > 0")]
-    pub amount_milli: i64,
+    pub amount_milli: Option<i64>,
+    pub amount_unit: Option<String>,
+    /// The batch's unit at the time, for the three amounts below.
     pub unit: String,
-    #[column(check = "item_unit_milli >= 0")]
-    pub item_unit_milli: i64,
+    /// What it added to or took from the batch. Null when either amount wasn't known.
+    pub change_milli: Option<i64>,
+    /// Null when not known, and in rows from before the ledger kept them.
+    #[column(check = "before_milli >= 0")]
+    pub before_milli: Option<i64>,
+    #[column(check = "after_milli >= 0")]
+    pub after_milli: Option<i64>,
+    /// The change was worked out with an estimated weight.
+    #[column(default = false)]
+    pub approximate: bool,
+    /// How the asked amount became the batch's unit, when that took more than arithmetic
+    /// ("1 clove is about 3 g (USDA)").
+    pub basis: Option<String>,
+    /// What the batch looked like before, for undo. Null in rows from before the ledger kept it.
+    #[column(json, check = "json_valid(before)")]
+    pub before: Option<coach_core::kitchen::Snapshot>,
+    #[column(references = Cook::id)]
+    pub cook_id: Option<String>,
+    #[column(unique, references = PantryEvent::seq)]
+    pub undoes: Option<i64>,
     #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
     pub created_at: String,
 }
+
+#[SQLiteIndex(name = "pantry_event_item")]
+pub struct PantryEventItem(PantryEvent::item_id, PantryEvent::seq);
+
+#[SQLiteIndex(name = "pantry_event_cook")]
+pub struct PantryEventCook(PantryEvent::cook_id);
+
+/// The shopping list. A line is open until it is ticked or removed. Rows are only soft-deleted.
+#[SQLiteTable(check(
+    name = "shopping_item_amount",
+    expr = "(quantity_milli IS NULL) = (unit IS NULL)"
+))]
+pub struct ShoppingItem {
+    #[column(primary)]
+    pub id: String,
+    #[column(unique, check = "length(request_id) BETWEEN 8 AND 200")]
+    pub request_id: String,
+    #[column(check = "length(name) BETWEEN 1 AND 120")]
+    pub name: String,
+    /// The food it is (`suggest::match_key`, else the name), to put lines for one food together.
+    pub key: String,
+    /// Null when the line doesn't say how much.
+    #[column(check = "quantity_milli > 0")]
+    pub quantity_milli: Option<i64>,
+    #[column(check = "length(unit) BETWEEN 1 AND 24")]
+    pub unit: Option<String>,
+    #[column(check = "reason IN ('recipe', 'ranOut', 'manual')")]
+    pub reason: String,
+    #[column(references = Recipe::id)]
+    pub recipe_id: Option<String>,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub created_at: String,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub updated_at: String,
+    pub ticked_at: Option<String>,
+    /// The batch it became, when ticking it put it in the kitchen.
+    #[column(references = PantryItem::id)]
+    pub item_id: Option<String>,
+    pub deleted_at: Option<String>,
+    #[column(default = 1, check = "version >= 1")]
+    pub version: u32,
+}
+
+/// Adding a recipe's missing ingredients twice doesn't double them.
+#[SQLiteIndex(
+    unique,
+    name = "shopping_item_recipe",
+    where = "recipe_id IS NOT NULL AND ticked_at IS NULL AND deleted_at IS NULL"
+)]
+pub struct ShoppingItemRecipe(ShoppingItem::recipe_id, ShoppingItem::key);
 
 // ---- Career and preferences ----
 
@@ -1185,21 +1304,55 @@ pub struct ScheduleBlockDone {
     pub done_at: String,
 }
 
-/// Idempotency receipt for `POST /v1/cooking/recipes/{id}/complete`.
-#[SQLiteTable(without_rowid)]
-pub struct CookCompletion {
-    #[column(primary, check = "length(request_id) BETWEEN 8 AND 64")]
-    pub request_id: String,
-    pub request_body: String,
+/// Each time a recipe was cooked: where it is while under way, then what it did. Finishing is
+/// done once per row, so a second tab gets the same receipt.
+#[SQLiteTable(check(
+    name = "cook_finished",
+    expr = "(finished_at IS NULL) = (response IS NULL) AND (finished_at IS NULL OR abandoned_at IS NULL)"
+))]
+pub struct Cook {
+    #[column(primary, check = "length(id) BETWEEN 8 AND 64")]
+    pub id: String,
     #[column(references = Recipe::id)]
     pub recipe_id: String,
-    #[column(check = "day GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'")]
-    pub day: String,
-    #[column(json)]
-    pub response: CookCompleteReceipt,
+    #[column(default = 1, check = "step >= 1")]
+    pub step: u32,
+    /// How much is made, against what the recipe says, in thousandths.
+    #[column(default = 1000, check = "scale_milli BETWEEN 1 AND 100000")]
+    pub scale_milli: u32,
+    #[column(json, check = "json_valid(timers)")]
+    pub timers: Vec<coach_core::cooking::CookTimer>,
     #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
-    pub created_at: String,
+    pub started_at: String,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub updated_at: String,
+    pub abandoned_at: Option<String>,
+    pub finished_at: Option<String>,
+    /// Its ingredients were put back.
+    pub undone_at: Option<String>,
+    #[column(check = "day GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'")]
+    pub day: Option<String>,
+    /// The request that finished it. A retry must match it.
+    pub request_body: Option<String>,
+    #[column(json, check = "json_valid(response)")]
+    pub response: Option<CookCompleteReceipt>,
+    /// One serving as the diary would log it. Null when the recipe's nutrition was unknown.
+    #[column(json, check = "json_valid(serving)")]
+    pub serving: Option<FoodEntry>,
+    #[column(default = 1, check = "version >= 1")]
+    pub version: u32,
 }
+
+/// At most one cook of a recipe is under way.
+#[SQLiteIndex(
+    unique,
+    name = "cook_open",
+    where = "finished_at IS NULL AND abandoned_at IS NULL"
+)]
+pub struct CookOpen(Cook::recipe_id);
+
+#[SQLiteIndex(name = "cook_recipe")]
+pub struct CookRecipe(Cook::recipe_id, Cook::finished_at);
 
 // ---- Paired devices ----
 
@@ -1243,7 +1396,7 @@ pub struct SyncChange {
     #[column(primary, autoincrement)]
     pub seq: i64,
     #[column(
-        check = "entity_type IN ('trainingPlan', 'workoutSession', 'trainingSet', 'personalGoal', 'foodLog', 'pantryItem', 'recipe', 'careerLead', 'bodyWeight', 'scheduleDone', 'healthDevice', 'appPreferences')"
+        check = "entity_type IN ('trainingPlan', 'workoutSession', 'trainingSet', 'personalGoal', 'foodLog', 'pantryItem', 'shoppingItem', 'recipe', 'careerLead', 'bodyWeight', 'scheduleDone', 'healthDevice', 'appPreferences')"
     )]
     pub entity_type: String,
     #[column(check = "length(entity_id) BETWEEN 1 AND 200")]
@@ -1296,7 +1449,11 @@ pub struct Schema {
     pub pantry_item: PantryItem,
     pub pantry_item_list: PantryItemList,
     pub pantry_item_gtin: PantryItemGtin,
-    pub pantry_consumption: PantryConsumption,
+    pub pantry_event: PantryEvent,
+    pub pantry_event_item: PantryEventItem,
+    pub pantry_event_cook: PantryEventCook,
+    pub shopping_item: ShoppingItem,
+    pub shopping_item_recipe: ShoppingItemRecipe,
     pub career_lead: CareerLead,
     pub career_lead_due: CareerLeadDue,
     pub career_log: CareerLog,
@@ -1350,7 +1507,9 @@ pub struct Schema {
     pub health_workout_started: HealthWorkoutStarted,
     pub health_receipt: HealthReceipt,
     pub schedule_block_done: ScheduleBlockDone,
-    pub cook_completion: CookCompletion,
+    pub cook: Cook,
+    pub cook_open: CookOpen,
+    pub cook_recipe: CookRecipe,
     pub pairing_code: PairingCode,
     pub device_token: DeviceToken,
     pub sync_change: SyncChange,

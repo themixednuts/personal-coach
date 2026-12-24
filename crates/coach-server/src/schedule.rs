@@ -709,11 +709,13 @@ mod tests {
             tx.insert(s.pantry_item)
                 .values([
                     crate::storage::InsertPantryItem::new(
-                        "p1", "p-req-1", "{}", "Rice", 500_000, "g", "pantry",
-                    ),
+                        "p1", "p-req-1", "{}", "Rice", "g", "pantry",
+                    )
+                    .with_quantity_milli(500_000),
                     crate::storage::InsertPantryItem::new(
-                        "p2", "p-req-2", "{}", "Beans", 240_000, "g", "pantry",
-                    ),
+                        "p2", "p-req-2", "{}", "Beans", "g", "pantry",
+                    )
+                    .with_quantity_milli(240_000),
                 ])
                 .execute()?;
             Ok(())

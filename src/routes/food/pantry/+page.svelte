@@ -25,12 +25,12 @@
 	] as const;
 	const iconFor = (item: PantryItem) => places.find((p) => p.id === item.location)?.icon ?? Package;
 	const measured = new Set(['g', 'kg', 'mg', 'ml', 'l', 'oz', 'lb', 'fl oz', 'cup', 'cups', 'tbsp', 'tsp']);
-	const countable = (item: { quantity: number; unit: string }) => Number.isInteger(item.quantity) && !measured.has(item.unit.toLowerCase());
+	const countable = (item: { quantity: number | null; unit: string }): item is { quantity: number; unit: string } => Number.isInteger(item.quantity) && !measured.has(item.unit.toLowerCase());
 	const qty = (n: number) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(n);
 	// "item", "each" (and the older "whole") are plain counts: "3", not "3 items".
 	const bare = (unit: string) => unit === 'item' || unit === 'whole' || unit === 'each';
-	const amount = (item: { quantity: number; unit: string }) =>
-		bare(item.unit)
+	const amount = (item: { quantity: number | null; unit: string }) =>
+		item.quantity === null ? 'Some' : bare(item.unit)
 			? qty(item.quantity)
 			: `${qty(item.quantity)} ${measured.has(item.unit.toLowerCase()) || item.quantity === 1 || item.unit.endsWith('s') ? unitFor(item.quantity, item.unit) : `${item.unit}s`}`;
 

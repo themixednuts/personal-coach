@@ -112,6 +112,36 @@ pub struct PantryDeduction {
     pub deducted: Quantity,
     pub unit: String,
     pub remaining: Quantity,
+    /// Worked out with an average weight.
+    #[serde(default)]
+    pub approximate: bool,
+    /// How the recipe's unit became the item's, when that took more than arithmetic.
+    #[serde(default)]
+    pub basis: Option<String>,
+    /// The line gave a range ("2 to 3"); the lower amount was taken.
+    #[serde(default)]
+    pub low_end: bool,
+}
+
+/// A line that needed more than the pantry had.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PantryShort {
+    pub position: u16,
+    pub line: String,
+    pub needed: Quantity,
+    /// How much of it wasn't there, in the line's unit.
+    pub short: Quantity,
+    pub unit: String,
+}
+
+/// A batch the owner may want to look at.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PantryBatch {
+    pub id: String,
+    pub name: String,
+    pub unit: String,
 }
 
 /// Why an ingredient line was not deducted from the pantry on cook completion.
@@ -125,7 +155,10 @@ pub enum PantrySkipReason {
     NoQuantity,
     NoMatchKey,
     NotInPantry,
+    /// `batches` are of it, in a unit that can't be compared.
     UnitMismatch,
+    /// `batches` are of it, with an unknown amount.
+    AmountUnknown,
 }
 
 /// One ingredient line skipped during cook-completion pantry deduction, with its factual reason.
@@ -135,12 +168,28 @@ pub struct PantrySkip {
     pub position: u16,
     pub line: String,
     pub reason: PantrySkipReason,
+    #[serde(default)]
+    pub batches: Vec<PantryBatch>,
+}
+
+/// A timer of a cook under way. It runs until `ends_at`, or is paused with `left_seconds` to go.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CookTimer {
+    pub id: String,
+    pub label: String,
+    pub seconds: u32,
+    pub ends_at: Option<jiff::Timestamp>,
+    pub left_seconds: Option<u32>,
 }
 
 /// Idempotent receipt stored and returned by `POST /v1/cooking/recipes/{id}/complete`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CookCompleteReceipt {
+    /// The cook's.
+    #[serde(default)]
+    pub id: String,
     pub recipe_id: String,
     pub recipe_name: String,
     pub day: String,
@@ -150,6 +199,8 @@ pub struct CookCompleteReceipt {
     pub food_skipped_reason: Option<String>,
     pub deduct_pantry: bool,
     pub pantry_deducted: Vec<PantryDeduction>,
+    #[serde(default)]
+    pub pantry_short: Vec<PantryShort>,
     pub pantry_skipped: Vec<PantrySkip>,
 }
 
@@ -241,9 +292,48 @@ pub fn food_entry(
     })
 }
 
+/// The diary entry for `servings` of a cooked meal, from its entry for one.
+pub fn servings_of(one: &FoodEntry, servings: f64) -> FoodEntry {
+    let size = one
+        .portion
+        .strip_prefix("1 serving")
+        .map(|rest| rest.trim().trim_start_matches('(').trim_end_matches(')'));
+    let scale = |value: Option<u16>| scale_nutrient(value.map(f64::from), servings);
+    FoodEntry {
+        name: one.name.clone(),
+        portion: format_servings_label(servings, size),
+        source: one.source.clone(),
+        calories: scale(one.calories),
+        protein_g: scale(one.protein_g),
+        carbs_g: scale(one.carbs_g),
+        fat_g: scale(one.fat_g),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn servings_of_a_meal_scale_what_is_known() {
+        let one = FoodEntry {
+            name: "Soup".to_owned(),
+            portion: "1 serving (1 bowl)".to_owned(),
+            source: FoodSource::Estimate,
+            calories: Some(260),
+            protein_g: Some(15),
+            carbs_g: None,
+            fat_g: Some(3),
+        };
+        let two = servings_of(&one, 2.0);
+        assert_eq!(two.portion, "2 servings (1 bowl)");
+        assert_eq!((two.calories, two.carbs_g), (Some(520), None));
+        let half = servings_of(&one, 0.5);
+        assert_eq!(
+            (half.portion.as_str(), half.calories),
+            ("0.5 servings (1 bowl)", Some(130))
+        );
+    }
 
     #[test]
     fn estimate_buys_whole_packages_only_for_the_amount_missing() {

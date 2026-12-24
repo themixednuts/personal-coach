@@ -2,6 +2,7 @@
   "back": null,
   "canLogFood": false,
   "clip": null,
+  "cook": null,
   "cookMinutes": null,
   "declaredNutrition": null,
   "dishId": "00000000-0000-4000-8000-000000000001",

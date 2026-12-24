@@ -30,6 +30,7 @@ mod prices;
 mod recipes;
 mod schedule;
 mod schema;
+mod shopping;
 mod storage;
 mod sync;
 mod upgrade;
@@ -161,6 +162,7 @@ async fn router(
         .nest("/v1/media", media_routes)
         .nest("/v1/foods", foods::routes(foods.clone()))
         .nest("/v1/pantry", pantry::routes(foods))
+        .nest("/v1/shopping", shopping::routes(db.clone()))
         .nest("/v1/prices", prices::routes(db.clone()))
         .nest("/v1/money", money::routes(money.clone()))
         .nest("/v1/coach", coach::routes(parser.clone()))

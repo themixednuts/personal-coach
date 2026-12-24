@@ -40,7 +40,7 @@ use crate::storage::{
     time_text, vanished,
 };
 use crate::{
-    body, career, goals, health, nutrition, pantry, preferences, recipes::store, schedule,
+    body, career, goals, health, nutrition, pantry, preferences, recipes::store, schedule, shopping,
 };
 
 const DEFAULT_LIMIT: usize = 100;
@@ -51,13 +51,14 @@ const KEEP_DELETES: SignedDuration = SignedDuration::from_hours(90 * 24);
 /// The table each entity lives in, for the check in `storage`. `ScheduleDone` is missing: SQLite
 /// reports no changes for a table without row ids, so `schedule`'s own test covers it.
 #[cfg(test)]
-pub const MIRRORED_TABLES: [(&str, EntityType); 11] = [
+pub const MIRRORED_TABLES: [(&str, EntityType); 12] = [
     ("training_plan", EntityType::TrainingPlan),
     ("workout_session", EntityType::WorkoutSession),
     ("training_set", EntityType::TrainingSet),
     ("personal_goal", EntityType::PersonalGoal),
     ("food_log", EntityType::FoodLog),
     ("pantry_item", EntityType::PantryItem),
+    ("shopping_item", EntityType::ShoppingItem),
     ("recipe", EntityType::Recipe),
     ("career_lead", EntityType::CareerLead),
     ("body_weight", EntityType::BodyWeight),
@@ -96,7 +97,7 @@ pub fn touch(tx: &Tx<'_>, s: Schema, entity: EntityType, id: &str) -> DbResult<(
     Ok(())
 }
 
-/// Only soft-deletable entities and the three whose rows are really removed can be gone.
+/// The one-per-owner documents and paired phones are never deleted.
 fn deleted(tx: &Tx<'_>, s: Schema, entity: EntityType, id: &str) -> DbResult<bool> {
     Ok(match entity {
         EntityType::PantryItem => {
@@ -127,11 +128,12 @@ fn deleted(tx: &Tx<'_>, s: Schema, entity: EntityType, id: &str) -> DbResult<boo
                 .get()?;
             row.is_none_or(|row| row.deleted_at.is_some())
         }
+        EntityType::ShoppingItem => shopping::sync_record(tx, s, id)?.is_none(),
+        EntityType::TrainingSet => plan::set_record(tx, s, id)?.is_none(),
         EntityType::WorkoutSession => plan::session_missing(tx, s, id)?,
         EntityType::ScheduleDone => schedule::sync_record(tx, s, id)?.is_none(),
         EntityType::FoodLog => nutrition::sync_record(tx, s, id)?.is_none(),
         EntityType::TrainingPlan
-        | EntityType::TrainingSet
         | EntityType::PersonalGoal
         | EntityType::HealthDevice
         | EntityType::AppPreferences => false,
@@ -368,6 +370,7 @@ fn record(
         EntityType::PersonalGoal => goals::sync_record(tx, s),
         EntityType::FoodLog => nutrition::sync_record(tx, s, id),
         EntityType::PantryItem => pantry::sync_record(tx, s, id),
+        EntityType::ShoppingItem => shopping::sync_record(tx, s, id),
         EntityType::Recipe => store::sync_record(tx, s, id),
         EntityType::CareerLead => career::sync_record(tx, s, id),
         EntityType::BodyWeight => body::sync_record(tx, s, id),

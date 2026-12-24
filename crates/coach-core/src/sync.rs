@@ -31,6 +31,8 @@ pub enum EntityType {
     FoodLog,
     /// One item of `GET /v1/pantry`.
     PantryItem,
+    /// One line of `GET /v1/shopping` without `recipeName`.
+    ShoppingItem,
     /// `GET /v1/recipes/{id}` without `variations`, `mergeSuggestions` and `nutrition`.
     Recipe,
     /// `GET /v1/career/{id}`, with its activity log.
@@ -46,13 +48,14 @@ pub enum EntityType {
 }
 
 impl EntityType {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::TrainingPlan,
         Self::WorkoutSession,
         Self::TrainingSet,
         Self::PersonalGoal,
         Self::FoodLog,
         Self::PantryItem,
+        Self::ShoppingItem,
         Self::Recipe,
         Self::CareerLead,
         Self::BodyWeight,
@@ -69,6 +72,7 @@ impl EntityType {
             Self::PersonalGoal => "personalGoal",
             Self::FoodLog => "foodLog",
             Self::PantryItem => "pantryItem",
+            Self::ShoppingItem => "shoppingItem",
             Self::Recipe => "recipe",
             Self::CareerLead => "careerLead",
             Self::BodyWeight => "bodyWeight",

@@ -2,6 +2,7 @@
   "back": null,
   "canLogFood": true,
   "clip": null,
+  "cook": null,
   "cookMinutes": null,
   "declaredNutrition": {
     "basis": "page",
@@ -30,7 +31,7 @@
         "notCountedReason": null,
         "short": null,
         "shortUnit": null,
-        "status": "amountUnknown"
+        "status": "have"
       },
       "position": 0,
       "quantity": 2.0,
@@ -45,9 +46,9 @@
       "note": null,
       "pantry": {
         "notCountedReason": null,
-        "short": 0.5,
-        "shortUnit": "tbsp",
-        "status": "short"
+        "short": null,
+        "shortUnit": null,
+        "status": "amountUnknown"
       },
       "position": 1,
       "quantity": 1.0,

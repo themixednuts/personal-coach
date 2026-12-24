@@ -247,6 +247,14 @@ const item = {
 	gtin: null,
 	name: 'Eggs',
 	quantity: 12,
+	foodKey: 'egg',
+	approximate: false,
+	each: null,
+	openedOn: null,
+	cookId: null,
+	addedAt: '2026-12-01T12:00:00.000Z',
+	seenAt: '2026-12-01T12:00:00.000Z',
+	deletedAt: null,
 	unit: 'each',
 	location: 'fridge',
 	expiresOn: null,
@@ -335,7 +343,9 @@ const answer = (seen: Seen) => {
 			foodLogged: false,
 			foodSkippedReason: 'noNutrition',
 			deductPantry: false,
+			id: 'cook-1',
 			pantryDeducted: [],
+			pantryShort: [],
 			pantrySkipped: []
 		});
 	return new Response(null, { status: 204 });

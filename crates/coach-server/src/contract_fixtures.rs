@@ -605,7 +605,7 @@ async fn food(world: &World) {
     }
 
     // One bought by barcode, one with nothing known, one whose price was taken back, and one
-    // used up but still priced.
+    // used up but still priced. Of the flour only a rough amount is known.
     world
         .send(
             "POST",
@@ -640,17 +640,73 @@ async fn food(world: &World) {
     world
         .send("DELETE", &format!("/v1/prices/{price}"), Value::Null)
         .await;
-    world
+    let peppers = world
         .send(
             "POST",
             "/v1/pantry",
             json!({
-                "requestId": request_id(6), "name": "Inventedpeppers", "quantity": 0, "unit": "each",
-                "location": "freezer", "price": { "cents": 320, "amount": 4, "unit": "each" }
+                "requestId": request_id(6), "name": "Inventedpeppers", "quantity": 4, "unit": "each",
+                "location": "freezer", "price": { "cents": 320 }
             }),
         )
         .await;
+    let peppers = peppers["id"].as_str().unwrap();
+    world
+        .send(
+            "POST",
+            &format!("/v1/pantry/{peppers}/consume"),
+            json!({ "requestId": request_id(7) }),
+        )
+        .await;
+    let flour = world
+        .send(
+            "POST",
+            "/v1/pantry",
+            json!({ "requestId": request_id(8), "name": "Pretendflour", "location": "pantry" }),
+        )
+        .await;
+    let flour = flour["id"].as_str().unwrap();
+    world
+        .send(
+            "PATCH",
+            &format!("/v1/pantry/{flour}"),
+            json!({
+                "version": 1, "quantity": 2, "unit": "bag", "approximate": true,
+                "each": { "amount": 5, "unit": "lb" }, "openedOn": "2031-03-01"
+            }),
+        )
+        .await;
+    world
+        .keep(
+            "pantry-history.json",
+            200,
+            &format!("/v1/pantry/{flour}/history"),
+        )
+        .await;
+    world.keep("pantry-past.json", 200, "/v1/pantry/past").await;
     world.keep("pantry.json", 200, "/v1/pantry").await;
+    for (id, line) in [
+        (9, json!({ "name": "Inventedpeppers", "reason": "ranOut" })),
+        (
+            10,
+            json!({ "name": "Pretendoil", "quantity": 1, "unit": "bottle", "reason": "manual" }),
+        ),
+    ] {
+        let mut line = line;
+        line["requestId"] = json!(request_id(id));
+        let line = world.send("POST", "/v1/shopping", line).await;
+        if id == 10 {
+            let id = line["id"].as_str().unwrap();
+            world
+                .send(
+                    "POST",
+                    &format!("/v1/shopping/{id}/tick"),
+                    json!({ "location": "pantry" }),
+                )
+                .await;
+        }
+    }
+    world.keep("shopping.json", 200, "/v1/shopping").await;
 }
 
 async fn recipes(world: &World) {
@@ -713,6 +769,21 @@ async fn recipes(world: &World) {
     ] {
         world.keep(name, 200, &path).await;
     }
+    let cook = request_id(23);
+    world
+        .send(
+            "POST",
+            &format!("/v1/cooking/recipes/{bowl}/complete"),
+            json!({ "requestId": cook, "servingsEaten": 1.5, "day": TODAY }),
+        )
+        .await;
+    world
+        .keep(
+            "cooking-cook.json",
+            200,
+            &format!("/v1/cooking/cooks/{cook}"),
+        )
+        .await;
 }
 
 async fn training(world: &World) {

@@ -96,6 +96,10 @@ pub enum Origin<'a> {
     },
 }
 
+impl Origin<'_> {
+    pub const GROCERY: &'static str = "groceryTransaction";
+}
+
 /// One observation to write.
 pub struct NewPrice<'a> {
     pub request_id: &'a str,
@@ -113,7 +117,7 @@ pub fn record(tx: &Tx<'_>, s: Schema, new: NewPrice<'_>) -> DbResult<String> {
         Origin::PantryAdd { item_id } => ("pantryAdd", Some(item_id), None),
         Origin::PantryItem { item_id } => ("pantryItem", Some(item_id), None),
         Origin::GroceryTransaction { transaction_id } => {
-            ("groceryTransaction", None, Some(transaction_id))
+            (Origin::GROCERY, None, Some(transaction_id))
         }
     };
     tx.insert(s.price_observation)

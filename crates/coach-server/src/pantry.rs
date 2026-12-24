@@ -1,11 +1,21 @@
-//! Pantry inventory. An item may point at a product (by GTIN or product id) or stand alone
-//! ("Garlic"). Quantities are thousandths of the item's unit. Unit changes during "used some"
-//! only follow exact conversions (`coach_core::units`); anything else is refused, not guessed.
-//! Removing an item only sets `deleted_at`.
+//! The kitchen's inventory (`/v1/pantry`). Each item is one batch, with its own amount, dates
+//! and place. It may point at a product (by GTIN or product id) or stand alone ("Garlic").
+//!
+//! - An amount may be unknown (`quantity: null`, "some flour"), which is never zero, or
+//!   `approximate`. Units meet only by the rules in `coach_core::kitchen`.
+//! - Every change is a line in the batch's ledger (`ledger`): `GET /{id}/history`, and
+//!   `POST /events/{seq}/undo` takes one back.
+//! - `POST /{id}/consume` takes some or, without an amount, all of it: `used` or `threwOut`.
+//!   `POST /{id}/check` says it is still there as it was.
+//! - `GET /past` is what was added before, to add again; `GET /bought` is what Money's grocery
+//!   purchases say was bought and hasn't been put away.
+//! - Leftovers are batches of servings (`leftovers`): `POST /{id}/eat`.
 //!
 //! An add may carry the price paid (`price`), and an item added without one may get it later
 //! (`POST /{id}/price`): one price per item, recorded as a `price_observation` for the item's
 //! ingredient (`crate::prices`). Removing the item keeps its price: it was still paid.
+
+use std::collections::{HashMap, HashSet};
 
 use axum::{
     Json, Router,
@@ -16,29 +26,46 @@ use axum::{
 };
 use coach_core::{
     barcode::{Scan, Symbology, parse_scan},
-    suggest::match_key,
+    kitchen::{self, COUNT_UNIT, EventKind, Snapshot},
+    suggest::{compact_key, match_key},
     sync::EntityType,
-    units::{Quantity, canonical_unit},
+    units::{Quantity, base_factor, canonical_unit},
 };
-use drizzle::core::expr::{eq, is_null};
+use drizzle::core::{
+    desc,
+    expr::{alias, eq, gte, in_array, is_null, max},
+};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::foods::{Foods, Product, Resolved, clean_text, today, valid_request_id};
 use crate::ingredients;
 use crate::prices::{self, NewPrice, Origin, PriceInput};
 use crate::storage::{
-    DbResult, InsertPantryConsumption, InsertPantryItem, Schema, SelectFoodProduct,
-    SelectPantryConsumption, SelectPantryItem, SelectPriceObservation, StorageError, Tx,
-    UpdatePantryItem, now, nullable, set_nullable, vanished,
+    DbResult, InsertPantryItem, Schema, SelectCanonicalIngredient, SelectFoodProduct,
+    SelectPantryEvent, SelectPantryItem, SelectPriceObservation, StorageError, Tx, now, nullable,
+    vanished,
 };
 use crate::sync::touch;
+
+pub mod ledger;
+pub mod leftovers;
+pub mod stock;
+
+use ledger::{Line, Undone};
+use stock::Products;
 
 type Reply = (StatusCode, String);
 
 pub fn routes(foods: Foods) -> Router {
     Router::new()
         .route("/", get(list).post(add))
+        .route("/past", get(past))
+        .route("/bought", get(bought))
+        .route("/events/{seq}/undo", post(undo))
         .route("/{id}", patch(update).delete(remove))
+        .route("/{id}/history", get(history))
+        .route("/{id}/check", post(check))
+        .route("/{id}/eat", post(leftovers::eat))
         .route("/{id}/consume", post(consume))
         .route("/{id}/price", post(add_price))
         .route("/{id}/restore", post(restore))
@@ -66,14 +93,14 @@ fn not_found() -> Reply {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum Location {
+pub enum Location {
     Pantry,
     Fridge,
     Freezer,
 }
 
 impl Location {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Pantry => "pantry",
             Self::Fridge => "fridge",
@@ -90,21 +117,41 @@ impl Location {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Item {
+pub struct Item {
     id: String,
     product_id: Option<String>,
     gtin: Option<String>,
     name: String,
-    quantity: Quantity,
+    /// Batches of one food share this. Null when the name says no food.
+    food_key: Option<String>,
+    /// Null when there is some, but not how much. Zero means it ran out.
+    quantity: Option<Quantity>,
+    /// About right: a rough count, or worked out with an average weight.
+    approximate: bool,
     unit: String,
+    /// What one unit holds, as the owner entered it: 1 can is 400 g.
+    each: Option<Each>,
     location: Location,
+    /// What the owner entered or the barcode carried.
     expires_on: Option<String>,
+    opened_on: Option<String>,
+    /// Leftovers: the cook they came from.
+    cook_id: Option<String>,
     added_at: String,
+    /// When the owner last said how much there is, or that it is still there.
+    seen_at: String,
     updated_at: String,
     deleted_at: Option<String>,
     version: u32,
     /// What the owner paid for this item, when recorded.
     price: Option<ItemPrice>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Each {
+    amount: Quantity,
+    unit: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -136,19 +183,32 @@ impl From<SelectPriceObservation> for ItemPrice {
 /// An item scanned by barcode links to the product stored for that barcode, even when the
 /// product was added later.
 fn to_item(
-    (row, product): (SelectPantryItem, Option<SelectFoodProduct>),
+    row: SelectPantryItem,
+    product: Option<&SelectFoodProduct>,
     price: Option<SelectPriceObservation>,
+    seen_at: Option<String>,
 ) -> Item {
+    let brand = product.and_then(|product| product.payload.brand.as_deref());
     Item {
         price: price.map(ItemPrice::from),
-        product_id: row.product_id.or(product.map(|product| product.id)),
-        quantity: Quantity::from_milli(row.quantity_milli).unwrap_or_default(),
+        food_key: match_key(&row.name, brand).map(|key| compact_key(&key)),
+        product_id: row.product_id.or(product.map(|product| product.id.clone())),
+        quantity: row.quantity_milli.and_then(Quantity::from_milli),
+        approximate: row.approximate,
+        each: row
+            .each_milli
+            .and_then(Quantity::from_milli)
+            .zip(row.each_unit)
+            .map(|(amount, unit)| Each { amount, unit }),
         location: Location::parse(&row.location).unwrap_or(Location::Pantry),
+        seen_at: seen_at.unwrap_or_else(|| row.added_at.clone()),
         id: row.id,
         gtin: row.gtin,
         name: row.name,
         unit: row.unit,
         expires_on: row.expires_on,
+        opened_on: row.opened_on,
+        cook_id: row.cook_id,
         added_at: row.added_at,
         updated_at: row.updated_at,
         deleted_at: row.deleted_at,
@@ -156,7 +216,23 @@ fn to_item(
     }
 }
 
-fn find_row(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<SelectPantryItem>> {
+/// When each of these items was last looked at, by item id.
+fn seen(tx: &Tx<'_>, s: Schema, id: Option<&str>) -> DbResult<HashMap<String, Option<String>>> {
+    let events = s.pantry_event;
+    let looked = [EventKind::Added, EventKind::Counted, EventKind::Checked].map(EventKind::as_str);
+    let rows: Vec<(String, Option<String>)> = tx
+        .select((events.item_id, alias(max(events.created_at), "seen")))
+        .from(events)
+        .r#where((
+            in_array(events.kind, looked),
+            id.map(|id| eq(events.item_id, id)),
+        ))
+        .group_by(events.item_id)
+        .all()?;
+    Ok(rows.into_iter().collect())
+}
+
+pub fn find_row(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<SelectPantryItem>> {
     tx.select(())
         .from(s.pantry_item)
         .r#where(eq(s.pantry_item.id, id))
@@ -164,18 +240,13 @@ fn find_row(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<SelectPantryIte
 }
 
 fn find(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<Item>> {
-    let (items, products) = (s.pantry_item, s.food_product);
-    let row: Option<(SelectPantryItem, Option<SelectFoodProduct>)> = tx
-        .select(())
-        .from(items)
-        .left_join((products, eq(products.gtin, items.gtin)))
-        .r#where(eq(items.id, id))
-        .get()?;
-    let Some(row) = row else {
+    let Some(row) = find_row(tx, s, id)? else {
         return Ok(None);
     };
+    let product = item_product(tx, s, &row)?;
     let price = prices::for_item(tx, s, id)?;
-    Ok(Some(to_item(row, price)))
+    let seen_at = seen(tx, s, Some(id))?.remove(id).flatten();
+    Ok(Some(to_item(row, product.as_ref(), price, seen_at)))
 }
 
 /// An item as the change feed sends it, with its price.
@@ -198,34 +269,43 @@ pub(crate) fn product_added(tx: &Tx<'_>, s: Schema, gtin: &str) -> DbResult<()> 
     Ok(())
 }
 
-/// The brand of the item's product (by product id, else by barcode), removed from its
-/// ingredient key ("Goya Black Beans" is black beans).
-fn item_brand(tx: &Tx<'_>, s: Schema, row: &SelectPantryItem) -> DbResult<Option<String>> {
+/// The item's product, by product id, else by barcode.
+fn item_product(
+    tx: &Tx<'_>,
+    s: Schema,
+    row: &SelectPantryItem,
+) -> DbResult<Option<SelectFoodProduct>> {
     let products = s.food_product;
-    let product: Option<SelectFoodProduct> = match (&row.product_id, &row.gtin) {
+    match (&row.product_id, &row.gtin) {
         (Some(id), _) => tx
             .select(())
             .from(products)
             .r#where(eq(products.id, id))
-            .get()?,
+            .get(),
         (None, Some(gtin)) => tx
             .select(())
             .from(products)
             .r#where(eq(products.gtin, gtin))
-            .get()?,
-        (None, None) => None,
-    };
-    Ok(product.and_then(|product| product.payload.brand))
+            .get(),
+        (None, None) => Ok(None),
+    }
 }
+
+/// The brand of the item's product, removed from its ingredient key ("Goya Black Beans" is
+/// black beans).
+fn item_brand(tx: &Tx<'_>, s: Schema, row: &SelectPantryItem) -> DbResult<Option<String>> {
+    Ok(item_product(tx, s, row)?.and_then(|product| product.payload.brand))
+}
+
 fn valid_date(value: &str) -> bool {
     value.len() == 10 && value.parse::<jiff::civil::Date>().is_ok()
 }
 
-fn clean_name(value: &str) -> Result<Option<String>, Reply> {
+pub fn clean_name(value: &str) -> Result<Option<String>, Reply> {
     clean_text(value, 120).map_err(|()| invalid("Shorten the name to 120 characters."))
 }
 
-fn clean_unit(value: &str) -> Result<String, Reply> {
+pub fn clean_unit(value: &str) -> Result<String, Reply> {
     canonical_unit(value).ok_or_else(|| invalid("Enter a unit, up to 24 characters."))
 }
 
@@ -233,8 +313,35 @@ fn clean_date(value: &str) -> Result<Option<String>, Reply> {
     match value.trim() {
         "" => Ok(None),
         date if valid_date(date) => Ok(Some(date.to_owned())),
-        _ => Err(invalid("Check the expiry date.")),
+        _ => Err(invalid("Check the date.")),
     }
+}
+
+/// Refuses more than a kitchen holds: a slip of the keyboard, or the wrong unit.
+pub fn check_amount(amount: Quantity, unit: &str) -> Result<(), Reply> {
+    let most = match base_factor(unit) {
+        // A tonne, or a thousand litres.
+        Some((_, factor)) => 1_000_000.0 / factor,
+        None => 10_000.0,
+    };
+    if amount.as_f64() > most {
+        return Err(invalid(format!(
+            "{amount} {unit} is more than a kitchen holds. Check the amount and the unit."
+        )));
+    }
+    Ok(())
+}
+
+fn clean_each(each: &Each, unit: &str) -> Result<(Quantity, String), Reply> {
+    let holds = clean_unit(&each.unit)?;
+    if each.amount.is_zero() {
+        return Err(invalid(format!("Enter how much 1 {unit} holds.")));
+    }
+    if holds == unit || base_factor(unit).is_some() {
+        return Err(invalid(format!("{unit} is already an amount.")));
+    }
+    check_amount(each.amount, &holds)?;
+    Ok((each.amount, holds))
 }
 
 /// Distinguishes a field set to `null` from one that was left out.
@@ -262,11 +369,11 @@ async fn list(
     foods
         .db()
         .read(move |tx, s| {
-            let (items, products) = (s.pantry_item, s.food_product);
-            let rows: Vec<(SelectPantryItem, Option<SelectFoodProduct>)> = tx
+            let items = s.pantry_item;
+            let products = Products::load(tx, s)?;
+            let rows: Vec<SelectPantryItem> = tx
                 .select(())
                 .from(items)
-                .left_join((products, eq(products.gtin, items.gtin)))
                 .r#where((
                     query
                         .location
@@ -275,11 +382,14 @@ async fn list(
                 ))
                 .all()?;
             let mut prices = prices::by_item(tx, s)?;
+            let mut seen = seen(tx, s, None)?;
             let mut items: Vec<Item> = rows
                 .into_iter()
                 .map(|row| {
-                    let price = prices.remove(&row.0.id);
-                    to_item(row, price)
+                    let price = prices.remove(&row.id);
+                    let seen_at = seen.remove(&row.id).flatten();
+                    let product = products.of(&row);
+                    to_item(row, product, price, seen_at)
                 })
                 .collect();
             items.sort_by_cached_key(|item| {
@@ -313,8 +423,11 @@ struct NewItem {
     product_id: Option<String>,
     #[serde(default)]
     name: Option<String>,
+    /// Left out: the package's own amount, else unknown.
     #[serde(default)]
     quantity: Option<Quantity>,
+    #[serde(default)]
+    approximate: bool,
     #[serde(default)]
     unit: Option<String>,
     location: Location,
@@ -334,6 +447,8 @@ struct AddRequest {
     product_id: Option<String>,
     name: Option<String>,
     quantity: Option<Quantity>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    approximate: bool,
     unit: Option<String>,
     location: Location,
     expires_on: Option<String>,
@@ -406,6 +521,7 @@ async fn add(State(foods): State<Foods>, Json(input): Json<NewItem>) -> Result<R
         product_id: input.product_id.clone(),
         name: name.clone(),
         quantity: input.quantity,
+        approximate: input.approximate,
         unit: unit.clone(),
         location: input.location,
         expires_on: expires_on.clone(),
@@ -468,21 +584,30 @@ async fn add(State(foods): State<Foods>, Json(input): Json<NewItem>) -> Result<R
     };
     let package = package(product.as_ref());
     let (quantity, unit) = match (input.quantity, unit) {
-        (Some(quantity), Some(unit)) => (quantity, unit),
+        (Some(quantity), Some(unit)) => (Some(quantity), unit),
         (Some(quantity), None) => match package {
-            Some((_, unit)) => (quantity, unit),
+            Some((_, unit)) => (Some(quantity), unit),
             None => return Err(invalid("Choose a unit.")),
         },
         (None, Some(unit)) => match package {
-            Some((amount, package_unit)) if package_unit == unit => (amount, unit),
-            _ => return Err(invalid("Enter how much you have.")),
+            Some((amount, package_unit)) if package_unit == unit => (Some(amount), unit),
+            _ => (None, unit),
         },
-        (None, None) => package.ok_or_else(|| invalid("Enter how much you have."))?,
+        (None, None) => match package {
+            Some((amount, unit)) => (Some(amount), unit),
+            None => (None, COUNT_UNIT.to_owned()),
+        },
     };
+    if let Some(quantity) = quantity {
+        if quantity.is_zero() {
+            return Err(invalid("Enter how much you have, or leave it out."));
+        }
+        check_amount(quantity, &unit)?;
+    }
     let price = input
         .price
         .as_ref()
-        .map(|price| prices::clean(price, quantity, &unit))
+        .map(|price| prices::clean(price, quantity.unwrap_or_default(), &unit))
         .transpose()
         .map_err(invalid)?;
     let brand = product.as_ref().and_then(|p| p.data.brand.clone());
@@ -507,21 +632,28 @@ async fn add(State(foods): State<Foods>, Json(input): Json<NewItem>) -> Result<R
             if let Some(saved) = receipt(tx, s, &request_id, &body)? {
                 return Ok(saved);
             }
-            let id = uuid::Uuid::new_v4().to_string();
-            tx.insert(s.pantry_item)
-                .values([InsertPantryItem::new(
-                    &id,
-                    &request_id,
-                    &body,
-                    name,
-                    quantity.milli(),
-                    unit,
-                    location.as_str(),
-                )
-                .with_product_id(nullable(product_id))
-                .with_gtin(nullable(gtin))
-                .with_expires_on(nullable(expires_on))])
-                .execute()?;
+            let id = insert(
+                tx,
+                s,
+                NewBatch {
+                    request_id: &request_id,
+                    request_body: &body,
+                    product_id: product_id.as_deref(),
+                    gtin: gtin.as_deref(),
+                    cook_id: None,
+                    batch: Snapshot {
+                        name,
+                        quantity,
+                        approximate: input.approximate && quantity.is_some(),
+                        unit,
+                        location: location.as_str().to_owned(),
+                        expires_on,
+                        opened_on: None,
+                        each: None,
+                        removed: false,
+                    },
+                },
+            )?;
             if let (Some(price), Some(key)) = (&price, &price_key) {
                 let ingredient = ingredients::ensure(tx, s, key)?
                     .ok_or_else(|| vanished("the price's ingredient"))?;
@@ -538,13 +670,55 @@ async fn add(State(foods): State<Foods>, Json(input): Json<NewItem>) -> Result<R
                     },
                 )?;
             }
-            touch(tx, s, EntityType::PantryItem, &id)?;
             let item = find(tx, s, &id)?.ok_or_else(|| vanished("the new item"))?;
             Ok(Saved::Created(item))
         })
         .await
         .map_err(unavailable)?;
     Ok(respond(saved))
+}
+
+/// A batch to put in the kitchen.
+pub struct NewBatch<'a> {
+    pub request_id: &'a str,
+    pub request_body: &'a str,
+    pub product_id: Option<&'a str>,
+    pub gtin: Option<&'a str>,
+    pub cook_id: Option<&'a str>,
+    pub batch: Snapshot,
+}
+
+/// Adds a batch and the first line of its ledger. Returns its id.
+pub fn insert(tx: &Tx<'_>, s: Schema, new: NewBatch<'_>) -> DbResult<String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    let batch = &new.batch;
+    let at = now();
+    tx.insert(s.pantry_item)
+        .values([InsertPantryItem::new(
+            &id,
+            new.request_id,
+            new.request_body,
+            &batch.name,
+            &batch.unit,
+            &batch.location,
+        )
+        .with_quantity_milli(nullable(batch.quantity.map(Quantity::milli)))
+        .with_approximate(batch.approximate)
+        .with_product_id(nullable(new.product_id))
+        .with_gtin(nullable(new.gtin))
+        .with_cook_id(nullable(new.cook_id))
+        .with_expires_on(nullable(batch.expires_on.as_deref()))
+        .with_added_at(&at)
+        .with_updated_at(&at)])
+        .execute()?;
+    let line = format!("add:{id}");
+    let line = Line {
+        cook_id: new.cook_id,
+        ..Line::new(&line, EventKind::Added)
+    };
+    ledger::record(tx, s, &id, None, batch, &line)?;
+    touch(tx, s, EntityType::PantryItem, &id)?;
+    Ok(id)
 }
 
 // ---- Price paid, afterwards ----
@@ -611,7 +785,10 @@ async fn add_price(
                     "This item already has a price. Delete it to enter a different one.",
                 ));
             }
-            let quantity = Quantity::from_milli(row.quantity_milli).unwrap_or_default();
+            let quantity = row
+                .quantity_milli
+                .and_then(Quantity::from_milli)
+                .unwrap_or_default();
             let price = match prices::clean(&price_input, quantity, &row.unit) {
                 Ok(price) => price,
                 Err(message) => return Ok(Priced::Invalid(message)),
@@ -668,14 +845,21 @@ struct Changes {
     version: u32,
     #[serde(default)]
     name: Option<String>,
+    /// Null when there is some, but not how much.
+    #[serde(default, deserialize_with = "present")]
+    quantity: Option<Option<Quantity>>,
     #[serde(default)]
-    quantity: Option<Quantity>,
+    approximate: Option<bool>,
     #[serde(default)]
     unit: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    each: Option<Option<Each>>,
     #[serde(default)]
     location: Option<Location>,
     #[serde(default, deserialize_with = "present")]
     expires_on: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    opened_on: Option<Option<String>>,
 }
 
 enum Edited {
@@ -684,6 +868,26 @@ enum Edited {
     Missing,
     /// A priced item renamed to something with no ingredient key.
     Unkeyed,
+    Invalid(Reply),
+}
+
+/// Which kind of line an edit of everything but the amount is.
+fn edit_kind(from: &Snapshot, to: &Snapshot) -> EventKind {
+    let moved = Snapshot {
+        location: to.location.clone(),
+        ..from.clone()
+    };
+    let opened = Snapshot {
+        opened_on: to.opened_on.clone(),
+        ..from.clone()
+    };
+    if moved == *to {
+        EventKind::Moved
+    } else if opened == *to {
+        EventKind::Opened
+    } else {
+        EventKind::Edited
+    }
 }
 
 /// Fails with 409 when `version` is stale, unless the item already holds exactly the
@@ -698,34 +902,72 @@ async fn update(
         other => other.flatten(),
     };
     let unit = changes.unit.as_deref().map(clean_unit).transpose()?;
-    let expires_on = match changes.expires_on {
-        Some(Some(value)) => Some(clean_date(&value)?),
-        Some(None) => Some(None),
-        None => None,
+    let date = |value: Option<Option<String>>| match value {
+        Some(Some(value)) => clean_date(&value).map(Some),
+        Some(None) => Ok(Some(None)),
+        None => Ok(None),
     };
+    let expires_on = date(changes.expires_on)?;
+    let opened_on = date(changes.opened_on)?;
+    if let Some(Some(opened)) = &opened_on
+        && *opened > today().to_string()
+    {
+        return Err(invalid("That day hasn't come yet."));
+    }
     let edited = foods
         .db()
         .write(move |tx, s| {
-            let Some(item) = find(tx, s, &id)?.filter(|item| item.deleted_at.is_none()) else {
+            let Some(row) = find_row(tx, s, &id)?.filter(|row| row.deleted_at.is_none()) else {
                 return Ok(Edited::Missing);
             };
-            let next = Item {
-                name: name.unwrap_or_else(|| item.name.clone()),
-                quantity: changes.quantity.unwrap_or(item.quantity),
-                unit: unit.unwrap_or_else(|| item.unit.clone()),
-                location: changes.location.unwrap_or(item.location),
-                expires_on: expires_on.unwrap_or_else(|| item.expires_on.clone()),
-                ..item.clone()
+            let current = ledger::snapshot(&row);
+            let unit = unit.unwrap_or_else(|| current.unit.clone());
+            let each = match &changes.each {
+                // What a can holds says nothing about a bag.
+                None if unit != current.unit => None,
+                None => current.each.clone(),
+                Some(None) => None,
+                Some(Some(each)) => match clean_each(each, &unit) {
+                    Ok(each) => Some(each),
+                    Err(reply) => return Ok(Edited::Invalid(reply)),
+                },
             };
-            if next == item {
+            let quantity = changes.quantity.unwrap_or(current.quantity);
+            if let Some(quantity) = quantity
+                && let Err(reply) = check_amount(quantity, &unit)
+            {
+                return Ok(Edited::Invalid(reply));
+            }
+            let approximate = match (changes.approximate, changes.quantity) {
+                (Some(approximate), _) => approximate,
+                (None, Some(_)) => false,
+                (None, None) => current.approximate,
+            };
+            let counted = Snapshot {
+                quantity,
+                approximate: approximate && quantity.is_some_and(|q| !q.is_zero()),
+                unit,
+                ..current.clone()
+            };
+            let next = Snapshot {
+                name: name.unwrap_or_else(|| current.name.clone()),
+                location: changes
+                    .location
+                    .map_or_else(|| current.location.clone(), |l| l.as_str().to_owned()),
+                expires_on: expires_on.unwrap_or_else(|| current.expires_on.clone()),
+                opened_on: opened_on.unwrap_or_else(|| current.opened_on.clone()),
+                each,
+                ..counted.clone()
+            };
+            if next == current {
+                let item = find(tx, s, &id)?.ok_or_else(|| vanished("the item"))?;
                 return Ok(Edited::Saved(Box::new(item)));
             }
-            if item.version != changes.version {
+            if row.version != changes.version {
                 return Ok(Edited::Stale);
             }
             // A priced item's price follows its new name's ingredient.
-            if item.price.is_some() && next.name != item.name {
-                let row = find_row(tx, s, &id)?.ok_or_else(|| vanished("the edited item"))?;
+            if next.name != current.name && prices::for_item(tx, s, &id)?.is_some() {
                 let brand = item_brand(tx, s, &row)?;
                 let Some(ingredient) = ingredients::for_name(tx, s, &next.name, brand.as_deref())?
                 else {
@@ -733,21 +975,21 @@ async fn update(
                 };
                 prices::follow_item(tx, s, &id, &ingredient)?;
             }
-            let items = s.pantry_item;
-            tx.update(items)
-                .set(
-                    UpdatePantryItem::default()
-                        .with_name(next.name)
-                        .with_quantity_milli(next.quantity.milli())
-                        .with_unit(next.unit)
-                        .with_location(next.location.as_str())
-                        .with_expires_on(set_nullable(next.expires_on))
-                        .with_version(item.version + 1)
-                        .with_updated_at(now()),
-                )
-                .r#where(eq(items.id, &id))
-                .execute()?;
-            touch(tx, s, EntityType::PantryItem, &id)?;
+            // The amount and the rest are undone apart, so each has its own line.
+            if counted != current {
+                let line = format!("count:{id}:{}", row.version);
+                let line = Line {
+                    approximate: counted.approximate,
+                    ..Line::new(&line, EventKind::Counted)
+                };
+                ledger::record(tx, s, &id, Some(current.clone()), &counted, &line)?;
+            }
+            if next != counted {
+                let line = format!("edit:{id}:{}", row.version);
+                let line = Line::new(&line, edit_kind(&counted, &next));
+                ledger::record(tx, s, &id, Some(counted), &next, &line)?;
+            }
+            ledger::change(tx, s, &row, &next)?;
             let item = find(tx, s, &id)?.ok_or_else(|| vanished("the edited item"))?;
             Ok(Edited::Saved(Box::new(item)))
         })
@@ -761,27 +1003,43 @@ async fn update(
         )),
         Edited::Missing => Err(not_found()),
         Edited::Unkeyed => Err(invalid(UNKEYED_PRICE)),
+        Edited::Invalid(reply) => Err(reply),
     }
 }
 
-// ---- Use some ----
+// ---- Take some, or all of it ----
+
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Taking {
+    #[default]
+    Used,
+    ThrewOut,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Consumption {
     request_id: String,
-    amount: Quantity,
-    unit: String,
+    /// All of it when left out.
+    #[serde(default)]
+    amount: Option<Quantity>,
+    /// The item's own unit when left out.
+    #[serde(default)]
+    unit: Option<String>,
+    #[serde(default)]
+    kind: Taking,
 }
 
 enum Consumed {
     Saved(Box<Item>),
     Conflict,
     Missing,
-    NoConversion(String),
+    NoConversion { item: String, asked: String },
 }
 
-/// Subtracts `amount` (converted exactly into the item's unit) and stops at zero.
+/// Takes `amount` and stops at zero. An item with an unknown amount stays unknown, unless all
+/// of it is gone.
 async fn consume(
     State(foods): State<Foods>,
     Path(id): Path<String>,
@@ -790,56 +1048,65 @@ async fn consume(
     if !valid_request_id(&input.request_id) {
         return Err(invalid("Reload and try again."));
     }
-    if input.amount.is_zero() {
+    if input.amount.is_some_and(Quantity::is_zero) {
         return Err(invalid("Enter how much you used."));
     }
-    let unit = clean_unit(&input.unit)?;
-    let input_unit = unit.clone();
+    let unit = input.unit.as_deref().map(clean_unit).transpose()?;
+    let kind = match input.kind {
+        Taking::Used => EventKind::Used,
+        Taking::ThrewOut => EventKind::ThrewOut,
+    };
     let consumed = foods
         .db()
         .write(move |tx, s| {
-            let uses = s.pantry_consumption;
-            let receipt: Option<SelectPantryConsumption> = tx
-                .select(())
-                .from(uses)
-                .r#where(eq(uses.request_id, &input.request_id))
-                .get()?;
-            if let Some(receipt) = receipt {
-                if (receipt.item_id, receipt.amount_milli, receipt.unit)
-                    != (id.clone(), input.amount.milli(), unit.clone())
+            if let Some(receipt) = ledger::receipt(tx, s, &input.request_id)? {
+                let same_unit =
+                    unit.is_none() || input.amount.is_none() || receipt.amount_unit == unit;
+                if receipt.item_id != id
+                    || receipt.kind != kind.as_str()
+                    || receipt.amount_milli != input.amount.map(Quantity::milli)
+                    || !same_unit
                 {
                     return Ok(Consumed::Conflict);
                 }
                 let item = find(tx, s, &id)?.ok_or_else(|| vanished("the receipt's item"))?;
                 return Ok(Consumed::Saved(Box::new(item)));
             }
-            let Some(item) = find(tx, s, &id)?.filter(|item| item.deleted_at.is_none()) else {
+            let Some(row) = find_row(tx, s, &id)?.filter(|row| row.deleted_at.is_none()) else {
                 return Ok(Consumed::Missing);
             };
-            let item_unit = canonical_unit(&item.unit).unwrap_or_else(|| item.unit.clone());
-            let Some(used) = input.amount.convert(&unit, &item_unit) else {
-                return Ok(Consumed::NoConversion(item.unit));
-            };
-            let items = s.pantry_item;
-            tx.update(items)
-                .set(
-                    UpdatePantryItem::default()
-                        .with_quantity_milli(item.quantity.saturating_sub(used).milli())
-                        .with_version(item.version + 1)
-                        .with_updated_at(now()),
-                )
-                .r#where(eq(items.id, &id))
-                .execute()?;
-            tx.insert(uses)
-                .values([InsertPantryConsumption::new(
-                    &input.request_id,
-                    &id,
-                    input.amount.milli(),
-                    &unit,
-                    used.milli(),
-                )])
-                .execute()?;
-            touch(tx, s, EntityType::PantryItem, &id)?;
+            let mut next = ledger::snapshot(&row);
+            let mut line = Line::new(&input.request_id, kind);
+            let asked = unit.unwrap_or_else(|| row.unit.clone());
+            let mut basis = None;
+            match input.amount {
+                None => {
+                    next.quantity = Some(Quantity::ZERO);
+                    next.approximate = false;
+                }
+                Some(amount) => {
+                    line.asked = Some((amount, &asked));
+                    let mut stocks = stock::of(tx, s, vec![row.clone()])?;
+                    let taken = kitchen::take(amount, &asked, &row.name, &mut stocks);
+                    if let Some(take) = taken.takes.into_iter().next() {
+                        next.quantity = Some(take.left);
+                        next.approximate = take.approximate && !take.left.is_zero();
+                        line.approximate = take.approximate && !row.approximate;
+                        basis = take.basis;
+                    } else if !taken.other_unit.is_empty() || stocks.is_empty() {
+                        // Without a stock it is empty, or its name says no food.
+                        let Some(used) = amount.convert(&asked, &row.unit) else {
+                            return Ok(Consumed::NoConversion {
+                                item: row.unit,
+                                asked,
+                            });
+                        };
+                        next.quantity = next.quantity.map(|have| have.saturating_sub(used));
+                    }
+                }
+            }
+            line.basis = basis.as_deref();
+            ledger::write(tx, s, &row, &next, &line)?;
             let item = find(tx, s, &id)?.ok_or_else(|| vanished("the used item"))?;
             Ok(Consumed::Saved(Box::new(item)))
         })
@@ -852,12 +1119,264 @@ async fn consume(
             "This was already recorded with a different amount. Reload to record another.".into(),
         )),
         Consumed::Missing => Err(not_found()),
-        Consumed::NoConversion(item_unit) => Err(invalid(format!(
-            "This item is tracked in {item_unit}, and {} can't be converted to it exactly. \
-             Enter the amount in {item_unit}.",
-            input_unit
+        Consumed::NoConversion { item, asked } => Err(invalid(format!(
+            "This item is tracked in {item}, and {asked} can't be converted to it. Enter the \
+             amount in {item}."
         ))),
     }
+}
+
+// ---- Still there ----
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Request {
+    request_id: String,
+}
+
+/// The owner looked, and it is as it says.
+async fn check(
+    State(foods): State<Foods>,
+    Path(id): Path<String>,
+    Json(input): Json<Request>,
+) -> Result<Json<Item>, Reply> {
+    if !valid_request_id(&input.request_id) {
+        return Err(invalid("Reload and try again."));
+    }
+    foods
+        .db()
+        .write(move |tx, s| {
+            let Some(row) = find_row(tx, s, &id)?.filter(|row| row.deleted_at.is_none()) else {
+                return Ok(None);
+            };
+            if ledger::receipt(tx, s, &input.request_id)?.is_none() {
+                let now = ledger::snapshot(&row);
+                let line = Line::new(&input.request_id, EventKind::Checked);
+                ledger::record(tx, s, &id, Some(now.clone()), &now, &line)?;
+                touch(tx, s, EntityType::PantryItem, &id)?;
+            }
+            find(tx, s, &id)
+        })
+        .await
+        .map_err(unavailable)?
+        .map(Json)
+        .ok_or_else(not_found)
+}
+
+// ---- History and undo ----
+
+async fn history(
+    State(foods): State<Foods>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<ledger::Event>>, Reply> {
+    foods
+        .db()
+        .read(move |tx, s| ledger::history(tx, s, &id))
+        .await
+        .map_err(unavailable)?
+        .map(Json)
+        .ok_or_else(not_found)
+}
+
+/// Takes one line of the ledger back. 409 when something later settled it.
+async fn undo(
+    State(foods): State<Foods>,
+    Path(seq): Path<i64>,
+    Json(input): Json<Request>,
+) -> Result<Json<Item>, Reply> {
+    if !valid_request_id(&input.request_id) {
+        return Err(invalid("Reload and try again."));
+    }
+    let undone = foods
+        .db()
+        .write(move |tx, s| {
+            let line: Option<SelectPantryEvent> = tx
+                .select(())
+                .from(s.pantry_event)
+                .r#where(eq(s.pantry_event.seq, seq))
+                .get()?;
+            let Some(line) = line else {
+                return Ok(Err(not_found()));
+            };
+            let item = |tx: &Tx<'_>| {
+                find(tx, s, &line.item_id)?.ok_or_else(|| vanished("the line's item"))
+            };
+            if let Some(receipt) = ledger::receipt(tx, s, &input.request_id)? {
+                return Ok(if receipt.undoes == Some(seq) {
+                    Ok(item(tx)?)
+                } else {
+                    Err(invalid("Reload and try again."))
+                });
+            }
+            Ok(match ledger::undo(tx, s, seq, &input.request_id)? {
+                Undone::Done => Ok(item(tx)?),
+                Undone::Refused(refused) => Err((
+                    StatusCode::CONFLICT,
+                    ledger::refusal(refused, &item(tx)?.name),
+                )),
+                Undone::Missing => Err(not_found()),
+            })
+        })
+        .await
+        .map_err(unavailable)?;
+    undone.map(Json)
+}
+
+// ---- Adding again ----
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Past {
+    food_key: String,
+    name: String,
+    /// What was added last time. Null when it wasn't known.
+    quantity: Option<Quantity>,
+    unit: String,
+    location: Location,
+    product_id: Option<String>,
+    added_at: String,
+    /// Some of it is in the kitchen now.
+    in_kitchen: bool,
+}
+
+/// What an add from before the ledger asked for.
+#[derive(Deserialize)]
+struct OldAdd {
+    quantity: Option<Quantity>,
+    unit: Option<String>,
+}
+
+/// Each food added before, as it was added last, newest first.
+async fn past(State(foods): State<Foods>) -> Result<Json<Vec<Past>>, Reply> {
+    foods
+        .db()
+        .read(|tx, s| {
+            let products = Products::load(tx, s)?;
+            let rows: Vec<SelectPantryItem> = tx
+                .select(())
+                .from(s.pantry_item)
+                .r#where(is_null(s.pantry_item.cook_id))
+                .order_by((desc(s.pantry_item.added_at), desc(s.pantry_item.id)))
+                .all()?;
+            let added: HashMap<String, SelectPantryEvent> = tx
+                .select(())
+                .from(s.pantry_event)
+                .r#where(eq(s.pantry_event.kind, EventKind::Added.as_str()))
+                .all::<SelectPantryEvent, _, _>()?
+                .into_iter()
+                .map(|line| (line.item_id.clone(), line))
+                .collect();
+            let mut out: Vec<Past> = Vec::new();
+            let mut listed: HashMap<String, usize> = HashMap::new();
+            for row in rows {
+                let in_kitchen = row.deleted_at.is_none() && row.quantity_milli != Some(0);
+                let old: Option<OldAdd> = serde_json::from_str(&row.request_body).ok();
+                let (quantity, unit) = match (added.get(&row.id), old) {
+                    (Some(line), _) => (
+                        line.after_milli.and_then(Quantity::from_milli),
+                        line.unit.clone(),
+                    ),
+                    (
+                        None,
+                        Some(OldAdd {
+                            quantity,
+                            unit: Some(unit),
+                        }),
+                    ) => (quantity, unit),
+                    (None, _) => (None, row.unit.clone()),
+                };
+                let product = products.of(&row);
+                let item = to_item(row, product, None, None);
+                let Some(food_key) = item.food_key else {
+                    continue;
+                };
+                if let Some(at) = listed.get(&food_key) {
+                    out[*at].in_kitchen |= in_kitchen;
+                    continue;
+                }
+                listed.insert(food_key.clone(), out.len());
+                out.push(Past {
+                    food_key,
+                    name: item.name,
+                    quantity,
+                    unit,
+                    location: item.location,
+                    product_id: item.product_id,
+                    added_at: item.added_at,
+                    in_kitchen,
+                });
+            }
+            Ok(out)
+        })
+        .await
+        .map(Json)
+        .map_err(unavailable)
+}
+
+/// How long a grocery purchase is offered to be put away.
+const BOUGHT_DAYS: i64 = 14;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Bought {
+    /// Add it with this as the `requestId`: a purchase is put away once.
+    request_id: String,
+    name: String,
+    quantity: Quantity,
+    unit: String,
+    bought_on: String,
+}
+
+/// Groceries itemised in Money in the last two weeks that haven't been put away.
+async fn bought(State(foods): State<Foods>) -> Result<Json<Vec<Bought>>, Reply> {
+    let since = today().saturating_sub(jiff::Span::new().days(BOUGHT_DAYS));
+    foods
+        .db()
+        .read(move |tx, s| {
+            let p = s.price_observation;
+            let rows: Vec<(SelectPriceObservation, SelectCanonicalIngredient)> = tx
+                .select(())
+                .from(p)
+                .inner_join((
+                    s.canonical_ingredient,
+                    eq(s.canonical_ingredient.id, p.canonical_ingredient_id),
+                ))
+                .r#where((
+                    eq(p.origin, Origin::GROCERY),
+                    is_null(p.deleted_at),
+                    gte(p.observed_on, since.to_string()),
+                ))
+                .order_by((desc(p.observed_on), desc(p.created_at)))
+                .all()?;
+            let put_away: HashSet<String> = tx
+                .select(())
+                .from(s.pantry_item)
+                .all::<SelectPantryItem, _, _>()?
+                .into_iter()
+                .map(|row| row.request_id)
+                .collect();
+            Ok(rows
+                .into_iter()
+                .map(|(price, ingredient)| Bought {
+                    request_id: format!("bought-{}", price.id),
+                    name: sentence_case(&ingredient.name_key),
+                    quantity: Quantity::from_milli(price.package_milli).unwrap_or_default(),
+                    unit: price.package_unit,
+                    bought_on: price.observed_on,
+                })
+                .filter(|bought| !put_away.contains(&bought.request_id))
+                .collect())
+        })
+        .await
+        .map(Json)
+        .map_err(unavailable)
+}
+
+fn sentence_case(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 // ---- Remove ----
@@ -866,21 +1385,22 @@ async fn set_deleted(foods: Foods, id: String, deleted: bool) -> Result<StatusCo
     let changed = foods
         .db()
         .write(move |tx, s| {
-            let Some(item) = find_row(tx, s, &id)? else {
+            let Some(row) = find_row(tx, s, &id)? else {
                 return Ok(false);
             };
-            // Removing again keeps the first removal time.
-            let deleted_at = deleted.then(|| item.deleted_at.unwrap_or_else(now));
-            let items = s.pantry_item;
-            tx.update(items)
-                .set(
-                    UpdatePantryItem::default()
-                        .with_deleted_at(set_nullable(deleted_at))
-                        .with_updated_at(now()),
-                )
-                .r#where(eq(items.id, &id))
-                .execute()?;
-            touch(tx, s, EntityType::PantryItem, &id)?;
+            if row.deleted_at.is_some() != deleted {
+                let next = Snapshot {
+                    removed: deleted,
+                    ..ledger::snapshot(&row)
+                };
+                let kind = if deleted {
+                    EventKind::Removed
+                } else {
+                    EventKind::Restored
+                };
+                let line = uuid::Uuid::new_v4().to_string();
+                ledger::write(tx, s, &row, &next, &Line::new(&line, kind))?;
+            }
             Ok(true)
         })
         .await
@@ -901,575 +1421,4 @@ async fn restore(State(foods): State<Foods>, Path(id): Path<String>) -> Result<S
 }
 
 #[cfg(test)]
-mod tests {
-    use coach_core::food::Source;
-    use serde_json::{Value, json};
-
-    use super::*;
-    use crate::foods::tests::{Answer, Fake, fetched, temp_db};
-
-    async fn body(response: Response) -> (StatusCode, Value) {
-        let status = response.status();
-        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        (
-            status,
-            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-        )
-    }
-
-    fn reply<T: IntoResponse>(result: Result<T, Reply>) -> Response {
-        match result {
-            Ok(value) => value.into_response(),
-            Err(reply) => reply.into_response(),
-        }
-    }
-
-    async fn post_item(foods: &Foods, input: Value) -> (StatusCode, Value) {
-        body(reply(
-            add(
-                State(foods.clone()),
-                Json(serde_json::from_value(input).unwrap()),
-            )
-            .await,
-        ))
-        .await
-    }
-
-    async fn patch_item(foods: &Foods, id: &str, input: Value) -> (StatusCode, Value) {
-        body(reply(
-            update(
-                State(foods.clone()),
-                Path(id.to_owned()),
-                Json(serde_json::from_value(input).unwrap()),
-            )
-            .await,
-        ))
-        .await
-    }
-
-    async fn use_some(foods: &Foods, id: &str, input: Value) -> (StatusCode, Value) {
-        body(reply(
-            consume(
-                State(foods.clone()),
-                Path(id.to_owned()),
-                Json(serde_json::from_value(input).unwrap()),
-            )
-            .await,
-        ))
-        .await
-    }
-
-    async fn listed(foods: &Foods, include_deleted: bool) -> Value {
-        let query = ListQuery {
-            location: None,
-            include_deleted,
-        };
-        body(reply(list(State(foods.clone()), Query(query)).await))
-            .await
-            .1
-    }
-
-    async fn price_item(foods: &Foods, id: &str, input: Value) -> (StatusCode, Value) {
-        body(reply(
-            add_price(
-                State(foods.clone()),
-                Path(id.to_owned()),
-                Json(serde_json::from_value(input).unwrap()),
-            )
-            .await,
-        ))
-        .await
-    }
-
-    async fn prices_listed(foods: &Foods, include_deleted: bool) -> Vec<Value> {
-        let Json(page) = crate::prices::list(
-            State(foods.db().clone()),
-            Query(crate::prices::ListQuery {
-                ingredient_id: None,
-                include_deleted: Some(include_deleted.to_string()),
-                limit: None,
-                offset: None,
-            }),
-        )
-        .await
-        .unwrap();
-        page.items
-            .into_iter()
-            .map(|item| serde_json::to_value(item).unwrap())
-            .collect()
-    }
-
-    #[tokio::test]
-    async fn prices_paid_are_recorded_once_per_item_and_follow_the_items_ingredient() {
-        let (foods, _off, path) = setup("pantry-prices", Answer::Missing);
-        let today = today().to_string();
-
-        // With the add: amount and unit default to what is added.
-        let input = json!({"requestId": "pantry-price-1", "name": "Tomato paste", "quantity": 6,
-            "unit": "oz", "location": "pantry", "price": {"cents": 129}});
-        let (status, paste) = post_item(&foods, input.clone()).await;
-        assert_eq!(status, StatusCode::CREATED);
-        assert_eq!(
-            paste["price"],
-            json!({"id": paste["price"]["id"], "ingredientId": "tomato-paste", "cents": 129,
-                "amount": 6.0, "unit": "oz", "observedOn": today, "deletedAt": null})
-        );
-        assert_eq!(post_item(&foods, input.clone()).await.1["id"], paste["id"]);
-        let mut changed = input;
-        changed["price"]["cents"] = json!(139);
-        assert_eq!(post_item(&foods, changed).await.0, StatusCode::CONFLICT);
-        for bad in [
-            json!({"cents": 0}),
-            json!({"cents": 100, "amount": 0}),
-            json!({"cents": 100, "unit": " "}),
-        ] {
-            let (status, _) = post_item(
-                &foods,
-                json!({"requestId": "pantry-price-bad", "name": "Beans", "quantity": 1,
-                    "unit": "can", "location": "pantry", "price": bad}),
-            )
-            .await;
-            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-        }
-        let (status, _) = post_item(
-            &foods,
-            json!({"requestId": "pantry-price-unkeyed", "name": "(optional)", "quantity": 1,
-                "unit": "each", "location": "pantry", "price": {"cents": 100}}),
-        )
-        .await;
-        assert_eq!(
-            status,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "no ingredient to price"
-        );
-
-        // Afterwards, once per item; a package size other than the stock.
-        let (_, milk) = post_item(
-            &foods,
-            json!({"requestId": "pantry-price-2", "name": "Milk", "quantity": 0.5, "unit": "l",
-                "location": "fridge"}),
-        )
-        .await;
-        assert_eq!(milk["price"], Value::Null);
-        let id = milk["id"].as_str().unwrap();
-        let priced =
-            json!({"requestId": "price-milk-1", "cents": 249, "amount": 1, "unit": "litre"});
-        let (status, item) = price_item(&foods, id, priced.clone()).await;
-        assert_eq!(status, StatusCode::CREATED);
-        assert_eq!(
-            (
-                &item["price"]["cents"],
-                &item["price"]["amount"],
-                &item["price"]["unit"]
-            ),
-            (&json!(249), &json!(1.0), &json!("l"))
-        );
-        assert_eq!(price_item(&foods, id, priced).await.0, StatusCode::OK);
-        assert_eq!(
-            price_item(
-                &foods,
-                id,
-                json!({"requestId": "price-milk-1", "cents": 259})
-            )
-            .await
-            .0,
-            StatusCode::CONFLICT
-        );
-        assert_eq!(
-            price_item(
-                &foods,
-                id,
-                json!({"requestId": "price-milk-2", "cents": 259})
-            )
-            .await
-            .0,
-            StatusCode::CONFLICT,
-            "one price per item"
-        );
-        assert_eq!(
-            price_item(
-                &foods,
-                "nope",
-                json!({"requestId": "price-nope-1", "cents": 1})
-            )
-            .await
-            .0,
-            StatusCode::NOT_FOUND
-        );
-
-        // Renaming moves the price to the new name's ingredient.
-        let (status, renamed) =
-            patch_item(&foods, id, json!({"version": 1, "name": "Whole milk"})).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(renamed["price"]["ingredientId"], "whole-milk");
-
-        // Listed under /v1/prices, newest first; removing the item keeps the price.
-        assert_eq!(
-            remove(State(foods.clone()), Path(id.to_owned()))
-                .await
-                .unwrap(),
-            StatusCode::NO_CONTENT
-        );
-        let listed = prices_listed(&foods, false).await;
-        assert_eq!(
-            listed
-                .iter()
-                .map(|p| (
-                    p["ingredientName"].as_str().unwrap(),
-                    p["origin"].as_str().unwrap(),
-                    p["current"].as_bool().unwrap()
-                ))
-                .collect::<Vec<_>>(),
-            [
-                ("whole milk", "pantryItem", true),
-                ("tomato paste", "pantryAdd", true)
-            ]
-        );
-        assert_eq!(listed[0]["pantryItemName"], "Whole milk");
-
-        // A mistaken price: soft delete, then restore.
-        let price_id = listed[1]["id"].as_str().unwrap().to_owned();
-        let db = foods.db().clone();
-        assert_eq!(
-            crate::prices::remove(State(db.clone()), Path(price_id.clone()))
-                .await
-                .unwrap(),
-            StatusCode::NO_CONTENT
-        );
-        assert_eq!(prices_listed(&foods, false).await.len(), 1);
-        let all = prices_listed(&foods, true).await;
-        assert_eq!((all.len(), &all[1]["current"]), (2, &json!(false)));
-        crate::prices::restore(State(db), Path(price_id))
-            .await
-            .unwrap();
-        assert_eq!(prices_listed(&foods, false).await.len(), 2);
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[tokio::test]
-    async fn a_deleted_price_can_be_replaced() {
-        let (foods, _off, path) = setup("pantry-reprice", Answer::Missing);
-        let (_, item) = post_item(
-            &foods,
-            json!({"requestId": "reprice-item", "name": "Milk", "quantity": 1, "unit": "l",
-                "location": "fridge", "price": {"cents": 9249}}),
-        )
-        .await;
-        let id = item["id"].as_str().unwrap();
-        let db = foods.db().clone();
-        let delete = async |price: &Value| {
-            let price = price["id"].as_str().unwrap().to_owned();
-            crate::prices::remove(State(db.clone()), Path(price)).await
-        };
-        let restore = async |price: &Value| {
-            let price = price["id"].as_str().unwrap().to_owned();
-            crate::prices::restore(State(db.clone()), Path(price)).await
-        };
-        let mistake = item["price"].clone();
-        delete(&mistake).await.unwrap();
-
-        let second = json!({"requestId": "reprice-second", "cents": 259});
-        let (status, item) = price_item(&foods, id, second.clone()).await;
-        assert_eq!(status, StatusCode::CREATED, "{item}");
-        assert_eq!(
-            (&item["price"]["cents"], &item["price"]["deletedAt"]),
-            (&json!(259), &Value::Null)
-        );
-        // Sending it again adds nothing, and there is still only one at a time.
-        assert_eq!(price_item(&foods, id, second).await.0, StatusCode::OK);
-        let third = json!({"requestId": "reprice-third", "cents": 269});
-        assert_eq!(
-            price_item(&foods, id, third.clone()).await.0,
-            StatusCode::CONFLICT
-        );
-
-        // The list shows the price that counts, and both stay in the history.
-        assert_eq!(listed(&foods, false).await[0]["price"]["cents"], 259);
-        assert_eq!(prices_listed(&foods, false).await.len(), 1);
-        assert_eq!(prices_listed(&foods, true).await.len(), 2);
-
-        // The mistake can't come back beside it, only instead of it.
-        let (status, message) = restore(&mistake).await.unwrap_err();
-        assert_eq!(status, StatusCode::CONFLICT, "{message}");
-        delete(&item["price"]).await.unwrap();
-        restore(&mistake).await.unwrap();
-        delete(&mistake).await.unwrap();
-        // Deleted twice, it can be priced a third time.
-        assert_eq!(price_item(&foods, id, third).await.0, StatusCode::CREATED);
-        let _ = std::fs::remove_file(path);
-    }
-
-    fn setup(name: &str, answer: Answer) -> (Foods, std::sync::Arc<Fake>, std::path::PathBuf) {
-        let (db, path) = temp_db(name);
-        let off = Fake::new(Source::OpenFoodFacts, answer);
-        (Foods::new(db, vec![off.clone()]), off, path)
-    }
-
-    #[tokio::test]
-    async fn scanned_items_are_prefilled_from_the_product() {
-        let (foods, off, path) = setup(
-            "pantry-scan",
-            Answer::Found(fetched(Source::OpenFoodFacts, "Rolled oats")),
-        );
-        let input = json!({
-            "requestId": "pantry-0001",
-            "barcode": "(01)00036000291452(17)270615",
-            "location": "pantry"
-        });
-        let (status, item) = post_item(&foods, input.clone()).await;
-        assert_eq!(status, StatusCode::CREATED);
-        assert_eq!(item["name"], "Rolled oats");
-        assert_eq!(item["quantity"], 400.0);
-        assert_eq!(item["unit"], "g");
-        assert_eq!(item["gtin"], "00036000291452");
-        assert!(item["productId"].is_string());
-        assert_eq!(item["expiresOn"], "2027-06-15", "from GS1 AI (17)");
-        assert_eq!(item["version"], 1);
-
-        let (status, retry) = post_item(&foods, input.clone()).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(retry["id"], item["id"]);
-        assert_eq!(off.calls(), 1, "a retry doesn't look the product up again");
-        let mut changed = input;
-        changed["location"] = json!("fridge");
-        assert_eq!(post_item(&foods, changed).await.0, StatusCode::CONFLICT);
-
-        // Typed values win over the product's.
-        let (status, typed) = post_item(
-            &foods,
-            json!({"requestId": "pantry-0002", "barcode": "036000291452", "name": "Oats (open bag)",
-                   "quantity": "0.25", "unit": "kg", "location": "pantry", "expiresOn": "2027-01-01"}),
-        )
-        .await;
-        assert_eq!(status, StatusCode::CREATED);
-        assert_eq!(
-            (
-                &typed["name"],
-                &typed["quantity"],
-                &typed["unit"],
-                &typed["expiresOn"]
-            ),
-            (
-                &json!("Oats (open bag)"),
-                &json!(0.25),
-                &json!("kg"),
-                &json!("2027-01-01")
-            )
-        );
-        drop(foods);
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[tokio::test]
-    async fn unknown_or_unreachable_barcodes_need_a_name() {
-        let (foods, off, path) = setup("pantry-unknown", Answer::Missing);
-        let scan =
-            |id: &str| json!({"requestId": id, "barcode": "4006381333931", "location": "pantry"});
-        let (status, _) = post_item(&foods, scan("pantry-0001")).await;
-        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-
-        let mut named = scan("pantry-0002");
-        named["name"] = json!("Mystery crackers");
-        named["quantity"] = json!(1);
-        named["unit"] = json!("box");
-        let (status, item) = post_item(&foods, named).await;
-        assert_eq!(status, StatusCode::CREATED);
-        assert_eq!(item["gtin"], "04006381333931");
-        assert!(item["productId"].is_null());
-
-        off.answer(Answer::Down);
-        let (status, _) = post_item(
-            &foods,
-            json!({"requestId": "pantry-0003",
-            "barcode": "96385074", "location": "pantry"}),
-        )
-        .await;
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-
-        let (status, garlic) = post_item(
-            &foods,
-            json!({"requestId": "pantry-0004",
-            "name": "Garlic", "quantity": 5, "unit": "Cloves", "location": "pantry"}),
-        )
-        .await;
-        assert_eq!(status, StatusCode::CREATED);
-        assert!(garlic["gtin"].is_null());
-        assert_eq!(garlic["unit"], "clove");
-
-        for bad in [
-            json!({"requestId": "pantry-0005", "name": "Garlic", "location": "pantry"}),
-            json!({"requestId": "pantry-0006", "name": "Garlic", "quantity": 1, "location": "pantry"}),
-            json!({"requestId": "pantry-0007", "quantity": 1, "unit": "each", "location": "pantry"}),
-            json!({"requestId": "pantry-0008", "name": "Eggs", "quantity": 6, "unit": "each",
-                   "location": "fridge", "expiresOn": "2027-02-30"}),
-            json!({"requestId": "short", "name": "Eggs", "quantity": 6, "unit": "each", "location": "fridge"}),
-        ] {
-            assert_eq!(
-                post_item(&foods, bad).await.0,
-                StatusCode::UNPROCESSABLE_ENTITY
-            );
-        }
-        drop(foods);
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[tokio::test]
-    async fn edits_need_the_current_version_and_use_converts_only_exact_units() {
-        let (foods, _, path) = setup("pantry-edit", Answer::Missing);
-        let (_, rice) = post_item(
-            &foods,
-            json!({"requestId": "pantry-0001", "name": "Rice",
-            "quantity": 1, "unit": "kg", "location": "pantry", "expiresOn": "2027-03-01"}),
-        )
-        .await;
-        let id = rice["id"].as_str().unwrap().to_owned();
-
-        let edit = json!({"version": 1, "quantity": 900, "unit": "g", "expiresOn": null});
-        let (status, edited) = patch_item(&foods, &id, edit.clone()).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(
-            (&edited["quantity"], &edited["unit"]),
-            (&json!(900.0), &json!("g"))
-        );
-        assert!(edited["expiresOn"].is_null());
-        assert_eq!(edited["version"], 2);
-        let (status, retried) = patch_item(&foods, &id, edit).await;
-        assert_eq!(
-            status,
-            StatusCode::OK,
-            "a repeated edit that already applied succeeds"
-        );
-        assert_eq!(retried["version"], 2);
-        let (status, _) =
-            patch_item(&foods, &id, json!({"version": 1, "location": "fridge"})).await;
-        assert_eq!(status, StatusCode::CONFLICT);
-
-        let used = json!({"requestId": "use-000001", "amount": 0.2, "unit": "kg"});
-        let (status, after) = use_some(&foods, &id, used.clone()).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(after["quantity"], 700.0);
-        assert_eq!(after["version"], 3);
-        let (_, again) = use_some(&foods, &id, used).await;
-        assert_eq!(again["quantity"], 700.0, "a retry doesn't subtract twice");
-        let (status, _) = use_some(
-            &foods,
-            &id,
-            json!({"requestId": "use-000001", "amount": 0.3, "unit": "kg"}),
-        )
-        .await;
-        assert_eq!(status, StatusCode::CONFLICT);
-
-        let refused = consume(
-            State(foods.clone()),
-            Path(id.clone()),
-            Json(
-                serde_json::from_value(
-                    json!({"requestId": "use-000002", "amount": 1, "unit": "cup"}),
-                )
-                .unwrap(),
-            ),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(
-            refused.0,
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "cups of rice need a density"
-        );
-        assert!(refused.1.contains("tracked in g"));
-        let (_, after) = use_some(
-            &foods,
-            &id,
-            json!({"requestId": "use-000003", "amount": 2, "unit": "lb"}),
-        )
-        .await;
-        assert_eq!(
-            after["quantity"], 0.0,
-            "using more than is left stops at zero"
-        );
-
-        let (status, _) = patch_item(&foods, "nope", json!({"version": 1, "quantity": 1})).await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
-        drop(foods);
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[tokio::test]
-    async fn removed_items_can_be_restored() {
-        let (foods, _, path) = setup("pantry-remove", Answer::Missing);
-        let (_, milk) = post_item(
-            &foods,
-            json!({"requestId": "pantry-0001", "name": "Milk",
-            "quantity": 1, "unit": "l", "location": "fridge", "expiresOn": "2026-12-09"}),
-        )
-        .await;
-        let (_, beans) = post_item(
-            &foods,
-            json!({"requestId": "pantry-0002", "name": "Black beans",
-            "quantity": 2, "unit": "can", "location": "pantry"}),
-        )
-        .await;
-        let id = milk["id"].as_str().unwrap().to_owned();
-        let order: Vec<_> = listed(&foods, false)
-            .await
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|item| item["name"].clone())
-            .collect();
-        assert_eq!(
-            order,
-            [json!("Milk"), json!("Black beans")],
-            "soonest expiry first"
-        );
-
-        assert_eq!(
-            remove(State(foods.clone()), Path(id.clone())).await,
-            Ok(StatusCode::NO_CONTENT)
-        );
-        let visible = listed(&foods, false).await;
-        assert_eq!(visible.as_array().unwrap().len(), 1);
-        assert_eq!(visible[0]["id"], beans["id"]);
-        let all = listed(&foods, true).await;
-        assert!(
-            all.as_array()
-                .unwrap()
-                .iter()
-                .any(|item| item["id"] == milk["id"] && item["deletedAt"].is_string())
-        );
-        let (status, _) = patch_item(&foods, &id, json!({"version": 1, "quantity": 0.5})).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "restore before editing");
-        let (status, _) = use_some(
-            &foods,
-            &id,
-            json!({"requestId": "use-000001", "amount": 100, "unit": "ml"}),
-        )
-        .await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
-
-        assert_eq!(
-            restore(State(foods.clone()), Path(id.clone())).await,
-            Ok(StatusCode::NO_CONTENT)
-        );
-        let (status, used) = use_some(
-            &foods,
-            &id,
-            json!({"requestId": "use-000002", "amount": 250, "unit": "ml"}),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(used["quantity"], 0.75);
-        assert!(used["deletedAt"].is_null());
-        assert_eq!(
-            remove(State(foods.clone()), Path("nope".into()))
-                .await
-                .unwrap_err()
-                .0,
-            StatusCode::NOT_FOUND
-        );
-        drop(foods);
-        let _ = std::fs::remove_file(path);
-    }
-}
+pub mod tests;

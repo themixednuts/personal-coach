@@ -7,10 +7,19 @@ import { assert, describe, it } from '@effect/vitest';
 import { Effect, Schema, SchemaAST } from 'effect';
 import { HealthStatus, Weights } from './body.js';
 import { CareerSummary, Lead } from './career.js';
-import { BarcodeLookup, Diary, Goal, Pantry, Preferences } from './food.js';
+import {
+	BarcodeLookup,
+	Diary,
+	Goal,
+	Pantry,
+	PantryHistory,
+	PantryPast,
+	Preferences,
+	ShoppingList
+} from './food.js';
 import { HealthReceived, HealthWorkouts } from './health.js';
 import { MediaList } from './media.js';
-import { CookRecipe, Dishes, RecipeDetail, SuggestPage } from './recipes.js';
+import { Cook, CookRecipe, Dishes, RecipeDetail, SuggestPage } from './recipes.js';
 import { Agenda, Week } from './today.js';
 import {
 	ActiveSession,
@@ -46,10 +55,14 @@ const contracts: [Schema.Codec<unknown, unknown>, ...string[]][] = [
 	[Dishes, 'recipes-dishes.json'],
 	[RecipeDetail, 'recipe.json', 'recipe-sparse.json'],
 	[CookRecipe, 'cooking-recipe.json', 'cooking-recipe-sparse.json'],
+	[Cook, 'cooking-cook.json'],
 	[MediaList, 'media.json'],
 	[CareerSummary, 'career-summary.json'],
 	[Lead, 'career-lead.json', 'career-lead-sparse.json'],
 	[Pantry, 'pantry.json'],
+	[PantryHistory, 'pantry-history.json'],
+	[PantryPast, 'pantry-past.json'],
+	[ShoppingList, 'shopping.json'],
 	[Preferences, 'preferences.json', 'preferences-unset.json'],
 	[BarcodeLookup, 'foods-barcode.json', 'foods-barcode-sparse.json', 'foods-barcode-unknown.json'],
 	[Plan, 'fitness-plan.json', 'fitness-plan-unset.json'],

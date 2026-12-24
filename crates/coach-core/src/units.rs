@@ -95,6 +95,7 @@ pub struct Quantity(i64);
 
 impl Quantity {
     pub const ZERO: Self = Self(0);
+    pub const ONE: Self = Self(1000);
     const MAX_MILLI: i64 = 1_000_000_000_000;
 
     pub fn from_milli(milli: i64) -> Option<Self> {
@@ -173,7 +174,13 @@ impl<'de> Deserialize<'de> for Quantity {
                 .parse::<f64>()
                 .map_err(|_| de::Error::custom("enter a number"))?,
         };
-        Self::from_f64(value).ok_or_else(|| de::Error::custom("enter a number of zero or more"))
+        let amount = Self::from_f64(value)
+            .ok_or_else(|| de::Error::custom("enter a number of zero or more"))?;
+        // Something can't become nothing by rounding.
+        if value > 0.0 && amount.is_zero() {
+            return Err(de::Error::custom("enter at least 0.001"));
+        }
+        Ok(amount)
     }
 }
 
@@ -230,5 +237,6 @@ mod tests {
         assert_eq!(parsed.milli(), 1250);
         assert_eq!(serde_json::to_string(&parsed).unwrap(), "1.25");
         assert!(serde_json::from_str::<Quantity>("\"lots\"").is_err());
+        assert!(serde_json::from_str::<Quantity>("0.0004").is_err());
     }
 }
