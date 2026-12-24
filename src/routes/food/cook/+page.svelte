@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { enhance, type SubmitFunction } from '$app/forms';
 	import { page } from '$app/state';
-	import { CookingPot, Link, Search, SlidersHorizontal } from '@lucide/svelte';
+	import { CookingPot, Link, Search, SlidersHorizontal, X } from '@lucide/svelte';
 	import DishCard from '#lib/kitchen/DishCard.svelte';
 	import { costText, macroFitText, meals, recipeFacts, type Meal, type Suggestion } from '#lib/recipes.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
@@ -23,14 +23,16 @@
 	const mealLabel: Record<string, string> = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snack' };
 
 	/** The Cook view's URL with one filter changed; filters reset the page. */
-	function cookHref(change: { meal?: Meal | null; now?: boolean; quick?: boolean; from?: number }) {
+	function cookHref(change: { meal?: Meal | null; now?: boolean; quick?: boolean; from?: number; uses?: null }) {
 		const next = {
 			meal: change.meal !== undefined ? change.meal : filters.meal,
 			now: change.now ?? filters.cookNow,
 			quick: change.quick ?? !!filters.quick,
-			from: change.from ?? filters.offset
+			from: change.from ?? filters.offset,
+			uses: change.uses === null ? null : filters.uses
 		};
 		const query = new URLSearchParams();
+		if (next.uses) query.set('uses', next.uses);
 		if (next.meal) query.set('meal', next.meal);
 		if (next.now) query.set('now', '1');
 		if (next.quick) query.set('quick', '30');
@@ -134,6 +136,9 @@
 	</div>
 
 	<nav class="pc-chips is-scroll filters" aria-label="Filters">
+		{#if data.usesName}
+			<a class="pc-chip" href={cookHref({ uses: null, from: 0 })} aria-current="true" aria-label="With {data.usesName}: show every dish" data-sveltekit-noscroll data-sveltekit-replacestate>With {data.usesName.toLowerCase()}<X size={14} aria-hidden="true" /></a>
+		{/if}
 		{#each meals as meal (meal)}
 			{@render chip(cookHref({ meal: shownMeal === meal ? null : meal, from: 0 }), mealLabel[meal], shownMeal === meal)}
 		{/each}
@@ -156,6 +161,12 @@
 			<p class="pc-empty__title">Suggestions are unavailable</p>
 			<p class="pc-empty__body">The recipe service didn't answer.</p>
 			<div class="pc-actions"><a class="pc-btn" href={page.url.pathname + page.url.search}>Try again</a></div>
+		</div>
+	{:else if data.usesName && !suggestions.total}
+		<div class="pc-empty is-row">
+			<span class="pc-empty__icon"><CookingPot size={24} aria-hidden="true" /></span>
+			<p class="pc-empty__title">No dish here needs {data.usesName.toLowerCase()}</p>
+			<div class="pc-actions"><a class="pc-btn" href={cookHref({ uses: null, meal: null, now: false, quick: false, from: 0 })}>Show every dish</a></div>
 		</div>
 	{:else if !ranked}
 		<!-- Nothing matches the pantry yet, so an order would mean nothing. -->

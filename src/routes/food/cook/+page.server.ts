@@ -1,5 +1,6 @@
 import { fail } from '@sveltejs/kit';
 import { Effect, Schema } from 'effect';
+import { foods } from '#lib/kitchen/shelf.js';
 import { whenAvailable } from '#lib/server/effect/errors.js';
 import { decodeRequest } from '#lib/server/effect/form.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
@@ -17,13 +18,25 @@ export const load: PageServerLoad = async (event) => {
 	const meal = meals.find((m) => m === url.searchParams.get('meal')) ?? null;
 	const cookNow = url.searchParams.get('now') === '1';
 	const quick = url.searchParams.get('quick') === '30' ? 30 : null;
+	/** Only dishes that use this food (its `foodKey`). */
+	const uses = (url.searchParams.get('uses') ?? '').slice(0, 80) || null;
 	const offset = Math.max(0, Math.min(500, Number(url.searchParams.get('from')) || 0));
 	// Null renders each part's "unavailable" state; drift still fails loudly.
 	const [suggestions, pantry, staples] = await runLoad(
 		event,
 		Effect.all(
 			[
-				whenAvailable(suggest({ meal, cookNow, maxMinutes: quick, offset, limit: 8 })),
+				whenAvailable(
+					suggest({
+						// A food in hand goes in any meal.
+						meal: meal ?? (uses ? 'any' : null),
+						uses: uses ? [uses] : [],
+						cookNow,
+						maxMinutes: quick,
+						offset,
+						limit: 8
+					})
+				),
 				whenAvailable(listPantry),
 				whenAvailable(readStaples)
 			],
@@ -33,10 +46,12 @@ export const load: PageServerLoad = async (event) => {
 	return {
 		today: today(),
 		requestId: crypto.randomUUID(),
-		pantryCount: pantry?.length ?? null,
+		pantryCount: pantry ? foods(pantry).length : null,
 		staples,
 		suggestions,
-		filters: { meal, cookNow, quick, offset }
+		filters: { meal, cookNow, quick, offset, uses },
+		/** What the pantry calls it. */
+		usesName: uses && (pantry?.find((item) => item.foodKey === uses)?.name ?? uses)
 	};
 };
 

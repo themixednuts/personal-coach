@@ -1,121 +1,128 @@
 <script lang="ts">
 	import { enhance, type SubmitFunction } from '$app/forms';
 	import { invalidate } from '$app/navigation';
-	import { ChevronLeft, ChevronRight, Minus, Package, Plus, Refrigerator, ScanBarcode, Search, ShoppingCart, Snowflake, X } from '@lucide/svelte';
+	import { ChevronRight, CookingPot, ListChecks, Package, Plus, Refrigerator, ScanBarcode, Search, ShoppingCart, Snowflake, X } from '@lucide/svelte';
 	import { monthDay, noon } from '#lib/dates.js';
-	import type { PantryItem } from '#lib/server/pantry.js';
-	import { capital, unitFor } from '#lib/text.js';
-	import { postAction } from '#lib/ui/action.js';
+	import { amountText } from '#lib/kitchen/amounts.js';
+	import BatchControls from '#lib/kitchen/BatchControls.svelte';
+	import { Changes, refreshKitchen } from '#lib/kitchen/changes.svelte.js';
+	import { due, foods, isGone, leftoverDays, placeLabel, places, sameFood, soonest, totalText, type Food } from '#lib/kitchen/shelf.js';
+	import type { PantryItem, PastItem } from '#lib/server/pantry.js';
+	import { BackSheet } from '#lib/sheets/back.svelte.js';
+	import { capital } from '#lib/text.js';
+	import { postAction, problemText } from '#lib/ui/action.js';
 	import BarcodeScanner from '#lib/ui/BarcodeScanner.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
 
 	/**
-	 * Food · Pantry (StPantry): shelves of what is on hand (Use soon first, then by place), one
-	 * item sheet to step or use up, Add to pantry, and the staples left out of suggestions.
-	 * TODO(server): items have no category (Protein, Produce, …), so shelves follow the place.
+	 * Food · Pantry (StPantry): shelves with one tile per food. What to use soon comes first, with
+	 * dishes that use it. A tile opens the food to correct it; Add takes a scan, typed lines, what
+	 * was added before and what Money says was bought.
 	 */
 	let { data, form }: PageProps = $props();
 
-	const places = [
-		{ id: 'fridge', label: 'Fridge', icon: Refrigerator },
-		{ id: 'freezer', label: 'Freezer', icon: Snowflake },
-		{ id: 'pantry', label: 'Pantry', icon: Package }
-	] as const;
-	const iconFor = (item: PantryItem) => places.find((p) => p.id === item.location)?.icon ?? Package;
-	const measured = new Set(['g', 'kg', 'mg', 'ml', 'l', 'oz', 'lb', 'fl oz', 'cup', 'cups', 'tbsp', 'tsp']);
-	const countable = (item: { quantity: number | null; unit: string }): item is { quantity: number; unit: string } => Number.isInteger(item.quantity) && !measured.has(item.unit.toLowerCase());
-	const qty = (n: number) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(n);
-	// "item", "each" (and the older "whole") are plain counts: "3", not "3 items".
-	const bare = (unit: string) => unit === 'item' || unit === 'whole' || unit === 'each';
-	const amount = (item: { quantity: number | null; unit: string }) =>
-		item.quantity === null ? 'Some' : bare(item.unit)
-			? qty(item.quantity)
-			: `${qty(item.quantity)} ${measured.has(item.unit.toLowerCase()) || item.quantity === 1 || item.unit.endsWith('s') ? unitFor(item.quantity, item.unit) : `${item.unit}s`}`;
-
-	const dayMs = 86_400_000;
-	function expiry(on: string | null) {
-		if (!on) return null;
-		const days = Math.round((Date.parse(`${on}T00:00:00Z`) - Date.parse(`${data.today}T00:00:00Z`)) / dayMs);
-		if (days < 0) return { text: 'Expired', soon: true };
-		if (days === 0) return { text: 'Expires today', soon: true };
-		if (days === 1) return { text: 'Expires tomorrow', soon: true };
-		// "Use soon" is within 3 days (and anything expired).
-		if (days <= 3) return { text: `Expires in ${days} days`, soon: true };
-		if (days <= 5) return { text: `Expires in ${days} days`, soon: false };
-		return { text: `Expires ${monthDay(noon(on))}`, soon: false };
-	}
+	const icons = { fridge: Refrigerator, freezer: Snowflake, pantry: Package };
+	/** A shelf longer than this shows whole on request. */
+	const shelfLength = 9;
+	const changes = new Changes();
 
 	// ---- Search (server-side without JavaScript, live with it) ----
 	let typed = $state<string | null>(null);
 	const query = $derived((typed ?? data.q).trim().toLowerCase());
 	const shown = $derived((data.pantry ?? []).filter((i) => !query || i.name.toLowerCase().includes(query)));
+	const soon = $derived(foods(shown).filter((food) => soonest(food.batches, data.today)?.soon));
 	const shelves = $derived([
-		{ id: 'soon', label: 'Use soon', items: shown.filter((i) => expiry(i.expiresOn)?.soon) },
-		...places.map((p) => ({ id: p.id, label: p.label, items: shown.filter((i) => i.location === p.id) }))
+		{ id: 'soon', label: 'Use soon', foods: soon },
+		...places.map((p) => ({ ...p, foods: foods(shown.filter((i) => i.location === p.id)).sort((a, b) => a.name.localeCompare(b.name)) }))
 	]);
-	let mounted = $state(false);
-	$effect(() => {
-		mounted = true;
-	});
-	const scroll = (event: MouseEvent, step: 1 | -1) =>
-		(event.currentTarget as HTMLElement).closest('section')?.querySelector('.pc-shelf')?.scrollBy({ left: step * 216 });
+	const names = $derived(new Map(soon.map((food) => [food.batches[0].foodKey, food.name])));
 
-	// ---- One item sheet ----
+	// ---- What ran out lately ----
+	const listed = $derived(new Set(data.toBuy?.map((line) => line.foodKey)));
+	const lately = $derived.by(() => {
+		const from = Date.parse(`${data.today}T00:00:00Z`) - 14 * 86_400_000;
+		const inStock = new Set(foods(data.pantry ?? []).map((food) => food.key));
+		const gone = new Map<string, PantryItem>();
+		for (const item of shown) {
+			const key = item.foodKey ?? item.id;
+			if (!isGone(item) || item.cookId || inStock.has(key) || Date.parse(item.updatedAt) < from) continue;
+			if ((gone.get(key)?.updatedAt ?? '') < item.updatedAt) gone.set(key, item);
+		}
+		return [...gone.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+	});
+
+	// ---- One food ----
 	let picked = $state<string | null>(null);
-	let itemOpen = $state(false);
+	const itemSheet = new BackSheet('pantry-item');
 	const item = $derived(data.pantry?.find((i) => i.id === (picked ?? data.item)) ?? null);
+	const batches = $derived(item && data.pantry ? sameFood(data.pantry, item).filter((batch) => !isGone(batch)) : []);
 	function open(event: MouseEvent, id: string) {
 		event.preventDefault();
 		picked = id;
-		itemOpen = true;
+		itemSheet.open = true;
 	}
-
-	/** Stepping below one and "Used up" both remove the item, with Undo. */
-	const change =
-		(target: { id: string; name: string }): SubmitFunction =>
-		() =>
-			async ({ result, update }) => {
-				await update({ reset: false });
-				if (result.type !== 'success')
-					return showToast(String((result as { data?: { message?: string } }).data?.message ?? "Couldn't update the item."));
-				if (!result.data?.removed) return;
-				itemOpen = false;
-				showToast(`Removed ${capital(target.name)}.`, {
-					label: 'Undo',
-					run: async () => {
-						await postAction('?/restore', { id: target.id });
-						await invalidate('coach:kitchen');
-					}
-				});
-			};
+	const onList = $derived(!!item?.foodKey && listed.has(item.foodKey));
+	const facts = (batch: PantryItem) => [amountText(batch), placeLabel(batch.location), due(batch, data.today)?.text].filter(Boolean).join(' · ');
 
 	// ---- Add ----
-	let adding = $state(false);
-	let addOpen = $state(false);
-	let barcode = $state('');
-	const draft = $derived(form?.add);
-	// Quick unit chips fill the Unit field. It's cleared after a scan, so the product's own unit applies.
-	const units = ['item', 'g', 'oz', 'lb', 'can', 'pack'];
-	let unit = $derived(draft?.unit ?? 'item');
-	const add: SubmitFunction = ({ formData }) => {
-		adding = true;
-		const name = String(formData.get('name') ?? '').trim();
-		return async ({ result, update }) => {
-			try {
-				await update();
-				if (result.type === 'success') {
-					addOpen = false;
-					barcode = '';
-					const added = result.data?.added as { name?: string } | undefined;
-					showToast(`Added ${capital(added?.name ?? name)}.`);
-				}
-			} finally {
-				adding = false;
-			}
-		};
+	const addSheet = new BackSheet('add-item');
+	const draftKey = 'coach:pantry-add';
+	const draft = $derived(form && 'add' in form ? form.add : null);
+	const single = $derived(form && 'item' in form && form.item && 'message' in form.item ? form.item : null);
+	let lines = $state('');
+	let addedNow = $state<string[]>([]);
+	const added = $derived([...addedNow, ...data.added].flatMap((id) => data.pantry?.find((i) => i.id === id) ?? []));
+	/** A scanned barcode no source knows: it only needs a name. */
+	let unknown = $state<{ code: string; message: string } | null>(null);
+	let scanning = $state(false);
+	// What was typed outlives a reload.
+	$effect(() => {
+		lines = sessionStorage.getItem(draftKey) ?? '';
+	});
+	function keep(event: Event) {
+		lines = (event.currentTarget as HTMLTextAreaElement).value;
+		sessionStorage.setItem(draftKey, lines);
+	}
+	const justAdded = (changed: unknown) => {
+		const items = ((changed as { added?: PantryItem[] }).added ?? []).map((i) => i.id);
+		addedNow = [...items, ...addedNow.filter((id) => !items.includes(id))];
 	};
+	const typedAdded = (changed: unknown) => {
+		justAdded(changed);
+		lines = '';
+		sessionStorage.removeItem(draftKey);
+	};
+	/** The line being typed was added as it was last time; the ones before it stay. */
+	function finishLine() {
+		lines = lines.slice(0, lines.lastIndexOf('\n') + 1);
+		sessionStorage.setItem(draftKey, lines);
+	}
+	async function scanned(code: string) {
+		if (scanning) return;
+		scanning = true;
+		unknown = null;
+		const result = await postAction('?/addItem', { barcode: code, requestId: crypto.randomUUID() });
+		const refreshed = await refreshKitchen();
+		scanning = false;
+		if (result.type === 'success') return justAdded(result.data);
+		const reason = result.type === 'failure' && (result.data?.item as { message?: string } | undefined)?.message;
+		if (reason) unknown = { code, message: reason };
+		else showToast(problemText(result, refreshed, "Couldn't look up that barcode. Try again."));
+	}
+	async function takeOut(id: string, name: string) {
+		const result = await postAction('?/remove', { id });
+		const refreshed = await refreshKitchen();
+		if (result.type !== 'success') return showToast(problemText(result, refreshed, "Couldn't remove it. Try again."));
+		addedNow = addedNow.filter((other) => other !== id);
+		showToast(`Took ${name} out again.`);
+	}
+	// Added before: what the line being typed could be, else what isn't in the kitchen now.
+	const typing = $derived(lines.split('\n').at(-1)!.replace(/^[\d.,/ ]+/, '').trim().toLowerCase());
+	const again = $derived(
+		(data.past ?? []).filter((p) => (typing ? p.name.toLowerCase().includes(typing) : !p.inKitchen)).slice(0, typing ? 3 : 6)
+	);
 
 	// ---- Staples ----
 	const staplesSubmit: SubmitFunction = () => async ({ result, update }) => {
@@ -124,11 +131,33 @@
 		if (result.type === 'failure' && result.status === 409) await invalidate('coach:kitchen');
 		if (result.type === 'failure') showToast(String((result.data?.staples as { message?: string } | undefined)?.message ?? "Couldn't save staples."));
 	};
-	const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
-	const qtyText = (n: number) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 }).format(n);
 </script>
 
 <svelte:head><title>Pantry · Food</title></svelte:head>
+
+{#snippet tile(food: Food)}
+	{@const first = food.batches[0]}
+	{@const Icon = icons[first.location]}
+	{@const when = soonest(food.batches, data.today)}
+	<li>
+		<a class="pc-product" href="?item={encodeURIComponent(first.id)}#pantry-item" onclick={(e) => open(e, first.id)}>
+			<span class="pc-product__img">
+				<Icon size={22} strokeWidth={1.7} aria-hidden="true" />
+				{#if when?.soon}<span class="pc-dot pc-dot--soon"></span>{/if}
+			</span>
+			<span class="pc-product__name" class:is-long={/\S{13}/.test(food.name)} title={capital(food.name)}>{capital(food.name)}</span>
+			<span class="pc-product__qty">{capital(totalText(food.batches))}{when ? ` · ${when.text}` : ''}</span>
+		</a>
+	</li>
+{/snippet}
+
+{#snippet asBefore(p: PastItem)}
+	<input type="hidden" name="requestId" value={data.requestId} />
+	<input type="hidden" name="name" value={p.name} />
+	{#if p.quantity !== null}<input type="hidden" name="quantity" value={p.quantity} />{/if}
+	<input type="hidden" name="unit" value={p.unit} />
+	<input type="hidden" name="location" value={p.location} />
+{/snippet}
 
 <div class="page pantry">
 <div class="pc-cols"><div>
@@ -140,6 +169,10 @@
 		</form>
 		<a class="pc-iconbtn is-filled" href="#add-item" aria-label="Add to pantry or scan a barcode"><ScanBarcode size={20} aria-hidden="true" /></a>
 	</div>
+	<nav class="tools" aria-label="Kitchen">
+		<a class="pc-btn" href="/food/shopping"><ShoppingCart size={16} aria-hidden="true" />Shopping list{#if data.toBuy?.length}<span class="pc-num count">{data.toBuy.length}</span>{/if}</a>
+		{#if data.pantry?.some((i) => !isGone(i))}<a class="pc-btn" href="/food/pantry/check"><ListChecks size={16} aria-hidden="true" />Check shelves</a>{/if}
+	</nav>
 
 	{#if data.pantry === null}
 		<div class="pc-empty is-row">
@@ -148,48 +181,66 @@
 			<p class="pc-empty__body">The pantry service didn't answer.</p>
 			<div class="pc-actions"><a class="pc-btn" href="/food/pantry">Try again</a></div>
 		</div>
-	{:else if data.pantry.length === 0}
+	{:else if !data.pantry.some((i) => !isGone(i))}
 		<div class="pc-empty is-row">
 			<span class="pc-empty__icon"><Package size={24} aria-hidden="true" /></span>
-			<p class="pc-empty__title">Nothing in your pantry yet</p>
+			<p class="pc-empty__title">Nothing in your pantry</p>
 			<p class="pc-empty__body">Scan or add what you have. Cook ranks dishes by it.</p>
 			<div class="pc-actions"><a class="pc-btn pc-btn--primary" href="#add-item">Add to pantry</a></div>
 		</div>
-	{:else if !shown.length}
+	{:else if !shelves.some((shelf) => shelf.foods.length)}
 		<p class="pc-section-note none" role="status">Nothing in your pantry matches “{query}”.</p>
 	{:else}
 		{#each shelves as shelf (shelf.id)}
-			{#if shelf.items.length}
+			{#if shelf.foods.length}
+				{@const whole = !!query || data.all === shelf.id}
 				<section aria-labelledby="{shelf.id}-h">
 					<div class="pc-sh">
 						<h2 class="pc-sh__title" id="{shelf.id}-h">{shelf.label}</h2>
-						<span class="pc-sh__meta">{shelf.items.length}</span>
-						{#if mounted && shelf.items.length > 3}
-							<span class="shelf-nav">
-								<button class="pc-iconbtn is-sm" onclick={(e) => scroll(e, -1)} aria-label="Scroll {shelf.label} back"><ChevronLeft size={18} aria-hidden="true" /></button>
-								<button class="pc-iconbtn is-sm" onclick={(e) => scroll(e, 1)} aria-label="Scroll {shelf.label} on"><ChevronRight size={18} aria-hidden="true" /></button>
-							</span>
-						{/if}
+						{#if shelf.foods.length > shelfLength && !query}
+							<a class="pc-sh__meta" href={whole ? '/food/pantry' : `?all=${shelf.id}#${shelf.id}-h`} data-sveltekit-noscroll>{whole ? 'Show fewer' : `Show all ${shelf.foods.length}`}</a>
+						{:else}<span class="pc-sh__meta">{shelf.foods.length}</span>{/if}
 					</div>
-					<ul class="pc-shelf" aria-labelledby="{shelf.id}-h">
-						{#each shelf.items as it (it.id)}
-							{@const Icon = iconFor(it)}
-							{@const exp = expiry(it.expiresOn)}
-							<li>
-								<a class="pc-product" href="?item={encodeURIComponent(it.id)}#pantry-item" onclick={(e) => open(e, it.id)}>
-									<span class="pc-product__img">
-										<Icon size={22} strokeWidth={1.7} aria-hidden="true" />
-										{#if exp?.soon}<span class="pc-dot pc-dot--soon"></span>{/if}
-									</span>
-									<span class="pc-product__name" class:is-long={/\S{13}/.test(it.name)} title={capital(it.name)}>{capital(it.name)}</span>
-									<span class="pc-product__qty">{amount(it)}{exp?.soon ? ` · ${exp.text.toLowerCase()}` : ''}</span>
-								</a>
-							</li>
-						{/each}
+					<ul class="pc-shelf" class:whole aria-labelledby="{shelf.id}-h">
+						{#each whole ? shelf.foods : shelf.foods.slice(0, shelfLength) as food (food.key)}{@render tile(food)}{/each}
 					</ul>
+					{#if shelf.id === 'soon' && data.dishes.length && !query}
+						<ul class="pc-card is-flush pc-list dishes" aria-label="Dishes that use them">
+							{#each data.dishes as dish (dish.id)}
+								<li>
+									<a class="pc-row" href="/food/recipes/{encodeURIComponent(dish.id)}">
+										<span class="pc-row__lead"><CookingPot size={20} aria-hidden="true" /></span>
+										<span class="pc-row__body">
+											<span class="pc-row__title">{dish.name}</span>
+											<span class="pc-row__meta">Uses {dish.uses.map((key) => names.get(key)?.toLowerCase() ?? key).join(', ')} · {dish.have} of {dish.need} on hand</span>
+										</span>
+										<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
+									</a>
+								</li>
+							{/each}
+						</ul>
+					{/if}
 				</section>
 			{/if}
 		{/each}
+	{/if}
+	{#if lately.length}
+		<details class="pc-card gone">
+			<summary>Ran out lately <span class="pc-num">{lately.length}</span></summary>
+			<ul class="pc-list">
+				{#each lately as it (it.id)}
+					<li class="pc-row">
+						<a class="pc-row__body" href="/food/pantry/{encodeURIComponent(it.id)}"><span class="pc-row__title">{capital(it.name)}</span></a>
+						{#if it.foodKey && listed.has(it.foodKey)}<span class="pc-row__trail">On the list</span>{:else}
+							<form method="POST" action="?/ranOut" use:enhance={changes.submit()}>
+								<input type="hidden" name="requestId" value={data.requestId} />
+								<button class="pc-btn pc-btn--sm" name="name" value={it.name} aria-label="Add {it.name} to the shopping list">Add to list</button>
+							</form>
+						{/if}
+					</li>
+				{/each}
+			</ul>
+		</details>
 	{/if}
 
 	</div><div>
@@ -223,143 +274,177 @@
 		</section>
 	{/if}
 
-	<section aria-labelledby="shop-h">
-		<div class="pc-sh"><h2 class="pc-sh__title" id="shop-h">Shopping list</h2><span class="pc-sh__meta">not available yet</span></div>
-		<!-- TODO(server): no shopping list endpoint. -->
-		<div class="pc-card shop">
-			<span class="pc-thumb is-sm"><ShoppingCart size={20} aria-hidden="true" /></span>
-			<p class="pc-callout">A dish's missing ingredients can't be saved to a list yet. Each dish shows what is missing and its known prices.</p>
-		</div>
-	</section>
 	</div></div>
 </div>
 
-<Sheet id="pantry-item" title={item ? capital(item.name) : 'Item'} bind:open={itemOpen} initiallyOpen={!!data.item}>
-	{#if item}
-		{@const exp = expiry(item.expiresOn)}
-		<dl class="pc-card is-flush">
-			<div class="pc-row is-fact"><dt class="pc-row__meta">Amount</dt><dd>{amount(item)}</dd></div>
-			<div class="pc-row is-fact"><dt class="pc-row__meta">Kept in</dt><dd>{places.find((p) => p.id === item.location)?.label}</dd></div>
-			<div class="pc-row is-fact"><dt class="pc-row__meta">Expiry</dt><dd class:soon={exp?.soon}>{exp?.text ?? 'Not set'}</dd></div>
-			<div class="pc-row is-fact">
-				<dt class="pc-row__meta">Paid</dt>
-				<dd>
-					{#if item.price?.deletedAt}Removed{:else if item.price}{dollars(item.price.cents)} for {qtyText(item.price.amount)}
-						{item.price.unit}{:else}Not recorded{/if}
-				</dd>
-			</div>
-		</dl>
-		{#if !item.price || item.price.deletedAt}
-			<!-- Only a real price paid; it prices recipes that need this ingredient (Wave 2A). -->
-			<form class="price-form" method="POST" action="?/price" use:enhance={change(item)}>
-				<input type="hidden" name="id" value={item.id} />
-				<input type="hidden" name="requestId" value={data.requestId} />
-				<label class="pc-field">
-					<span>Price paid ($)</span>
-					<input class="pc-num" name="price" type="number" inputmode="decimal" min="0.01" step="0.01" required placeholder="1.29" />
-				</label>
-				<button class="pc-btn">Save price</button>
-			</form>
-			{#if form && 'price' in form && form.price?.message}<p class="error" role="alert">{form.price.message}</p>{/if}
-		{/if}
-		<div class="item-actions">
-			{#if countable(item)}
-				<form class="stepper" method="POST" action="?/step" use:enhance={change(item)}>
-					<input type="hidden" name="id" value={item.id} />
-					<input type="hidden" name="version" value={item.version} />
-					<!-- The last one goes with Used up below, so the minus stops at one. -->
-					<button class="pc-iconbtn" name="quantity" value={item.quantity - 1} disabled={item.quantity <= 1} aria-label="One less {item.name}">
-						<Minus size={18} aria-hidden="true" />
-					</button>
-					<span class="count pc-num">{amount(item)}</span>
-					<button class="pc-iconbtn" name="quantity" value={item.quantity + 1} aria-label="One more {item.name}"><Plus size={18} aria-hidden="true" /></button>
+<Sheet id="pantry-item" title={item ? capital(item.name) : 'Item'} bind:open={itemSheet.open} initiallyOpen={!!data.item} closeLabel="Done">
+	{#if item && !batches.length}
+		<div class="over" role="status">
+			<p class="pc-callout">None left.{onList ? ' It is on your shopping list.' : ''}</p>
+			{#if !item.cookId && !onList}
+					<form method="POST" action="?/ranOut" use:enhance={changes.submit()}>
+						<input type="hidden" name="requestId" value={data.requestId} />
+						<button class="pc-btn pc-btn--lg pc-btn--primary" name="name" value={item.name}>Add to shopping list</button>
+					</form>
+			{/if}
+			{#if item.lastEvent}
+				<form method="POST" action="?/undo" use:enhance={changes.submit()}>
+					<input type="hidden" name="requestId" value={data.requestId} />
+					<button class="pc-btn pc-btn--lg" name="event" value={item.lastEvent}>Undo</button>
 				</form>
 			{/if}
-			<form method="POST" action="?/remove" use:enhance={change(item)}>
-				<input type="hidden" name="id" value={item.id} />
-				<button class="pc-btn pc-btn--lg used">Used up</button>
-			</form>
+		</div>
+	{:else if item}
+		{#each batches as batch, i (batch.id)}
+			{#if batches.length === 1}
+				<p class="pc-section-note facts">{facts(batch)}</p>
+				<BatchControls item={batch} requestId={data.requestId} {changes} />
+			{:else}
+				<details class="pc-card batch" name="batch" open={i === 0}>
+					<summary>{capital(facts(batch))}</summary>
+					<BatchControls item={batch} requestId={data.requestId} {changes} />
+				</details>
+			{/if}
+		{/each}
+		{#if batches.some((batch) => due(batch, data.today)?.estimated)}
+			<p class="pc-footnote">No date of its own. <a href={leftoverDays.href} rel="noreferrer">{leftoverDays.source}</a>: leftovers keep {leftoverDays.from} to {leftoverDays.to} days in the fridge.</p>
+		{/if}
+		<div class="more">
+			{#if item.cookId}<a class="pc-btn" href="/food/pantry/{encodeURIComponent(item.id)}">Eat some</a>
+			{:else if item.foodKey}<a class="pc-btn" href="/food/cook?uses={encodeURIComponent(item.foodKey)}"><CookingPot size={16} aria-hidden="true" />Cook with it</a>{/if}
+			<a class="pc-btn pc-btn--plain" href="/food/pantry/{encodeURIComponent(item.id)}">Date and history</a>
 		</div>
 	{:else}
 		<p class="pc-callout">That item is no longer in the pantry.</p>
 	{/if}
 </Sheet>
 
-<Sheet id="add-item" title="Add to pantry" bind:open={addOpen} initiallyOpen={!!draft}>
-	<BarcodeScanner
-		ondetect={(code) => {
-			barcode = code;
-			unit = '';
-		}}
-	/>
-	<form class="composer" method="POST" action="?/addItem" use:enhance={add}>
-		<input type="hidden" name="requestId" value={data.requestId} />
-		<div class="pc-fields">
-			<label class="pc-field">
-				<span>Name</span>
-				<input name="name" maxlength="120" autocomplete="off" placeholder={barcode ? 'Auto-filled from barcode' : 'Black beans'} value={draft?.name ?? ''} />
-			</label>
-			<label class="pc-field">
-				<span>Barcode</span>
-				<input name="barcode" inputmode="numeric" autocomplete="off" placeholder="Scan or type" value={barcode || draft?.barcode || ''} oninput={(e) => (barcode = e.currentTarget.value)} />
-			</label>
-			<label class="pc-field">
-				<span>Amount</span>
-				<input class="pc-num" name="quantity" type="number" inputmode="decimal" min="0" step="any" required value={draft?.quantity ?? '1'} />
-			</label>
-			<label class="pc-field">
-				<span>Unit</span>
-				<input name="unit" maxlength="20" autocomplete="off" placeholder={barcode ? 'From the product' : 'item'} bind:value={unit} />
-			</label>
-			<label class="pc-field">
-				<span>Expires</span>
-				<input name="expiresOn" type="date" value={draft?.expiresOn ?? ''} />
-			</label>
-			<label class="pc-field">
-				<span>Price paid ($)</span>
-				<input class="pc-num" name="price" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="Optional" value={draft?.price ?? ''} />
-			</label>
+<Sheet id="add-item" title="Add to pantry" bind:open={addSheet.open} initiallyOpen={!!draft || !!single || data.added.length > 0} closeLabel="Done">
+	<BarcodeScanner ondetect={scanned} />
+	{#if unknown}
+		<form class="named" method="POST" action="?/addItem" use:enhance={changes.submit((changed) => { justAdded(changed); unknown = null; })}>
+			<input type="hidden" name="barcode" value={unknown.code} />
+			<p class="pc-section-note" role="alert">{unknown.message}</p>
+			<div class="pc-field"><label for="unknown-name">Name</label><input id="unknown-name" name="name" maxlength="80" required autocomplete="off" /><button class="pc-btn pc-btn--sm">Add</button></div>
+		</form>
+	{/if}
+	<label class="typed">
+		<span>One on each line</span>
+		<textarea name="lines" form="add-lines" rows="3" maxlength="8000" required autocomplete="off" placeholder={'2 cans black beans\n500 g rice\nGarlic'} value={draft?.lines ?? lines} oninput={keep}></textarea>
+	</label>
+	{#if typing && again.length}
+		<div class="pc-chips matches" role="group" aria-label="Same as last time">
+			{#each again as p (p.foodKey)}
+				<form method="POST" action="?/addItem" use:enhance={changes.submit((changed) => { justAdded(changed); finishLine(); })}>
+					{@render asBefore(p)}
+					<button class="pc-chip"><Plus size={14} aria-hidden="true" />{capital(p.name)}{p.quantity === null ? '' : ` · ${amountText(p)}`}</button>
+				</form>
+			{/each}
 		</div>
-		{#if mounted}
-			<div class="pc-chips" role="group" aria-label="Common units">
-				{#each units as u (u)}
-					<button type="button" class="pc-chip" aria-pressed={unit === u} onclick={() => (unit = u)}>{u}</button>
-				{/each}
-			</div>
-		{/if}
+	{/if}
+	<form class="composer" id="add-lines" method="POST" action="?/add" use:enhance={changes.submit(typedAdded)}>
+		<input type="hidden" name="requestId" value={data.requestId} />
 		<fieldset class="pc-labelled">
 			<legend>Kept in</legend>
 			<div class="pc-seg">
+				<label><input type="radio" name="location" value="" checked={!draft?.location} />Last place</label>
 				{#each places as place (place.id)}
-					<label>
-						<input type="radio" name="location" value={place.id} checked={(draft?.location ?? 'pantry') === place.id} />
-						{place.label}
-					</label>
+					<label><input type="radio" name="location" value={place.id} checked={draft?.location === place.id} />{place.label}</label>
 				{/each}
 			</div>
 		</fieldset>
-		{#if draft?.message}<p class="error" role="alert">{draft.message}</p>{/if}
-		<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={adding}>{adding ? 'Adding…' : 'Add'}</button>
+		{#if draft?.message ?? changes.problem}<p class="error" role="alert">{draft?.message ?? changes.problem}</p>{/if}
+		<button class="pc-btn pc-btn--lg pc-btn--primary">Add</button>
 	</form>
+	<div aria-live="polite">
+		{#if added.length}
+			<h3 class="pc-caption">Added</h3>
+			<ul class="pc-card is-flush pc-list">
+				{#each added as it (it.id)}
+					<li class="pc-row">
+						<span class="pc-row__body"><span class="pc-row__title">{capital(it.name)}</span><span class="pc-row__meta">{capital(amountText(it))} · {placeLabel(it.location)}</span></span>
+						<form method="POST" action="?/remove" onsubmit={(e) => { e.preventDefault(); void takeOut(it.id, it.name); }}>
+							<button class="pc-btn pc-btn--sm" name="id" value={it.id} aria-label="Undo adding {it.name}">Undo</button>
+						</form>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</div>
+	{#if data.bought?.length}
+		<section aria-labelledby="bought-h">
+			<h3 class="pc-caption" id="bought-h">Bought, from Money</h3>
+			<ul class="pc-card is-flush pc-list">
+				{#each data.bought as b (b.requestId)}
+					<li class="pc-row">
+						<span class="pc-row__body"><span class="pc-row__title">{b.name}</span><span class="pc-row__meta">{amountText(b)} · {monthDay(noon(b.boughtOn))}</span></span>
+						<form method="POST" action="?/addItem" use:enhance={changes.submit(justAdded)}>
+							<input type="hidden" name="bought" value="1" />
+							<input type="hidden" name="requestId" value={b.requestId} />
+							<input type="hidden" name="name" value={b.name} />
+							<input type="hidden" name="quantity" value={b.quantity} />
+							<input type="hidden" name="unit" value={b.unit} />
+							<button class="pc-iconbtn is-sm plus" aria-label="Put away {b.name}"><Plus size={18} aria-hidden="true" /></button>
+						</form>
+					</li>
+				{/each}
+			</ul>
+		</section>
+	{/if}
+	{#if again.length && !typing}
+		<section aria-labelledby="again-h">
+			<h3 class="pc-caption" id="again-h">Same as last time</h3>
+			<ul class="pc-card is-flush pc-list">
+				{#each again as p (p.foodKey)}
+					<li class="pc-row">
+						<span class="pc-row__body"><span class="pc-row__title">{capital(p.name)}</span><span class="pc-row__meta">{capital(amountText(p))} · {placeLabel(p.location)}</span></span>
+						<form method="POST" action="?/addItem" use:enhance={changes.submit(justAdded)}>
+							{@render asBefore(p)}
+							<button class="pc-iconbtn is-sm plus" aria-label="Add {p.name} again"><Plus size={18} aria-hidden="true" /></button>
+						</form>
+					</li>
+				{/each}
+			</ul>
+		</section>
+	{/if}
+	<details class="one" open={!!single}>
+		<summary>One item with a date or a price</summary>
+		<form class="composer" method="POST" action="?/addItem" use:enhance={changes.submit(justAdded)}>
+			<input type="hidden" name="requestId" value={data.requestId} />
+			<div class="pc-fields">
+				<label class="pc-field"><span>Name</span><input name="name" maxlength="80" autocomplete="off" value={single?.name ?? ''} /></label>
+				<label class="pc-field"><span>Barcode</span><input name="barcode" inputmode="numeric" autocomplete="off" placeholder="Instead of a name" value={single?.barcode ?? ''} /></label>
+				<label class="pc-field"><span>Amount</span><input class="pc-num" name="quantity" inputmode="decimal" autocomplete="off" placeholder="Blank if not known" value={single?.quantity ?? ''} /></label>
+				<label class="pc-field"><span>Unit</span><input name="unit" maxlength="20" autocomplete="off" placeholder="g, can, …" value={single?.unit ?? ''} /></label>
+				<label class="pc-field"><span>Use by</span><input name="expiresOn" type="date" value={single?.expiresOn ?? ''} /></label>
+				<label class="pc-field"><span>Price paid ($)</span><input class="pc-num" name="price" inputmode="decimal" autocomplete="off" placeholder="Optional" value={single?.price ?? ''} /></label>
+			</div>
+			<div class="pc-seg" role="group" aria-label="Kept in">
+				<label><input type="radio" name="location" value="" checked={!single?.location} />Last place</label>
+				{#each places as place (place.id)}
+					<label><input type="radio" name="location" value={place.id} checked={single?.location === place.id} />{place.label}</label>
+				{/each}
+			</div>
+			{#if single}<p class="error" role="alert">{single.message}</p>{/if}
+			<button class="pc-btn pc-btn--lg">Add item</button>
+		</form>
+	</details>
 </Sheet>
 
 <style>
-	.price-form {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto;
-		align-items: end;
+	.tools {
+		display: flex;
+		flex-wrap: wrap;
 		gap: var(--space-2);
 		margin-top: var(--space-3);
 	}
-	.shelf-nav {
-		display: flex;
-		gap: var(--space-2);
-	}
-	.pc-sh .pc-sh__meta {
-		margin-left: auto;
-	}
-	.pc-sh .pc-sh__meta + .shelf-nav {
-		margin-left: var(--space-2);
+	.count {
+		min-width: 20px;
+		padding: 0 6px;
+		border-radius: var(--radius-full);
+		background: var(--surface-3);
+		font-size: 12px;
+		text-align: center;
 	}
 	.none {
 		padding-top: var(--space-5);
@@ -367,6 +452,36 @@
 	}
 	.pc-empty {
 		margin-top: var(--space-5);
+	}
+	.pc-shelf.whole {
+		flex-wrap: wrap;
+		overflow: visible;
+	}
+	.dishes {
+		margin-top: var(--space-4);
+	}
+	.gone {
+		margin-top: var(--space-6);
+		padding-block: 0;
+	}
+	summary {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-height: 52px;
+		font-weight: 600;
+	}
+	.gone summary .pc-num {
+		color: var(--ink-3);
+		font-size: 13px;
+	}
+	.gone .pc-row {
+		min-height: 52px;
+		padding: var(--space-1) 0;
+	}
+	.gone a {
+		color: inherit;
+		text-decoration: none;
 	}
 	.staples {
 		display: grid;
@@ -380,57 +495,74 @@
 		text-align: start;
 		font-size: 16px;
 	}
-	.shop {
-		display: flex;
-		align-items: center;
-		gap: var(--space-3);
+	.facts {
+		padding-top: 0;
 	}
-	dd {
-		margin: 0;
-		font-weight: 600;
+	.batch {
+		padding-block: 0;
 	}
-	dd.soon {
-		color: var(--accent);
+	.batch[open] {
+		padding-bottom: var(--space-4);
 	}
-	.item-actions {
+	.over {
 		display: grid;
 		gap: var(--space-3);
-		margin-top: var(--space-4);
 	}
-	.stepper {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		padding: 4px;
-		border-radius: var(--radius-full);
-		background: var(--surface);
-		box-shadow: var(--shadow-card);
-	}
-	.count {
-		font-size: 18px;
-		font-weight: 700;
-	}
-	.used {
+	.over button {
 		width: 100%;
-		color: var(--accent);
 	}
+	.more {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+	.pc-footnote a {
+		color: inherit;
+	}
+	.named,
 	.composer {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-3);
+	}
+	.typed span,
+	.pc-caption {
+		display: block;
+		margin-bottom: var(--space-2);
+	}
+	.typed span {
+		color: var(--ink-2);
+		font-size: 14px;
+		font-weight: 600;
+	}
+	textarea {
+		display: block;
+		width: 100%;
+		padding: var(--space-3) var(--space-4);
+		border: 0;
+		border-radius: var(--radius-md);
+		background: var(--surface);
+		box-shadow: inset 0 0 0 1px var(--line);
+		color: inherit;
+		font: inherit;
+		font-size: 16px;
+		line-height: 24px;
+		field-sizing: content;
+		min-height: calc(72px + 2 * var(--space-3));
+		resize: vertical;
+	}
+	.plus {
+		background: var(--surface-2);
 	}
 	fieldset.pc-labelled {
 		margin: 0;
 		padding: 0;
 		border: 0;
+		min-width: 0;
 	}
 	.error {
 		color: var(--danger);
 		font-size: 13px;
 		font-weight: 600;
-	}
-	@media (min-width: 60rem) {
-		.shelf-nav {
-			display: none;
-		}
 	}
 </style>
