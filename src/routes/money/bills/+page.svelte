@@ -9,6 +9,7 @@
 	import MoneyGate from '#lib/money/MoneyGate.svelte';
 	import SyncStrip from '#lib/money/SyncStrip.svelte';
 	import { ago, dayLabel, frequencyText } from '#lib/money/labels.js';
+	import { billsThrough, incomeThrough } from '#lib/money/bills.js';
 	import { keyFor, submitChange } from '#lib/money/submit.js';
 	import { money as format } from '#lib/money.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
@@ -28,7 +29,8 @@
 	const groups = $derived((view.data?.plan.groups ?? []).filter((g) => !g.hidden));
 	const failedForm = $derived(form && 'form' in form && 'message' in form ? String(form.form) : null);
 	const failure = $derived(form && 'message' in form ? String(form.message) : null);
-	const dueTotal = $derived(due.reduce((sum, b) => sum + b.amountMilliunits * b.dueOccurrenceDates.filter((d) => d <= today).length, 0));
+	const owed = $derived(billsThrough(bills, today));
+	const expected = $derived(incomeThrough(bills, today));
 
 	let sheet = $state(false);
 	let saving = $state(false);
@@ -56,27 +58,36 @@
 		<span class="pc-row__trail pc-num amt">{money(bill.amountMilliunits)}</span>
 		{#if canWrite && day}
 			<div class="pc-actions acts">
-				<form method="POST" action="?/enter" data-form={`bill:${bill.id}`} use:enhance={change}>
-					<input type="hidden" name="requestId" value={keyFor(form, `bill:${bill.id}`, data.requestIds.enter)} />
-					<input type="hidden" name="id" value={bill.id} />
-					<input type="hidden" name="revision" value={bill.revision} />
-					<input type="hidden" name="occurrenceDate" value={day} />
-					<button class="pc-btn pc-btn--sm" disabled={saving}>Enter now</button>
-				</form>
-				<form method="POST" action="?/skip" data-form={`bill:${bill.id}`} use:enhance={change}>
-					<input type="hidden" name="requestId" value={keyFor(form, `bill:${bill.id}`, data.requestIds.skip)} />
-					<input type="hidden" name="id" value={bill.id} />
-					<input type="hidden" name="revision" value={bill.revision} />
-					<input type="hidden" name="occurrenceDate" value={day} />
-					<button class="pc-btn pc-btn--sm" disabled={saving}>Skip</button>
-				</form>
-				<details>
+				<details name={`bill-${bill.id}`}>
+					<summary class="pc-btn pc-btn--sm">Enter now</summary>
+					<form method="POST" action="?/enter" data-form={`bill:${bill.id}`} use:enhance={change}>
+						<input type="hidden" name="requestId" value={keyFor(form, `bill:${bill.id}`, data.requestIds.enter)} />
+						<input type="hidden" name="id" value={bill.id} />
+						<input type="hidden" name="revision" value={bill.revision} />
+						<input type="hidden" name="occurrenceDate" value={day} />
+						<p class="pc-row__meta">Adds {money(bill.amountMilliunits)} to {accountName(bill.accountId)}, dated {dayLabel(day)}. It can't be taken back from here.</p>
+						<button class="pc-btn pc-btn--sm pc-btn--primary" disabled={saving}>Enter it</button>
+					</form>
+				</details>
+				<details name={`bill-${bill.id}`}>
+					<summary class="pc-btn pc-btn--sm">Skip</summary>
+					<form method="POST" action="?/skip" data-form={`bill:${bill.id}`} use:enhance={change}>
+						<input type="hidden" name="requestId" value={keyFor(form, `bill:${bill.id}`, data.requestIds.skip)} />
+						<input type="hidden" name="id" value={bill.id} />
+						<input type="hidden" name="revision" value={bill.revision} />
+						<input type="hidden" name="occurrenceDate" value={day} />
+						<p class="pc-row__meta">Moves past {dayLabel(day)} without entering anything. It can't be taken back from here.</p>
+						<button class="pc-btn pc-btn--sm pc-btn--primary" disabled={saving}>Skip it</button>
+					</form>
+				</details>
+				<details name={`bill-${bill.id}`}>
 					<summary class="pc-btn pc-btn--sm pc-btn--plain">End…</summary>
 					<form method="POST" action="?/end" data-form={`bill:${bill.id}`} use:enhance={change}>
 						<input type="hidden" name="requestId" value={keyFor(form, `bill:${bill.id}`, data.requestIds.end)} />
 						<input type="hidden" name="id" value={bill.id} />
 						<input type="hidden" name="revision" value={bill.revision} />
-						<button class="pc-btn pc-btn--sm pc-btn--accent" disabled={saving}>End this bill</button>
+						<p class="pc-row__meta">Stops {bill.payee} for good. What was entered already stays.</p>
+						<button class="pc-btn pc-btn--sm pc-btn--primary" disabled={saving}>End this bill</button>
 					</form>
 				</details>
 			</div>
@@ -93,8 +104,8 @@
 	{:else if view.data}
 		<section class="pc-card hero" aria-labelledby="due-h">
 			<h2 class="pc-stat__label" id="due-h">Due now</h2>
-			<p class="pc-stat-xl pc-num">{due.length ? format(-dueTotal, { currency }) : 'Nothing due'}</p>
-			<p class="pc-row__meta">{due.length} {due.length === 1 ? 'bill' : 'bills'} on or before {dayLabel(today)}{view.fetchedAt ? ` · as of ${ago(view.fetchedAt)}` : ''}</p>
+			<p class="pc-stat-xl pc-num">{owed.count ? format(owed.milliunits, { currency }) : 'Nothing due'}</p>
+			<p class="pc-row__meta">{owed.count} {owed.count === 1 ? 'bill' : 'bills'} on or before {dayLabel(today)}{expected.count ? ` · ${format(expected.milliunits, { currency })} expected in` : ''}{view.fetchedAt ? ` · as of ${ago(view.fetchedAt)}` : ''}</p>
 		</section>
 		<SyncStrip counts={view.summary.outbox} />
 
@@ -174,8 +185,20 @@
 		margin-top: var(--space-1);
 		padding-inline-start: 52px;
 	}
+	/* One question at a time, under the buttons. */
+	.acts details[open] {
+		order: 1;
+		flex-basis: 100%;
+	}
 	.acts details[open] > summary {
-		display: none;
+		background: var(--ink);
+		color: var(--surface);
+	}
+	.acts details > form {
+		display: grid;
+		justify-items: start;
+		gap: var(--space-2);
+		margin-top: var(--space-2);
 	}
 	.add {
 		margin-top: var(--space-3);
