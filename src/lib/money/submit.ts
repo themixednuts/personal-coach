@@ -49,11 +49,21 @@ export const submitChange =
 		};
 	};
 
+/** A short stamp of a form's name (FNV-1a). */
+function stamp(name: string) {
+	let hash = 0x811c9dc5;
+	for (const char of name) hash = Math.imul(hash ^ (char.codePointAt(0) ?? 0), 0x01000193);
+	return (hash >>> 0).toString(36);
+}
+
 /**
  * The requestId a form sends: the one it was sent with when no answer came (also without
- * JavaScript, where the page was rendered again), else this page's fresh one.
+ * JavaScript, where the page was rendered again), else this page's fresh one. A form that a page
+ * has many of ("approve:t1", "approve:t2") has a key of its own: while one of them has no answer
+ * the page isn't reloaded, and the next must not pass for the same change.
  */
 export const keyFor = (answer: unknown, name: string, fresh: string | undefined) => {
 	const kept = answer as { form?: string; uncertain?: boolean; requestId?: string } | null;
-	return kept?.uncertain && kept.form === name && kept.requestId ? kept.requestId : fresh;
+	if (kept?.uncertain && kept.form === name && kept.requestId) return kept.requestId;
+	return fresh && name.includes(':') ? `${fresh}-${stamp(name)}` : fresh;
 };

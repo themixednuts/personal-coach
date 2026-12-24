@@ -73,7 +73,15 @@ describe('a Money form', () => {
 it('only the form without an answer sends its old requestId again', () => {
 	const answer = { form: 'add', uncertain: true, requestId: 'kept' };
 	assert.strictEqual(keyFor(answer, 'add', 'fresh'), 'kept');
-	assert.strictEqual(keyFor(answer, 'edit:1', 'fresh'), 'fresh');
+	assert.strictEqual(keyFor(answer, 'reconcile', 'fresh'), 'fresh');
 	assert.strictEqual(keyFor({ form: 'add', message: 'No.' }, 'add', 'fresh'), 'fresh');
 	assert.strictEqual(keyFor(null, 'add', 'fresh'), 'fresh');
+});
+
+it('each of a page’s many forms has a key of its own, the same each time', () => {
+	const one = keyFor(null, 'approve:t1', 'fresh');
+	assert.strictEqual(keyFor(null, 'approve:t1', 'fresh'), one);
+	assert.notStrictEqual(keyFor(null, 'approve:t2', 'fresh'), one);
+	assert.match(String(one), /^fresh-[a-z0-9]+$/);
+	assert.isUndefined(keyFor(null, 'approve:t1', undefined));
 });
