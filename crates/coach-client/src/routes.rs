@@ -83,7 +83,12 @@ pub fn target(method: Method, path: &str, body: &Value, request_id: &str) -> Opt
         ),
         (Post, ["nutrition", "diary", _]) => (Request, E::FoodLog, Id::Request),
         (Post, ["cooking", "recipes", _, "complete"]) => (Request, E::FoodLog, Id::New),
-        (Post, ["pantry"]) => (Request, E::PantryItem, Id::New),
+        // Its receipt may be all the phone has; a second undo changes nothing.
+        (Post, ["cooking", "cooks", _, "undo"]) => (Absolute, E::FoodLog, Id::New),
+        // Which batches they touch only the server knows.
+        (Post, ["pantry"] | ["pantry", "lines"] | ["pantry", "events", _, "undo"]) => {
+            (Request, E::PantryItem, Id::New)
+        }
         (Patch, ["pantry", id]) => (Versioned, E::PantryItem, Id::Known(id)),
         (Post, ["pantry", id, "consume" | "price" | "check" | "eat"]) => {
             (Request, E::PantryItem, Id::Known(id))
@@ -207,6 +212,48 @@ mod tests {
 
         let new = find(Method::Post, "/v1/career", json!({})).unwrap();
         assert_eq!((new.entity_id, new.lane), (None, None));
+
+        for (path, kind, entity, id) in [
+            ("pantry/lines", Kind::Request, EntityType::PantryItem, None),
+            (
+                "pantry/events/12/undo",
+                Kind::Request,
+                EntityType::PantryItem,
+                None,
+            ),
+            (
+                "pantry/a/eat",
+                Kind::Request,
+                EntityType::PantryItem,
+                Some("a"),
+            ),
+            (
+                "cooking/cooks/c/undo",
+                Kind::Absolute,
+                EntityType::FoodLog,
+                None,
+            ),
+            (
+                "cooking/cooks/c/leftovers",
+                Kind::Request,
+                EntityType::PantryItem,
+                None,
+            ),
+            ("shopping", Kind::Request, EntityType::ShoppingItem, None),
+            (
+                "shopping/s/tick",
+                Kind::Absolute,
+                EntityType::ShoppingItem,
+                Some("s"),
+            ),
+        ] {
+            let found = find(Method::Post, &format!("/v1/{path}"), json!({})).unwrap();
+            assert_eq!(
+                (found.kind, found.entity_type, found.entity_id.as_deref()),
+                (kind, Some(entity), id),
+                "{path}"
+            );
+        }
 
         let done = find(
             Method::Put,

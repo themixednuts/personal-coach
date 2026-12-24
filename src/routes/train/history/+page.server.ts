@@ -76,7 +76,7 @@ export const load: PageServerLoad = async (event) => {
 		missing: summaries.filter((s) => !s).length,
 		/** Null when they didn't load. */
 		health:
-			health?.map((workout) => ({ ...workout, date: isoDay(new Date(workout.endedAt)) })) ?? null,
+			health?.map((workout) => ({ ...workout, date: isoDay(new Date(workout.startedAt)) })) ?? null,
 		history: dates.map((date, i) => ({
 			date,
 			known: !!summaries[i],
