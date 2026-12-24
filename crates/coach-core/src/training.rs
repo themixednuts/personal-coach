@@ -1120,6 +1120,7 @@ impl SessionContext {
                     regions.join(", ")
                 )
             }),
+            superset: None,
         }
     }
 }
@@ -1197,6 +1198,10 @@ pub struct PlannedExercise {
     pub rest_sec: u16,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lighter_load_note: Option<String>,
+    /// Exercises with the same number are done back to back, and rest comes after the last of
+    /// them. The owner pairs them; nothing here does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superset: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize)]

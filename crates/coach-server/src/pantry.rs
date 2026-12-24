@@ -140,6 +140,8 @@ pub struct Item {
     added_at: String,
     /// When the owner last said how much there is, or that it is still there.
     seen_at: String,
+    /// The newest line of its ledger: after a change, the one to undo.
+    last_event: Option<i64>,
     updated_at: String,
     deleted_at: Option<String>,
     version: u32,
@@ -186,7 +188,7 @@ fn to_item(
     row: SelectPantryItem,
     product: Option<&SelectFoodProduct>,
     price: Option<SelectPriceObservation>,
-    seen_at: Option<String>,
+    marks: Marks,
 ) -> Item {
     let brand = product.and_then(|product| product.payload.brand.as_deref());
     Item {
@@ -201,7 +203,8 @@ fn to_item(
             .zip(row.each_unit)
             .map(|(amount, unit)| Each { amount, unit }),
         location: Location::parse(&row.location).unwrap_or(Location::Pantry),
-        seen_at: seen_at.unwrap_or_else(|| row.added_at.clone()),
+        seen_at: marks.seen_at.unwrap_or_else(|| row.added_at.clone()),
+        last_event: marks.last_event,
         id: row.id,
         gtin: row.gtin,
         name: row.name,
@@ -216,20 +219,48 @@ fn to_item(
     }
 }
 
-/// When each of these items was last looked at, by item id.
-fn seen(tx: &Tx<'_>, s: Schema, id: Option<&str>) -> DbResult<HashMap<String, Option<String>>> {
+/// What an item shows of its ledger.
+#[derive(Default)]
+struct Marks {
+    /// When it was last looked at.
+    seen_at: Option<String>,
+    last_event: Option<i64>,
+}
+
+/// By item id: one item's, or every one's.
+fn marks(tx: &Tx<'_>, s: Schema, id: Option<&str>) -> DbResult<HashMap<String, Marks>> {
     let events = s.pantry_event;
     let looked = [EventKind::Added, EventKind::Counted, EventKind::Checked].map(EventKind::as_str);
-    let rows: Vec<(String, Option<String>)> = tx
-        .select((events.item_id, alias(max(events.created_at), "seen")))
+    let of = || id.map(|id| eq(events.item_id, id));
+    let last: Vec<(String, Option<i64>)> = tx
+        .select((events.item_id, alias(max(events.seq), "last")))
         .from(events)
-        .r#where((
-            in_array(events.kind, looked),
-            id.map(|id| eq(events.item_id, id)),
-        ))
+        .r#where(of())
         .group_by(events.item_id)
         .all()?;
-    Ok(rows.into_iter().collect())
+    let seen: Vec<(String, Option<String>)> = tx
+        .select((events.item_id, alias(max(events.created_at), "seen")))
+        .from(events)
+        .r#where((in_array(events.kind, looked), of()))
+        .group_by(events.item_id)
+        .all()?;
+    let mut marks: HashMap<String, Marks> = last
+        .into_iter()
+        .map(|(id, last_event)| {
+            let seen_at = None;
+            (
+                id,
+                Marks {
+                    seen_at,
+                    last_event,
+                },
+            )
+        })
+        .collect();
+    for (id, seen_at) in seen {
+        marks.entry(id).or_default().seen_at = seen_at;
+    }
+    Ok(marks)
 }
 
 pub fn find_row(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<SelectPantryItem>> {
@@ -245,8 +276,8 @@ fn find(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<Item>> {
     };
     let product = item_product(tx, s, &row)?;
     let price = prices::for_item(tx, s, id)?;
-    let seen_at = seen(tx, s, Some(id))?.remove(id).flatten();
-    Ok(Some(to_item(row, product.as_ref(), price, seen_at)))
+    let marks = marks(tx, s, Some(id))?.remove(id).unwrap_or_default();
+    Ok(Some(to_item(row, product.as_ref(), price, marks)))
 }
 
 /// An item as the change feed sends it, with its price.
@@ -382,14 +413,14 @@ async fn list(
                 ))
                 .all()?;
             let mut prices = prices::by_item(tx, s)?;
-            let mut seen = seen(tx, s, None)?;
+            let mut marks = marks(tx, s, None)?;
             let mut items: Vec<Item> = rows
                 .into_iter()
                 .map(|row| {
                     let price = prices.remove(&row.id);
-                    let seen_at = seen.remove(&row.id).flatten();
+                    let marks = marks.remove(&row.id).unwrap_or_default();
                     let product = products.of(&row);
-                    to_item(row, product, price, seen_at)
+                    to_item(row, product, price, marks)
                 })
                 .collect();
             items.sort_by_cached_key(|item| {
@@ -1286,7 +1317,7 @@ async fn past(State(foods): State<Foods>) -> Result<Json<Vec<Past>>, Reply> {
                     (None, _) => (None, row.unit.clone()),
                 };
                 let product = products.of(&row);
-                let item = to_item(row, product, None, None);
+                let item = to_item(row, product, None, Marks::default());
                 let Some(food_key) = item.food_key else {
                     continue;
                 };

@@ -2,12 +2,32 @@
   "exerciseId": "plank",
   "sets": [
     {
+      "durationSec": 30,
+      "id": "00000000-0000-4000-8000-000000000001",
+      "kind": "work",
+      "loadKg": null,
+      "loadLb": 10.0,
+      "loadMode": "added",
+      "performedAt": "2031-03-12T16:50:08Z",
+      "reps": null,
+      "rpe": null,
+      "side": null,
+      "version": 1,
+      "workoutSessionId": "00000000-0000-4000-8000-000000000002"
+    },
+    {
       "durationSec": 40,
+      "id": "00000000-0000-4000-8000-000000000003",
+      "kind": "work",
+      "loadKg": null,
       "loadLb": null,
+      "loadMode": null,
       "performedAt": "2031-03-12T16:50:06Z",
       "reps": null,
       "rpe": null,
-      "workoutSessionId": "00000000-0000-4000-8000-000000000001"
+      "side": null,
+      "version": 1,
+      "workoutSessionId": "00000000-0000-4000-8000-000000000002"
     }
   ]
 }

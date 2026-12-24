@@ -8,17 +8,45 @@
       "sets": [
         {
           "durationSec": null,
+          "id": "00000000-0000-4000-8000-000000000002",
+          "kind": "work",
+          "loadKg": null,
           "loadLb": 95.5,
+          "loadMode": null,
           "performedAt": "2031-03-12T16:50:04Z",
           "reps": 6,
-          "rpe": 8.5
+          "rpe": 8.5,
+          "side": null,
+          "version": 1,
+          "workoutSessionId": "00000000-0000-4000-8000-000000000001"
         },
         {
           "durationSec": null,
+          "id": "00000000-0000-4000-8000-000000000003",
+          "kind": "work",
+          "loadKg": null,
           "loadLb": null,
+          "loadMode": null,
           "performedAt": "2031-03-12T16:50:05Z",
           "reps": 6,
-          "rpe": null
+          "rpe": null,
+          "side": null,
+          "version": 1,
+          "workoutSessionId": "00000000-0000-4000-8000-000000000001"
+        },
+        {
+          "durationSec": null,
+          "id": "00000000-0000-4000-8000-000000000004",
+          "kind": "warmup",
+          "loadKg": 22.5,
+          "loadLb": 49.6,
+          "loadMode": null,
+          "performedAt": "2031-03-12T16:50:07Z",
+          "reps": 5,
+          "rpe": null,
+          "side": "left",
+          "version": 1,
+          "workoutSessionId": "00000000-0000-4000-8000-000000000001"
         }
       ]
     },
@@ -28,16 +56,37 @@
       "sets": [
         {
           "durationSec": 40,
+          "id": "00000000-0000-4000-8000-000000000005",
+          "kind": "work",
+          "loadKg": null,
           "loadLb": null,
+          "loadMode": null,
           "performedAt": "2031-03-12T16:50:06Z",
           "reps": null,
-          "rpe": null
+          "rpe": null,
+          "side": null,
+          "version": 1,
+          "workoutSessionId": "00000000-0000-4000-8000-000000000001"
+        },
+        {
+          "durationSec": 30,
+          "id": "00000000-0000-4000-8000-000000000006",
+          "kind": "work",
+          "loadKg": null,
+          "loadLb": 10.0,
+          "loadMode": "added",
+          "performedAt": "2031-03-12T16:50:08Z",
+          "reps": null,
+          "rpe": null,
+          "side": null,
+          "version": 1,
+          "workoutSessionId": "00000000-0000-4000-8000-000000000001"
         }
       ]
     }
   ],
   "startedAt": "2031-03-12T16:50:02.000Z",
-  "version": 2,
+  "version": 3,
   "workout": {
     "dayType": "fullBody",
     "exercises": [
@@ -56,7 +105,26 @@
           "quadriceps"
         ],
         "restSec": 180,
-        "sets": 3
+        "sets": 3,
+        "superset": 1
+      },
+      {
+        "exerciseId": "plank",
+        "mechanic": "isolation",
+        "name": "Plank",
+        "pattern": "core",
+        "prescription": {
+          "high": 10,
+          "kind": "seconds",
+          "low": 10
+        },
+        "prescriptionRule": "isometric",
+        "primaryAreas": [
+          "abs"
+        ],
+        "restSec": 45,
+        "sets": 2,
+        "superset": 1
       },
       {
         "exerciseId": "dumbbell-bench-press",
@@ -126,23 +194,6 @@
         ],
         "restSec": 180,
         "sets": 3
-      },
-      {
-        "exerciseId": "plank",
-        "mechanic": "isolation",
-        "name": "Plank",
-        "pattern": "core",
-        "prescription": {
-          "high": 10,
-          "kind": "seconds",
-          "low": 10
-        },
-        "prescriptionRule": "isometric",
-        "primaryAreas": [
-          "abs"
-        ],
-        "restSec": 45,
-        "sets": 2
       }
     ],
     "includeWarmup": true,

@@ -22,39 +22,33 @@ use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use coach_core::exercises::Exercise;
-use coach_core::fitness::{LibrarySet, SetEffort, parse_set_load, parse_set_rpe};
 use coach_core::plan::{DayType, FieldError, LocationPreset, PlanGoal, PlanVersion, Weekday};
 use coach_core::schedule::{
     AppAction, ItemKind, ScheduleDay, ScheduleItem, ScheduleSource, ScheduleTime,
 };
 use coach_core::sync::{EntityType, SINGLETON_ID};
-use coach_core::training::{self, LoggedSets, Today, Unavailable};
-use drizzle::core::{
-    desc,
-    expr::{alias, coalesce, count, eq, gte, is_not_null, is_null, lt, lte, max},
-};
+use coach_core::training::{self, Today, Unavailable};
+use drizzle::core::expr::{eq, gte, is_null, lt};
 use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
-use uuid::Uuid;
 
 mod sessions;
+mod sets;
 
 pub use sessions::summary_routes;
-pub(crate) use sessions::{session_missing, session_record};
+pub(crate) use sessions::{active as active_session, session_missing, session_record};
+pub(crate) use sets::set_record;
 
 use crate::clock;
 use crate::storage::{
-    CoachDb, DbResult, InsertTrainingPlan, InsertTrainingSet, Schema, SelectTrainingPlan,
-    SelectTrainingSet, SelectWorkoutSession, StorageError, Tx, UpdateTrainingPlan, nullable,
-    time_text,
+    CoachDb, DbResult, InsertTrainingPlan, Schema, SelectTrainingPlan, SelectWorkoutSession,
+    StorageError, Tx, UpdateTrainingPlan, time_text,
 };
 use crate::sync::touch;
-
-const HISTORY_LIMIT: usize = 30;
 
 pub(crate) struct PlanState {
     db: CoachDb,
@@ -82,7 +76,9 @@ pub fn routes(db: CoachDb, library: Arc<[Exercise]>) -> Router {
         .route("/", get(read).put(save))
         .route("/locations/presets/{preset}", post(preset))
         .route("/today", get(today))
-        .route("/sets", get(history).post(record))
+        .route("/sets", get(sets::history).post(sets::record))
+        .route("/sets/{id}", put(sets::correct).delete(sets::remove))
+        .route("/sets/{id}/restore", post(sets::restore))
         .route("/sessions", get(sessions::current).post(sessions::start))
         .route(
             "/sessions/{id}",
@@ -91,6 +87,8 @@ pub fn routes(db: CoachDb, library: Arc<[Exercise]>) -> Router {
                 .delete(sessions::discard),
         )
         .route("/sessions/{id}/finish", post(sessions::finish))
+        .route("/sessions/{id}/reopen", post(sessions::reopen))
+        .route("/sessions/{id}/restore", post(sessions::restore))
         .with_state(state(db, library))
 }
 
@@ -201,7 +199,7 @@ async fn today(State(state): State<Arc<PlanState>>, Query(query): Query<TodayQue
     };
     let loaded = state
         .db
-        .read(move |tx, s| Ok((read_plan(tx, s)?, logged_sets(tx, s, since, through)?)))
+        .read(move |tx, s| Ok((read_plan(tx, s)?, sets::logged_sets(tx, s, since, through)?)))
         .await;
     let (plan, rows) = match loaded {
         Ok(loaded) => loaded,
@@ -223,115 +221,6 @@ async fn today(State(state): State<Arc<PlanState>>, Query(query): Query<TodayQue
         Err(Unavailable::InvalidMinutes) => {
             field("minutes", "Choose a session from 10 to 180 minutes.")
         }
-    }
-}
-
-// ---- Sets ----
-
-/// Reps and loads may be sent as JSON numbers or as the strings a form posts.
-fn text_or_number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
-    Ok(match serde_json::Value::deserialize(deserializer)? {
-        serde_json::Value::String(text) => text,
-        serde_json::Value::Number(number) => number.to_string(),
-        serde_json::Value::Null => String::new(),
-        _ => return Err(serde::de::Error::custom("expected a number or a string")),
-    })
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct SetBody {
-    request_id: Uuid,
-    #[serde(default)]
-    exercise_id: String,
-    #[serde(default, deserialize_with = "text_or_number")]
-    reps: String,
-    #[serde(default, deserialize_with = "text_or_number")]
-    duration_sec: String,
-    #[serde(default, deserialize_with = "text_or_number")]
-    load_lb: String,
-    #[serde(default, deserialize_with = "text_or_number")]
-    rpe: String,
-    #[serde(default)]
-    performed_at: Option<Timestamp>,
-    #[serde(default)]
-    workout_session_id: Option<Uuid>,
-}
-
-impl PlanState {
-    fn prepare(&self, body: SetBody, now: Timestamp) -> Result<LibrarySet, Response> {
-        let exercise = self
-            .exercise(&body.exercise_id)
-            .ok_or_else(|| field("exerciseId", "Unknown exercise."))?;
-        let effort = SetEffort::parse(&body.reps, &body.duration_sec)
-            .map_err(|(name, text)| field(name, text))?;
-        let load_tenths_lb = parse_set_load(&body.load_lb).map_err(|text| field("loadLb", text))?;
-        let rpe_tenths = parse_set_rpe(&body.rpe).map_err(|text| field("rpe", text))?;
-        if body
-            .performed_at
-            .is_some_and(|at| at > now + SignedDuration::from_mins(5))
-        {
-            return Err(field("performedAt", "That time hasn't happened yet."));
-        }
-        Ok(LibrarySet {
-            request_id: body.request_id,
-            exercise_id: exercise.id.clone(),
-            effort,
-            load_tenths_lb,
-            rpe_tenths,
-            performed_at: body.performed_at,
-            workout_session_id: body.workout_session_id,
-        })
-    }
-}
-
-async fn record(State(state): State<Arc<PlanState>>, body: Bytes) -> Response {
-    let set = match parse_body::<SetBody>(&body).and_then(|body| state.prepare(body, clock::now()))
-    {
-        Ok(set) => set,
-        Err(response) => return response,
-    };
-    let recorded = state.db.write(move |tx, s| record_set(tx, s, &set)).await;
-    match recorded {
-        Ok(Ok(true)) => StatusCode::NO_CONTENT.into_response(),
-        Ok(Ok(false)) => message(
-            StatusCode::CONFLICT,
-            "This request id was already used for a different set.",
-        ),
-        Ok(Err(response)) => response,
-        Err(error) => unavailable(error),
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct HistoryQuery {
-    exercise_id: String,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct LoggedSet {
-    reps: Option<u16>,
-    duration_sec: Option<u16>,
-    load_lb: Option<f64>,
-    /// The owner's own entry; `null` when they gave none.
-    rpe: Option<f64>,
-    performed_at: String,
-    workout_session_id: Option<String>,
-}
-
-async fn history(
-    State(state): State<Arc<PlanState>>,
-    Query(query): Query<HistoryQuery>,
-) -> Response {
-    let Some(exercise) = state.exercise(&query.exercise_id) else {
-        return message(StatusCode::NOT_FOUND, "Unknown exercise.");
-    };
-    let id = exercise.id.clone();
-    match state.db.read(move |tx, s| exercise_sets(tx, s, id)).await {
-        Ok(sets) => Json(json!({ "exerciseId": exercise.id, "sets": sets })).into_response(),
-        Err(error) => unavailable(error),
     }
 }
 
@@ -398,149 +287,11 @@ fn iso_time(value: &str) -> String {
     format!("{}Z", value.replace(' ', "T"))
 }
 
-/// Per exercise: sets performed in `since..=through`, and the last time it was performed.
-fn logged_sets(
-    tx: &Tx<'_>,
-    s: Schema,
-    since: Timestamp,
-    through: Timestamp,
-) -> DbResult<Vec<LoggedSets>> {
-    let sets = s.training_set;
-    let performed = || coalesce(sets.performed_at, sets.recorded_at);
-    let (since, through) = (sql_time(since), sql_time(through));
-    let last: Vec<(String, Option<String>)> = tx
-        .select((sets.exercise_id, alias(max(performed()), "last_performed")))
-        .from(sets)
-        .r#where(lte(performed(), through.clone()))
-        .group_by(sets.exercise_id)
-        .all()?;
-    let in_window: HashMap<String, i64> = tx
-        .select((sets.exercise_id, alias(count(sets.id), "sets")))
-        .from(sets)
-        .r#where((gte(performed(), since), lte(performed(), through)))
-        .group_by(sets.exercise_id)
-        .all::<(String, i64), _, _>()?
-        .into_iter()
-        .collect();
-    Ok(last
-        .into_iter()
-        .map(|(exercise_id, last_performed)| LoggedSets {
-            sets_in_window: in_window
-                .get(&exercise_id)
-                .copied()
-                .unwrap_or_default()
-                .unsigned_abs(),
-            last_performed: last_performed.as_deref().and_then(parse_sql_time),
-            exercise_id,
-        })
-        .collect())
-}
-
-/// Logs a set once per request id. Returns false when the id was already used for a
-/// different set; the stored row is the receipt, so a retry with the same set succeeds.
-fn record_set(tx: &Tx<'_>, s: Schema, set: &LibrarySet) -> DbResult<Result<bool, Response>> {
-    let sets = s.training_set;
-    let request_id = set.request_id.to_string();
-    let performed_at = set.performed_at.map(sql_time);
-    let session = set.workout_session_id.map(|id| id.to_string());
-    let (reps, duration_sec) = set.effort.columns();
-    let receipt: Option<SelectTrainingSet> = tx
-        .select(())
-        .from(sets)
-        .r#where(eq(sets.request_id, &request_id))
-        .get()?;
-    if let Some(receipt) = receipt {
-        return Ok(Ok(receipt.exercise_id == set.exercise_id
-            && receipt.reps == reps
-            && receipt.duration_sec == duration_sec
-            && receipt.load_tenths_lb == set.load_tenths_lb
-            && receipt.rpe_tenths == set.rpe_tenths
-            && receipt.performed_at == performed_at
-            && receipt.workout_session_id == session));
-    }
-    if let Some(id) = &session
-        && let Some(response) = sessions::set_error(tx, s, id, set)?
-    {
-        return Ok(Err(response));
-    }
-    tx.insert(sets)
-        .values([InsertTrainingSet::new(&request_id, &set.exercise_id)
-            .with_reps(nullable(reps))
-            .with_duration_sec(nullable(duration_sec))
-            .with_load_tenths_lb(nullable(set.load_tenths_lb))
-            .with_rpe_tenths(nullable(set.rpe_tenths))
-            .with_performed_at(nullable(performed_at))
-            .with_workout_session_id(nullable(session.as_deref()))])
-        .execute()?;
-    touch(tx, s, EntityType::TrainingSet, &request_id)?;
-    // The workout's record holds its sets.
-    if let Some(session) = &session {
-        touch(tx, s, EntityType::WorkoutSession, session)?;
-    }
-    Ok(Ok(true))
-}
-
 /// The plan as the change feed sends it.
 pub(crate) fn plan_record(tx: &Tx<'_>, s: Schema) -> DbResult<serde_json::Value> {
     Ok(serde_json::to_value(read_plan(tx, s)?)?)
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SetRecord {
-    request_id: String,
-    exercise_id: String,
-    #[serde(flatten)]
-    set: LoggedSet,
-}
-
-/// One set as the change feed sends it: what `GET /sets` returns, with its exercise.
-pub(crate) fn set_record(
-    tx: &Tx<'_>,
-    s: Schema,
-    request_id: &str,
-) -> DbResult<Option<serde_json::Value>> {
-    let row: Option<SelectTrainingSet> = tx
-        .select(())
-        .from(s.training_set)
-        .r#where(eq(s.training_set.request_id, request_id))
-        .get()?;
-    row.map(|row| {
-        Ok(serde_json::to_value(SetRecord {
-            request_id: row.request_id.clone(),
-            exercise_id: row.exercise_id.clone(),
-            set: logged_set(row),
-        })?)
-    })
-    .transpose()
-}
-
-fn logged_set(row: SelectTrainingSet) -> LoggedSet {
-    LoggedSet {
-        reps: row.reps,
-        duration_sec: row.duration_sec,
-        load_lb: row.load_tenths_lb.map(|load| f64::from(load) / 10.0),
-        rpe: row.rpe_tenths.map(|rpe| f64::from(rpe) / 10.0),
-        performed_at: iso_time(row.performed_at.as_deref().unwrap_or(&row.recorded_at)),
-        workout_session_id: row.workout_session_id,
-    }
-}
-
-/// Newest first by when the set was performed.
-fn exercise_sets(tx: &Tx<'_>, s: Schema, exercise_id: String) -> DbResult<Vec<LoggedSet>> {
-    let sets = s.training_set;
-    let rows: Vec<SelectTrainingSet> = tx
-        .select(())
-        .from(sets)
-        .r#where(eq(sets.exercise_id, exercise_id))
-        .order_by((
-            desc(coalesce(sets.performed_at, sets.recorded_at)),
-            desc(sets.id),
-        ))
-        .limit(HISTORY_LIMIT)
-        .all()?;
-    Ok(rows.into_iter().map(logged_set).collect())
-}
 // ---- Schedule ----
 
 const WEEKDAYS: [Weekday; 7] = [
@@ -573,7 +324,7 @@ fn focus_label(focus: DayType) -> &'static str {
     }
 }
 
-fn sets_phrase(sets: u64) -> String {
+fn sets_phrase(sets: usize) -> String {
     if sets == 1 {
         "1 set".to_owned()
     } else {
@@ -602,46 +353,34 @@ impl ScheduleSource for PlannedSessions {
             .read(move |tx, s| {
                 let doc = read_plan(tx, s)?;
                 if !doc.plan.preferred_days.contains(&weekday) {
-                    return Ok((doc, 0usize, 0u64, 0usize, 0u64));
+                    return Ok((doc, 0, 0, 0, 0));
                 }
                 let sessions = s.workout_session;
-                let sets = s.training_set;
                 let finished: Vec<SelectWorkoutSession> = tx
                     .select(())
                     .from(sessions)
                     .r#where((
-                        is_not_null(sessions.finished_at),
+                        is_null(sessions.deleted_at),
                         gte(sessions.finished_at, &start),
                         lt(sessions.finished_at, &end),
                     ))
                     .all()?;
-                let mut finished_sets = 0u64;
-                for row in &finished {
-                    let (logged,) = tx
-                        .select(alias(count(sets.id), "sets"))
-                        .from(sets)
-                        .r#where(eq(sets.workout_session_id, &row.id))
-                        .get::<(i64,), _, _>()?;
-                    finished_sets += logged.unsigned_abs();
-                }
                 let active: Vec<SelectWorkoutSession> = tx
                     .select(())
                     .from(sessions)
                     .r#where((
+                        is_null(sessions.deleted_at),
                         is_null(sessions.finished_at),
                         gte(sessions.started_at, &start),
                         lt(sessions.started_at, &end),
                     ))
                     .all()?;
-                let mut active_sets = 0u64;
-                for row in &active {
-                    let (logged,) = tx
-                        .select(alias(count(sets.id), "sets"))
-                        .from(sets)
-                        .r#where(eq(sets.workout_session_id, &row.id))
-                        .get::<(i64,), _, _>()?;
-                    active_sets += logged.unsigned_abs();
-                }
+                let logged = |rows: &[SelectWorkoutSession]| -> DbResult<usize> {
+                    rows.iter().try_fold(0, |sum, row| {
+                        Ok(sum + sets::working(&sessions::session_sets(tx, s, &row.id)?))
+                    })
+                };
+                let (finished_sets, active_sets) = (logged(&finished)?, logged(&active)?);
                 Ok((
                     doc,
                     finished.len(),
@@ -705,6 +444,7 @@ mod tests {
         io::{AsyncReadExt, AsyncWriteExt},
         net::{TcpListener, TcpStream},
     };
+    use uuid::Uuid;
 
     use super::*;
 
@@ -1166,7 +906,11 @@ mod tests {
         assert_eq!(status, 200);
         assert_eq!(
             bench["sets"],
-            json!([{ "reps": 8, "durationSec": null, "loadLb": 50.5, "rpe": 8.5, "performedAt": "2026-12-01T23:30:00Z", "workoutSessionId": null }])
+            json!([{
+                "id": first["requestId"], "version": 1, "kind": "work", "side": null,
+                "reps": 8, "durationSec": null, "loadLb": 50.5, "loadKg": null, "loadMode": null,
+                "rpe": 8.5, "performedAt": "2026-12-01T23:30:00Z", "workoutSessionId": null
+            }])
         );
         let (_, squats) = send(
             addr,
@@ -1400,21 +1144,11 @@ mod tests {
                 204
             );
         }
-        let (status, _) = send(
-            addr,
-            "PATCH",
-            &path,
-            Some(&json!({ "version": 6, "op": "remove", "exerciseId": "plank" })),
-        )
-        .await;
-        assert_eq!(status, 409, "a workout edit cannot hide a logged set");
         let (status, body) = log_set(addr, "pushups", 12, None, &Uuid::new_v4().to_string()).await;
         assert_eq!(
             (status, body["errors"][0]["field"].as_str()),
             (422, Some("workoutSessionId"))
         );
-        let (status, _) = send(addr, "DELETE", &path, None).await;
-        assert_eq!(status, 409, "a session with sets can't be discarded");
         let (_, logged) = send(addr, "GET", &path, None).await;
         let bench = logged["logged"]
             .as_array()
@@ -1513,6 +1247,336 @@ mod tests {
         assert_eq!(status, 404);
         let (status, _) = send(addr, "GET", "/v1/fitness/plan/sessions", None).await;
         assert_eq!(status, 422);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Starts a workout and answers its path and the id of a first exercise done in reps.
+    async fn start_workout(addr: SocketAddr) -> (String, Vec<String>) {
+        send(addr, "PUT", "/v1/fitness/plan", Some(&gym_plan(0))).await;
+        let start = json!({ "requestId": Uuid::new_v4(), "minutes": 45, "focus": "upper" });
+        let (status, session) = send(addr, "POST", "/v1/fitness/plan/sessions", Some(&start)).await;
+        assert_eq!(status, 201, "{session}");
+        let path = format!(
+            "/v1/fitness/plan/sessions/{}",
+            session["id"].as_str().unwrap()
+        );
+        (path, exercise_ids(&session))
+    }
+
+    fn sets_of<'a>(session: &'a Value, exercise: &str) -> &'a [Value] {
+        session["logged"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["exerciseId"] == exercise)
+            .map_or(&[], |e| e["sets"].as_array().unwrap())
+    }
+
+    async fn history_of(addr: SocketAddr, exercise: &str) -> Vec<Value> {
+        let path = format!("/v1/fitness/plan/sets?exerciseId={exercise}");
+        let (_, body) = send(addr, "GET", &path, None).await;
+        body["sets"].as_array().unwrap().clone()
+    }
+
+    #[tokio::test]
+    async fn a_set_can_be_corrected_removed_and_restored() {
+        let (addr, root) = serve("correct").await;
+        let (path, exercises) = start_workout(addr).await;
+        let session = path.rsplit('/').next().unwrap();
+        let first = &exercises[0];
+        assert_eq!(
+            log_set(addr, first, 100, Some(1000.0), session).await.0,
+            204
+        );
+        let (_, view) = send(addr, "GET", &path, None).await;
+        let id = sets_of(&view, first)[0]["id"].as_str().unwrap().to_owned();
+        let set = format!("/v1/fitness/plan/sets/{id}");
+
+        let fixed = json!({ "version": 1, "reps": 10, "loadLb": 100, "rpe": 8 });
+        let (status, saved) = send(addr, "PUT", &set, Some(&fixed)).await;
+        assert_eq!(status, 200, "{saved}");
+        assert_eq!((&saved["reps"], &saved["version"]), (&json!(10), &json!(2)));
+        // The answer was lost: sending it again changes nothing.
+        let (status, again) = send(addr, "PUT", &set, Some(&fixed)).await;
+        assert_eq!((status, &again), (200, &saved));
+        // A page from before the correction can't overwrite it unseen.
+        let (status, stale) = send(
+            addr,
+            "PUT",
+            &set,
+            Some(&json!({ "version": 1, "reps": 12, "loadLb": 100 })),
+        )
+        .await;
+        assert_eq!((status, &stale["current"]["reps"]), (409, &json!(10)));
+        let (status, _) = send(
+            addr,
+            "PUT",
+            &set,
+            Some(&json!({ "version": 2, "durationSec": 30 })),
+        )
+        .await;
+        assert_eq!(status, 422);
+        // The first request arrives late: the set is there, corrected, and stays so.
+        let late = json!({
+            "requestId": id, "exerciseId": first, "reps": 100, "loadLb": 1000,
+            "workoutSessionId": session,
+        });
+        assert_eq!(
+            send(addr, "POST", "/v1/fitness/plan/sets", Some(&late))
+                .await
+                .0,
+            204
+        );
+        assert_eq!(history_of(addr, first).await.len(), 1);
+        let (_, finished) = send(addr, "POST", &format!("{path}/finish"), None).await;
+        assert_eq!(finished["summary"]["volumeLb"], 1000.0);
+
+        // After the workout is finished too.
+        for _ in 0..2 {
+            assert_eq!(send(addr, "DELETE", &set, None).await.0, 204);
+        }
+        assert_eq!(history_of(addr, first).await, Vec::<Value>::new());
+        let (_, view) = send(addr, "GET", &path, None).await;
+        assert_eq!(view["summary"]["sets"], 0);
+        assert_eq!(view["summary"]["volumeLb"], Value::Null);
+        let (_, today) = send(addr, "GET", "/v1/fitness/summary", None).await;
+        assert_eq!(
+            (&today["setsLogged"], &today["exercises"]),
+            (&json!(0), &json!(0))
+        );
+        assert_eq!(send(addr, "PUT", &set, Some(&fixed)).await.0, 404);
+        assert_eq!(
+            send(addr, "POST", &format!("{set}/restore"), None).await.0,
+            204
+        );
+        assert_eq!(history_of(addr, first).await[0]["reps"], 10);
+        let nobody = format!("/v1/fitness/plan/sets/{}", Uuid::new_v4());
+        assert_eq!(send(addr, "DELETE", &nobody, None).await.0, 404);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn the_same_set_from_two_tabs_is_asked_about() {
+        let (addr, root) = serve("tabs").await;
+        let (path, exercises) = start_workout(addr).await;
+        let session = path.rsplit('/').next().unwrap();
+        let set = |before: usize| {
+            json!({
+                "requestId": Uuid::new_v4(), "exerciseId": exercises[0], "reps": 8, "loadLb": 100,
+                "workoutSessionId": session, "loggedBefore": before,
+            })
+        };
+        let first = set(0);
+        let log = "/v1/fitness/plan/sets";
+        assert_eq!(send(addr, "POST", log, Some(&first)).await.0, 204);
+        assert_eq!(send(addr, "POST", log, Some(&first)).await.0, 204);
+        let (status, other) = send(addr, "POST", log, Some(&set(0))).await;
+        assert_eq!((status, &other["code"]), (409, &json!("loggedElsewhere")));
+        assert_eq!(other["sets"][0]["reps"], 8);
+        // It really was another one.
+        assert_eq!(send(addr, "POST", log, Some(&set(1))).await.0, 204);
+        assert_eq!(history_of(addr, &exercises[0]).await.len(), 2);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn warm_ups_sides_and_kilograms_are_kept_as_logged() {
+        let (addr, root) = serve("kinds").await;
+        let (path, exercises) = start_workout(addr).await;
+        let session = path.rsplit('/').next().unwrap();
+        let log = |body: Value| {
+            let mut set = json!({
+                "requestId": Uuid::new_v4(), "exerciseId": exercises[0],
+                "workoutSessionId": session,
+            });
+            set.as_object_mut()
+                .unwrap()
+                .extend(body.as_object().unwrap().clone());
+            async move { send(addr, "POST", "/v1/fitness/plan/sets", Some(&set)).await }
+        };
+        for body in [
+            json!({ "reps": 10, "loadLb": 45, "kind": "warmup" }),
+            json!({ "reps": 8, "loadKg": 22.5, "side": "left" }),
+            json!({ "reps": 7, "loadKg": 22.5, "side": "right" }),
+            json!({ "reps": 6, "loadLb": 25, "loadMode": "added" }),
+            json!({ "reps": 5, "loadMode": "assisted" }),
+        ] {
+            assert_eq!(log(body.clone()).await.0, 204, "{body}");
+        }
+        for (bad, name) in [
+            (json!({ "reps": 5, "loadLb": 45, "loadKg": 20 }), "loadKg"),
+            (json!({ "reps": 5, "loadKg": 0.125 }), "loadKg"),
+            (json!({ "reps": 5, "side": "top" }), ""),
+            (json!({ "reps": 5, "colour": "red" }), ""),
+        ] {
+            let (status, body) = log(bad.clone()).await;
+            assert_eq!(
+                (status, body["errors"][0]["field"].as_str()),
+                (422, Some(name)),
+                "{bad}"
+            );
+        }
+        let (_, view) = send(addr, "GET", &path, None).await;
+        let sets = sets_of(&view, &exercises[0]);
+        assert_eq!(sets.len(), 5);
+        assert_eq!(sets[0]["kind"], "warmup");
+        assert_eq!(
+            (&sets[1]["loadKg"], &sets[1]["loadLb"], &sets[1]["side"]),
+            (&json!(22.5), &json!(49.6), &json!("left"))
+        );
+        assert_eq!(sets[3]["loadMode"], "added");
+        assert_eq!(sets[4]["loadMode"], Value::Null, "help with no amount");
+
+        // One pair of sides and two more are three; the warm-up and the vest are in no volume.
+        let (_, finished) = send(addr, "POST", &format!("{path}/finish"), None).await;
+        let summary = &finished["summary"];
+        assert_eq!(
+            (&summary["sets"], &summary["reps"]),
+            (&json!(3), &json!(26))
+        );
+        assert_eq!(summary["volumeLb"], 744.0);
+        let (_, today) = send(addr, "GET", "/v1/fitness/summary", None).await;
+        assert_eq!(today["setsLogged"], 3);
+        assert_eq!(today["finishedSessions"][0]["sets"], 3);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn an_exercise_with_sets_can_be_swapped_and_paired() {
+        let (addr, root) = serve("swap").await;
+        let (path, exercises) = start_workout(addr).await;
+        let session = path.rsplit('/').next().unwrap();
+        let (gone, planned) = (&exercises[0], {
+            let (_, view) = send(addr, "GET", &path, None).await;
+            view["workout"]["exercises"][0]["sets"].as_u64().unwrap()
+        });
+        assert_eq!(log_set(addr, gone, 8, Some(100.0), session).await.0, 204);
+        let edit = |body: Value| {
+            let path = path.clone();
+            async move { send(addr, "PATCH", &path, Some(&body)).await }
+        };
+        let (status, swapped) = edit(json!({
+            "version": 1, "op": "swap", "from": gone, "to": "hammer-curls",
+        }))
+        .await;
+        assert_eq!(status, 200, "{swapped}");
+        assert_eq!(exercise_ids(&swapped)[0], "hammer-curls");
+        assert_eq!(swapped["workout"]["exercises"][0]["sets"], planned - 1);
+        assert_eq!(sets_of(&swapped, gone).len(), 1, "the set done stays");
+        // One more of it was done before the swap.
+        assert_eq!(log_set(addr, gone, 7, Some(100.0), session).await.0, 204);
+
+        let last = exercises.last().unwrap();
+        let (status, paired) = edit(json!({
+            "version": 2, "op": "superset", "exerciseIds": ["hammer-curls", last],
+        }))
+        .await;
+        assert_eq!(status, 200, "{paired}");
+        assert_eq!(exercise_ids(&paired)[..2], ["hammer-curls", last.as_str()]);
+        for at in 0..2 {
+            assert_eq!(paired["workout"]["exercises"][at]["superset"], 1);
+        }
+        for bad in [json!([last]), json!([last, last]), json!([last, "nope"])] {
+            let (status, _) =
+                edit(json!({ "version": 3, "op": "superset", "exerciseIds": bad })).await;
+            assert_eq!(status, 422, "{bad}");
+        }
+        let (_, apart) = edit(json!({ "version": 3, "op": "separate", "exerciseId": last })).await;
+        assert!(
+            apart["workout"]["exercises"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|e| e.get("superset").is_none()),
+            "one alone is no superset"
+        );
+        let (status, removed) =
+            edit(json!({ "version": 4, "op": "remove", "exerciseId": "hammer-curls" })).await;
+        assert_eq!(status, 200, "{removed}");
+        assert_eq!(sets_of(&removed, gone).len(), 2);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn a_finished_workout_can_be_added_to_reopened_and_removed() {
+        let (addr, root) = serve("reopen").await;
+        let (path, exercises) = start_workout(addr).await;
+        let session = path.rsplit('/').next().unwrap();
+        let first = &exercises[0];
+        assert_eq!(log_set(addr, first, 8, Some(100.0), session).await.0, 204);
+        let (_, finished) = send(addr, "POST", &format!("{path}/finish"), None).await;
+
+        // A set that was forgotten belongs to the workout, not to now.
+        assert_eq!(log_set(addr, first, 7, Some(100.0), session).await.0, 204);
+        let (_, view) = send(addr, "GET", &path, None).await;
+        let sets = sets_of(&view, first);
+        assert_eq!(sets.len(), 2);
+        assert_eq!(
+            sets[1]["performedAt"].as_str().unwrap()[..19],
+            finished["finishedAt"].as_str().unwrap()[..19]
+        );
+
+        let reopen = format!("{path}/reopen");
+        for _ in 0..2 {
+            let (status, open) = send(addr, "POST", &reopen, None).await;
+            assert_eq!((status, &open["finishedAt"]), (200, &Value::Null));
+        }
+        send(addr, "POST", &format!("{path}/finish"), None).await;
+
+        // Another one is in progress now.
+        let next = json!({ "requestId": Uuid::new_v4() });
+        let (_, other) = send(addr, "POST", "/v1/fitness/plan/sessions", Some(&next)).await;
+        let (status, busy) = send(addr, "POST", &reopen, None).await;
+        assert_eq!((status, &busy["activeSessionId"]), (409, &other["id"]));
+
+        // A set removed on its own stays removed when the workout comes back.
+        let own = format!("/v1/fitness/plan/sets/{}", sets[1]["id"].as_str().unwrap());
+        assert_eq!(send(addr, "DELETE", &own, None).await.0, 204);
+        for _ in 0..2 {
+            assert_eq!(send(addr, "DELETE", &path, None).await.0, 204);
+        }
+        assert_eq!(send(addr, "GET", &path, None).await.0, 404);
+        assert_eq!(history_of(addr, first).await, Vec::<Value>::new());
+        let (_, today) = send(addr, "GET", "/v1/fitness/summary", None).await;
+        assert_eq!(
+            (&today["setsLogged"], &today["finishedSessions"]),
+            (&json!(0), &json!([]))
+        );
+        assert_eq!(
+            send(addr, "POST", &format!("{own}/restore"), None).await.0,
+            409
+        );
+        let (status, back) = send(addr, "POST", &format!("{path}/restore"), None).await;
+        assert_eq!((status, &back["summary"]["sets"]), (200, &json!(1)));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn a_workout_left_open_ends_at_its_last_set() {
+        let (addr, root) = serve("left-open").await;
+        let (path, exercises) = start_workout(addr).await;
+        let session = path.rsplit('/').next().unwrap().to_owned();
+        let db = CoachDb::open(&root.join("coach.sqlite3")).unwrap();
+        db.write(move |tx, s| {
+            use crate::storage::{InsertTrainingSet, UpdateWorkoutSession};
+            tx.update(s.workout_session)
+                .set(UpdateWorkoutSession::default().with_started_at("2026-12-01T23:40:00.000Z"))
+                .r#where(eq(s.workout_session.id, &session))
+                .execute()?;
+            touch(tx, s, EntityType::WorkoutSession, &session)?;
+            touch(tx, s, EntityType::TrainingSet, "late")?;
+            tx.insert(s.training_set)
+                .values([InsertTrainingSet::new("late", &exercises[0])
+                    .with_reps(8)
+                    .with_performed_at("2026-12-02 00:25:10")
+                    .with_workout_session_id(session)])
+                .execute()?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let (_, finished) = send(addr, "POST", &format!("{path}/finish"), None).await;
+        assert_eq!(finished["finishedAt"], "2026-12-02T00:25:10.000Z");
         let _ = std::fs::remove_dir_all(root);
     }
 

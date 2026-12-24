@@ -24,7 +24,7 @@ use coach_core::{
     suggest::{compact_key, match_key},
     units::Quantity,
 };
-use drizzle::core::expr::{eq, is_null};
+use drizzle::core::expr::eq;
 use jiff::tz::TimeZone;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -32,7 +32,7 @@ use serde_json::{Value, json};
 use crate::{
     recipes::nutrition::load_foods,
     schedule::{ScheduleSources, expected},
-    storage::{CoachDb, Schema, SelectCanonicalIngredient, SelectWorkoutSession, StorageError, Tx},
+    storage::{CoachDb, Schema, SelectCanonicalIngredient, StorageError, Tx},
 };
 
 pub(crate) type Reply = (StatusCode, String);
@@ -191,11 +191,7 @@ pub(crate) async fn parse_request(
                 Units::Kg => WeightUnit::Kg,
                 Units::Lb => WeightUnit::Lb,
             };
-            let session: Option<SelectWorkoutSession> = tx
-                .select(())
-                .from(s.workout_session)
-                .r#where(is_null(s.workout_session.finished_at))
-                .get()?;
+            let session = crate::plan::active_session(tx, s)?;
             let session = session.map(|row| SessionRef {
                 exercise_ids: row.workout["exercises"]
                     .as_array()

@@ -170,15 +170,7 @@ async fn known_for(db: &CoachDb, block: &AgendaBlock, active_session: Option<&st
 }
 
 async fn active_session(db: &CoachDb) -> Option<SelectWorkoutSession> {
-    db.read(|tx, s| {
-        tx.select(())
-            .from(s.workout_session)
-            .r#where(is_null(s.workout_session.finished_at))
-            .get()
-    })
-    .await
-    .ok()
-    .flatten()
+    db.read(crate::plan::active_session).await.ok().flatten()
 }
 
 /// The expected items for the day containing `now`, in `zone`.

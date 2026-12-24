@@ -12,7 +12,7 @@ import {
 } from '#lib/server/effect/sveltekit.js';
 import {
 	activeSession,
-	discardSession,
+	removeSession,
 	editSession,
 	finishSession,
 	listExercises,
@@ -242,7 +242,7 @@ export const actions: Actions = {
 		const session = sessionFrom(await event.request.formData());
 		if (!session) return fail(422, { message: 'Reload and try again.' });
 		// Already gone (404) counts as discarded.
-		const program = discardSession(session).pipe(Effect.catchIf(isNotFound, () => Effect.void));
+		const program = removeSession(session).pipe(Effect.catchIf(isNotFound, () => Effect.void));
 		return runAction(event, program, {
 			redirectTo: () => '/train',
 			redirectEnhanced: true,

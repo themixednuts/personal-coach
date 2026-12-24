@@ -13,6 +13,7 @@ import {
 	Plan,
 	Session,
 	SetHistory,
+	SetResult,
 	StartedSession,
 	Workout
 } from './contracts/train.js';
@@ -40,7 +41,10 @@ export type SessionEdit =
 	| { op: 'swap'; from: string; to: string }
 	| { op: 'add'; exerciseId: string; sets?: number }
 	| { op: 'remove'; exerciseId: string }
-	| { op: 'reorder'; exerciseIds: string[] };
+	| { op: 'reorder'; exerciseIds: string[] }
+	/** Done back to back, resting after the last. */
+	| { op: 'superset'; exerciseIds: string[] }
+	| { op: 'separate'; exerciseId: string };
 
 /** Image URLs point at the API; the browser loads them through our proxy route. */
 const proxied = (url: string | null) =>
@@ -133,24 +137,51 @@ export const editSession = (id: string, edit: SessionEdit & { version: number })
 export const finishSession = (id: string) =>
 	send('POST', `/v1/fitness/plan/sessions/${segment(id)}/finish`, undefined, FinishedSession);
 
-/** 204 with no sets logged; 409 once a set is logged. */
-export const discardSession = (id: string) =>
+/** Back in progress; 409 while another workout is. */
+export const reopenSession = (id: string) =>
+	send('POST', `/v1/fitness/plan/sessions/${segment(id)}/reopen`, undefined, Session);
+
+/** Removes a workout with its sets. One without any is really gone, the rest can be restored. */
+export const removeSession = (id: string) =>
 	exec('DELETE', `/v1/fitness/plan/sessions/${segment(id)}`);
+
+export const restoreSession = (id: string) =>
+	send('POST', `/v1/fitness/plan/sessions/${segment(id)}/restore`, undefined, Session);
 
 export const daySummary = (date: string) =>
 	get(`/v1/fitness/summary?date=${encodeURIComponent(date)}`, DaySummary);
 
-export type NewSet = {
-	requestId: string;
-	exerciseId: string;
+/** What was done in a set, as typed: the server parses the numbers (422 with a message). */
+export type SetFields = {
 	reps?: string;
 	durationSec?: string;
-	loadLb: string;
+	/** One of these, or neither for bodyweight. Kilograms are kept as typed. */
+	loadLb?: string;
+	loadKg?: string;
+	loadMode?: 'added' | 'assisted';
+	kind?: 'work' | 'warmup';
+	side?: 'left' | 'right';
 	/** The owner's own rating, 1 to 10 in half steps; blank when they gave none. */
 	rpe: string;
-	performedAt?: string;
-	workoutSessionId?: string;
 };
 
-/** Logs a set as typed; the server parses the numbers (422 with a message). */
+export type NewSet = SetFields & {
+	requestId: string;
+	exerciseId: string;
+	performedAt?: string;
+	workoutSessionId?: string;
+	/** Sets of the exercise the page showed in the workout: 409 `loggedElsewhere` when it's others. */
+	loggedBefore?: number;
+};
+
 export const recordSet = (input: NewSet) => exec('POST', '/v1/fitness/plan/sets', input);
+
+const setPath = (id: string, suffix = '') => `/v1/fitness/plan/sets/${segment(id)}${suffix}`;
+
+/** Replaces what was logged. A stale version is a 409. */
+export const correctSet = (id: string, input: SetFields & { version: number }) =>
+	send('PUT', setPath(id), input, SetResult);
+
+export const removeSet = (id: string) => exec('DELETE', setPath(id));
+
+export const restoreSet = (id: string) => exec('POST', setPath(id, '/restore'));

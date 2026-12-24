@@ -449,7 +449,21 @@ fn all_pending(tx: &Tx<'_>, s: Schema) -> DbResult<Vec<Pending>> {
         .from(s.pending_mutation)
         .order_by(asc(s.pending_mutation.seq))
         .all()?;
-    rows.into_iter().map(Pending::from_row).collect()
+    let mut writes: Vec<Pending> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut write = Pending::from_row(row)?;
+        // A set logged in a workout waits in the workout's lane, and correcting it doesn't name
+        // the workout. It goes behind the set it corrects.
+        if let Some(earlier) = writes.iter().rev().find(|earlier| {
+            write.target.entity_id.is_some()
+                && earlier.target.entity_type == write.target.entity_type
+                && earlier.target.entity_id == write.target.entity_id
+        }) {
+            write.target.lane.clone_from(&earlier.target.lane);
+        }
+        writes.push(write);
+    }
+    Ok(writes)
 }
 
 fn rebase(tx: &Tx<'_>, s: Schema, seq: i64, version: u32) -> DbResult<()> {

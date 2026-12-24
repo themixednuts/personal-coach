@@ -143,6 +143,7 @@ fn sessions(tx: &Tx<'_>, s: Schema, from: &str, to: &str) -> DbResult<Vec<(Strin
         .select(())
         .from(table)
         .r#where((
+            is_null(table.deleted_at),
             is_not_null(table.finished_at),
             gt(table.finished_at, from),
             lt(table.started_at, to),
@@ -153,7 +154,10 @@ fn sessions(tx: &Tx<'_>, s: Schema, from: &str, to: &str) -> DbResult<Vec<(Strin
         let last: Option<SelectTrainingSet> = tx
             .select(())
             .from(sets)
-            .r#where(eq(sets.workout_session_id, &row.id))
+            .r#where((
+                eq(sets.workout_session_id, &row.id),
+                is_null(sets.deleted_at),
+            ))
             .order_by(desc(coalesce(sets.performed_at, sets.recorded_at)))
             .limit(1)
             .get()?;

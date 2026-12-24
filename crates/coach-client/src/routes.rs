@@ -54,14 +54,26 @@ pub fn target(method: Method, path: &str, body: &Value, request_id: &str) -> Opt
     let (kind, entity, id) = match (method, segments.as_slice()) {
         (Put, ["fitness", "plan"]) => (Versioned, E::TrainingPlan, one),
         (Post, ["fitness", "plan", "sets"]) => (Request, E::TrainingSet, Id::Request),
+        (Put, ["fitness", "plan", "sets", id]) => (Versioned, E::TrainingSet, Id::Known(id)),
+        (Delete, ["fitness", "plan", "sets", id])
+        | (Post, ["fitness", "plan", "sets", id, "restore"]) => {
+            (Absolute, E::TrainingSet, Id::Known(id))
+        }
         (Post, ["fitness", "plan", "sessions"]) => (Request, E::WorkoutSession, Id::New),
         (Patch, ["fitness", "plan", "sessions", id]) => {
             (Versioned, E::WorkoutSession, Id::Known(id))
         }
         (Delete, ["fitness", "plan", "sessions", id])
-        | (Post, ["fitness", "plan", "sessions", id, "finish"]) => {
-            (Absolute, E::WorkoutSession, Id::Known(id))
-        }
+        | (
+            Post,
+            [
+                "fitness",
+                "plan",
+                "sessions",
+                id,
+                "finish" | "reopen" | "restore",
+            ],
+        ) => (Absolute, E::WorkoutSession, Id::Known(id)),
         (Put, ["goals"]) => (Versioned, E::PersonalGoal, one),
         (Put, ["preferences"]) => (Versioned, E::AppPreferences, one),
         (Put, ["health", "status"]) => (
@@ -132,7 +144,7 @@ pub fn target(method: Method, path: &str, body: &Value, request_id: &str) -> Opt
         moves_version: kind == Versioned
             || matches!(
                 segments.last(),
-                Some(&("consume" | "eat" | "finish" | "tick" | "untick"))
+                Some(&("consume" | "eat" | "finish" | "reopen" | "tick" | "untick"))
             ),
     })
 }

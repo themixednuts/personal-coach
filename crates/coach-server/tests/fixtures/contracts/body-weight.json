@@ -1,7 +1,7 @@
 {
   "entries": [
     {
-      "createdAt": "2031-03-12T16:50:17.000Z",
+      "createdAt": "2031-03-12T16:50:20.000Z",
       "deletedAt": null,
       "deltaLb": 0.0,
       "deviceName": "Pretend Scale",
@@ -10,13 +10,13 @@
       "measuredAt": "2031-03-12T12:00:00.000Z",
       "note": "Before breakfast",
       "source": "appleHealth",
-      "updatedAt": "2031-03-12T16:50:17.000Z",
+      "updatedAt": "2031-03-12T16:50:20.000Z",
       "version": 1,
       "weightLb": 171.5,
       "weightTenthsLb": 1715
     },
     {
-      "createdAt": "2031-03-12T16:50:16.000Z",
+      "createdAt": "2031-03-12T16:50:19.000Z",
       "deletedAt": null,
       "deltaLb": -1.7,
       "deviceName": null,
@@ -25,13 +25,13 @@
       "measuredAt": "2031-03-11T12:10:00.000Z",
       "note": null,
       "source": "manual",
-      "updatedAt": "2031-03-12T16:50:16.000Z",
+      "updatedAt": "2031-03-12T16:50:19.000Z",
       "version": 1,
       "weightLb": 171.5,
       "weightTenthsLb": 1715
     },
     {
-      "createdAt": "2031-03-12T16:50:15.000Z",
+      "createdAt": "2031-03-12T16:50:18.000Z",
       "deletedAt": null,
       "deltaLb": -2.8,
       "deviceName": null,
@@ -40,7 +40,7 @@
       "measuredAt": "2031-03-04T13:05:00.000Z",
       "note": null,
       "source": "manual",
-      "updatedAt": "2031-03-12T16:50:15.000Z",
+      "updatedAt": "2031-03-12T16:50:18.000Z",
       "version": 1,
       "weightLb": 173.2,
       "weightTenthsLb": 1732

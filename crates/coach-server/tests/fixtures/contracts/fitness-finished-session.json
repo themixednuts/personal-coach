@@ -8,17 +8,31 @@
       "sets": [
         {
           "durationSec": null,
+          "id": "00000000-0000-4000-8000-000000000002",
+          "kind": "work",
+          "loadKg": null,
           "loadLb": 182.5,
+          "loadMode": null,
           "performedAt": "2031-03-12T11:30:02Z",
           "reps": 5,
-          "rpe": 8.0
+          "rpe": 8.0,
+          "side": null,
+          "version": 1,
+          "workoutSessionId": "00000000-0000-4000-8000-000000000001"
         },
         {
           "durationSec": null,
+          "id": "00000000-0000-4000-8000-000000000003",
+          "kind": "work",
+          "loadKg": null,
           "loadLb": null,
+          "loadMode": null,
           "performedAt": "2031-03-12T11:30:03Z",
           "reps": 5,
-          "rpe": null
+          "rpe": null,
+          "side": null,
+          "version": 1,
+          "workoutSessionId": "00000000-0000-4000-8000-000000000001"
         }
       ]
     }

@@ -9,11 +9,15 @@
 //!   `activeSessionId` otherwise).
 //! - `GET /sessions?active=true` → the unfinished session, or `null`.
 //! - `GET /sessions/{id}` → the session with the sets logged against it, grouped by exercise.
-//! - `PATCH /sessions/{id} {version, op, …}` → one edit (`swap`, `add`, `remove`,
-//!   `reorder`). 409 when `version` is stale or the session is finished.
-//! - `POST /sessions/{id}/finish` → sets `finishedAt` and returns a summary of sets, reps
-//!   and volume per exercise. Finishing again returns the same result.
-//! - `DELETE /sessions/{id}` → discards a session with no sets (409 once a set is logged).
+//! - `PATCH /sessions/{id} {version, op, …}` — one edit (`swap`, `add`, `remove`, `reorder`,
+//!   `superset`, `separate`). 409 when `version` is stale or the session is finished. Sets
+//!   logged for an exercise that is swapped or removed stay in the workout.
+//! - `POST /sessions/{id}/finish` — sets `finishedAt` and returns a summary of sets, reps
+//!   and volume per exercise. Finishing again returns the same result. A workout left open for
+//!   hours ends at its last set.
+//! - `POST /sessions/{id}/reopen` — back in progress (409 while another one is).
+//! - `DELETE /sessions/{id}` — removes a session with its sets, and
+//!   `POST /sessions/{id}/restore` brings them back. One without any sets is really gone.
 //! - `GET /v1/fitness/summary?date=YYYY-MM-DD&zone=` → that day's sets, the unfinished
 //!   session and the sessions finished that day. `zone` (IANA) defaults to the server's.
 
@@ -28,7 +32,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use coach_core::fitness::{LibrarySet, SetEffort};
+use coach_core::fitness::{LibrarySet, SetEffort, SetKind, working_sets};
 use coach_core::plan::DayType;
 use coach_core::schedule::ScheduleDay;
 use coach_core::sync::EntityType;
@@ -37,45 +41,40 @@ use coach_core::training::{
 };
 use drizzle::core::{
     asc,
-    expr::{alias, coalesce, count, count_distinct, eq, gte, is_not_null, is_null, lt},
+    expr::{coalesce, eq, gte, is_not_null, is_null, lt},
 };
-use jiff::{SignedDuration, civil::Date, tz::TimeZone};
+use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
+use super::sets::{LoggedSet, logged_sets, working};
 use super::{
-    PlanState, field, iso_time, logged_sets, message, parse_body, read_plan, reply, sql_time,
-    unavailable,
+    PlanState, field, message, parse_body, parse_sql_time, read_plan, reply, sql_time, unavailable,
 };
 use crate::clock;
 use crate::storage::{
     CoachDb, DbResult, InsertWorkoutSession, Schema, SelectTrainingSet, SelectWorkoutSession, Tx,
-    UpdateWorkoutSession, now, time_text, vanished,
+    UpdateTrainingSet, UpdateWorkoutSession, now, set_nullable, time_text, vanished,
 };
 use crate::sync::touch;
 
 /// Sets for an exercise added by hand. A validation bound only; added exercises default to
 /// the session's volume row.
 const ADDED_SETS: std::ops::RangeInclusive<u8> = 1..=10;
+const SUPERSET: std::ops::RangeInclusive<usize> = 2..=4;
+
+/// A workout whose last set is longer ago than this was left open, not still going on.
+const LEFT_OPEN: SignedDuration = SignedDuration::from_hours(3);
 
 // ---- Views ----
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct LoggedSet {
-    reps: Option<u16>,
-    duration_sec: Option<u16>,
-    load_lb: Option<f64>,
-    rpe: Option<f64>,
-    performed_at: String,
-}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LoggedExercise {
     exercise_id: String,
     name: String,
+    /// Warm-ups too.
     sets: Vec<LoggedSet>,
 }
 
@@ -118,11 +117,12 @@ fn planned(row: &SelectWorkoutSession) -> Vec<PlannedExercise> {
     serde_json::from_value(row.workout["exercises"].clone()).unwrap_or_default()
 }
 
-fn session_sets(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Vec<SelectTrainingSet>> {
+/// A workout's sets in the order they were done.
+pub(super) fn session_sets(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Vec<SelectTrainingSet>> {
     let sets = s.training_set;
     tx.select(())
         .from(sets)
-        .r#where(eq(sets.workout_session_id, id))
+        .r#where((eq(sets.workout_session_id, id), is_null(sets.deleted_at)))
         .order_by((
             asc(coalesce(sets.performed_at, sets.recorded_at)),
             asc(sets.id),
@@ -158,18 +158,7 @@ fn group_sets(
                     .exercise(&id)
                     .map_or_else(|| id.clone(), |exercise| exercise.name.clone()),
                 exercise_id: id,
-                sets: rows
-                    .into_iter()
-                    .map(|row| LoggedSet {
-                        reps: row.reps,
-                        duration_sec: row.duration_sec,
-                        load_lb: row.load_tenths_lb.map(|load| f64::from(load) / 10.0),
-                        rpe: row.rpe_tenths.map(|rpe| f64::from(rpe) / 10.0),
-                        performed_at: iso_time(
-                            row.performed_at.as_deref().unwrap_or(&row.recorded_at),
-                        ),
-                    })
-                    .collect(),
+                sets: rows.into_iter().map(LoggedSet::from).collect(),
             })
         })
         .collect()
@@ -194,61 +183,66 @@ fn view(
     })
 }
 
+/// What was done in the working sets.
 fn summarize(logged: &[LoggedExercise]) -> Summary {
-    let volume = |sets: &[LoggedSet]| -> Option<u64> {
-        let loaded: Vec<u64> = sets
+    let mut exercises = Vec::new();
+    let mut total_tenths: Option<u64> = None;
+    for exercise in logged {
+        let work: Vec<&LoggedSet> = exercise
+            .sets
             .iter()
-            .filter_map(|set| {
-                let tenths = (set.load_lb? * 10.0).round() as u64;
-                Some(tenths * u64::from(set.reps?))
-            })
+            .filter(|set| set.kind == SetKind::Work)
             .collect();
-        (!loaded.is_empty()).then(|| loaded.iter().sum())
-    };
-    let to_lb = |tenths: u64| tenths as f64 / 10.0;
-    let exercises: Vec<(ExerciseSummary, Option<u64>)> = logged
-        .iter()
-        .map(|exercise| {
-            let tenths = volume(&exercise.sets);
-            (
-                ExerciseSummary {
-                    exercise_id: exercise.exercise_id.clone(),
-                    name: exercise.name.clone(),
-                    sets: exercise.sets.len(),
-                    reps: exercise
-                        .sets
-                        .iter()
-                        .filter_map(|set| set.reps.map(u32::from))
-                        .sum(),
-                    duration_sec: exercise
-                        .sets
-                        .iter()
-                        .filter_map(|set| set.duration_sec.map(u32::from))
-                        .sum(),
-                    volume_lb: tenths.map(to_lb),
-                },
-                tenths,
-            )
-        })
-        .collect();
-    let loaded: Vec<u64> = exercises.iter().filter_map(|(_, tenths)| *tenths).collect();
+        if work.is_empty() {
+            continue;
+        }
+        let tenths = work
+            .iter()
+            .filter(|set| set.load_mode.is_none())
+            .filter_map(|set| Some((set.load_lb? * 10.0).round() as u64 * u64::from(set.reps?)))
+            .reduce(|sum, tenths| sum + tenths);
+        if let Some(tenths) = tenths {
+            total_tenths = Some(total_tenths.unwrap_or(0) + tenths);
+        }
+        exercises.push(ExerciseSummary {
+            exercise_id: exercise.exercise_id.clone(),
+            name: exercise.name.clone(),
+            sets: working_sets(work.iter().map(|set| (set.kind, set.side))),
+            reps: work.iter().filter_map(|set| set.reps).map(u32::from).sum(),
+            duration_sec: work
+                .iter()
+                .filter_map(|set| set.duration_sec)
+                .map(u32::from)
+                .sum(),
+            volume_lb: tenths.map(to_lb),
+        });
+    }
     Summary {
-        sets: exercises.iter().map(|(e, _)| e.sets).sum(),
-        reps: exercises.iter().map(|(e, _)| e.reps).sum(),
-        duration_sec: exercises.iter().map(|(e, _)| e.duration_sec).sum(),
-        volume_lb: (!loaded.is_empty()).then(|| to_lb(loaded.iter().sum())),
-        exercises: exercises.into_iter().map(|(e, _)| e).collect(),
+        sets: exercises.iter().map(|e| e.sets).sum(),
+        reps: exercises.iter().map(|e| e.reps).sum(),
+        duration_sec: exercises.iter().map(|e| e.duration_sec).sum(),
+        volume_lb: total_tenths.map(to_lb),
+        exercises,
     }
 }
 
-fn find(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<SelectWorkoutSession>> {
+fn to_lb(tenths: u64) -> f64 {
+    tenths as f64 / 10.0
+}
+
+/// A session, removed or not.
+fn find_any(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<SelectWorkoutSession>> {
     tx.select(())
         .from(s.workout_session)
         .r#where(eq(s.workout_session.id, id))
         .get()
 }
 
-/// Whether a workout was discarded.
+fn find(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<SelectWorkoutSession>> {
+    Ok(find_any(tx, s, id)?.filter(|row| row.deleted_at.is_none()))
+}
+
+/// Whether a workout was discarded or removed.
 pub(crate) fn session_missing(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<bool> {
     Ok(find(tx, s, id)?.is_none())
 }
@@ -265,42 +259,53 @@ pub(crate) fn session_record(
         .transpose()
 }
 
-fn active(tx: &Tx<'_>, s: Schema) -> DbResult<Option<SelectWorkoutSession>> {
+/// The workout in progress.
+pub(crate) fn active(tx: &Tx<'_>, s: Schema) -> DbResult<Option<SelectWorkoutSession>> {
     tx.select(())
         .from(s.workout_session)
-        .r#where(is_null(s.workout_session.finished_at))
+        .r#where((
+            is_null(s.workout_session.finished_at),
+            is_null(s.workout_session.deleted_at),
+        ))
         .get()
 }
 
-pub(super) fn set_error(
+/// Why a set can't go in this workout, or when the workout ended if it has.
+pub(super) fn check_set(
     tx: &Tx<'_>,
     s: Schema,
     id: &str,
     set: &LibrarySet,
-) -> DbResult<Option<Response>> {
-    let Some(row) = find(tx, s, id)?.filter(|row| row.finished_at.is_none()) else {
-        return Ok(Some(field(
+) -> DbResult<Result<Option<Timestamp>, Response>> {
+    let Some(row) = find(tx, s, id)? else {
+        return Ok(Err(field(
             "workoutSessionId",
-            "Log sets in a workout that's in progress.",
+            "That workout isn't there any more.",
         )));
     };
-    let Some(exercise) = planned(&row)
+    let planned = planned(&row)
         .into_iter()
-        .find(|exercise| exercise.exercise_id == set.exercise_id)
-    else {
-        return Ok(Some(field(
-            "exerciseId",
-            "That exercise isn't in this workout.",
-        )));
+        .find(|exercise| exercise.exercise_id == set.exercise_id);
+    let holds = match planned {
+        Some(exercise) => matches!(exercise.prescription, Prescription::Seconds { .. }),
+        // Swapped out or removed after a set of it was logged.
+        None => match session_sets(tx, s, id)?
+            .iter()
+            .find(|logged| logged.exercise_id == set.exercise_id)
+        {
+            Some(logged) => logged.duration_sec.is_some(),
+            None => {
+                return Ok(Err(field(
+                    "exerciseId",
+                    "That exercise isn't in this workout.",
+                )));
+            }
+        },
     };
-    Ok(match (exercise.prescription, set.effort) {
-        (Prescription::Reps { .. }, SetEffort::DurationSec(_)) => {
-            Some(field("reps", "Enter reps for this exercise."))
-        }
-        (Prescription::Seconds { .. }, SetEffort::Reps(_)) => {
-            Some(field("durationSec", "Enter seconds for this hold."))
-        }
-        _ => None,
+    Ok(match (holds, set.result.effort) {
+        (false, SetEffort::DurationSec(_)) => Err(field("reps", "Enter reps for this exercise.")),
+        (true, SetEffort::Reps(_)) => Err(field("durationSec", "Enter seconds for this hold.")),
+        _ => Ok(row.finished_at.and_then(|at| at.parse().ok())),
     })
 }
 
@@ -534,6 +539,11 @@ enum Op {
     Remove { exercise_id: String },
     #[serde(rename_all = "camelCase")]
     Reorder { exercise_ids: Vec<String> },
+    /// Done back to back, resting after the last.
+    #[serde(rename_all = "camelCase")]
+    Superset { exercise_ids: Vec<String> },
+    #[serde(rename_all = "camelCase")]
+    Separate { exercise_id: String },
 }
 
 #[derive(Debug, Deserialize)]
@@ -568,12 +578,14 @@ impl PlanState {
         Ok(context.plan(exercise))
     }
 
-    /// The workout's exercises after `op`, or the field error.
+    /// The workout's exercises after `op`, or the field error. `logged` counts the working
+    /// sets already done of an exercise.
     fn apply(
         &self,
         op: Op,
         context: &SessionContext,
         mut exercises: Vec<PlannedExercise>,
+        logged: impl Fn(&str) -> usize,
     ) -> Result<Vec<PlannedExercise>, Response> {
         let position = |exercises: &[PlannedExercise], name: &str, id: &str| {
             exercises
@@ -585,10 +597,14 @@ impl PlanState {
             Op::Swap { from, to } => {
                 let at = position(&exercises, "from", &from)?;
                 let mut next = self.addable("to", &to, context, &exercises)?;
-                let sets = exercises[at].sets;
+                // Only what is left of it moves over: the sets done stay with the exercise they
+                // were done on.
+                let done = u8::try_from(logged(&from)).unwrap_or(u8::MAX);
+                let sets = exercises[at].sets.saturating_sub(done).max(1);
                 next = self
                     .exercise(&next.exercise_id)
                     .map_or(next, |exercise| context.plan_with_sets(exercise, sets));
+                next.superset = exercises[at].superset;
                 exercises[at] = next;
             }
             Op::Add { exercise_id, sets } => {
@@ -621,6 +637,49 @@ impl PlanState {
                         .position(|id| *id == e.exercise_id)
                         .unwrap_or(usize::MAX)
                 });
+            }
+            Op::Superset { exercise_ids } => {
+                let distinct: HashSet<&String> = exercise_ids.iter().collect();
+                if !SUPERSET.contains(&exercise_ids.len()) || distinct.len() != exercise_ids.len() {
+                    return Err(field("exerciseIds", "Choose 2 to 4 different exercises."));
+                }
+                for id in &exercise_ids {
+                    position(&exercises, "exerciseIds", id)?;
+                }
+                let group = (1..=u8::MAX)
+                    .find(|group| exercises.iter().all(|e| e.superset != Some(*group)))
+                    .unwrap_or(u8::MAX);
+                let first = position(&exercises, "exerciseIds", &exercise_ids[0])?;
+                let before = exercises[..first]
+                    .iter()
+                    .filter(|e| !exercise_ids.contains(&e.exercise_id))
+                    .count();
+                let (mut paired, mut rest): (Vec<_>, Vec<_>) = exercises
+                    .into_iter()
+                    .partition(|e| exercise_ids.contains(&e.exercise_id));
+                paired.sort_by_key(|e| exercise_ids.iter().position(|id| *id == e.exercise_id));
+                for exercise in &mut paired {
+                    exercise.superset = Some(group);
+                }
+                rest.splice(before..before, paired);
+                exercises = rest;
+            }
+            Op::Separate { exercise_id } => {
+                let at = position(&exercises, "exerciseId", &exercise_id)?;
+                exercises[at].superset = None;
+            }
+        }
+        // One exercise alone is no superset, and neither are two that were moved apart.
+        for at in 0..exercises.len() {
+            let group = exercises[at].superset;
+            let next_to = |other: Option<&PlannedExercise>| {
+                other.is_some_and(|other| other.superset == group)
+            };
+            if group.is_some()
+                && !next_to(at.checked_sub(1).and_then(|i| exercises.get(i)))
+                && !next_to(exercises.get(at + 1))
+            {
+                exercises[at].superset = None;
             }
         }
         Ok(exercises)
@@ -657,22 +716,10 @@ pub(super) async fn edit(
             if row.version != edit.version {
                 return Ok(Edited::Stale(Box::new(view(tx, s, &worker, row)?)));
             }
-            let replaced = match &edit.op {
-                Op::Swap { from, .. } => Some(from),
-                Op::Remove { exercise_id } => Some(exercise_id),
-                _ => None,
-            };
-            if let Some(exercise_id) = replaced
-                && session_sets(tx, s, &id)?
-                    .iter()
-                    .any(|set| &set.exercise_id == exercise_id)
-            {
-                return Ok(Edited::Invalid(message(
-                    StatusCode::CONFLICT,
-                    "Sets are already logged for this exercise.",
-                )));
-            }
-            let exercises = match worker.apply(edit.op, &row.context, planned(&row)) {
+            let sets = session_sets(tx, s, &id)?;
+            let logged =
+                |exercise: &str| working(sets.iter().filter(|set| set.exercise_id == exercise));
+            let exercises = match worker.apply(edit.op, &row.context, planned(&row), logged) {
                 Ok(exercises) => exercises,
                 Err(response) => return Ok(Edited::Invalid(response)),
             };
@@ -708,7 +755,26 @@ pub(super) async fn edit(
     }
 }
 
-// ---- Finish and discard ----
+// ---- Finish, reopen and remove ----
+
+/// When a workout finished now ended: now, or at its last set when it was left open.
+fn ended_at(tx: &Tx<'_>, s: Schema, row: &SelectWorkoutSession) -> DbResult<String> {
+    let now = clock::now();
+    let last_set = session_sets(tx, s, &row.id)?
+        .last()
+        .and_then(|set| parse_sql_time(set.performed_at.as_deref().unwrap_or(&set.recorded_at)));
+    // A set's time has no fraction of a second, so one logged at once reads as before the start.
+    let last = last_set
+        .into_iter()
+        .chain(row.started_at.parse::<Timestamp>().ok())
+        .max()
+        .unwrap_or(now);
+    Ok(time_text(if now.duration_since(last) > LEFT_OPEN {
+        last
+    } else {
+        now
+    }))
+}
 
 pub(super) async fn finish(
     State(state): State<Arc<PlanState>>,
@@ -728,7 +794,7 @@ pub(super) async fn finish(
                 tx.update(sessions)
                     .set(
                         UpdateWorkoutSession::default()
-                            .with_finished_at(now())
+                            .with_finished_at(ended_at(tx, s, &row)?)
                             .with_version(row.version + 1),
                     )
                     .r#where(eq(sessions.id, &id))
@@ -746,12 +812,110 @@ pub(super) async fn finish(
     }
 }
 
-enum Discarded {
-    Done,
-    HasSets,
+enum Changed {
+    Done(Box<SessionView>),
     Missing,
+    /// Another workout is in progress.
+    Busy(String),
 }
 
+/// Answers with the workout after `change`, which may not leave two in progress.
+async fn change(
+    state: Arc<PlanState>,
+    id: String,
+    change: impl FnOnce(&Tx<'_>, Schema, &SelectWorkoutSession) -> DbResult<()> + Send + 'static,
+    in_progress: fn(&SelectWorkoutSession) -> bool,
+) -> Response {
+    let worker = state.clone();
+    let changed = state
+        .db
+        .write(move |tx, s| {
+            let Some(row) = find_any(tx, s, &id)? else {
+                return Ok(Changed::Missing);
+            };
+            if in_progress(&row)
+                && let Some(other) = active(tx, s)?.filter(|other| other.id != id)
+            {
+                return Ok(Changed::Busy(other.id));
+            }
+            change(tx, s, &row)?;
+            Ok(match find(tx, s, &id)? {
+                Some(row) => Changed::Done(Box::new(view(tx, s, &worker, row)?)),
+                None => Changed::Missing,
+            })
+        })
+        .await;
+    match changed {
+        Ok(Changed::Done(session)) => Json(session).into_response(),
+        Ok(Changed::Missing) => not_found(),
+        Ok(Changed::Busy(id)) => reply(
+            StatusCode::CONFLICT,
+            json!({
+                "message": "Finish the workout in progress first.",
+                "activeSessionId": id,
+            }),
+        ),
+        Err(error) => session_unavailable(error),
+    }
+}
+
+/// Finished too soon: back in progress.
+pub(super) async fn reopen(
+    State(state): State<Arc<PlanState>>,
+    Path(id): Path<String>,
+) -> Response {
+    let reopen = |tx: &Tx<'_>, s: Schema, row: &SelectWorkoutSession| {
+        if row.finished_at.is_none() || row.deleted_at.is_some() {
+            return Ok(());
+        }
+        let sessions = s.workout_session;
+        tx.update(sessions)
+            .set(
+                UpdateWorkoutSession::default()
+                    .with_finished_at(set_nullable(None::<&str>))
+                    .with_version(row.version + 1),
+            )
+            .r#where(eq(sessions.id, &row.id))
+            .execute()?;
+        touch(tx, s, EntityType::WorkoutSession, &row.id)
+    };
+    change(state, id, reopen, |_| true).await
+}
+
+/// Gives the sets that share a removal time another one.
+fn mark_sets(
+    tx: &Tx<'_>,
+    s: Schema,
+    session: &str,
+    from: Option<&str>,
+    to: Option<&str>,
+) -> DbResult<()> {
+    let sets = s.training_set;
+    let rows: Vec<SelectTrainingSet> = tx
+        .select(())
+        .from(sets)
+        .r#where(eq(sets.workout_session_id, session))
+        .all()?;
+    for row in rows
+        .into_iter()
+        .filter(|row| row.deleted_at.as_deref() == from)
+    {
+        tx.update(sets)
+            .set(
+                UpdateTrainingSet::default()
+                    .with_deleted_at(set_nullable(to))
+                    .with_version(row.version + 1)
+                    .with_updated_at(now()),
+            )
+            .r#where(eq(sets.id, row.id))
+            .execute()?;
+        touch(tx, s, EntityType::TrainingSet, &row.request_id)?;
+    }
+    Ok(())
+}
+
+/// Removes a workout. Its sets go with it, and come back with it. One without sets left
+/// nothing worth keeping.
 pub(super) async fn discard(
     State(state): State<Arc<PlanState>>,
     Path(id): Path<String>,
@@ -759,29 +923,68 @@ pub(super) async fn discard(
     let discarded = state
         .db
         .write(move |tx, s| {
-            if find(tx, s, &id)?.is_none() {
-                return Ok(Discarded::Missing);
-            }
-            if !session_sets(tx, s, &id)?.is_empty() {
-                return Ok(Discarded::HasSets);
+            let Some(row) = find_any(tx, s, &id)? else {
+                return Ok(false);
+            };
+            if row.deleted_at.is_some() {
+                return Ok(true);
             }
             let sessions = s.workout_session;
-            tx.delete(sessions)
-                .r#where(eq(sessions.id, &id))
-                .execute()?;
+            let sets = s.training_set;
+            let any: Option<SelectTrainingSet> = tx
+                .select(())
+                .from(sets)
+                .r#where(eq(sets.workout_session_id, &id))
+                .limit(1)
+                .get()?;
+            if any.is_none() {
+                tx.delete(sessions)
+                    .r#where(eq(sessions.id, &id))
+                    .execute()?;
+            } else {
+                let at = now();
+                mark_sets(tx, s, &id, None, Some(&at))?;
+                tx.update(sessions)
+                    .set(
+                        UpdateWorkoutSession::default()
+                            .with_deleted_at(at)
+                            .with_version(row.version + 1),
+                    )
+                    .r#where(eq(sessions.id, &id))
+                    .execute()?;
+            }
             touch(tx, s, EntityType::WorkoutSession, &id)?;
-            Ok(Discarded::Done)
+            Ok(true)
         })
         .await;
     match discarded {
-        Ok(Discarded::Done) => StatusCode::NO_CONTENT.into_response(),
-        Ok(Discarded::HasSets) => message(
-            StatusCode::CONFLICT,
-            "Sets are logged in this workout. Finish it instead.",
-        ),
-        Ok(Discarded::Missing) => not_found(),
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => not_found(),
         Err(error) => session_unavailable(error),
     }
+}
+
+pub(super) async fn restore(
+    State(state): State<Arc<PlanState>>,
+    Path(id): Path<String>,
+) -> Response {
+    let restore = |tx: &Tx<'_>, s: Schema, row: &SelectWorkoutSession| {
+        let Some(at) = row.deleted_at.as_deref() else {
+            return Ok(());
+        };
+        mark_sets(tx, s, &row.id, Some(at), None)?;
+        let sessions = s.workout_session;
+        tx.update(sessions)
+            .set(
+                UpdateWorkoutSession::default()
+                    .with_deleted_at(set_nullable(None::<&str>))
+                    .with_version(row.version + 1),
+            )
+            .r#where(eq(sessions.id, &row.id))
+            .execute()?;
+        touch(tx, s, EntityType::WorkoutSession, &row.id)
+    };
+    change(state, id, restore, |row| row.finished_at.is_none()).await
 }
 
 // ---- Day summary ----
@@ -802,16 +1005,18 @@ struct FinishedSession {
     id: String,
     title: String,
     finished_at: String,
-    sets: u64,
+    /// Working sets.
+    sets: usize,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DaySummary {
     date: Date,
-    sets_logged: u64,
+    /// Working sets.
+    sets_logged: usize,
     /// Distinct exercises with a set that day.
-    exercises: u64,
+    exercises: usize,
     active_session_id: Option<String>,
     finished_sessions: Vec<FinishedSession>,
 }
@@ -839,19 +1044,23 @@ async fn day_summary(State(db): State<CoachDb>, Query(query): Query<SummaryQuery
             let sets = s.training_set;
             let performed = || coalesce(sets.performed_at, sets.recorded_at);
             let (start, end) = (sql_time(day.start), sql_time(day.end));
-            let (sets_logged, exercises): (i64, i64) = tx
-                .select((
-                    alias(count(sets.id), "sets"),
-                    alias(count_distinct(sets.exercise_id), "exercises"),
-                ))
+            let logged: Vec<SelectTrainingSet> = tx
+                .select(())
                 .from(sets)
-                .r#where((gte(performed(), start), lt(performed(), end)))
-                .get::<(i64, i64), _, _>()?;
+                .r#where((
+                    is_null(sets.deleted_at),
+                    gte(performed(), start),
+                    lt(performed(), end),
+                ))
+                .all()?;
+            let exercises: HashSet<&str> =
+                logged.iter().map(|set| set.exercise_id.as_str()).collect();
             let sessions = s.workout_session;
             let finished: Vec<SelectWorkoutSession> = tx
                 .select(())
                 .from(sessions)
                 .r#where((
+                    is_null(sessions.deleted_at),
                     is_not_null(sessions.finished_at),
                     gte(sessions.finished_at, time_text(day.start)),
                     lt(sessions.finished_at, time_text(day.end)),
@@ -860,22 +1069,17 @@ async fn day_summary(State(db): State<CoachDb>, Query(query): Query<SummaryQuery
                 .all()?;
             let mut finished_sessions = Vec::new();
             for row in finished {
-                let (logged,) = tx
-                    .select(alias(count(sets.id), "sets"))
-                    .from(sets)
-                    .r#where(eq(sets.workout_session_id, &row.id))
-                    .get::<(i64,), _, _>()?;
                 finished_sessions.push(FinishedSession {
+                    sets: working(&session_sets(tx, s, &row.id)?),
                     finished_at: row.finished_at.unwrap_or_default(),
                     id: row.id,
                     title: row.title,
-                    sets: logged.unsigned_abs(),
                 });
             }
             Ok(DaySummary {
                 date,
-                sets_logged: sets_logged.unsigned_abs(),
-                exercises: exercises.unsigned_abs(),
+                sets_logged: working(&logged),
+                exercises: exercises.len(),
                 active_session_id: active(tx, s)?.map(|row| row.id),
                 finished_sessions,
             })

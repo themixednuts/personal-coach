@@ -173,20 +173,33 @@ export const Exercise = Schema.Struct({
 	})
 });
 
-const SetResult = Schema.Struct({
+/** One logged set; also what `PUT /v1/fitness/plan/sets/{id}` answers. */
+export const SetResult = Schema.Struct({
+	/** To correct or remove it. */
+	id: Schema.String,
+	version: Schema.Number,
+	/** Warm-ups count toward no total. */
+	kind: Schema.Literals(['work', 'warmup']),
+	side: Schema.NullOr(Schema.Literals(['left', 'right'])),
 	reps: num,
 	durationSec: num,
 	loadLb: num,
+	/** Exactly as typed, when it was typed in kilograms. */
+	loadKg: num,
+	/** On top of the lifter's own weight, or taken off it. Null for an ordinary load. */
+	loadMode: Schema.NullOr(Schema.Literals(['added', 'assisted'])),
 	/** The owner's own rating of perceived exertion; null when they gave none. */
 	rpe: num,
-	performedAt: Schema.String
+	performedAt: Schema.String,
+	workoutSessionId: text
 });
 
 /** `GET /v1/fitness/plan/sets?exerciseId=`: newest first. */
 export const SetHistory = Schema.Struct({
-	sets: Schema.Array(Schema.Struct({ ...SetResult.fields, workoutSessionId: text }))
+	sets: Schema.Array(SetResult)
 });
 
+/** Working sets only; a left and a right one together are one. */
 const ExerciseTotals = {
 	sets: Schema.Number,
 	reps: Schema.Number,
@@ -207,7 +220,16 @@ export const Session = Schema.Struct({
 	version: Schema.Number,
 	startedAt: Schema.String,
 	finishedAt: text,
-	workout: Workout,
+	workout: Schema.Struct({
+		...Workout.fields,
+		exercises: Schema.Array(
+			Schema.Struct({
+				...PlannedExercise.fields,
+				/** Exercises with the same number are done back to back, resting after the last. */
+				superset: Schema.optionalKey(Schema.Number)
+			})
+		)
+	}),
 	/** Sets logged against this session, grouped by exercise in the workout's order. */
 	logged: Schema.Array(
 		Schema.Struct({ exerciseId: Schema.String, name: Schema.String, sets: Schema.Array(SetResult) })

@@ -903,6 +903,29 @@ async fn training(world: &World) {
         json!({ "exerciseId": "plank", "durationSec": 40, "workoutSessionId": session }),
     )
     .await;
+    log(
+        48,
+        json!({
+            "exerciseId": lift["exerciseId"], "reps": 5, "loadKg": 22.5, "kind": "warmup",
+            "side": "left", "workoutSessionId": session
+        }),
+    )
+    .await;
+    log(
+        49,
+        json!({
+            "exerciseId": "plank", "durationSec": 30, "loadLb": 10, "loadMode": "added",
+            "workoutSessionId": session
+        }),
+    )
+    .await;
+    world
+        .send(
+            "PATCH",
+            &format!("/v1/fitness/plan/sessions/{session}"),
+            json!({ "version": 2, "op": "superset", "exerciseIds": [lift["exerciseId"], "plank"] }),
+        )
+        .await;
     for (name, path) in [
         (
             "fitness-finished-session.json",

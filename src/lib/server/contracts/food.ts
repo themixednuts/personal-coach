@@ -84,6 +84,8 @@ export const PantryItem = Schema.Struct({
 	addedAt: Schema.String,
 	/** When the owner last said how much there is, or that it is still there. */
 	seenAt: Schema.String,
+	/** The newest line of its history: after a change, the one to undo. */
+	lastEvent: num,
 	deletedAt: Schema.NullOr(Schema.String),
 	version: Schema.Number,
 	/**
@@ -265,6 +267,17 @@ export const ShoppingList = Schema.Array(
 	Schema.Struct({ ...ShoppingLine.fields, recipeName: Schema.NullOr(Schema.String) })
 );
 export type ShoppingLine = (typeof ShoppingList.Type)[number];
+
+/** `POST /v1/shopping/recipes/{id}`: what is on the list for the recipe now. */
+export const AddedLines = Schema.Struct({
+	lines: Schema.Array(ShoppingLine),
+	added: Schema.Number,
+	/** Lines it added before that were already there. */
+	already: Schema.Number
+});
+
+/** `POST /v1/pantry/{id}/eat`. */
+export const EatenLeftovers = Schema.Struct({ item: PantryItem, foodLogged: Schema.Boolean });
 
 /** `GET /v1/preferences`. `tabOrder` holds API tab ids (fitness, nutrition, finance…). */
 export const VoicePreferences = Schema.Struct({
