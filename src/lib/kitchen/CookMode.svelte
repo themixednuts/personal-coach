@@ -122,7 +122,14 @@
 	const onpointerdown = () => {
 		if (timers.all.length) alarm.allow();
 	};
+	/** How a timer rings is said once a cook: on the step where its first one starts. */
+	let noteAt = $state<number | null>(null);
+	const noteKey = 'coach:timer-note';
 	function startTimer(name: string, seconds: number) {
+		if (!timers.all.length && sessionStorage.getItem(noteKey) !== cookId) {
+			sessionStorage.setItem(noteKey, cookId);
+			noteAt = step;
+		}
 		alarm.allow();
 		timers.start(name, seconds);
 	}
@@ -192,8 +199,10 @@
 	});
 
 	/** Every step is already here, so changing it needs no answer from anywhere. */
-	const enter = (to: number, replace: boolean) =>
-		goto(stepUrl(to), { shallow: true, persistState: true, replace, state: { ...page.state, cookStep: to } });
+	const enter = (to: number, replace: boolean) => {
+		noteAt = null;
+		return goto(stepUrl(to), { shallow: true, persistState: true, replace, state: { ...page.state, cookStep: to } });
+	};
 	function go(to: number, replace = false) {
 		void enter(to, replace).then(() => {
 			focusNext();
@@ -346,7 +355,7 @@
 			<ShoppingBasket size={22} aria-hidden="true" />
 			{#if toBuy.length}<span class="badge" aria-hidden="true">{toBuy.length}</span>{/if}
 		</a>
-		{#if !lesson}<div class="running"><TimerRow {timers} {alarm} onstop={timerStopped} /></div>{/if}
+		{#if !lesson}<div class="running"><TimerRow {timers} {alarm} note={noteAt === step} onstop={timerStopped} /></div>{/if}
 	</header>
 
 	<div class="layout" class:gathering={!step}>

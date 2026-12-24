@@ -8,7 +8,7 @@
 	import type { Alarm } from './alarm.svelte.js';
 	import { clock, type CookTimers } from './timers.svelte.js';
 
-	let { timers, alarm, onstop }: { timers: CookTimers; alarm: Alarm; onstop?: () => void } = $props();
+	let { timers, alarm, note = false, onstop }: { timers: CookTimers; alarm: Alarm; note?: boolean; onstop?: () => void } = $props();
 	const running = $derived(timers.all.filter((t) => t.left));
 	function stop(id: string, name: string) {
 		const back = timers.stop(id);
@@ -51,7 +51,7 @@
 	</ul>
 	{#if alarm.blocked}
 		<button type="button" class="sound" onclick={alarm.allow}><VolumeX size={18} aria-hidden="true" />Tap to turn the timer sound on</button>
-	{:else if !timers.up.length}
+	{:else if note && !timers.up.length}
 		<p class="note">Rings until you stop it. A locked phone or a sleeping tab stays silent until you’re back here.</p>
 	{/if}
 {/if}
