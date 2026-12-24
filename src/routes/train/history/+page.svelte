@@ -3,7 +3,8 @@
 	import { page } from '$app/state';
 	import { ChevronLeft, ChevronRight, History, X } from '@lucide/svelte';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
-	import { clockIn, clockTime as time, dayLabel as dayName } from '#lib/dates.js';
+	import { clockTime as time, dayLabel as dayName } from '#lib/dates.js';
+	import { workoutTimes } from '#lib/fitness/when.js';
 	import SessionDetail from '#lib/fitness/SessionDetail.svelte';
 	import { besideSessions, measures, type HealthWorkout } from '#lib/health.js';
 	import { postAction } from '#lib/ui/action.js';
@@ -119,7 +120,7 @@
 						<a class="pc-row" href="?session={s.id}" data-sveltekit-noscroll aria-current={s.id === data.openId ? 'true' : undefined}>
 							<span class="pc-row__body">
 								<span class="pc-row__title">{s.title}</span>
-								<span class="pc-row__sub">{dayName(s.date)} · finished <span class="pc-num">{time(clockIn(s.finishedAt, s.zone))}</span></span>
+								<span class="pc-row__sub">{dayName(s.date)} · <span class="pc-num">{workoutTimes(s)}</span></span>
 							</span>
 							<span class="pc-row__trail pc-num">{s.sets} {s.sets === 1 ? 'set' : 'sets'}</span>
 							<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />

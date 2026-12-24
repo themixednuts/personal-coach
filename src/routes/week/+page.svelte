@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
-	import { clockTime, plusDays } from '#lib/dates.js';
+	import { clockIn, clockTime, plusDays } from '#lib/dates.js';
 	import { besideSessions, measures } from '#lib/health.js';
 	import { actionHref, splitTitle } from '#lib/schedule/DayLine.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
@@ -53,11 +53,13 @@
 				href: block.action ? actionHref(block.action.href) : undefined
 			};
 		});
+	/** Of the whole week: after a trip, Apple Health's copy can be on the day before or after. */
+	const sessions = $derived(Object.values(data.logged).flatMap((log) => log?.workouts ?? []));
 	function logged(day: Day): Row[] {
 		const log = data.logged[day.date];
 		const rows: Row[] = (log?.workouts ?? []).map((w) => ({
 			key: w.id,
-			time: clockTime(w.startedAt),
+			time: clockTime(clockIn(w.startedAt, w.zone)),
 			area: 'Train',
 			title: w.title,
 			detail: `${w.sets} ${w.sets === 1 ? 'set' : 'sets'}`,
@@ -66,7 +68,7 @@
 			sample: false,
 			href: `/train/history?session=${w.id}`
 		}));
-		for (const w of besideSessions(log?.health ?? [], log?.workouts ?? []).alone)
+		for (const w of besideSessions(log?.health ?? [], sessions).alone)
 			rows.push({
 				key: w.id,
 				time: clockTime(w.startedAt),

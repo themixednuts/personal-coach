@@ -22,8 +22,9 @@ export const load: PageServerLoad = async (event) => {
 	event.depends('coach:history');
 	const now = new Date();
 	const first = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days + 1);
-	const dates = Array.from({ length: days }, (_, i) =>
-		isoDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i))
+	// From tomorrow: a workout done further east can be on a day that hasn't begun here.
+	const dates = Array.from({ length: days + 1 }, (_, i) =>
+		isoDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1 - i))
 	);
 	const [summaries, active, health] = await runLoad(
 		event,
@@ -74,15 +75,17 @@ export const load: PageServerLoad = async (event) => {
 				: null,
 		active: active ? { id: active.id, title: active.workout.title } : null,
 		// Days whose read failed stay unknown rather than looking like rest days.
-		missing: summaries.filter((s) => !s).length,
+		missing: summaries.slice(1).filter((s) => !s).length,
 		/** Null when they didn't load. */
 		health: health?.map((workout) => ({ ...workout, date: isoDay(workout.startedAt) })) ?? null,
-		history: dates.map((date, i) => ({
-			date,
-			known: !!summaries[i],
-			sets: summaries[i]?.setsLogged ?? null,
-			sessions: summaries[i]?.finishedSessions ?? []
-		}))
+		history: dates
+			.map((date, i) => ({
+				date,
+				known: !!summaries[i],
+				sets: summaries[i]?.setsLogged ?? null,
+				sessions: summaries[i]?.finishedSessions ?? []
+			}))
+			.filter((day, i) => i > 0 || day.sessions.length)
 	};
 };
 

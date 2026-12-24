@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { clockIn, clockTime, dayTime } from '#lib/dates.js';
 	import LoggedSets from './LoggedSets.svelte';
 	import type { SetNumbers } from './sets.js';
 	import { fromLb } from './units.js';
+	import { workoutWhen } from './when.js';
 
 	/** What a finished workout logged, set by set (History's detail). */
 	type LoggedSet = SetNumbers & { id: string; rpe: number | null };
@@ -22,11 +22,10 @@
 	};
 	let { session, unit }: Props = $props();
 	const fmt = (n: number) => new Intl.NumberFormat('en-US').format(Math.round(n));
-	const minutes = $derived(Math.max(1, Math.round((Date.parse(session.finishedAt) - Date.parse(session.startedAt)) / 60000)));
 </script>
 
 <div class="pc-head">
-	<p class="pc-head__kicker">{dayTime(clockIn(session.startedAt, session.zone))}–{clockTime(clockIn(session.finishedAt, session.zone))} · {minutes} min</p>
+	<p class="pc-head__kicker">{workoutWhen(session)}</p>
 	<h2 class="pc-title">{session.title}</h2>
 </div>
 <dl class="pc-card pc-triad stats">

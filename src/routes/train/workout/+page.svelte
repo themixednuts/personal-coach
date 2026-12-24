@@ -20,7 +20,6 @@
 		X
 	} from '@lucide/svelte';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
-	import { clockIn, clockTime } from '#lib/dates.js';
 	import { validCues } from '#lib/fitness/cues.js';
 	import ClipGuide from '#lib/fitness/ClipGuide.svelte';
 	import Instructions from '#lib/fitness/Instructions.svelte';
@@ -32,6 +31,7 @@
 	import SetFields, { type SetValues } from '#lib/fitness/SetFields.svelte';
 	import { lastTime, loadText, longAgo, setLabels, setText, workingSets, type SetNumbers } from '#lib/fitness/sets.js';
 	import { fromLb, loadIn, loadUnitName } from '#lib/fitness/units.js';
+	import { workoutWhen } from '#lib/fitness/when.js';
 	import CueToggle from '#lib/cues/CueToggle.svelte';
 	import { say } from '#lib/cues/speaker.svelte.js';
 	import { cueText } from '#lib/cues/templates.js';
@@ -803,10 +803,7 @@
 		<section class="completed" aria-labelledby="done-h">
 			{#if finished}
 				<p class="pc-caption center">
-					Completed {clockTime(clockIn(finished, data.session.zone))} · {Math.max(
-						1,
-						Math.round((Date.parse(finished) - startedAt) / 60000)
-					)} min
+					{workoutWhen({ ...data.session, finishedAt: finished })}
 				</p>
 			{/if}
 			<h1 class="pc-title center" id="done-h">{data.session.workout.title}</h1>

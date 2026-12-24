@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
-import { dayLabel, isCalendarDay, plusDays } from './dates.js';
+import { clockIn, clockTime, dayLabel, isCalendarDay, plusDays } from './dates.js';
 
 describe('calendar days', () => {
 	it.each([
@@ -22,6 +22,16 @@ describe('calendar days', () => {
 	])('%s is a day this app can show: %s', (day, ok) => expect(isCalendarDay(day)).toBe(ok));
 	it('is written as that same day in any time zone', () =>
 		expect(dayLabel('2026-12-23')).toBe('Wed, Dec 23'));
+});
+
+describe('a time kept where it happened', () => {
+	const at = '2026-12-02T06:30:00.000Z';
+	it('has the day and time of that place', () => {
+		expect(clockTime(clockIn(at, 'America/Los_Angeles'))).toBe('22:30');
+		expect(dayLabel(clockIn(at, 'America/Los_Angeles'))).toBe('Tue, Dec 1');
+		expect(clockTime(clockIn(at, 'Europe/Berlin'))).toBe('07:30');
+	});
+	it('is an ordinary moment without a known place', () => expect(clockIn(at, undefined)).toBe(at));
 });
 
 describe('in a browser far from home', () => {
