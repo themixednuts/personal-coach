@@ -7,7 +7,7 @@
 	import { workoutTimes } from '#lib/fitness/when.js';
 	import SessionDetail from '#lib/fitness/SessionDetail.svelte';
 	import { besideSessions, measures, type HealthWorkout } from '#lib/health.js';
-	import { postAction } from '#lib/ui/action.js';
+	import { once, postAction } from '#lib/ui/action.js';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
 
@@ -38,14 +38,16 @@
 	const remove =
 		(workout: HealthWorkout): SubmitFunction =>
 		() =>
-		async ({ result, update }) => {
-			await update();
-			if (result.type !== 'success') return showToast("Couldn't remove the workout.");
+		async ({ result }) => {
+			await refreshQuietly('coach:history');
+			// Without an answer it may be gone all the same: the list shows it.
+			if (result.type !== 'success' && data.health?.some((w) => w.id === workout.id)) return showToast("Couldn't remove the workout. Try again.");
 			showToast(`Removed ${workout.activity}.`, {
 				label: 'Undo',
 				run: async () => {
 					await postAction('?/restoreHealth', { id: workout.id });
 					await refreshQuietly('coach:history');
+					if (!data.health?.some((w) => w.id === workout.id)) showToast("Couldn't bring the workout back. Try again.");
 				}
 			});
 		};
@@ -54,7 +56,7 @@
 <svelte:head><title>History · Train</title></svelte:head>
 
 {#snippet removeButton(workout: HealthWorkout)}
-	<form method="POST" action="?/removeHealth" use:enhance={remove(workout)}>
+	<form method="POST" action="?/removeHealth" use:enhance={once(remove(workout))}>
 		<input type="hidden" name="id" value={workout.id} />
 		<button class="pc-iconbtn remove" aria-label="Remove {workout.activity} from Apple Health, {time(workout.startedAt)}"><X size={16} aria-hidden="true" /></button>
 	</form>

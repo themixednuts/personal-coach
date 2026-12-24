@@ -3,7 +3,7 @@
 	import { ChevronRight, FileHeart, Heart, Plus, Scale, X } from '@lucide/svelte';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import { clockTime, dayTime, shortDay as day } from '#lib/dates.js';
-	import { postAction } from '#lib/ui/action.js';
+	import { once, postAction } from '#lib/ui/action.js';
 	import SettingsForm from '#lib/ui/SettingsForm.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { closeSheet, isOpen } from '#lib/ui/sheet.svelte.js';
@@ -88,14 +88,16 @@
 	const remove =
 		(id: string, weight: number): SubmitFunction =>
 		() =>
-			async ({ result, update }) => {
-				await update();
-				if (result.type !== 'success') return showToast("Couldn't remove the reading.");
+			async ({ result }) => {
+				await refreshQuietly('coach:body');
+				// Without an answer it may be gone all the same: the list shows it.
+				if (result.type !== 'success' && entries.some((e) => e.id === id)) return showToast("Couldn't remove the reading. Try again.");
 				showToast(`Removed ${lb(weight)} lb.`, {
 					label: 'Undo',
 					run: async () => {
 						await postAction('?/restoreWeight', { id });
 						await refreshQuietly('coach:body');
+						if (!entries.some((e) => e.id === id)) showToast("Couldn't bring the reading back. Try again.");
 					}
 				});
 			};
@@ -175,6 +177,7 @@
 			<h2 class="pc-sh__title" id="readings-h">Readings</h2>
 			<span class="pc-sh__meta">{entries.length ? `${recent} in 14 days` : 'none yet'}</span>
 		</div>
+		{#if form?.reading}<p class="pc-error reading" role="alert">{form.reading}</p>{/if}
 		{#if entries.length}
 			<ul class="pc-card is-flush pc-list">
 				{#each entries.slice(0, 14) as e (e.id)}
@@ -184,7 +187,7 @@
 							<span class="pc-row__meta">{day(e.measuredAt)} · {e.source === 'appleHealth' ? `${e.deviceName ? `${e.deviceName} · ` : ''}Apple Health` : 'Manual'}</span>
 						</span>
 						{#if e.deltaLb !== null}<span class="pc-row__trail">{signed(e.deltaLb)}</span>{/if}
-						<form method="POST" action="?/removeWeight" use:enhance={remove(e.id, e.weightLb)}>
+						<form method="POST" action="?/removeWeight" use:enhance={once(remove(e.id, e.weightLb))}>
 							<input type="hidden" name="id" value={e.id} />
 							<button class="pc-iconbtn remove" aria-label="Remove {lb(e.weightLb)} lb from {day(e.measuredAt)}"><X size={16} aria-hidden="true" /></button>
 						</form>
@@ -350,6 +353,9 @@
 	.empty-note {
 		margin: -64px 0 52px;
 		text-align: center;
+	}
+	.reading {
+		padding: 0 var(--space-1) var(--space-2);
 	}
 	.remove {
 		width: 36px;

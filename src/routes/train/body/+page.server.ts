@@ -101,7 +101,7 @@ export const actions: Actions = {
 			}),
 			{
 				redirectTo: () => '/train/body',
-				failure: () => ({ message: "Couldn't remove the reading." })
+				failure: () => ({ reading: "Couldn't remove the reading. Try again." })
 			}
 		),
 
@@ -115,7 +115,7 @@ export const actions: Actions = {
 			}),
 			{
 				redirectTo: () => '/train/body',
-				failure: () => ({ message: "Couldn't restore the reading." })
+				failure: () => ({ reading: "Couldn't bring the reading back. Try again." })
 			}
 		),
 
