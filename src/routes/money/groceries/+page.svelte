@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
 	 * Log grocery prices: the grocery transactions from your budget that haven't been itemised.
-	 * Open one to add what you bought with package sizes, or skip it.
+	 * Open one to add what you bought with package sizes, or skip it. What was itemised and isn't
+	 * in the kitchen yet leads to the pantry's Add sheet, which lists the same items to put away.
 	 */
 	import { enhance, type SubmitFunction } from '$app/forms';
 	import { ChevronRight } from '@lucide/svelte';
@@ -20,6 +21,10 @@
 	const failedForm = $derived(form && 'form' in form && 'message' in form ? String(form.form) : null);
 	const failure = $derived(form && 'message' in form ? String(form.message) : null);
 	let saving = $state(false);
+	const toPutAway = $derived.by(() => {
+		const names = (data.bought ?? []).map((b) => b.name);
+		return names.length > 4 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ');
+	});
 
 	const skip: SubmitFunction = () => {
 		saving = true;
@@ -51,6 +56,18 @@
 
 <div class="page groceries">
 	<PageHeader title="Log grocery prices" back={{ href: '/money', label: 'Money' }} />
+
+	{#if toPutAway}
+		<section class="pc-card is-flush put-away" aria-labelledby="put-away-h">
+			<div class="pc-row">
+				<div class="pc-row__body">
+					<h2 class="pc-row__title" id="put-away-h">Not in the kitchen yet</h2>
+					<p class="pc-row__meta">{toPutAway}</p>
+				</div>
+				<a class="pc-btn pc-btn--sm" href="/food/pantry#add-item">Add to kitchen</a>
+			</div>
+		</section>
+	{/if}
 
 	{#if gate}
 		<MoneyGate {gate} glance={false} />
@@ -91,6 +108,9 @@
 <style>
 	.intro {
 		margin-bottom: var(--space-3);
+	}
+	.put-away {
+		margin-bottom: var(--space-4);
 	}
 	.item {
 		flex-wrap: wrap;

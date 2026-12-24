@@ -1,9 +1,11 @@
 import { fail } from '@sveltejs/kit';
 import { Effect } from 'effect';
+import { whenAvailable } from '#lib/server/effect/errors.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
 import { moneyStatus, readGroceries, skipGrocery } from '#lib/server/money/api.js';
 import { failed, field } from '#lib/server/money/forms.js';
 import { gateOf, summaryOf } from '#lib/server/money/view.js';
+import { boughtItems } from '#lib/server/pantry.js';
 import type { Actions, PageServerLoad } from './$types.js';
 
 /**
@@ -13,11 +15,11 @@ import type { Actions, PageServerLoad } from './$types.js';
  */
 export const load: PageServerLoad = async (event) => {
 	event.setHeaders({ 'cache-control': 'private, no-store' });
-	const [status, groceries] = await runLoad(
+	const [status, groceries, bought] = await runLoad(
 		event,
-		Effect.all([moneyStatus(), readGroceries], { concurrency: 2 })
+		Effect.all([moneyStatus(), readGroceries, whenAvailable(boughtItems)], { concurrency: 3 })
 	);
-	return { summary: summaryOf(status), gate: gateOf(status), groceries };
+	return { summary: summaryOf(status), gate: gateOf(status), groceries, bought };
 };
 
 export const actions: Actions = {

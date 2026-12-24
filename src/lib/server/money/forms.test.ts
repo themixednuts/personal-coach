@@ -12,6 +12,7 @@ import { actions as account } from '../../../routes/money/account/[id]/+page.ser
 import AccountPage from '../../../routes/money/account/[id]/+page.svelte';
 import { actions as accounts } from '../../../routes/money/accounts/+page.server.js';
 import { actions as plan } from '../../../routes/money/+page.server.js';
+import GroceriesPage from '../../../routes/money/groceries/+page.svelte';
 import { actions as sync } from '../../../routes/money/sync/+page.server.js';
 import SyncPage from '../../../routes/money/sync/+page.svelte';
 
@@ -267,6 +268,28 @@ describe('what the pages say', () => {
 		assert.include(refused, 'That category is hidden.');
 		assert.match(refused, /name="payee"[^>]*maxlength="100"[^>]*value="Corner Market"/);
 		assert.match(refused, /value="category:groceries" selected/);
+	});
+
+	it('itemised groceries lead to the kitchen until they are put away', () => {
+		const groceriesPage = (names: string[] | null) =>
+			render(GroceriesPage, {
+				props: {
+					data: {
+						summary,
+						gate: null,
+						groceries: { kind: 'live', data: { items: [], categoryIds: ['g'] } },
+						bought: names?.map((name) => ({ name })) ?? null
+					},
+					form: null
+				} as never
+			}).body;
+		const link = 'href="/food/pantry#add-item"';
+		const four = groceriesPage(['Egg', 'Rice', 'Milk', 'Oats', 'Beans']);
+		assert.include(four, link);
+		assert.include(four, 'Egg, Rice, Milk and 2 more');
+		assert.notInclude(groceriesPage([]), link);
+		// The kitchen didn't answer: nothing is claimed about it.
+		assert.notInclude(groceriesPage(null), link);
 	});
 
 	const register = accountRegister.response.body;
