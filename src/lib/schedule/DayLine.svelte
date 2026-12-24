@@ -33,7 +33,7 @@
 </script>
 
 <script lang="ts">
-	import { enhance } from '$app/forms';
+	import { enhance, type ActionResult } from '$app/forms';
 	import { invalidate } from '$app/navigation';
 	import { Check } from '@lucide/svelte';
 	import { postAction } from '#lib/ui/action.js';
@@ -75,15 +75,18 @@
 	const check =
 		(block: LineBlock, done: boolean) =>
 		() =>
-			async ({ result }: { result: { type: string } }) => {
+			async ({ result }: { result: ActionResult }) => {
 				if (result.type !== 'success') return showToast(done ? "Couldn't mark it done." : "Couldn't undo that.");
 				await invalidate('coach:agenda');
 				if (done)
 					showToast(`Done · ${splitTitle(block.title, block.area).title}`, {
 						label: 'Undo',
 						run: async () => {
-							await postAction('/?/done', { id: block.id, done: '0' });
+							// A finished career step is a new block, so the answer says which check to clear.
+							const id = String(result.data?.id ?? block.id);
+							const undone = await postAction('/?/done', { id, done: '0', time: block.start });
 							await invalidate('coach:agenda');
+							if (undone.type !== 'success') showToast("Couldn't undo that.");
 						}
 					});
 			};

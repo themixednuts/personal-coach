@@ -128,9 +128,15 @@ const samples: Record<
 	},
 	complete_career_step: {
 		input: { leadId: 'northwind', text: 'Call' },
-		method: 'PATCH',
-		path: /^\/v1\/career\/northwind$/,
-		body: ['version', 'nextStep']
+		method: 'POST',
+		path: /^\/v1\/career\/northwind\/done$/,
+		body: ['requestId', 'text']
+	},
+	reopen_career_step: {
+		input: { leadId: 'northwind', dueOn: '2026-12-10', time: '10:30', requestId: uuid },
+		method: 'POST',
+		path: /^\/v1\/career\/northwind\/reopen$/,
+		body: ['requestId', 'dueOn', 'time']
 	},
 	delete_career_lead: {
 		input: { leadId: 'northwind' },
@@ -263,6 +269,10 @@ const answer = (seen: Seen) => {
 			remaining: { kcal: null, proteinG: null },
 			items: []
 		});
+	if (/^\/v1\/career\/[^/]+\/(done|reopen)$/.test(path))
+		return json({ id: 'northwind', version: 3 });
+	if (/^\/v1\/schedule\/blocks\/[^/]+\/done$/.test(path) && seen.method === 'PUT')
+		return json({ id: 'fitness:2026-12-10:workout' });
 	if (path === '/v1/body/weight') return json({ id: 'w1', weightLb: 181.4 }, 201);
 	if (path === '/v1/pantry' || (path.startsWith('/v1/pantry/') && seen.method === 'PATCH'))
 		return json(item, 201);

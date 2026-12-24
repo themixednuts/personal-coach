@@ -5,13 +5,15 @@
  * Outputs are bounded and truncated: text an agent reads may come from imported pages.
  */
 import { Cause, Effect, Option } from 'effect';
-import { readAgenda, setBlockDone } from '#lib/server/agenda.js';
+import { checkBlock, readAgenda, uncheckBlock } from '#lib/server/agenda.js';
 import { deleteWeight, logWeight, restoreWeight } from '#lib/server/body.js';
 import {
 	clearSamples,
 	createLead,
 	deleteLead,
+	completeStep,
 	logLead,
+	reopenStep,
 	restoreLead,
 	updateLead
 } from '#lib/server/career.js';
@@ -116,17 +118,23 @@ const handlers = {
 			})
 		),
 
-	mark_schedule_block_done: (input: { id: string; done: boolean }) =>
-		Effect.as(setBlockDone(input.id, input.done), {
-			ok: true as const,
-			message: input.done ? 'Marked done.' : 'Marked not done.',
-			href: '/',
-			undo: {
-				tool: 'mark_schedule_block_done',
-				input: { id: input.id, done: !input.done },
-				label: 'Undo'
-			}
-		}),
+	mark_schedule_block_done: (input: { id: string; done: boolean; time?: string }) =>
+		Effect.map(
+			input.done
+				? checkBlock(input.id)
+				: Effect.as(uncheckBlock(input.id, input.time), { id: input.id }),
+			({ id }) => ({
+				ok: true as const,
+				id,
+				message: input.done ? 'Marked done.' : 'Marked not done.',
+				href: '/',
+				undo: {
+					tool: 'mark_schedule_block_done',
+					input: { id, done: !input.done },
+					label: 'Undo'
+				}
+			})
+		),
 
 	log_training_set: (input: {
 		exerciseId: string;
@@ -411,21 +419,37 @@ const handlers = {
 			}
 		),
 
-	/** Logs the step as done, then clears it against the version the log returned. */
 	complete_career_step: (input: { leadId: string; text: string; requestId?: string }) =>
-		Effect.gen(function* () {
-			const logged = yield* logLead(input.leadId, {
-				requestId: input.requestId ?? id(),
-				text: `Done: ${input.text}`
-			});
-			yield* updateLead(input.leadId, { version: logged.version, nextStep: null });
-			return {
+		Effect.as(
+			completeStep(input.leadId, { requestId: input.requestId ?? id(), text: input.text }),
+			{
 				ok: true as const,
 				id: input.leadId,
 				message: 'Step done.',
 				href: `/career?lead=${encodeURIComponent(input.leadId)}`
-			};
-		}),
+			}
+		),
+
+	/** `requestId` is the one the step was finished with. */
+	reopen_career_step: (input: {
+		leadId: string;
+		dueOn: string;
+		time?: string;
+		requestId?: string;
+	}) =>
+		Effect.as(
+			reopenStep(input.leadId, {
+				requestId: input.requestId ?? '',
+				dueOn: input.dueOn,
+				time: input.time ?? null
+			}),
+			{
+				ok: true as const,
+				id: input.leadId,
+				message: 'Step is next again.',
+				href: `/career?lead=${encodeURIComponent(input.leadId)}`
+			}
+		),
 
 	delete_career_lead: (input: { leadId: string }) =>
 		Effect.as(deleteLead(input.leadId), {

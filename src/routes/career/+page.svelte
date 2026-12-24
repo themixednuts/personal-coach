@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { enhance, type SubmitFunction } from '$app/forms';
-	import { invalidate } from '$app/navigation';
+	import { page } from '$app/state';
+	import { finishStep, refreshCareer, type DueStep } from '#lib/career/finish.js';
+	import { postAction } from '#lib/ui/action.js';
 	import { Briefcase, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Pencil, Plus } from '@lucide/svelte';
 	import { dateLabel, monthDay } from '#lib/dates.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
@@ -80,25 +82,68 @@
 	let nextOpen = $state(false);
 	let addOpen = $state(false);
 	let stageOpen = $state(false);
+	let clearOpen = $state(false);
+	const samples = $derived(all.filter((l) => l.sample).length);
+	$effect(() => {
+		if (nextOpen) nextProblem = null;
+	});
+	/** What a save in the Next step sheet was refused for, shown where it was typed. */
+	let nextProblem = $state<string | null>(null);
+	/** Without JavaScript, a refused post comes back with the page. */
 	const failure = $derived(form && 'message' in form && !('create' in form) ? form.message : null);
+	const setBusy = (is: boolean) => (busy = is);
 
+	type Undo = () => Promise<{ type: string }>;
+	/** Runs one change, shows the result and offers it back when it can be taken back. */
 	const act =
-		(done: string): SubmitFunction =>
-		() => {
+		(done: string, undo?: Undo): SubmitFunction =>
+		({ formElement }) => {
 			busy = true;
-			return async ({ result, update }) => {
+			return async ({ result }) => {
 				try {
-					await update({ reset: true, invalidateAll: false });
-					await invalidate('coach:career');
+					await refreshCareer();
 					if (result.type === 'success') {
+						formElement.reset();
 						nextOpen = false;
-						if (done) showToast(done);
-					} else if (result.type === 'failure') showToast(String(result.data?.message ?? "Couldn't save."));
+						stageOpen = false;
+						showToast(done, undo && { label: 'Undo', run: () => takeBack(undo), back: () => document.getElementById('steps-h') });
+						return;
+					}
+					const said = String((result.type === 'failure' && result.data?.message) || "Couldn't save. Try again.");
+					if (nextOpen) nextProblem = said;
+					else showToast(said);
 				} finally {
 					busy = false;
 				}
 			};
 		};
+	async function takeBack(undo: Undo) {
+		const result = await undo();
+		await refreshCareer();
+		if (result.type !== 'success') showToast("Couldn't undo that.");
+	}
+	// Undo goes against the version the change made, which the refresh has brought by then.
+	const versionOf = (id: string) => all.find((l) => l.id === id)?.version ?? 0;
+	const backToDay = (lead: SummaryLead): Undo => {
+		const step = lead.nextStep;
+		return () =>
+			postAction('/career?/next', {
+				id: lead.id,
+				version: versionOf(lead.id),
+				text: step?.text ?? '',
+				dueOn: step?.dueOn ?? '',
+				time: step?.time ?? ''
+			});
+	};
+	const backToStage = (lead: SummaryLead): Undo => {
+		const { id, stage } = lead;
+		return () => postAction('/career?/stage', { id, version: versionOf(id), stage });
+	};
+	const dueStep = (lead: SummaryLead): DueStep => ({
+		leadId: lead.id,
+		dueOn: lead.nextStep?.dueOn ?? data.today,
+		time: lead.nextStep?.time ?? null
+	});
 
 	// Success redirects to the new lead; a rejected form stays open with its message.
 	const create: SubmitFunction = ({ formData }) => {
@@ -119,6 +164,10 @@
 
 	// Steps across active leads, soonest first.
 	const steps = $derived(active.filter((l) => l.nextStep).toSorted(byDue));
+	// A long list would push the leads out of reach, so it opens on its own.
+	const fewSteps = 8;
+	const allSteps = $derived(steps.length <= fewSteps + 2 || page.url.searchParams.has('steps'));
+	const listed = $derived(allSteps ? steps : steps.slice(0, fewSteps));
 	const proofs = $derived(
 		active.flatMap((l) => l.evidence.filter((e) => e.strength !== 'strong').map((e) => ({ ...e, lead: l })))
 	);
@@ -146,12 +195,12 @@
 
 			<section aria-labelledby="steps-h">
 				<div class="pc-sh first">
-					<h2 class="pc-sh__title" id="steps-h">Next steps</h2>
+					<h2 class="pc-sh__title" id="steps-h" tabindex="-1">Next steps</h2>
 					<span class="pc-sh__meta">{summary.counts.active} open · {summary.counts.dueToday} today</span>
 				</div>
 				{#if steps.length}
 					<ul class="pc-card is-flush pc-list">
-						{#each steps as lead (lead.id)}
+						{#each listed as lead (lead.id)}
 							{@const due = dueLabel(lead)}
 							<li class="step">
 								<p class="step-top">
@@ -160,14 +209,14 @@
 								</p>
 								<p class="step-text">{lead.nextStep?.text}</p>
 								<div class="pc-actions">
-									<form method="POST" action="?/done" use:enhance={act('Step done. Set the next one.')}>
+									<form method="POST" action="?/done" use:enhance={finishStep(dueStep(lead), setBusy)}>
 										<input type="hidden" name="id" value={lead.id} />
 										<input type="hidden" name="version" value={lead.version} />
 										<input type="hidden" name="text" value={lead.nextStep?.text ?? ''} />
 										<input type="hidden" name="requestId" value={data.requestId} />
 										<button class="pc-btn pc-btn--sm pc-btn--primary" disabled={busy}>Done</button>
 									</form>
-									<form method="POST" action="?/next" use:enhance={act('Moved to tomorrow.')}>
+									<form method="POST" action="?/next" use:enhance={act('Moved to tomorrow.', backToDay(lead))}>
 										<input type="hidden" name="id" value={lead.id} />
 										<input type="hidden" name="version" value={lead.version} />
 										<input type="hidden" name="text" value={lead.nextStep?.text ?? ''} />
@@ -179,6 +228,9 @@
 								{#if failure && form && 'id' in form && form.id === lead.id}<p class="error" role="alert">{failure}</p>{/if}
 							</li>
 						{/each}
+						{#if !allSteps}
+							<li><a class="pc-row more" href="/career?steps=all" data-sveltekit-noscroll data-sveltekit-replacestate>Show all {steps.length} next steps</a></li>
+						{/if}
 					</ul>
 				{:else}
 					<div class="pc-empty">
@@ -244,10 +296,10 @@
 			{/if}
 
 			{#if summary.sample}
-				<form class="clear" method="POST" action="?/clearSamples">
+				<div class="clear">
 					<p class="pc-section-note">These leads are sample data.</p>
-					<button class="pc-btn pc-btn--plain pc-btn--sm">Clear sample leads</button>
-				</form>
+					<a class="pc-btn pc-btn--plain pc-btn--sm" href="#clear-samples">Clear sample leads</a>
+				</div>
 			{/if}
 		</div>
 
@@ -276,7 +328,7 @@
 					{#if lead.nextStep}
 						<p class="next-text">{lead.nextStep.text}</p>
 						<div class="next-actions">
-							<form method="POST" action="?/done" use:enhance={act('Step done. Set the next one.')}>
+							<form method="POST" action="?/done" use:enhance={finishStep(dueStep(lead), setBusy)}>
 								<input type="hidden" name="id" value={lead.id} />
 								<input type="hidden" name="version" value={lead.version} />
 								<input type="hidden" name="text" value={lead.nextStep.text} />
@@ -356,7 +408,7 @@
 			</article>
 
 			<Sheet id="next-step" title="Next step" bind:open={nextOpen}>
-				<form class="sheet-form" method="POST" action="?/next" use:enhance={act('Next step saved.')}>
+				<form class="sheet-form" method="POST" action="?/next" use:enhance={act('Next step saved.', lead.nextStep ? backToDay(lead) : undefined)}>
 					<input type="hidden" name="id" value={lead.id} />
 					<input type="hidden" name="version" value={lead.version} />
 					<div class="pc-fields">
@@ -373,12 +425,13 @@
 							<input name="time" type="time" value={lead.nextStep?.time ?? ''} />
 						</label>
 					</div>
+					{#if nextProblem}<p class="error" role="alert">{nextProblem}</p>{/if}
 					<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={busy}>Save</button>
 				</form>
 			</Sheet>
 
 			<Sheet id="stage-picker" title="Stage" bind:open={stageOpen}>
-				<form method="POST" action="?/stage" use:enhance={act('')} onsubmit={() => (stageOpen = false)} aria-label="Stage">
+				<form method="POST" action="?/stage" use:enhance={act('Stage changed.', backToStage(lead))} aria-label="Stage">
 					<input type="hidden" name="id" value={lead.id} />
 					<input type="hidden" name="version" value={lead.version} />
 					<ul class="pc-card is-flush pc-list stage-list">
@@ -396,6 +449,15 @@
 		{/if}
 	</div>
 </div>
+
+{#if summary.sample}
+	<Sheet id="clear-samples" title="Clear sample leads?" bind:open={clearOpen}>
+		<p>This removes the {samples === 1 ? 'sample lead' : `${samples} sample leads`}, with anything you changed on them. It can't be undone.</p>
+		<form method="POST" action="?/clearSamples">
+			<button class="pc-btn pc-btn--lg pc-btn--primary wide">Clear sample leads</button>
+		</form>
+	</Sheet>
+{/if}
 
 <Sheet id="add-lead" title="Add lead" bind:open={addOpen} initiallyOpen={!!form && 'create' in form}>
 	<form class="sheet-form" method="POST" action="?/create" use:enhance={create}>
@@ -453,6 +515,19 @@
 		content: '';
 		position: absolute;
 		inset: -15px -8px;
+	}
+	.more {
+		min-height: var(--tap);
+		color: var(--ink);
+		font-size: 15px;
+		font-weight: 600;
+		text-decoration: none;
+	}
+	.wide {
+		width: 100%;
+	}
+	#steps-h:focus {
+		outline: none;
 	}
 	.step-text {
 		margin-top: 6px;

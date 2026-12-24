@@ -256,13 +256,13 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 
 	if (money) status.money = { text: money.known ? money.value : money.value.toLowerCase() };
 
-	let nextStep: { leadId: string; text: string } | null = null;
+	let nextStep: { leadId: string; text: string; dueOn: string; time: string | null } | null = null;
 	if (career) {
 		const next = career.stages
 			.flatMap((s) => s.leads)
 			.filter((l) => l.nextStep && l.dueInDays !== null && l.dueInDays <= 0)
 			.sort((a, b) => (a.nextStep?.time ?? '99').localeCompare(b.nextStep?.time ?? '99'))[0];
-		if (next?.nextStep) nextStep = { leadId: next.id, text: next.nextStep.text };
+		if (next?.nextStep) nextStep = { leadId: next.id, ...next.nextStep };
 		const due = career.counts.dueToday + career.counts.overdue;
 		if (next?.nextStep?.time)
 			status.career = { text: next.nextStep.time, hot: true, badge: due || undefined };

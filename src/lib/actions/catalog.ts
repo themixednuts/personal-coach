@@ -197,6 +197,11 @@ export const actions = {
 		input: Schema.Struct({
 			id: Id('A block id from get_today_agenda.'),
 			done: Schema.Boolean,
+			time: Schema.optionalKey(
+				Schema.String.check(Schema.isPattern(/^\d{2}:\d{2}$/u)).annotate({
+					description: 'With done: false, the time a career step was due, to bring it back.'
+				})
+			),
 			requestId: Schema.optionalKey(RequestId)
 		})
 	}),
@@ -405,6 +410,19 @@ export const actions = {
 		input: Schema.Struct({
 			leadId: Id('The lead.'),
 			text: Text(500, 'The step that was done.'),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	reopen_career_step: action({
+		name: 'reopen_career_step',
+		title: 'Take back a finished step',
+		description: 'Undoes complete_career_step: the step is next again and its log entry goes.',
+		tier: 'log',
+		exposure: 'owner',
+		input: Schema.Struct({
+			leadId: Id('The lead.'),
+			dueOn: Day,
+			time: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^\d{2}:\d{2}$/u))),
 			requestId: Schema.optionalKey(RequestId)
 		})
 	}),

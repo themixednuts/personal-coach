@@ -39,6 +39,16 @@ export const updateLead = (id: string, changes: LeadChanges) =>
 export const logLead = (id: string, input: { requestId: string; text: string }) =>
 	send('POST', leadPath(id, '/log'), input, LeadRef);
 
+/** Logs the lead's next step as done and clears it. A step that isn't `text` any more is a 409. */
+export const completeStep = (id: string, input: { requestId: string; text: string }) =>
+	send('POST', leadPath(id, '/done'), input, LeadRef);
+
+/** Takes back the step finished with `requestId`; a newer next step is a 409. */
+export const reopenStep = (
+	id: string,
+	input: { requestId: string; dueOn: string; time: string | null }
+) => send('POST', leadPath(id, '/reopen'), input, LeadRef);
+
 export const deleteLead = (id: string) => exec('DELETE', leadPath(id));
 
 export const restoreLead = (id: string) => exec('POST', leadPath(id, '/restore'));

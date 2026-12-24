@@ -26,19 +26,29 @@
 		state === 'now' ? 'Now' : state === 'due' ? (/^\d/.test(start) ? `Due ${start}` : 'Due today') : `Was ${start}`;
 	const requestIds = $derived(Object.fromEntries((expected?.items ?? []).map((i) => [i.blockId, crypto.randomUUID()])));
 
-	/** After a tap: refresh, and offer Undo for a plain check-off. */
+	async function undo(item: Expected['items'][number], tool: string, id: string, requestId: string) {
+		const time = /^\d/.test(item.start) ? item.start : '';
+		const undone =
+			tool === 'complete_career_step'
+				? await postAction('/career?/reopen', { id, requestId, dueOn: expected?.day ?? '', time })
+				: await postAction('/?/done', { id, done: '0', time });
+		await invalidateAll();
+		if (undone.type !== 'success') showToast("Couldn't undo that.");
+	}
+
+	/** After a tap: refresh, and offer it back. */
 	const ran =
 		(item: Expected['items'][number], tool: string) =>
-		() =>
-		async ({ result }: { result: { type: string; data?: Record<string, unknown> } }) => {
+		({ formData }: { formData: FormData }) => {
+			const requestId = String(formData.get('requestId'));
+			return async ({ result }: { result: { type: string; data?: Record<string, unknown> } }) => {
 			if (result.type !== 'success') return showToast(String(result.data?.message ?? "Couldn't save that."));
 			await invalidateAll();
 			showToast(
 				String(result.data?.message ?? 'Done.'),
-				tool === 'mark_schedule_block_done'
-					? { label: 'Undo', run: () => void postAction('/?/done', { id: item.blockId, done: '0' }).then(() => invalidateAll()) }
-					: undefined
+				{ label: 'Undo', run: () => undo(item, tool, String(result.data?.id ?? item.blockId), requestId) }
 			);
+			};
 		};
 </script>
 

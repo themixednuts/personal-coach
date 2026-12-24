@@ -15,10 +15,11 @@ use futures_util::future::join_all;
 use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 
+use crate::career::{self, Step, StepBlock};
 use crate::clock;
 use crate::storage::{
-    CoachDb, DbResult, InsertScheduleBlockDone, Schema, SelectScheduleBlockDone, StorageError, Tx,
-    vanished,
+    CoachDb, DbResult, InsertScheduleBlockDone, Schema, SelectCareerLog, SelectScheduleBlockDone,
+    StorageError, Tx, vanished,
 };
 
 pub mod expected;
@@ -156,7 +157,8 @@ async fn project_day(
         match result {
             Ok(Ok(batch)) => items.extend(batch.into_iter().map(|mut item| {
                 let block_id = format!("{id}:{}", item.id);
-                if done_ids.contains(&block_id) {
+                // Career's steps know themselves whether they're done.
+                if id != "career" && done_ids.contains(&block_id) {
                     item.done = true;
                 }
                 (id, item)
@@ -288,6 +290,25 @@ pub(crate) fn sync_record(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<s
         .transpose()
 }
 
+fn unknown_block() -> (StatusCode, String) {
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "Choose a valid schedule block id.".into(),
+    )
+}
+
+/// A career step's check finishes the step, or takes it back.
+fn step_answer(step: Step) -> Result<SelectCareerLog, (StatusCode, String)> {
+    match step {
+        Step::Changed(entry) => Ok(entry),
+        Step::Stale => Err((
+            StatusCode::CONFLICT,
+            "That step changed. Reload to see the latest.".into(),
+        )),
+        Step::Missing => Err((StatusCode::NOT_FOUND, "Unknown career step.".into())),
+    }
+}
+
 fn done_unavailable(error: StorageError) -> (StatusCode, String) {
     eprintln!("Schedule done storage unavailable: {error}");
     (
@@ -301,10 +322,7 @@ async fn mark_done(
     Path(id): Path<String>,
 ) -> Result<(HeaderMap, Json<BlockDoneView>), (StatusCode, String)> {
     if !valid_block_id(&id) {
-        return Err((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "Choose a valid schedule block id.".into(),
-        ));
+        return Err(unknown_block());
     }
     let Some(db) = sources.db.as_ref() else {
         return Err((
@@ -312,6 +330,16 @@ async fn mark_done(
             "Schedule check-offs are unavailable.".into(),
         ));
     };
+    if let Some(StepBlock::Next(lead)) = StepBlock::parse(&id) {
+        let step = career::check_off(db, lead.to_owned()).await;
+        let entry = step_answer(step.map_err(done_unavailable)?)?;
+        let view = BlockDoneView {
+            id: StepBlock::done_id(&entry),
+            done: true,
+            done_at: entry.at,
+        };
+        return Ok((no_store(), Json(view)));
+    }
     let block_id = id.clone();
     let row = db
         .write(move |tx, s| {
@@ -336,15 +364,19 @@ async fn mark_done(
     Ok((no_store(), Json(row.into())))
 }
 
+#[derive(Default, Deserialize)]
+struct ClearQuery {
+    /// The time a career step was due at, for its Undo.
+    time: Option<String>,
+}
+
 async fn clear_done(
     State(sources): State<Arc<ScheduleSources>>,
     Path(id): Path<String>,
+    Query(query): Query<ClearQuery>,
 ) -> Result<(HeaderMap, StatusCode), (StatusCode, String)> {
     if !valid_block_id(&id) {
-        return Err((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "Choose a valid schedule block id.".into(),
-        ));
+        return Err(unknown_block());
     }
     let Some(db) = sources.db.as_ref() else {
         return Err((
@@ -352,6 +384,11 @@ async fn clear_done(
             "Schedule check-offs are unavailable.".into(),
         ));
     };
+    if let Some(StepBlock::Done(entry)) = StepBlock::parse(&id) {
+        let step = career::uncheck(db, entry, query.time).await;
+        step_answer(step.map_err(done_unavailable)?)?;
+        return Ok((no_store(), StatusCode::NO_CONTENT));
+    }
     db.write(move |tx, s| {
         let table = s.schedule_block_done;
         let cleared = tx
@@ -514,6 +551,52 @@ mod tests {
                 .any(|block| block["area"] == "cooking")),
             "every day comes from the same projection as /day"
         );
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn checking_a_career_step_finishes_that_step_and_no_later_one() {
+        let (db, path) = crate::foods::tests::temp_db("schedule-career-check");
+        let today = clock::today();
+        assert_eq!(crate::career::seed_samples(&db, today).await.unwrap(), 5);
+        let state = Arc::new(sources(
+            db.clone(),
+            crate::money::Money::offline(db.clone()),
+        ));
+        let steps = async || -> Vec<(String, String, bool)> {
+            let query = AgendaQuery {
+                zone: None,
+                day: None,
+            };
+            let (_, Json(agenda)) = super::agenda(State(state.clone()), Query(query))
+                .await
+                .unwrap();
+            let blocks = agenda.blocks.into_iter();
+            blocks
+                .filter(|block| block.title.starts_with("Northwind"))
+                .map(|block| (block.id, block.start, block.done))
+                .collect()
+        };
+        let open = ("career:northwind".to_owned(), "10:30".to_owned(), false);
+        assert_eq!(steps().await, std::slice::from_ref(&open));
+
+        let check = || mark_done(State(state.clone()), Path("career:northwind".into()));
+        let (_, Json(done)) = check().await.unwrap();
+        let after = steps().await;
+        assert_eq!(after.len(), 1, "{after:?}");
+        assert_eq!((&after[0].0, after[0].2), (&done.id, true));
+        // The same check again, after an answer that was lost.
+        assert_eq!(check().await.unwrap().1.0.id, done.id);
+
+        // Undo brings the step back as it was, with its time.
+        let undo = Query(ClearQuery {
+            time: Some("10:30".into()),
+        });
+        let undone = clear_done(State(state.clone()), Path(done.id.clone()), undo).await;
+        assert_eq!(undone.unwrap().1, StatusCode::NO_CONTENT);
+        assert_eq!(steps().await, [open]);
+        drop(state);
         drop(db);
         let _ = std::fs::remove_file(path);
     }
@@ -691,7 +774,7 @@ mod tests {
         .unwrap();
         assert_eq!(done_repeat.done_at, done_view.done_at);
 
-        // Finish a workout session with 2 logged sets on `day` AND log activity for northwind on `day`.
+        // Finish a workout session with 2 logged sets on `day`, and log a note and a finished step.
         db.write_fixture(move |tx, s| {
             let ctx = coach_core::training::SessionContext {
                 goal: coach_core::plan::PlanGoal::Strength,
@@ -731,6 +814,14 @@ mod tests {
                 )
                 .with_request_id("career-log-req-1")])
                 .execute()?;
+            tx.insert(s.career_log)
+                .values([crate::storage::InsertCareerLog::new(
+                    "halden",
+                    "2026-12-03T17:00:00.000Z",
+                    "Done: Explain the circuit",
+                )
+                .with_request_id("career-log-req-2")])
+                .execute()?;
             Ok(())
         })
         .await
@@ -756,12 +847,26 @@ mod tests {
             finished_workout.reason.as_deref(),
             Some("Finished · 2 sets")
         );
-        assert!(by_id(&updated, "career:northwind").unwrap().done);
+        assert!(
+            !by_id(&updated, "career:northwind").unwrap().done,
+            "a note on a lead isn't its step done"
+        );
+        let finished: Vec<_> = updated
+            .blocks
+            .iter()
+            .filter(|block| block.id.starts_with("career:halden:done:"))
+            .map(|block| (block.title.as_str(), block.start.as_str(), block.done))
+            .collect();
+        assert_eq!(
+            finished,
+            [("Halden Health: Explain the circuit", "17:00", true)]
+        );
 
         // DELETE /blocks/{id}/done clears explicit check-off idempotently.
         let (_, status) = clear_done(
             State(state.clone()),
             Path("cooking-preview:2026-12-03:dinner".to_owned()),
+            Query(ClearQuery::default()),
         )
         .await
         .unwrap();
@@ -769,6 +874,7 @@ mod tests {
         let (_, status_again) = clear_done(
             State(state.clone()),
             Path("cooking-preview:2026-12-03:dinner".to_owned()),
+            Query(ClearQuery::default()),
         )
         .await
         .unwrap();

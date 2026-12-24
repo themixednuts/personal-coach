@@ -1,9 +1,11 @@
 <script lang="ts">
 	import '../app.css';
 	import dmSansLatin from '@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2?url';
+	import { enhance } from '$app/forms';
 	import { afterNavigate, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { Check, Moon, Play, Plus, SlidersHorizontal, Sun } from '@lucide/svelte';
+	import { finishStep } from '#lib/career/finish.js';
 	import Customize from '#lib/shell/Customize.svelte';
 	import WhatHappened from '#lib/shell/WhatHappened.svelte';
 	import { keepQuery } from '#lib/ui/action.js';
@@ -34,6 +36,7 @@
 			(path === '/train/history' && page.url.searchParams.has('session'))
 	);
 	let happenedOpen = $state(false);
+	let finishing = $state(false);
 
 	/**
 	 * Each area's primary button is its own action (owner, Dec 10): Today asks "What happened?",
@@ -46,17 +49,18 @@
 		if (path === '/train')
 			return data.primary.workout
 				? { kind: 'link' as const, href: '/train/workout', label: 'Continue workout', icon: Play }
-				: { kind: 'form' as const, action: '/train?/start', label: 'Start workout', icon: Play, fields: {} };
+				: { kind: 'form' as const, action: '/train?/start', label: 'Start workout', icon: Play };
 		if (path === '/food' || path === '/food/cook') return { kind: 'link' as const, href: '/food#log-food', label: 'Log food', icon: Plus };
 		if (path === '/food/pantry') return { kind: 'link' as const, href: '#add-item', label: 'Add to pantry', icon: Plus };
 		if (path === '/money') return { kind: 'link' as const, href: '#cash-amount', label: 'Add a cash entry', icon: Plus };
 		if (path === '/career')
 			return data.primary.careerStep
 				? {
-						kind: 'form' as const,
+						kind: 'step' as const,
 						action: '/career?/done',
 						label: `Done: ${data.primary.careerStep.text}`,
 						icon: Check,
+						step: data.primary.careerStep,
 						fields: { id: data.primary.careerStep.leadId, text: data.primary.careerStep.text }
 					}
 				: { kind: 'link' as const, href: '/career#add-lead', label: 'Add a lead', icon: Plus };
@@ -231,10 +235,18 @@
 		</nav>
 		{#if primary}
 		<section aria-label="Quick action">
-		{#if primary.kind === 'form'}
+		{#snippet fields(entries: Record<string, string>)}
+			{#each Object.entries(entries) as [name, value] (name)}<input type="hidden" {name} {value} />{/each}
+			<input type="hidden" name="requestId" value={crypto.randomUUID()} />
+		{/snippet}
+		{#if primary.kind === 'step'}
+			<form class="fab-form" method="POST" action={primary.action} use:enhance={finishStep(primary.step, (is) => (finishing = is))}>
+				{@render fields(primary.fields)}
+				<button class="pc-fab" aria-label={primary.label} disabled={finishing}><primary.icon size={26} strokeWidth={2.2} aria-hidden="true" /></button>
+			</form>
+		{:else if primary.kind === 'form'}
 			<form class="fab-form" method="POST" action={primary.action}>
-				{#each Object.entries(primary.fields) as [name, value] (name)}<input type="hidden" {name} {value} />{/each}
-				<input type="hidden" name="requestId" value={crypto.randomUUID()} />
+				{@render fields({})}
 				<button class="pc-fab" aria-label={primary.label}><primary.icon size={26} strokeWidth={2.2} aria-hidden="true" /></button>
 			</form>
 		{:else}

@@ -283,6 +283,11 @@
             "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
             "format": "uuid",
             "type": "string"
+          },
+          "time": {
+            "description": "With done: false, the time a career step was due, to bring it back.",
+            "pattern": "^\\d{2}:\\d{2}$",
+            "type": "string"
           }
         },
         "required": [
@@ -1667,11 +1672,7 @@
       "calls": [
         {
           "method": "POST",
-          "path": "/v1/career/{leadId}/log"
-        },
-        {
-          "method": "PATCH",
-          "path": "/v1/career/{leadId}"
+          "path": "/v1/career/{leadId}/done"
         }
       ],
       "description": "Logs a lead's next step as done, then clears it.",
@@ -1728,6 +1729,76 @@
       "tier": 2,
       "tierName": "log",
       "title": "Tick off a next step"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/career/{leadId}/reopen"
+        }
+      ],
+      "description": "Undoes complete_career_step: the step is next again and its log entry goes.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "dueOn": {
+            "description": "The day it was due, YYYY-MM-DD.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "leadId": {
+            "description": "The lead.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "time": {
+            "pattern": "^\\d{2}:\\d{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "leadId",
+          "dueOn"
+        ],
+        "type": "object"
+      },
+      "name": "reopen_career_step",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Take back a finished step"
     },
     {
       "annotations": {

@@ -45,6 +45,8 @@ pub fn routes(db: CoachDb) -> Router {
         .route("/sample/clear", post(clear_samples))
         .route("/{id}", get(one).patch(update).delete(remove))
         .route("/{id}/log", post(append_log))
+        .route("/{id}/done", post(complete))
+        .route("/{id}/reopen", post(reopen))
         .route("/{id}/restore", post(restore))
         .with_state(db)
 }
@@ -908,6 +910,262 @@ async fn append_log(
     }
 }
 
+// ---- Finish a step ----
+
+/// How a finished step reads in the activity log. Today shows these entries as done.
+const DONE: &str = "Done: ";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StepDone {
+    request_id: String,
+    /// The step as the owner saw it: a newer one is never ticked off by mistake.
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StepReopened {
+    /// The `requestId` the step was finished with.
+    request_id: String,
+    due_on: Date,
+    #[serde(default)]
+    time: Option<String>,
+}
+
+pub enum Step {
+    Changed(SelectCareerLog),
+    Stale,
+    Missing,
+}
+
+fn stale_step() -> Reply {
+    (
+        StatusCode::CONFLICT,
+        "This lead's next step changed since you opened it. Reload and try again.".into(),
+    )
+}
+
+/// Logs the lead's next step as done and clears it, both or neither. `expected` is the step the
+/// owner saw; the same request again changes nothing.
+fn finish(
+    tx: &Tx<'_>,
+    s: Schema,
+    id: &str,
+    request_id: &str,
+    expected: Option<&str>,
+) -> DbResult<Step> {
+    let logs = s.career_log;
+    let receipt = || {
+        tx.select(())
+            .from(logs)
+            .r#where(eq(logs.request_id, request_id))
+            .get()
+    };
+    let before: Option<SelectCareerLog> = receipt()?;
+    if let Some(entry) = before {
+        return Ok(if entry.lead_id == id {
+            Step::Changed(entry)
+        } else {
+            Step::Stale
+        });
+    }
+    let Some(lead) = find_row(tx, s, id)?.filter(|lead| lead.deleted_at.is_none()) else {
+        return Ok(Step::Missing);
+    };
+    let Some(step) = lead
+        .next_text
+        .filter(|step| expected.is_none_or(|expected| expected.trim() == step))
+    else {
+        return Ok(Step::Stale);
+    };
+    insert_log(tx, s, id, Some(request_id), now(), &format!("{DONE}{step}"))?;
+    set_step(tx, s, id, lead.version, None)?;
+    let after: Option<SelectCareerLog> = receipt()?;
+    after
+        .map(Step::Changed)
+        .ok_or_else(|| vanished("the finished step"))
+}
+
+/// Takes a finished step back: its log entry goes and it is next again. Never over a newer step.
+fn take_back(
+    tx: &Tx<'_>,
+    s: Schema,
+    entry: SelectCareerLog,
+    due_on: Date,
+    time: Option<&str>,
+) -> DbResult<Step> {
+    let Some(lead) = find_row(tx, s, &entry.lead_id)?.filter(|lead| lead.deleted_at.is_none())
+    else {
+        return Ok(Step::Missing);
+    };
+    let Some(text) = entry.text.strip_prefix(DONE).map(str::to_owned) else {
+        return Ok(Step::Missing);
+    };
+    if lead.next_text.is_some() {
+        return Ok(Step::Stale);
+    }
+    tx.delete(s.career_log)
+        .r#where(eq(s.career_log.id, entry.id))
+        .execute()?;
+    let step = NextStep {
+        text,
+        due_on,
+        time: time.map(str::to_owned),
+    };
+    set_step(tx, s, &entry.lead_id, lead.version, Some(&step))?;
+    Ok(Step::Changed(entry))
+}
+
+fn set_step(
+    tx: &Tx<'_>,
+    s: Schema,
+    id: &str,
+    version: u32,
+    step: Option<&NextStep>,
+) -> DbResult<()> {
+    let leads = s.career_lead;
+    tx.update(leads)
+        .set(
+            UpdateCareerLead::default()
+                .with_next_text(set_nullable(step.map(|step| step.text.as_str())))
+                .with_next_due_on(set_nullable(step.map(|step| step.due_on.to_string())))
+                .with_next_time(set_nullable(step.and_then(|step| step.time.as_deref())))
+                .with_version(version + 1)
+                .with_updated_at(now()),
+        )
+        .r#where(eq(leads.id, id))
+        .execute()?;
+    touch(tx, s, EntityType::CareerLead, id)
+}
+
+/// The lead after its step changed.
+async fn answer_step(db: &CoachDb, id: String, step: Step) -> Result<Json<Lead>, Reply> {
+    match step {
+        Step::Changed(_) => db
+            .read(move |tx, s| find(tx, s, &id))
+            .await
+            .map_err(unavailable)?
+            .map(Json)
+            .ok_or_else(not_found),
+        Step::Stale => Err(stale_step()),
+        Step::Missing => Err(not_found()),
+    }
+}
+
+async fn complete(
+    State(db): State<CoachDb>,
+    Path(id): Path<String>,
+    Json(input): Json<StepDone>,
+) -> Result<Json<Lead>, Reply> {
+    if !valid_request_id(&input.request_id) {
+        return Err(invalid("Reload and try again."));
+    }
+    let lead = id.clone();
+    let step = db
+        .write(move |tx, s| finish(tx, s, &lead, &input.request_id, Some(&input.text)))
+        .await
+        .map_err(unavailable)?;
+    answer_step(&db, id, step).await
+}
+
+async fn reopen(
+    State(db): State<CoachDb>,
+    Path(id): Path<String>,
+    Json(input): Json<StepReopened>,
+) -> Result<Json<Lead>, Reply> {
+    if input.time.as_deref().is_some_and(|time| !valid_time(time)) {
+        return Err(invalid("Choose a time like 09:30."));
+    }
+    let lead = id.clone();
+    let step = db
+        .write(move |tx, s| {
+            let logs = s.career_log;
+            let entry: Option<SelectCareerLog> = tx
+                .select(())
+                .from(logs)
+                .r#where((
+                    eq(logs.request_id, &input.request_id),
+                    eq(logs.lead_id, &lead),
+                ))
+                .get()?;
+            match entry {
+                Some(entry) => take_back(tx, s, entry, input.due_on, input.time.as_deref()),
+                None => Ok(Step::Missing),
+            }
+        })
+        .await
+        .map_err(unavailable)?;
+    answer_step(&db, id, step).await
+}
+
+/// A career block on the schedule: a lead's next step, or one of its finished steps.
+pub enum StepBlock<'a> {
+    Next(&'a str),
+    Done(i64),
+}
+
+impl<'a> StepBlock<'a> {
+    pub fn parse(block_id: &'a str) -> Option<Self> {
+        let rest = block_id.strip_prefix("career:")?;
+        Some(match rest.split_once(":done:") {
+            Some((_, entry)) => Self::Done(entry.parse().ok()?),
+            None => Self::Next(rest),
+        })
+    }
+
+    pub fn done_id(entry: &SelectCareerLog) -> String {
+        format!("career:{}:done:{}", entry.lead_id, entry.id)
+    }
+}
+
+/// Checks a lead's next step off on the schedule: the step is finished, not only its block.
+/// Again, after an answer that was lost, it finds the step finished today.
+pub async fn check_off(db: &CoachDb, lead: String) -> Result<Step, StorageError> {
+    let (start, _) = day_bounds(today())?;
+    db.write(move |tx, s| {
+        let request = format!("check-off:{}", uuid::Uuid::new_v4());
+        let step = finish(tx, s, &lead, &request, None)?;
+        if !matches!(step, Step::Stale) {
+            return Ok(step);
+        }
+        let logs = s.career_log;
+        let today: Vec<SelectCareerLog> = tx
+            .select(())
+            .from(logs)
+            .r#where((eq(logs.lead_id, &lead), gte(logs.at, &start)))
+            .order_by(asc(logs.at))
+            .all()?;
+        Ok(today
+            .into_iter()
+            .rfind(|entry| entry.text.starts_with(DONE))
+            .map_or(Step::Stale, Step::Changed))
+    })
+    .await
+}
+
+/// Clears that check: the step is due again on the day it was finished.
+pub async fn uncheck(db: &CoachDb, entry: i64, time: Option<String>) -> Result<Step, StorageError> {
+    db.write(move |tx, s| {
+        let logs = s.career_log;
+        let entry: Option<SelectCareerLog> =
+            tx.select(()).from(logs).r#where(eq(logs.id, entry)).get()?;
+        let Some(entry) = entry else {
+            return Ok(Step::Missing);
+        };
+        let at: jiff::Timestamp = (entry.at.parse()).map_err(|_| vanished("the entry's time"))?;
+        let day = at.to_zoned_datetime(crate::clock::zone()).date();
+        let time = time.filter(|time| valid_time(time));
+        take_back(tx, s, entry, day, time.as_deref())
+    })
+    .await
+}
+
+fn day_bounds(day: Date) -> Result<(String, String), StorageError> {
+    let day = ScheduleDay::new(day, crate::clock::zone())?;
+    Ok((time_text(day.start), time_text(day.end)))
+}
+
 // ---- Remove ----
 
 async fn set_deleted(db: CoachDb, id: String, deleted: bool) -> Result<StatusCode, Reply> {
@@ -1093,7 +1351,10 @@ impl ScheduleSource for NextSteps {
         let zone = day.zone.clone();
         let start = time_text(day.start);
         let end = time_text(day.end);
-        let leads: Vec<(SelectCareerLead, bool)> = self
+        let (leads, finished): (
+            Vec<SelectCareerLead>,
+            Vec<(SelectCareerLog, SelectCareerLead)>,
+        ) = self
             .0
             .read(move |tx, s| {
                 let leads = s.career_lead;
@@ -1108,26 +1369,48 @@ impl ScheduleSource for NextSteps {
                     ))
                     .order_by((asc(leads.next_time), asc(leads.id)))
                     .all()?;
-                let mut out = Vec::with_capacity(due.len());
-                for lead in due {
-                    let (logged_today,) = tx
-                        .select(alias(count(logs.id), "logged"))
-                        .from(logs)
-                        .r#where((
-                            eq(logs.lead_id, &lead.id),
-                            gte(logs.at, &start),
-                            lt(logs.at, &end),
-                        ))
-                        .get::<(i64,), _, _>()?;
-                    out.push((lead, logged_today > 0));
+                let entries: Vec<SelectCareerLog> = tx
+                    .select(())
+                    .from(logs)
+                    .r#where((gte(logs.at, &start), lt(logs.at, &end)))
+                    .order_by((asc(logs.at), asc(logs.id)))
+                    .all()?;
+                let mut finished = Vec::new();
+                for entry in entries {
+                    if entry.text.starts_with(DONE)
+                        && let Some(lead) = find_row(tx, s, &entry.lead_id)?
+                            .filter(|lead| lead.deleted_at.is_none())
+                    {
+                        finished.push((entry, lead));
+                    }
                 }
-                Ok(out)
+                Ok((due, finished))
             })
             .await?;
+        // What was finished that day, where it was finished.
+        let finished = finished.into_iter().map(|(entry, lead)| {
+            let step = entry.text.strip_prefix(DONE).unwrap_or(&entry.text);
+            Ok(ScheduleItem {
+                action: AppAction::new(
+                    format!("Open {}", lead.company),
+                    format!("/career?lead={}", lead.id),
+                ),
+                title: format!("{}: {step}", lead.company),
+                reason: None,
+                id: format!("{}:done:{}", lead.id, entry.id),
+                workspace: "career".to_owned(),
+                time: ScheduleTime::Due {
+                    at: entry.at.parse()?,
+                },
+                kind: ItemKind::Block,
+                sample: lead.sample,
+                done: true,
+            })
+        });
         leads
             .into_iter()
-            .filter_map(|(lead, logged_today)| Some((lead.next_text.clone()?, lead, logged_today)))
-            .map(|(step, lead, logged_today)| -> Result<_, StorageError> {
+            .filter_map(|lead| Some((lead.next_text.clone()?, lead)))
+            .map(|(step, lead)| -> Result<_, StorageError> {
                 let time = match lead
                     .next_time
                     .as_deref()
@@ -1160,9 +1443,10 @@ impl ScheduleSource for NextSteps {
                     time,
                     kind: ItemKind::Block,
                     sample: lead.sample,
-                    done: logged_today,
+                    done: false,
                 })
             })
+            .chain(finished)
             .collect()
     }
 }
@@ -1227,6 +1511,22 @@ mod tests {
         .await
     }
 
+    async fn done(db: &CoachDb, id: &str, input: Value) -> (StatusCode, Value) {
+        let input = Json(serde_json::from_value(input).unwrap());
+        body(reply(
+            complete(State(db.clone()), Path(id.to_owned()), input).await,
+        ))
+        .await
+    }
+
+    async fn undone(db: &CoachDb, id: &str, input: Value) -> (StatusCode, Value) {
+        let input = Json(serde_json::from_value(input).unwrap());
+        body(reply(
+            reopen(State(db.clone()), Path(id.to_owned()), input).await,
+        ))
+        .await
+    }
+
     async fn summary_on(db: &CoachDb, today: Date) -> Value {
         let query = SummaryQuery { today: Some(today) };
         body(reply(summary(State(db.clone()), Query(query)).await))
@@ -1250,6 +1550,54 @@ mod tests {
             .iter()
             .map(|lead| lead["id"].as_str().unwrap())
             .collect()
+    }
+
+    #[tokio::test]
+    async fn finishing_a_step_never_touches_a_newer_one_and_can_be_taken_back() {
+        let (db, path) = temp_db("career-step-done");
+        let step = |text: &str| json!({"text": text, "dueOn": "2026-12-21", "time": "09:30"});
+        let request = |n: u8| format!("00000000-0000-4000-8000-0000000000{n:02}");
+        let (_, lead) = post_lead(
+            &db,
+            json!({"requestId": request(1), "company": "Pretend Pots", "role": "Potter", "nextStep": step("Call")}),
+        )
+        .await;
+        let id = lead["id"].as_str().unwrap().to_owned();
+
+        // Another tab set a newer step: this one is out of date and changes nothing.
+        let newer = json!({"version": lead["version"], "nextStep": step("Send the pot")});
+        assert_eq!(patch_lead(&db, &id, newer).await.0, StatusCode::OK);
+        let old = json!({"requestId": request(2), "text": "Call"});
+        assert_eq!(done(&db, &id, old).await.0, StatusCode::CONFLICT);
+
+        // Finished once, however often the same request arrives.
+        let finish = json!({"requestId": request(3), "text": "Send the pot"});
+        let (status, after) = done(&db, &id, finish.clone()).await;
+        assert_eq!((status, &after["nextStep"]), (StatusCode::OK, &Value::Null));
+        assert_eq!(done(&db, &id, finish).await.1, after);
+        let entries = after["log"].as_array().unwrap();
+        assert_eq!(entries.last().unwrap()["text"], "Done: Send the pot");
+
+        // Taken back: due as before, and the entry goes.
+        let undo = json!({"requestId": request(3), "dueOn": "2026-12-21", "time": "09:30"});
+        let (status, back) = undone(&db, &id, undo.clone()).await;
+        assert_eq!(
+            (status, &back["nextStep"]),
+            (StatusCode::OK, &step("Send the pot"))
+        );
+        assert_eq!(back["log"].as_array().unwrap().len(), entries.len() - 1);
+        // Nothing left to take back.
+        assert_eq!(undone(&db, &id, undo).await.0, StatusCode::NOT_FOUND);
+
+        // Never over a step set since.
+        let again = json!({"requestId": request(4), "text": "Send the pot"});
+        let (_, finished) = done(&db, &id, again).await;
+        let next = json!({"version": finished["version"], "nextStep": step("Ask about it")});
+        assert_eq!(patch_lead(&db, &id, next).await.0, StatusCode::OK);
+        let late = json!({"requestId": request(4), "dueOn": "2026-12-21"});
+        assert_eq!(undone(&db, &id, late).await.0, StatusCode::CONFLICT);
+        drop(db);
+        let _ = std::fs::remove_file(path);
     }
 
     #[tokio::test]

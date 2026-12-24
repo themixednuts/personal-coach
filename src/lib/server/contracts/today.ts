@@ -37,6 +37,9 @@ export const Agenda = Schema.Struct({
 });
 export type Agenda = typeof Agenda.Type;
 
+/** `PUT /v1/schedule/blocks/{id}/done`: the id that clears the check. */
+export const BlockDone = Schema.Struct({ id: Schema.NonEmptyString });
+
 /** `GET /v1/schedule/week?start=`: the same projection, seven days at a time. */
 export const Week = Schema.Struct({
 	start: Schema.String,

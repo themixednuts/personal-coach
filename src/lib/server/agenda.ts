@@ -1,14 +1,19 @@
-import { Agenda, Expected } from './contracts/today.js';
-import { exec, get, segment } from './effect/http.js';
+import { Agenda, BlockDone, Expected } from './contracts/today.js';
+import { exec, get, segment, send } from './effect/http.js';
 
 export type { Agenda, Expected } from './contracts/today.js';
 
 /** Today's line (`GET /v1/schedule/day`). */
 export const readAgenda = get('/v1/schedule/day', Agenda);
 
-/** Checks a block off, or clears the check (`PUT`/`DELETE /v1/schedule/blocks/{id}/done`). */
-export const setBlockDone = (id: string, done: boolean) =>
-	exec(done ? 'PUT' : 'DELETE', `/v1/schedule/blocks/${segment(id)}/done`);
+const donePath = (id: string) => `/v1/schedule/blocks/${segment(id)}/done`;
+
+/** Checks a block off. The answer's id clears it again: a finished career step gets a new one. */
+export const checkBlock = (id: string) => send('PUT', donePath(id), undefined, BlockDone);
+
+/** Clears a check; a career step comes back due at `time`. */
+export const uncheckBlock = (id: string, time?: string) =>
+	exec('DELETE', `${donePath(id)}${time ? `?time=${time}` : ''}`);
 
 /** "What happened?": today's items expected by now that aren't done (`/v1/schedule/expected`). */
 export const readExpected = get('/v1/schedule/expected?around=now', Expected);

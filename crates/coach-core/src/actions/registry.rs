@@ -275,6 +275,8 @@ fn build() -> Vec<ActionSpec> {
             object(vec![
                 id_field("id", "A block id from get_today_agenda."),
                 req("done", Ty::Boolean),
+                opt("time", pattern(r"^\d{2}:\d{2}$"))
+                    .describe("With done: false, the time a career step was due, to bring it back."),
                 request_id(),
             ]),
         ),
@@ -544,13 +546,24 @@ fn build() -> Vec<ActionSpec> {
             "Logs a lead's next step as done, then clears it.",
             Log,
             Owner,
-            &[
-                call("POST", "/v1/career/{leadId}/log"),
-                call("PATCH", "/v1/career/{leadId}"),
-            ],
+            &[call("POST", "/v1/career/{leadId}/done")],
             object(vec![
                 id_field("leadId", "The lead."),
                 req("text", text(1, 500)).describe("The step that was done."),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "reopen_career_step",
+            "Take back a finished step",
+            "Undoes complete_career_step: the step is next again and its log entry goes.",
+            Log,
+            Owner,
+            &[call("POST", "/v1/career/{leadId}/reopen")],
+            object(vec![
+                id_field("leadId", "The lead."),
+                req("dueOn", day()).describe("The day it was due, YYYY-MM-DD."),
+                opt("time", pattern(r"^\d{2}:\d{2}$")),
                 request_id(),
             ]),
         ),

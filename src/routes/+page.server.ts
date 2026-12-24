@@ -17,6 +17,8 @@ export const load: PageServerLoad = async (event) => {
 const DoneForm = Schema.Struct({
 	id: Schema.NonEmptyString,
 	done: Schema.Literals(['0', '1']),
+	/** With `done=0`: when a career step was due, to bring it back. */
+	time: Schema.optionalKey(Schema.String),
 	/** Where a plain post goes back to ("What happened?" opens on any screen). */
 	from: Schema.optionalKey(Schema.String)
 });
@@ -49,7 +51,11 @@ export const actions: Actions = {
 					{ ...input, ...requestIdOf(form) },
 					{ context: owner }
 				),
-				(result) => ({ happened: tool, message: String(result.message ?? 'Done.') })
+				(result) => ({
+					happened: tool,
+					id: String(result.id ?? ''),
+					message: String(result.message ?? 'Done.')
+				})
 			),
 			{
 				redirectTo: () => back,
@@ -71,12 +77,17 @@ export const actions: Actions = {
 				const input = yield* decodeForm(DoneForm)(form);
 				done = input.done === '1';
 				back = safePath(input.from);
-				yield* invokeAction(
+				const marked = yield* invokeAction(
 					'mark_schedule_block_done',
-					{ id: input.id, done, ...requestIdOf(form) },
+					{
+						id: input.id,
+						done,
+						...(!done && /^\d{2}:\d{2}$/.test(input.time ?? '') ? { time: input.time } : {}),
+						...requestIdOf(form)
+					},
 					{ context: owner }
 				);
-				return { id: input.id, done };
+				return { id: String(marked.id), done };
 			}),
 			{
 				redirectTo: () => back,

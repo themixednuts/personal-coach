@@ -130,7 +130,40 @@ export const actions: Actions = {
 		);
 	},
 
-	/** Ticks off the next step: logs it, then clears it. */
+	/** Takes a finished step back, by the request that finished it. */
+	reopen: async (event) => {
+		const form = await event.request.formData();
+		const id = text(form, 'id');
+		const time = text(form, 'time');
+		return runAction(
+			event,
+			Effect.as(
+				invokeAction(
+					'reopen_career_step',
+					{
+						leadId: id,
+						dueOn: text(form, 'dueOn'),
+						...(time ? { time } : {}),
+						...requestIdOf(form)
+					},
+					{ context: owner }
+				),
+				{ ok: true, id }
+			),
+			{
+				redirectTo: () => leadPage(id),
+				failure: (problem) => ({
+					id,
+					message:
+						problem.status === 409
+							? 'This lead has a newer next step. Its activity still shows the one you did.'
+							: message(problem, "Couldn't undo that.")
+				})
+			}
+		);
+	},
+
+	/** Ticks off the next step: logs it and clears it. */
 	done: async (event) => {
 		const form = await event.request.formData();
 		const id = text(form, 'id');
