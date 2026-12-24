@@ -65,7 +65,10 @@ async function confirmation(
 		const recipeId = (input.recipeId as string | undefined) ?? context.recipeId;
 		const preview = await deps.call(
 			'preview_recipe_cook',
-			{ input: { recipeId }, context },
+			{
+				input: { recipeId, ...(input.scale === undefined ? {} : { scale: input.scale }) },
+				context
+			},
 			signal
 		);
 		if (!preview.ok) return preview;
@@ -75,6 +78,9 @@ async function confirmation(
 			...base,
 			title: `I cooked ${String(preview.name)}`,
 			lines: [
+				...(typeof preview.scale === 'number' && preview.scale !== 1
+					? [`Made: ${preview.scale} times the recipe`]
+					: []),
 				`Servings eaten: ${String(input.servingsEaten)}`,
 				preview.canLogFood
 					? 'Food diary: logs these servings.'

@@ -736,7 +736,7 @@ describe('ActionExecutor safety', () => {
 	const fake = (confirmAnswer: boolean | 'hang' = true, queueTimeoutMs?: number) => {
 		const calls: { name: string; body: { input: Record<string, unknown>; confirmed?: boolean } }[] =
 			[];
-		const asked: { origin: string }[] = [];
+		const asked: { origin: string; lines: string[] }[] = [];
 		const done: ActionReply[] = [];
 		const deps: ExecutorDeps = {
 			call: async (name, body) => {
@@ -746,6 +746,7 @@ describe('ActionExecutor safety', () => {
 							ok: true,
 							name: 'Pollo guisado',
 							canLogFood: false,
+							scale: body.input && (body.input as { scale?: number }).scale,
 							pantry: [{ line: '1 onion', status: 'have' }]
 						}
 					: { ok: true, message: 'Done.', undo: { tool: 'x', input: {}, label: 'Undo' } };
@@ -801,6 +802,16 @@ describe('ActionExecutor safety', () => {
 			calls.map((c) => c.name),
 			['preview_recipe_cook']
 		);
+	});
+
+	it('says how much was made only when it is not the recipe as written', async () => {
+		const { executor, calls, asked } = fake(false);
+		const options = { origin: 'voice', context } as const;
+		await executor.run('complete_recipe_cook', { ...cook, scale: 2 }, options);
+		assert.strictEqual(calls[0].body.input.scale, 2);
+		assert.include(asked[0].lines, 'Made: 2 times the recipe');
+		await executor.run('complete_recipe_cook', cook, options);
+		assert.isFalse(asked[1].lines.some((line) => line.startsWith('Made')));
 	});
 
 	it('Confirm sends the write once, marked confirmed', async () => {

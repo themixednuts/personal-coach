@@ -92,12 +92,14 @@
 	}
 	.parts button {
 		height: 52px;
+		padding: 0;
 		border: 0;
 		border-radius: var(--radius-md);
 		background: var(--surface-2);
 		color: var(--ink);
 		font: inherit;
 		font-weight: 700;
+		text-align: center;
 		cursor: pointer;
 	}
 	.parts [aria-pressed='true'] {

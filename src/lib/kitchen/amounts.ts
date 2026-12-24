@@ -13,7 +13,7 @@ export function amountText({ quantity, unit, approximate }: Amount) {
 	if (quantity === null) return 'some';
 	const text = bare(unit)
 		? number.format(quantity)
-		: `${number.format(quantity)} ${unitFor(quantity, unit!)}`;
+		: `${number.format(quantity)} ${written(quantity, unit!)}`;
 	return approximate ? `about ${text}` : text;
 }
 
@@ -46,6 +46,9 @@ function toMark(n: number, unit: string | null) {
 	return Math.floor(n) + parts.reduce((a, b) => (Math.abs(b - rest) < Math.abs(a - rest) ? b : a));
 }
 
+/** A litre is "L": "1 l" reads as eleven. */
+const written = (n: number, unit: string) => (unit === 'l' ? 'L' : unitFor(n, unit));
+
 /** What to measure out, as cups and spoons are marked: "1½ tbsp", "⅓ cup", "800 g", "2–3". */
 export function measuredText(amount: Measured) {
 	const { unit } = amount;
@@ -65,5 +68,5 @@ export function measuredText(amount: Measured) {
 	const most = quantityMax ?? quantity;
 	const text = quantityMax === null ? say(quantity) : `${say(quantity)}–${say(quantityMax)}`;
 	const about = exact ? '' : 'about ';
-	return bare(unit) ? text : `${about}${text} ${most <= 1 ? unit : unitFor(most, unit!)}`;
+	return bare(unit) ? text : `${about}${text} ${written(most <= 1 ? 1 : most, unit!)}`;
 }

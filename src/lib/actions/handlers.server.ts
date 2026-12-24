@@ -4,6 +4,7 @@
  * `requestId`, and applies the tier for every caller (capture sheet, WebMCP, voice, agents).
  * Outputs are bounded and truncated: text an agent reads may come from imported pages.
  */
+import { measuredText } from '#lib/kitchen/amounts.js';
 import { Cause, Effect, Option } from 'effect';
 import { checkBlock, readAgenda, uncheckBlock } from '#lib/server/agenda.js';
 import { deleteWeight, logWeight, restoreWeight } from '#lib/server/body.js';
@@ -1017,15 +1018,25 @@ const handlers = {
 /** Page-only helpers: the confirm dialog's preview. Not actions, never offered to agents. */
 const internal = {
 	/** What "I cooked this" will touch, shown in the confirm dialog (outside the agent's context). */
-	preview_recipe_cook: (input: { recipeId: string }) =>
-		Effect.map(readCookRecipe(input.recipeId, '1'), (recipe) => ({
+	preview_recipe_cook: (input: { recipeId: string; scale?: number }) =>
+		Effect.map(readCookRecipe(input.recipeId, '1', input.scale), (recipe) => ({
 			ok: true as const,
 			name: clip(recipe.name, 120),
+			scale: recipe.scale,
 			canLogFood: recipe.canLogFood,
 			pantry: recipe.ingredients
 				.filter((i) => i.pantry.status !== 'notCounted')
 				.slice(0, 30)
-				.map((i) => ({ line: clip(i.line, 120), status: i.pantry.status }))
+				.map((i) => ({
+					// As written, unless more or less of it was made.
+					line: clip(
+						recipe.scale !== 1 && i.amount && i.item
+							? `${measuredText(i.amount)} ${i.item}`
+							: i.line,
+						120
+					),
+					status: i.pantry.status
+				}))
 		}))
 };
 type InternalName = keyof typeof internal;
@@ -1079,7 +1090,7 @@ export function invokeAction(
 		return run(value, context);
 	}
 	if (isInternal(name)) {
-		const target = (input as { id?: unknown; recipeId?: unknown } | null) ?? {};
+		const target = (input as { id?: unknown; recipeId?: unknown; scale?: unknown } | null) ?? {};
 		const key =
 			typeof target.id === 'string'
 				? target.id
@@ -1090,8 +1101,13 @@ export function invokeAction(
 		const run = internal[name] as (i: {
 			id: string;
 			recipeId: string;
+			scale?: number;
 		}) => Effect.Effect<ActionResult, CoachError, CoachApi>;
-		return run({ id: key, recipeId: key });
+		return run({
+			id: key,
+			recipeId: key,
+			...(typeof target.scale === 'number' ? { scale: target.scale } : {})
+		});
 	}
 	return invalid(`Unknown action ${clip(name, 40)}.`, {}, 'unknown_action');
 }

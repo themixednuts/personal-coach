@@ -133,7 +133,10 @@ async fn cook_view_loads_any_sqlite_recipe_with_pantry_availability_and_verified
     let (_, Json(coach_view)) = recipe(
         State(db.clone()),
         Path("pollo-guisado".to_owned()),
-        Query(StepQuery { step: Some(1) }),
+        Query(StepQuery {
+            step: Some(1),
+            scale: None,
+        }),
     )
     .await
     .unwrap();
@@ -163,7 +166,10 @@ async fn cook_view_loads_any_sqlite_recipe_with_pantry_availability_and_verified
     let (_, Json(ext_view)) = recipe(
         State(db.clone()),
         Path("mealdb-test-1".to_owned()),
-        Query(StepQuery { step: None }),
+        Query(StepQuery {
+            step: None,
+            scale: None,
+        }),
     )
     .await
     .unwrap();
@@ -202,7 +208,10 @@ async fn cook_view_loads_any_sqlite_recipe_with_pantry_availability_and_verified
         recipe(
             State(db.clone()),
             Path("mealdb-test-1".to_owned()),
-            Query(StepQuery { step: Some(99) }),
+            Query(StepQuery {
+                step: Some(99),
+                scale: None
+            }),
         )
         .await
         .unwrap_err()
@@ -374,11 +383,46 @@ async fn cook_view(db: &CoachDb, id: &str) -> Value {
     let (_, Json(view)) = recipe(
         State(db.clone()),
         Path(id.to_owned()),
-        Query(StepQuery { step: None }),
+        Query(StepQuery {
+            step: None,
+            scale: None,
+        }),
     )
     .await
     .unwrap();
     serde_json::to_value(view).unwrap()
+}
+
+#[tokio::test]
+async fn amounts_are_for_the_scale_asked_for() {
+    let (db, path) = temp_db("cooking-asked-scale");
+    db.write_fixture(|tx, s| {
+        ingest_draft(
+            tx,
+            s,
+            sample_draft("rice", "themealdb", "Rice", &["200 g white rice"], None),
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let ask = async |scale: Option<f64>| {
+        let query = StepQuery {
+            step: Some(1),
+            scale,
+        };
+        match recipe(State(db.clone()), Path("rice".to_owned()), Query(query)).await {
+            Ok(view) => read_body(view.into_response()).await,
+            Err(reply) => read_body(reply.into_response()).await,
+        }
+    };
+    for (scale, rice) in [(None, 200.0), (Some(1.0), 200.0), (Some(2.5), 500.0)] {
+        let (_, view) = ask(scale).await;
+        assert_eq!(view["ingredients"][0]["amount"]["quantity"], rice);
+        assert_eq!(view["scale"], scale.unwrap_or(1.0));
+    }
+    assert_eq!(ask(Some(0.0)).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    let _ = std::fs::remove_file(path);
 }
 
 #[tokio::test]

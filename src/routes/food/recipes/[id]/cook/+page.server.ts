@@ -61,8 +61,12 @@ export const load: PageServerLoad = async (event) => {
 		);
 		// Without a step in the address: what to gather, or where the cook under way is.
 		const at = step ? null : first.cook?.step;
+		// Behind a receipt, the steps keep the amounts that were made.
+		const made = first.cook ? undefined : done?.cook.receipt?.scale;
 		const recipe =
-			at && at <= first.stepCount ? yield* readCookRecipe(params.id, String(at)) : first;
+			(at && at <= first.stepCount) || (made && made !== first.scale)
+				? yield* readCookRecipe(params.id, String(at ?? step ?? '0'), made)
+				: first;
 		return { recipe, done: done?.cook.receipt ? done : null, requestId: crypto.randomUUID() };
 	});
 	return runLoad(event, program, {

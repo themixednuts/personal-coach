@@ -126,7 +126,7 @@ pub fn scale(cook: Option<&OpenCook>, recipe: &SelectRecipe) -> Scale {
     Scale::new(milli, nutrition::servings(recipe))
 }
 
-fn scale_milli(scale: f64) -> Result<u32, Reply> {
+pub fn scale_milli(scale: f64) -> Result<u32, Reply> {
     if scale.is_finite() && SCALES.contains(&scale) {
         Ok((scale * 1000.0).round() as u32)
     } else {

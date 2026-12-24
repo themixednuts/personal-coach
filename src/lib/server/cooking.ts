@@ -7,8 +7,11 @@ import type { PantryLocation } from './pantry.js';
 export type { Cook, CookReceipt, CookRecipe, CookTimer, OpenCook } from './contracts/recipes.js';
 
 /** Cook mode's read model for any library recipe. An unknown recipe or step is a 404. */
-export const readCookRecipe = (id: string, step: string) =>
-	get(`/v1/cooking/recipes/${segment(id)}?step=${step}`, CookRecipe);
+export const readCookRecipe = (id: string, step: string, scale?: number) =>
+	get(
+		`/v1/cooking/recipes/${segment(id)}?step=${step}${scale === undefined ? '' : `&scale=${scale}`}`,
+		CookRecipe
+	);
 
 /** The cook under way, or a new one: every tab of a recipe is in the same one. */
 export const startCook = (recipeId: string, requestId: string) =>

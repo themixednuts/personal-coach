@@ -112,6 +112,8 @@ fn step_clip(sources: &[SelectRecipeSource], position: u16) -> Option<Clip> {
 #[derive(Deserialize)]
 struct StepQuery {
     step: Option<usize>,
+    /// Amounts for this many times the recipe, instead of the cook under way's.
+    scale: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -304,6 +306,7 @@ async fn recipe(
 ) -> Result<(HeaderMap, Json<CookRecipeView>), Reply> {
     // Step 0 is before the first one: everything the recipe needs.
     let requested_step = query.step.unwrap_or(1);
+    let asked_scale = query.scale.map(cooks::scale_milli).transpose()?;
     let loaded = db
         .read(move |tx, s| {
             let row: Option<SelectRecipe> = tx
@@ -377,7 +380,10 @@ async fn recipe(
         return Err(not_found());
     }
 
-    let scale = cooks::scale(cook.as_ref(), &row);
+    let scale = match asked_scale {
+        Some(milli) => Scale::new(milli, nutrition::servings(&row)),
+        None => cooks::scale(cook.as_ref(), &row),
+    };
     let step_texts: Vec<StepText<'_>> = step_rows
         .iter()
         .map(|step| StepText {
