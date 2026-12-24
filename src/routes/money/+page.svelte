@@ -30,7 +30,6 @@
 
 	const failedForm = $derived(form && 'form' in form && 'message' in form ? String(form.form) : null);
 	const failure = $derived(form && 'message' in form ? String(form.message) : null);
-	const reason = $derived(form && 'reason' in form && form.reason ? String(form.reason) : null);
 	const preview = $derived(form && 'preview' in form ? form.preview : null);
 	const previewRevision = $derived(form && 'preview' in form ? (form.revision ?? revision) : revision);
 	const expenseDraft = $derived(form && 'expense' in form ? form.expense : null);
@@ -110,8 +109,6 @@
 			saving = false;
 		};
 	};
-	const reasonNote = (r: string | null) =>
-		r === 'revision_changed' ? 'Your budget changed since you opened this. These figures are fresh now: check them and try again.' : null;
 </script>
 
 <svelte:head><title>Money · Personal Coach</title></svelte:head>
@@ -124,7 +121,7 @@
 
 {#snippet problem(name: string)}
 	{#if failedForm === name && failure}
-		<p class="pc-error" role="alert">{reasonNote(reason) ?? failure}</p>
+		<p class="pc-error" role="alert">{failure}</p>
 	{/if}
 {/snippet}
 

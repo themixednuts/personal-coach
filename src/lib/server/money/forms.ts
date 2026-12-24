@@ -20,7 +20,7 @@ import { Effect } from 'effect';
 import type { CoachError } from '../effect/errors.js';
 import type { CoachApi } from '../effect/http.js';
 import { runAction, type ActionProblem } from '../effect/sveltekit.js';
-import { maySaved } from '#lib/money/labels.js';
+import { maySaved, refusalText } from '#lib/money/labels.js';
 import { toMilliunits } from '#lib/money.js';
 import type { WriteResult } from './api.js';
 
@@ -86,12 +86,13 @@ export async function writeForm(
 		} satisfies FormDone;
 	}
 	const unsettled = 'change' in result && result.change?.outcomeUnknown;
+	const reason = 'reason' in result ? result.reason : null;
 	return fail(statusOf(result), {
 		form,
 		message: unsettled
-			? ` An earlier try got no answer, so it may already be saved: check your budget.`
-			: result.message,
-		reason: 'reason' in result ? result.reason : null
+			? 'An earlier try got no answer, so it may already be saved: check your budget.'
+			: refusalText({ message: result.message, reason }),
+		reason
 	} satisfies FormFailure);
 }
 

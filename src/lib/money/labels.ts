@@ -1,16 +1,52 @@
 /** Money's words: ynab-rs ids and coach-server states as the owner reads them. */
 
-/** ynab-rs `details.reason` on a refused or replayed change. */
-export const reasonText: Record<string, string> = {
-	revision_changed: 'The budget changed after this was prepared.',
-	bank_import_matched: 'A bank import matched this transaction since it was loaded.',
-	reconciled: 'It touches a reconciled transaction, which is locked.',
-	occurrence_changed: 'That bill occurrence changed.',
-	idempotency_key_reused: 'This change was already sent with different details.',
-	lifecycle: "The budget isn't active.",
-	balance_mismatch: "The statement balance doesn't match.",
-	bank_feed_changed: 'The bank feed changed.'
+/**
+ * ynab-rs's `details.reason` on a refused change, where its own message is about ids and revisions.
+ * For the others (`lifecycle`, `bank_feed_changed`, `occurrence_changed`) the message says which of
+ * several things it was, so it is shown as it is.
+ */
+const reasonText: Record<string, string> = {
+	revision_changed: 'Your budget changed after this was prepared.',
+	bank_import_matched: 'The bank matched this transaction after you opened it.',
+	reconciled: "It's reconciled, so it's locked.",
+	idempotency_key_reused: 'This was already sent with other details.',
+	balance_mismatch: "The cleared balance isn't what the statement says."
 };
+
+/** What to do instead. */
+const insteadText: Record<string, string> = {
+	revision_changed: "Check how it is now, and make the change again if it's still right.",
+	bank_import_matched: 'Compare it with what the bank says, then make your change again.',
+	reconciled: 'To correct it, add the difference as a transaction of its own.',
+	occurrence_changed: 'Check the bill: that date may be entered or skipped already.',
+	idempotency_key_reused: 'Check your budget before you make it again.',
+	balance_mismatch: 'Check the balance and what is cleared, or reconcile with an adjustment.',
+	bank_feed_changed: 'Look at it again in Bank.'
+};
+
+export type Refusal = { message: string | null; reason: string | null };
+
+/** Why the budget refused a change, and what to do instead when there is something. */
+export function refusalOf({ message, reason }: Refusal) {
+	const known = reason ? reasonText[reason] : undefined;
+	const why = known ?? message ?? 'Your budget refused this change.';
+	// ynab-rs names its own page for it.
+	const unlink = reason === 'lifecycle' && /unlink/i.test(why);
+	const instead = unlink
+		? 'Bank connections are in your budget itself: Money › Bank has the link.'
+		: reason
+			? insteadText[reason]
+			: undefined;
+	return { why, instead: instead ?? null };
+}
+
+/** The same for a form that is still open; its page has the figures as they are now. */
+export function refusalText(refusal: Refusal) {
+	if (refusal.reason === 'revision_changed')
+		return 'Your budget changed since you opened this. The figures are fresh now: check them and try again.';
+	const { why, instead } = refusalOf(refusal);
+	return instead ? `${why} ${instead}` : why;
+}
 
 /** The outbox's operation names. */
 export const operationText: Record<string, string> = {

@@ -11,7 +11,7 @@
 	import { cashText } from '#lib/cash.js';
 	import { dayLabel } from '#lib/dates.js';
 	import { answeredItem } from '#lib/money/bank.js';
-	import { followedText, gateKey, gateTitle, operationLabel, reasonText } from '#lib/money/labels.js';
+	import { followedText, gateKey, gateTitle, operationLabel, refusalOf } from '#lib/money/labels.js';
 	import { submitChange } from '#lib/money/submit.js';
 	import { money } from '#lib/money.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
@@ -198,16 +198,17 @@
 		<div class="pc-sh"><h2 class="pc-sh__title" id="review-h">To review</h2><span class="pc-sh__meta">{review.length}</span></div>
 		<ul class="pc-card is-flush pc-list">
 			{#each review as item (item.id)}
+				{@const refused = refusalOf({ message: problemOf(item), reason: item.reason })}
 				<li class="pc-row entry" data-review>
 					<span class="pc-row__body">
 						<span class="pc-row__title">{describe(item)}</span>
 						<span class="pc-row__meta">{day(item)} · {item.outcomeUnknown ? 'sent, but never confirmed' : 'your budget refused it'}</span>
-						{#if item.reason && reasonText[item.reason]}<span class="reason">{reasonText[item.reason]}</span>{/if}
-						{#if problemOf(item) && !(item.reason && reasonText[item.reason] && problemOf(item)?.startsWith(reasonText[item.reason].slice(0, -1)))}<span class="reason quiet">{problemOf(item)}</span>{/if}
+						<span class="reason">{refused.why}</span>
+						{#if setAside(item)}<span class="reason quiet">{payCard}</span>{:else if refused.instead}<span class="reason quiet">{refused.instead}</span>{/if}
 						{#if followedText(item)}<span class="pc-row__meta">{followedText(item)}</span>{/if}
 						<span class="pc-row__meta">{item.outcomeUnknown
 								? "It may already be saved, and won't be sent again. Check your budget before you discard it or make the change again."
-								: "It won't be sent again. Discard it, and make the change again if you still want it."}</span>
+								: "It isn't in your budget and won't be sent again. Discard it here once you've seen to it."}</span>
 					</span>
 					{@render discard(item)}
 					{@render problem(item)}

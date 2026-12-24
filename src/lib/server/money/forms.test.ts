@@ -278,6 +278,25 @@ describe('what the pages say', () => {
 		assert.match(refused, /value="category:groceries" selected/);
 	});
 
+	it('a refused change says why, what to do, and that it won’t go again', () => {
+		const refused = (reason: string | null, message: string, body = {}) =>
+			syncPage([
+				{ ...item, state: 'review', body: { ...item.body, ...body }, reason, problem: { message } }
+			]);
+		const path = `bank-items/${encodeURIComponent('bank-item:["feed","1"]')}/leave-out`;
+		const bank = { ...item, operation: 'leaveOutBankItem', path, body: null, state: 'review' };
+		assert.include(syncPage([bank]), 'Leave out bank item · DINER 0042');
+		const locked = refused('reconciled', 'This transaction is reconciled.');
+		assert.include(locked, "It's reconciled, so it's locked.");
+		assert.include(locked, 'add the difference');
+		assert.match(locked, /won't be sent again/);
+		// ynab-rs's "Move money" is a transfer here.
+		const aside = refused(null, 'To pay it, use Move money.', { categoryId: 'visa-payment' });
+		assert.include(aside, 'then Add, then Transfer');
+		const split = { splitLines: [{ categoryId: 'visa-payment' }] };
+		assert.include(refused(null, 'No.', split), 'then Add, then Transfer');
+	});
+
 	it('itemised groceries lead to the kitchen until they are put away', () => {
 		const groceriesPage = (names: string[] | null) =>
 			render(GroceriesPage, {
