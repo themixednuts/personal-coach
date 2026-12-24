@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import type { Snippet } from 'svelte';
+	import { problemText } from '#lib/ui/action.js';
+	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 
 	/**
@@ -30,6 +32,9 @@
 
 	let hydrated = $state(false);
 	let saving = $state(false);
+	let saved = $state(false);
+	/** Why the last change isn't saved. It stays until one is: the fields still show what was typed. */
+	let problem = $state('');
 	let queued = false;
 	let form = $state<HTMLFormElement>();
 	$effect(() => {
@@ -39,6 +44,7 @@
 	function changed(event: Event) {
 		if (!hydrated || !form) return;
 		if ((event.target as HTMLElement).closest('[data-no-autosave]')) return;
+		saved = false;
 		held = check?.(new FormData(form)) ?? '';
 		if (held) queued = false;
 		else if (saving) queued = true;
@@ -55,12 +61,24 @@
 	use:enhance={() => {
 		saving = true;
 		return async ({ result, update }) => {
-			saving = false;
-			if (result.type === 'failure') {
+			if (result.type === 'success' || result.type === 'redirect') {
+				await update({ reset: false });
+				problem = '';
+				saved = true;
+			} else {
 				queued = false;
-				showToast(String(result.data?.message ?? failure));
+				// Brings the version a change in another tab made, so saving again can work.
+				const fresh = await refreshQuietly('all');
+				problem =
+					result.type === 'failure' && result.status === 409 && fresh
+						? 'This was changed somewhere else. Your change here isn\'t saved yet.'
+						: // The fields still show the change, and the version check makes sending it again safe.
+							fresh && !(result.type === 'failure' && result.status < 500)
+							? failure
+							: problemText(result, fresh, failure);
+				showToast(problem);
 			}
-			await update({ reset: false });
+			saving = false;
 			if (queued) {
 				queued = false;
 				queueMicrotask(() => form?.requestSubmit());
@@ -71,7 +89,13 @@
 	<input type="hidden" name="version" value={version} />
 	{@render children()}
 	{#if message && !hydrated}<p class="field-error" role="alert">{message}</p>{/if}
-	<p class="status" role="status">{saving ? 'Saving…' : ''}</p>
+	{#if problem && !held}
+		<div class="problem">
+			<p class="field-error">{problem}</p>
+			<button class="pc-btn pc-btn--sm" disabled={saving}>Save again</button>
+		</div>
+	{/if}
+	<p class="status" role="status">{saving ? 'Saving…' : saved && !problem ? 'Saved' : ''}</p>
 	{#if !hydrated}<button class="pc-btn pc-btn--lg pc-btn--primary">Save</button>{/if}
 </form>
 
@@ -121,6 +145,16 @@
 		color: var(--danger);
 		font-size: 13px;
 		font-weight: 600;
+	}
+	.problem {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2) var(--space-3);
+	}
+	.problem > p {
+		flex: 1 1 12rem;
 	}
 	.status {
 		min-height: 16px;
