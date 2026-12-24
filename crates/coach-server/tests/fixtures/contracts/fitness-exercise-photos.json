@@ -1,0 +1,81 @@
+{
+  "aliases": [
+    "Deadlift"
+  ],
+  "category": "strength",
+  "equipment": [
+    "barbell"
+  ],
+  "force": "pull",
+  "id": "barbell-deadlift",
+  "instructions": [
+    "Stand in front of a loaded barbell.",
+    "While keeping the back as straight as possible, bend your knees, bend forward and grasp the bar using a medium (shoulder width) overhand grip. This will be the starting position of the exercise. Tip: If it is difficult to hold on to the bar with this grip, alternate your grip or use wrist straps.",
+    "While holding the bar, start the lift by pushing with your legs while simultaneously getting your torso to the upright position as you breathe out. In the upright position, stick your chest out and contract the back by bringing the shoulder blades back. Think of how the soldiers in the military look when they are in standing in attention.",
+    "Go back to the starting position by bending at the knees while simultaneously leaning the torso forward at the waist while keeping the back straight. When the weights on the bar touch the floor you are back at the starting position and ready to perform another repetition.",
+    "Perform the amount of repetitions prescribed in the program."
+  ],
+  "lessons": [
+    "hinge",
+    "brace"
+  ],
+  "level": "intermediate",
+  "mechanic": "compound",
+  "media": [
+    {
+      "credit": "free-exercise-db by yuhonas",
+      "kind": "image",
+      "license": "Unlicense (public domain)",
+      "licenseUrl": "https://unlicense.org",
+      "shows": "start",
+      "sourceUrl": "https://raw.githubusercontent.com/yuhonas/free-exercise-db/f00c92c7dcf1216a928a52c3706c7ce8e2f71ed5/exercises/Barbell_Deadlift/0.jpg",
+      "url": "/v1/fitness/exercises/barbell-deadlift/image/0"
+    },
+    {
+      "credit": "free-exercise-db by yuhonas",
+      "kind": "image",
+      "license": "Unlicense (public domain)",
+      "licenseUrl": "https://unlicense.org",
+      "shows": "finish",
+      "sourceUrl": "https://raw.githubusercontent.com/yuhonas/free-exercise-db/f00c92c7dcf1216a928a52c3706c7ce8e2f71ed5/exercises/Barbell_Deadlift/1.jpg",
+      "url": "/v1/fitness/exercises/barbell-deadlift/image/1"
+    }
+  ],
+  "mediaKind": "images",
+  "name": "Barbell Deadlift",
+  "primaryAreas": [
+    "lower-back"
+  ],
+  "primaryMuscles": [
+    "lower back"
+  ],
+  "secondaryAreas": [
+    "calves",
+    "forearm",
+    "gluteal",
+    "hamstring",
+    "upper-back",
+    "quadriceps",
+    "trapezius"
+  ],
+  "secondaryMuscles": [
+    "calves",
+    "forearms",
+    "glutes",
+    "hamstrings",
+    "lats",
+    "middle back",
+    "quadriceps",
+    "traps"
+  ],
+  "source": {
+    "attribution": "free-exercise-db by yuhonas",
+    "license": "Unlicense (public domain)",
+    "licenseUrl": "https://unlicense.org",
+    "name": "free-exercise-db",
+    "sourceId": "Barbell_Deadlift",
+    "url": "https://github.com/yuhonas/free-exercise-db/blob/f00c92c7dcf1216a928a52c3706c7ce8e2f71ed5/exercises/Barbell_Deadlift.json"
+  },
+  "thumbnailUrl": "/v1/fitness/exercises/barbell-deadlift/image/0",
+  "unmappedMuscles": []
+}

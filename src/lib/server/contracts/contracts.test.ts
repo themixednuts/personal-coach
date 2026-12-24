@@ -72,7 +72,7 @@ const contracts: [Schema.Codec<unknown, unknown>, ...string[]][] = [
 	[Workout, 'fitness-today.json'],
 	[ExercisePage, 'fitness-exercises.json'],
 	[ExerciseChoices, 'fitness-choices.json'],
-	[Exercise, 'fitness-exercise.json'],
+	[Exercise, 'fitness-exercise.json', 'fitness-exercise-photos.json'],
 	[SetHistory, 'fitness-sets.json', 'fitness-sets-hold.json'],
 	[
 		ActiveSession,

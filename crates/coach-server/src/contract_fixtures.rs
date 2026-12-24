@@ -980,6 +980,10 @@ async fn training(world: &World) {
             "fitness-exercise.json",
             "/v1/fitness/exercises/barbell-squat".to_owned(),
         ),
+        (
+            "fitness-exercise-photos.json",
+            "/v1/fitness/exercises/barbell-deadlift".to_owned(),
+        ),
     ] {
         world.keep(name, 200, &path).await;
     }
