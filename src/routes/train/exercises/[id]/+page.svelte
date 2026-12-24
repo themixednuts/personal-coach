@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { page } from '$app/state';
-	import { Dumbbell } from '@lucide/svelte';
+	import { ChevronRight, Dumbbell } from '@lucide/svelte';
 	import { dayLabel } from '#lib/dates.js';
 	import { Clip } from '#lib/fitness/clip.svelte.js';
 	import CueRail from '#lib/fitness/CueRail.svelte';
 	import DemoClip from '#lib/fitness/DemoClip.svelte';
 	import Instructions from '#lib/fitness/Instructions.svelte';
+	import { moveLessons } from '#lib/fitness/lessons/index.js';
+	import LessonThumb from '#lib/fitness/lessons/LessonThumb.svelte';
 	import { setText } from '#lib/fitness/sets.js';
 	import { areaLabel, equipmentLabel } from '#lib/fitness/labels.js';
 	import MuscleMap from '#lib/fitness/MuscleMap.svelte';
@@ -98,6 +100,19 @@
 
 		<div>
 			{#if clip.cues.length}<CueRail {clip} name={e.name} />{:else}{@render targets()}{/if}
+			{#if e.lessons.length}
+				<ul class="pc-card is-flush pc-list lessons" aria-label="Lessons for this move">
+					{#each e.lessons as id (id)}
+						<li>
+							<a class="pc-row" href="/train/lessons/{id}?exercise={e.id}">
+								<LessonThumb {id} />
+								<span class="pc-row__body"><span class="pc-row__title">{moveLessons[id].title}</span><span class="pc-row__meta">{moveLessons[id].about}</span></span>
+								<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
+							</a>
+						</li>
+					{/each}
+				</ul>
+			{/if}
 
 			<section aria-labelledby="progress-h">
 				<div class="pc-sh">
@@ -155,6 +170,9 @@
 </div>
 
 <style>
+	.lessons {
+		margin-top: var(--space-4);
+	}
 	.tags {
 		margin-top: var(--space-3);
 	}

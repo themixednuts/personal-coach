@@ -23,6 +23,52 @@ pub enum Lesson {
     Simmer,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MoveLesson {
+    /// Bending at the hips with a flat back.
+    Hinge,
+    /// Stiffening the middle and breathing.
+    Brace,
+}
+
+/// Standing lifts that bend at the hips with the weight in the hands or on a band. Bridges,
+/// thrusts and back extensions share the pattern but not the skill.
+const HINGES: &[&str] = &[
+    "band-good-morning",
+    "barbell-deadlift",
+    "bent-over-barbell-row",
+    "bent-over-two-dumbbell-row",
+    "one-arm-kettlebell-swings",
+    "pull-through",
+    "romanian-deadlift",
+    "stiff-legged-dumbbell-deadlift",
+    "two-arm-kettlebell-row",
+];
+/// Loaded standing lifts, where the middle has to stay firm.
+const BRACED: &[&str] = &[
+    "barbell-deadlift",
+    "barbell-squat",
+    "bent-over-barbell-row",
+    "front-barbell-squat",
+    "romanian-deadlift",
+    "standing-military-press",
+];
+
+/// The movement lessons for an exercise of the library, by its id.
+pub fn for_exercise(id: &str) -> Vec<MoveLesson> {
+    [(HINGES, MoveLesson::Hinge), (BRACED, MoveLesson::Brace)]
+        .into_iter()
+        .filter(|(ids, _)| ids.contains(&id))
+        .map(|(_, lesson)| lesson)
+        .collect()
+}
+
+/// Every exercise that offers a lesson, to check against the library.
+pub fn exercises_with_lessons() -> impl Iterator<Item = &'static str> {
+    HINGES.iter().chain(BRACED).copied()
+}
+
 /// The lessons for one step, in the order the step needs them.
 pub fn for_step(text: &str) -> Vec<Lesson> {
     let mut found = Vec::new();

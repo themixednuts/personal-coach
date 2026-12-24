@@ -18,6 +18,7 @@ use coach_core::exercises::{
     Category, Exercise, ExerciseEquipment, ExerciseMedia, ExerciseQuery, ExerciseSource, Level,
     MediaKind, MoveEnd, MuscleArea, TechniqueVideo, search,
 };
+use coach_core::lesson::{self, MoveLesson};
 use serde::{Deserialize, Serialize};
 
 mod free_exercise_db;
@@ -322,6 +323,8 @@ struct Detail<'a> {
     exercise: &'a Exercise,
     media_kind: MediaKind,
     thumbnail_url: Option<&'a str>,
+    /// Our own lessons for how the body moves in it.
+    lessons: Vec<MoveLesson>,
 }
 
 fn parse<T: serde::de::DeserializeOwned>(value: &str, message: &'static str) -> Result<T, Reply> {
@@ -406,6 +409,7 @@ async fn detail<F: ImageFetcher>(
         exercise,
         media_kind: exercise.media_kind(),
         thumbnail_url: exercise.thumbnail_url(),
+        lessons: lesson::for_exercise(&exercise.id),
     })
     .into_response())
 }
@@ -680,6 +684,19 @@ mod tests {
         for unlabelled in ["plank", "alternate-hammer-curl"] {
             assert!(photos(unlabelled).iter().all(|(_, shows)| shows.is_none()));
         }
+    }
+
+    #[test]
+    fn every_exercise_with_a_lesson_is_in_the_library() {
+        let library = library();
+        for id in lesson::exercises_with_lessons() {
+            assert!(library.find(id).is_some(), "{id}");
+        }
+        assert_eq!(
+            lesson::for_exercise("barbell-deadlift"),
+            [MoveLesson::Hinge, MoveLesson::Brace]
+        );
+        assert!(lesson::for_exercise("barbell-hip-thrust").is_empty());
     }
 
     #[test]

@@ -2,6 +2,7 @@
  * `/v1/fitness/*` contracts. The plan is a whole document the app reads and PUTs back, so its
  * contract lists every key the server sends (a key left out here would be dropped on save).
  */
+import { moveLessonIds } from '#lib/fitness/lessons/index.js';
 import { Schema } from 'effect';
 
 const num = Schema.NullOr(Schema.Number);
@@ -173,6 +174,7 @@ export const Exercise = Schema.Struct({
 	secondaryAreas: Schema.Array(Schema.String),
 	instructions: Schema.Array(Schema.String),
 	media: Schema.Array(ExerciseMedia),
+	lessons: Schema.Array(Schema.Literals(moveLessonIds)),
 	source: Schema.Struct({
 		name: Schema.String,
 		license: Schema.String,

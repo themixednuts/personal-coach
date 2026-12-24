@@ -262,6 +262,12 @@
 					</a>
 				</li>
 				<li>
+					<a class="pc-row" href="/train/lessons">
+						<span class="pc-row__body"><span class="pc-row__title">Movement lessons</span><span class="pc-row__sub">Hinging and bracing</span></span>
+						<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
+					</a>
+				</li>
+				<li>
 					<a class="pc-row" href="/train/plan">
 						<span class="pc-row__body"><span class="pc-row__title">My plan</span><span class="pc-row__sub">Goal, days, places, limits</span></span>
 						<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
