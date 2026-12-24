@@ -41,7 +41,7 @@
 		step={grouped ? undefined : step}
 		{maxlength}
 		{placeholder}
-		value={grouped ? group(value) : value}
+		defaultValue={grouped ? group(value) : value}
 		onblur={(event) => {
 			if (grouped) event.currentTarget.value = group(event.currentTarget.value.replaceAll(',', '').trim());
 		}}

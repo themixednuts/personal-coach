@@ -9,7 +9,6 @@
 	 * what became of it.
 	 */
 	import { enhance, type SubmitFunction } from '$app/forms';
-	import { invalidate } from '$app/navigation';
 	import { Check, Monitor, MonitorSmartphone, Smartphone, Watch, Workflow } from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
 	import {
@@ -22,10 +21,12 @@
 		type Device,
 		type DeviceList
 	} from '#lib/devices.js';
+	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import { clockTime } from '#lib/dates.js';
 	import CopyText from '#lib/ui/CopyText.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
+	import { unfolded } from '#lib/ui/unfolded.js';
 	import type { PageProps } from './$types.js';
 
 	let { data, form }: PageProps = $props();
@@ -135,7 +136,7 @@
 				else {
 					const said = result.type === 'failure' ? result.data?.message : null;
 					failure = { ...where, message: typeof said === 'string' ? said : "Couldn't reach the server. Try again." };
-					await invalidate('coach:devices');
+					await refreshQuietly('coach:devices');
 				}
 			};
 		};
@@ -153,7 +154,7 @@
 		heading?.focus();
 	});
 	const cancelled = press({ form: 'code' }, async () => {
-		await invalidate('coach:devices');
+		await refreshQuietly('coach:devices');
 		// The device may have used it just before.
 		if (code?.kind !== 'paired') {
 			tracked = null;
@@ -167,14 +168,14 @@
 	let keyHeading = $state<HTMLElement>();
 	const keyCreated = press({ form: 'shortcuts' }, async (result) => {
 		key = String(result.key);
-		await invalidate('coach:devices');
+		await refreshQuietly('coach:devices');
 		await tick();
 		keyHeading?.focus();
 	});
 	const removing = (device: Device) =>
 		press({ form: 'remove', id: device.id }, async () => {
 			if (code?.kind === 'paired' && code.device.id === device.id) tracked = null;
-			await invalidate('coach:devices');
+			await refreshQuietly('coach:devices');
 			showToast(`Removed ${device.name}.`);
 			await tick();
 			devicesHeading?.focus();
@@ -340,7 +341,7 @@
 									<span class="pc-row__meta">{lastUsed(device, now)}</span>
 								</span>
 							</div>
-							<details open={failure?.form === 'remove' && failure.id === device.id}>
+							<details {...unfolded(failure?.form === 'remove' && failure.id === device.id)}>
 								<summary class="pc-btn pc-btn--sm">
 									<span class="closed">Remove…</span><span class="opened">Keep</span><span class="pc-sr"> {device.name}</span>
 								</summary>

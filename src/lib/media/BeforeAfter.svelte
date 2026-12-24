@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { ImagePlus } from '@lucide/svelte';
-	import { invalidateAll } from '$app/navigation';
+	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import {
 		fileDate,
@@ -89,7 +89,7 @@
 			});
 			chosen[i] = item.id;
 			drafts[i] = '';
-			await invalidateAll();
+			await refreshQuietly('all');
 			pending[i] = null;
 			announcement = `${labels[i]} photo saved.`;
 		} catch (error) {
@@ -110,7 +110,7 @@
 			return;
 		}
 		if (!(await updateMedia(photo.id, { takenOn: value || null }))) showToast("Couldn't save date. Try again.");
-		await invalidateAll();
+		await refreshQuietly('all');
 	}
 
 	async function restore(id: string, i: 0 | 1) {
@@ -119,7 +119,7 @@
 			return;
 		}
 		chosen[i] = id;
-		await invalidateAll();
+		await refreshQuietly('all');
 		announcement = `${labels[i]} photo restored.`;
 	}
 
@@ -134,7 +134,7 @@
 			showToast("Couldn't remove photo. Try again.");
 			return;
 		}
-		await invalidateAll();
+		await refreshQuietly('all');
 		announcement = `${labels[i]} photo removed.`;
 		showToast('Photo removed.', { label: 'Undo', run: () => void restore(photo.id, i) });
 	}

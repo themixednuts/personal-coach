@@ -4,7 +4,7 @@
  * one). Loaded lazily by its callers (the WebMCP runtime), never in the main bundle.
  */
 import { mount, unmount } from 'svelte';
-import { invalidateAll } from '$app/navigation';
+import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 import { showToast } from '#lib/ui/toast.svelte.js';
 import Confirm from './Confirm.svelte';
 import {
@@ -48,7 +48,7 @@ function confirm(request: ConfirmRequest, signal?: AbortSignal) {
 }
 
 function done(reply: ActionReply) {
-	void invalidateAll();
+	void refreshQuietly('all');
 	const undo = reply.undo as { tool: string; input: unknown; label: string } | undefined;
 	showToast(
 		reply.message ?? 'Done.',
@@ -57,7 +57,7 @@ function done(reply: ActionReply) {
 					label: undo.label,
 					run: () =>
 						void call(undo.tool, { input: undo.input, context: {} }).then((result) => {
-							void invalidateAll();
+							void refreshQuietly('all');
 							showToast(result.ok ? 'Undone.' : (result.message ?? "Couldn't undo."));
 						})
 				}

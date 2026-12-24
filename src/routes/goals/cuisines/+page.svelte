@@ -40,7 +40,7 @@
 						type="checkbox"
 						name="cuisine"
 						value={cuisine.id}
-						checked={saved.includes(cuisine.id)}
+						defaultChecked={saved.includes(cuisine.id)}
 						disabled={full && !on}
 						onchange={toggle}
 					/>

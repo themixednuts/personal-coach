@@ -14,7 +14,9 @@
 	let { name, label, placeholder, groups, value = '' }: Props = $props();
 
 	// A row that opens in place: no native <select>, and the radios still post without JavaScript.
-	let chosen = $derived(value);
+	/** Only a new answer counts: any refresh of the page hands over the same one again. */
+	const given = $derived(value);
+	let chosen = $derived(given);
 	let open = $state(false);
 	const options = $derived(groups.flatMap((g) => g.options));
 	const shown = $derived(options.find((o) => o.value === chosen)?.label ?? null);

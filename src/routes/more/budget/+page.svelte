@@ -80,7 +80,7 @@
 					<legend class="pc-caption">{key === 'budgetNotChosen' ? 'Choose a budget' : 'Budget'}</legend>
 					{#each status.budgets as budget (budget.budgetId)}
 						<label class="pc-radio">
-							<input type="radio" name="budgetId" value={budget.budgetId} checked={status.budget?.budgetId === budget.budgetId} />
+							<input type="radio" name="budgetId" value={budget.budgetId} defaultChecked={status.budget?.budgetId === budget.budgetId} />
 							<span>{budget.name} <span class="pc-row__meta">· {budget.role} · {budget.currencyCode}</span></span>
 						</label>
 					{:else}
@@ -108,7 +108,7 @@
 					<fieldset>
 						<legend class="pc-caption">{group.group}</legend>
 						{#each group.categories as category (category.id)}
-							<label class="pc-check-row"><input type="checkbox" name="categoryId" value={category.id} checked={chosen.has(category.id)} /> {category.name}</label>
+							<label class="pc-check-row"><input type="checkbox" name="categoryId" value={category.id} defaultChecked={chosen.has(category.id)} /> {category.name}</label>
 						{/each}
 					</fieldset>
 				{/each}

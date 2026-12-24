@@ -13,6 +13,7 @@
 	import { ago } from '#lib/money/labels.js';
 	import CopyText from '#lib/ui/CopyText.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
+	import { unfolded } from '#lib/ui/unfolded.js';
 	import type { PageProps } from './$types.js';
 
 	let { data }: PageProps = $props();
@@ -133,7 +134,7 @@
 				the ones iOS 26 uses; a newer iOS may word some differently.
 			</p>
 
-			<details id="weight" open={!receipt('weight')}>
+			<details id="weight" {...unfolded(!receipt('weight'))}>
 				<summary><span class="pc-headline">1. Weight</span></summary>
 				<ol class="steps">
 					<li>Open <b>Shortcuts</b>, tap <b>+</b> and name it <b>Send weight</b>.</li>

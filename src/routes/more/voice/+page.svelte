@@ -5,8 +5,8 @@
 	 * changing the model or language never changes Hex's settings.
 	 */
 	import { enhance } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
 	import { Download } from '@lucide/svelte';
+	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
@@ -105,7 +105,7 @@
 		progress = null;
 		problem = errorText(outcome);
 		if (outcome === 'ok') showToast('Speech model ready.');
-		await invalidateAll();
+		await refreshQuietly('all');
 	}
 
 	const phaseText = (p: NonNullable<typeof progress>) =>
@@ -178,8 +178,8 @@
 				}}>
 					<input type="hidden" name="version" value={voice.version} />
 					<fieldset class="pc-seg" aria-label="Voice">
-						<label><input type="radio" name="enabled" value="true" checked={voice.enabled} /> On</label>
-						<label><input type="radio" name="enabled" value="false" checked={!voice.enabled} /> Off</label>
+						<label><input type="radio" name="enabled" value="true" defaultChecked={voice.enabled} /> On</label>
+						<label><input type="radio" name="enabled" value="false" defaultChecked={!voice.enabled} /> Off</label>
 					</fieldset>
 					{#if models.length}
 						<label class="pc-field">

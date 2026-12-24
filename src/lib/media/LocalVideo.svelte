@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Video } from '@lucide/svelte';
-	import { invalidateAll } from '$app/navigation';
+	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import { clipTypes, fileDate, fileType, fileUrl, limits, probeDuration, removeMedia, restoreMedia, upload, type MediaItem } from './api';
 	import { clock, shortDate } from './time';
@@ -92,7 +92,7 @@
 				if (pending) pending.progress = progress;
 			});
 			select(item.id);
-			await invalidateAll();
+			await refreshQuietly('all');
 			pending = null;
 			note = `${file.name} saved.`;
 		} catch (error) {
@@ -120,7 +120,7 @@
 			return;
 		}
 		select(id);
-		await invalidateAll();
+		await refreshQuietly('all');
 		note = 'Clip restored.';
 	}
 
@@ -139,7 +139,7 @@
 		if (chosen === clip.id) chosen = null;
 		length = 0;
 		resetMarks();
-		await invalidateAll();
+		await refreshQuietly('all');
 		note = 'Clip removed.';
 		showToast('Clip removed.', { label: 'Undo', run: () => void restore(clip.id) });
 	}

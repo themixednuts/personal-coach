@@ -30,7 +30,7 @@
 	<div class={segmented ? 'pc-seg wide' : 'pc-chips'} role={multiple ? 'group' : 'radiogroup'} aria-labelledby={id}>
 		{#each options as [value, text] (value)}
 			<label class={segmented ? '' : 'pc-chip'}>
-				<input type={multiple ? 'checkbox' : 'radio'} {name} {value} checked={checked(value)} />
+				<input type={multiple ? 'checkbox' : 'radio'} {name} {value} defaultChecked={checked(value)} />
 				{text}
 			</label>
 		{/each}
