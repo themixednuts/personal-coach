@@ -104,11 +104,11 @@
       "clip": null,
       "cue": null,
       "lessons": [],
-      "minutes": null,
       "number": 1,
       "position": 0,
       "section": null,
-      "text": "Cook until done."
+      "text": "Cook until done.",
+      "timers": []
     }
   ],
   "totalMinutes": null,

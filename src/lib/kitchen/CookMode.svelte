@@ -2,7 +2,7 @@
 	import { tick, untrack } from 'svelte';
 	import CueToggle from '#lib/cues/CueToggle.svelte';
 	import { say } from '#lib/cues/speaker.svelte.js';
-	import { cookStepCue, cueText } from '#lib/cues/templates.js';
+	import { cookStepCue } from '#lib/cues/templates.js';
 	import { enhance, type SubmitFunction } from '$app/forms';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { ArrowLeft, ArrowRight, Check, ChevronRight, CircleCheck, CookingPot, Play, ShoppingBasket, Timer, X } from '@lucide/svelte';
@@ -10,8 +10,10 @@
 	import { fly } from 'svelte/transition';
 	import { nutritionGap } from '#lib/recipes.js';
 	import { lessonHref, lessons, type LessonId } from './lessons/index.js';
-	import Lesson from './lessons/Lesson.svelte';
+	import LessonSheet from './lessons/LessonSheet.svelte';
 	import LessonThumb from './lessons/LessonThumb.svelte';
+	import TimerRow from './TimerRow.svelte';
+	import { CookTimers, stated } from './timers.svelte.js';
 	import type { CookReceipt, CookRecipe } from '#lib/server/cooking.js';
 	import { capital, unitFor } from '#lib/text.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
@@ -54,37 +56,21 @@
 		if (receipt || message) doneOpen = true;
 	});
 
-	// Step timer: client-only countdown for steps with a stated duration.
-	let timerEnd = $state<number | null>(null);
-	let timerFor = $state<string | null>(null);
-	let now = $state(Date.now());
-	$effect(() => {
-		if (timerEnd === null) return;
-		const tick = setInterval(() => (now = Date.now()), 250);
-		return () => clearInterval(tick);
-	});
-	const left = $derived(timerEnd === null ? 0 : Math.max(0, Math.ceil((timerEnd - now) / 1000)));
-	const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-	function startTimer(minutes: number) {
-		now = Date.now();
-		timerEnd = now + minutes * 60_000;
-		timerFor = `Step ${recipe.step}`;
-		timerStep = recipe.step;
-		say('cookTimerStart', cueText('cookTimerStart', { minutes }));
-	}
+	const timers = new CookTimers();
+	$effect(() => timers.tick());
 
-	// ---- Spoken cues (off unless the owner turned them on): the step's own text and timers ----
-	let timerStep = $state<number | null>(null);
+	// Spoken cues (off unless the owner turned them on): the step's own text, and the timers.
 	$effect(() => {
 		const step = current;
 		const count = recipe.stepCount;
 		if (step) untrack(() => say('cookStep', cookStepCue(step, count)));
 	});
+
+	// With many steps, the current one stays in view among the numbers.
+	let numbers = $state<HTMLElement>();
 	$effect(() => {
-		if (timerEnd !== null && left === 0) {
-			const due = timerEnd;
-			untrack(() => say('cookTimerDone', cueText('cookTimerDone', { number: timerStep ?? recipe.step }), due));
-		}
+		const here = numbers?.children[recipe.step - 1] as HTMLElement | undefined;
+		if (here && numbers) numbers.scrollTo({ left: here.offsetLeft - (numbers.clientWidth - here.clientWidth) / 2 });
 	});
 
 	// Arrow keys move between steps unless the person is typing.
@@ -105,20 +91,17 @@
 	afterNavigate(({ from, to }) => {
 		if (from?.url.pathname === to?.url.pathname) focusNext();
 	});
-	async function stopTimer() {
-		timerEnd = null;
+	async function timerStopped() {
 		await tick();
 		focusNext();
 	}
 
 	// A lesson opens over the step, so the place, the timers and what was typed all stay.
 	let lesson = $state<LessonId | null>(null);
-	let lessonOpen = $state(false);
 	function openLesson(event: MouseEvent, id: LessonId) {
 		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 		event.preventDefault();
 		lesson = id;
-		lessonOpen = true;
 	}
 
 	let saving = $state(false);
@@ -187,15 +170,13 @@
 			<ShoppingBasket size={22} aria-hidden="true" />
 			{#if toBuy.length}<span class="badge" aria-hidden="true">{toBuy.length}</span>{/if}
 		</a>
-		<ol class="progress" aria-hidden="true">
-			{#each recipe.steps as s (s.number)}<li class:on={s.number <= recipe.step}></li>{/each}
-		</ol>
+		{#if !lesson}<div class="running"><TimerRow {timers} onstop={timerStopped} /></div>{/if}
 	</header>
 
 	<div class="layout">
 		<div>
 			{#if recipe.stepCount > 1}
-				<nav class="pc-thumbs steps" aria-label="Steps">
+				<nav class="steps" aria-label="Steps" bind:this={numbers}>
 					{#each recipe.steps as s (s.number)}
 						<a
 							href={stepUrl(s.number)}
@@ -204,7 +185,7 @@
 							data-sveltekit-noscroll
 							data-sveltekit-keepfocus
 							aria-label="Step {s.number}{s.number < recipe.step ? ', done' : ''}"
-							><span class="pc-num">{s.number}</span></a
+							>{#if s.number < recipe.step}<Check size={18} strokeWidth={3} aria-hidden="true" />{:else}<span class="pc-num">{s.number}</span>{/if}</a
 						>
 					{/each}
 				</nav>
@@ -215,16 +196,21 @@
 				{#key `${recipe.id}:${recipe.step}`}
 					<div in:fly={{ x: prefersReducedMotion.current ? 0 : 8, duration: prefersReducedMotion.current ? 0 : 160 }}>
 						{#if current}
-							<div class="step-top">
-								<p class="pc-caption">Step {recipe.step} of {recipe.stepCount}{current.section ? ` · ${current.section}` : ''}</p>
-								{#if current.minutes}
-									<button type="button" class="pc-pill pc-pill--soon timing" onclick={() => startTimer(current.minutes ?? 0)}>
-										<Timer size={14} aria-hidden="true" /> Start {current.minutes} min
-									</button>
-								{/if}
-							</div>
+							{#if current.section}<p class="pc-caption">{current.section}</p>{/if}
 							<h2 class="pc-sr" id="step-h">Step {recipe.step}</h2>
 							<p class="instruction">{current.text}</p>
+							{#if current.timers.length}
+								<ul class="offers" aria-label="Timers for this step">
+									{#each current.timers as t, i (i)}
+										{@const name = t.label ?? `Step ${recipe.step}`}
+										<li>
+											<button type="button" class="pc-btn" onclick={() => timers.start(name, t.seconds)}>
+												<Timer size={16} aria-hidden="true" /><span class="pc-sr">Start timer: </span>{t.label} <span class="pc-num">{stated(t)}</span>
+											</button>
+										</li>
+									{/each}
+								</ul>
+							{/if}
 							{#if current.cue}
 								<p class="cue"><CircleCheck size={18} aria-hidden="true" /><span><b>Cue</b> {current.cue}</span></p>
 							{/if}
@@ -349,24 +335,13 @@
 	{/if}
 </Sheet>
 
-{#snippet timer()}
-	<div class="cook-timer" role="timer" aria-label={`Timer${timerFor ? `, ${timerFor}` : ''}`} class:done={left === 0}>
-		<span class="pc-caption">{left === 0 ? 'Time' : (timerFor ?? 'Timer')}</span>
-		<span class="clock pc-num">{clock(left)}</span>
-		<button type="button" class="pc-iconbtn" onclick={stopTimer} aria-label="Stop timer"><X size={18} aria-hidden="true" /></button>
-	</div>
-{/snippet}
-
 {#if lesson}
-	<Sheet id="lesson" title={lessons[lesson].title} bind:open={lessonOpen}>
-		{#if lessonOpen}
-			<!-- The page under a sheet can't be reached: the running timer comes along, clear of the sliders. -->
-			{#if timerEnd !== null}<div class="on-top">{@render timer()}</div>{/if}
-			{#key lesson}<Lesson id={lesson} level={3} />{/key}
-		{/if}
-	</Sheet>
+	{#key lesson}
+		<LessonSheet id={lesson} onclose={() => (lesson = null)}>
+			{#snippet header()}<TimerRow {timers} />{/snippet}
+		</LessonSheet>
+	{/key}
 {/if}
-{#if timerEnd !== null && !lessonOpen}{@render timer()}{/if}
 
 <style>
 	/* The step numbers stay in view above the step. */
@@ -422,20 +397,12 @@
 		font-weight: 700;
 		text-align: center;
 	}
-	.progress {
+	.running {
 		grid-column: 1 / -1;
-		display: flex;
-		gap: 3px;
-		padding: 0 var(--space-2);
+		padding-left: var(--space-2);
 	}
-	.progress li {
-		flex: 1;
-		height: 4px;
-		border-radius: var(--radius-full);
-		background: var(--surface-3);
-	}
-	.progress li.on {
-		background: var(--done);
+	.running:not(:has(li)) {
+		display: contents;
 	}
 	.layout {
 		display: grid;
@@ -443,9 +410,19 @@
 		gap: var(--space-6);
 	}
 	.steps {
+		display: flex;
+		gap: 6px;
 		margin-bottom: var(--space-3);
+		/* Room for the ring around the current one. */
+		padding: 5px;
+		margin-inline: -5px;
+		overflow-x: auto;
+		scrollbar-width: none;
 	}
 	.steps > a {
+		flex: none;
+		display: grid;
+		place-items: center;
 		width: var(--tap);
 		height: var(--tap);
 		border-radius: var(--radius-full);
@@ -455,28 +432,32 @@
 		font-weight: 700;
 		text-decoration: none;
 	}
-	.steps > a.is-done {
-		background: var(--done);
+	.steps > .is-done {
+		background: var(--done-tint);
 		box-shadow: none;
+		color: var(--done);
+	}
+	.steps > [aria-current='step'] {
+		background: var(--ink);
+		box-shadow:
+			0 0 0 2px var(--bg),
+			0 0 0 4.5px var(--ink);
 		color: var(--surface);
+		font-size: 18px;
 	}
-	.steps > a.is-done::after {
-		display: none;
-	}
-	.step-top {
+	.offers {
 		display: flex;
-		align-items: center;
-		justify-content: space-between;
+		flex-wrap: wrap;
 		gap: var(--space-2);
-		min-height: 32px;
+		margin-top: var(--space-4);
 	}
-	.timing {
-		height: 32px;
-		padding: 0 12px;
-		cursor: pointer;
+	.offers .pc-num {
+		font-weight: 700;
+	}
+	.pc-caption ~ .instruction {
+		margin-top: var(--space-2);
 	}
 	.instruction {
-		margin-top: var(--space-3);
 		font-size: 22px;
 		line-height: 31px;
 		font-weight: 500;
@@ -534,6 +515,10 @@
 		gap: var(--space-2);
 		margin-top: var(--space-5);
 	}
+	/* Next is the big one. */
+	.controls .pc-btn {
+		width: auto;
+	}
 	.controls .pc-btn:last-child {
 		flex: 1;
 	}
@@ -579,48 +564,6 @@
 		color: var(--danger);
 		font-size: 13px;
 		font-weight: 600;
-	}
-	.cook-timer {
-		position: fixed;
-		right: var(--space-4);
-		bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
-		z-index: 30;
-		display: flex;
-		align-items: center;
-		gap: var(--space-3);
-		padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
-		border-radius: var(--radius-full);
-		background: var(--ink);
-		box-shadow: var(--shadow-float);
-		color: var(--surface);
-	}
-	.cook-timer .pc-caption {
-		color: inherit;
-		opacity: 0.7;
-	}
-	.cook-timer.done {
-		background: var(--accent);
-		color: var(--on-accent);
-	}
-	.on-top {
-		position: sticky;
-		top: var(--space-2);
-		z-index: 2;
-		display: flex;
-		justify-content: flex-end;
-		pointer-events: none;
-	}
-	.on-top .cook-timer {
-		position: static;
-		padding-block: 0;
-		pointer-events: auto;
-	}
-	.clock {
-		font-size: 20px;
-		font-weight: 700;
-	}
-	.cook-timer .pc-iconbtn {
-		color: inherit;
 	}
 	@media (min-width: 60rem) {
 		.layout {

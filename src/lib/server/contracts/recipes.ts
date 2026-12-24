@@ -242,7 +242,8 @@ export const CookRecipe = Schema.Struct({
 			section: text,
 			text: Schema.String,
 			cue: text,
-			minutes: num,
+			/** The times the step states; `label` is null when its words don't name one. */
+			timers: Schema.Array(Schema.Struct({ label: text, seconds: Schema.Number, maxSeconds: num })),
 			lessons: Schema.Array(Schema.Literals(lessonIds)),
 			clip: Schema.NullOr(Clip)
 		})

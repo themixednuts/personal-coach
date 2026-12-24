@@ -222,21 +222,27 @@
       "lessons": [
         "simmer"
       ],
-      "minutes": null,
       "number": 1,
       "position": 0,
       "section": "Beans",
-      "text": "Simmer the beans for 20 minutes."
+      "text": "Simmer the beans for 20 minutes.",
+      "timers": [
+        {
+          "label": "Simmer",
+          "maxSeconds": null,
+          "seconds": 1200
+        }
+      ]
     },
     {
       "clip": null,
       "cue": null,
       "lessons": [],
-      "minutes": null,
       "number": 2,
       "position": 1,
       "section": "Bowl",
-      "text": "Slice the peppers and toss with the oil."
+      "text": "Slice the peppers and toss with the oil.",
+      "timers": []
     }
   ],
   "totalMinutes": 35,

@@ -1,7 +1,7 @@
 /**
  * Spoken cue copy (tech-design-voice §4.2). Every spoken string is one of these templates with
  * its slots filled from existing data only: exercise names, the plan's sets and dose, set
- * numbers, cook steps' text, cue and minutes. No praise, no motivation, no invented coaching.
+ * numbers, cook steps' text, cue and stated times. No praise, no motivation, no invented coaching.
  * A unit test checks that nothing else can be spoken.
  */
 export const templates = {
@@ -10,8 +10,8 @@ export const templates = {
 	nextExercise: 'Next: {exercise}, {sets} sets, {dose}.',
 	cookStep: 'Step {number} of {count}. {text}',
 	cookStepMore: 'Step {number} of {count}. {text} More on screen.',
-	cookTimerStart: 'Timer, {minutes} minutes.',
-	cookTimerDone: 'Timer done, step {number}.'
+	cookTimerStart: 'Timer: {name}, {time}.',
+	cookTimerDone: 'Timer done: {name}.'
 } as const;
 
 export type CueId = keyof typeof templates;

@@ -27,6 +27,7 @@ use coach_core::{
     nutrition::FoodEntry,
     recipe::DeclaredNutrition,
     recipe_nutrition::{NutritionView, RecipeNutrition},
+    step_timer::{self, StepTimer},
     suggest::{
         Line, LineState, NotCountedReason, Pantry, Stock, compact_key, consume_line_state,
         match_key, staple_keys,
@@ -159,7 +160,9 @@ struct CookStepView {
     section: Option<String>,
     text: String,
     cue: Option<String>,
-    minutes: Option<u32>,
+    /// The times its words state, each with a name. Only a step without any falls back on the
+    /// minutes recorded for it.
+    timers: Vec<StepTimer>,
     /// Our own lessons for what this step asks, from its words.
     lessons: Vec<Lesson>,
     clip: Option<Clip>,
@@ -193,6 +196,18 @@ struct CookRecipeView {
     back: Option<usize>,
     next: Option<usize>,
     clip: Option<Clip>,
+}
+
+fn step_timers(text: &str, minutes: Option<u32>) -> Vec<StepTimer> {
+    let stated = step_timer::for_step(text);
+    match minutes.and_then(|n| n.checked_mul(60)) {
+        Some(seconds) if stated.is_empty() && seconds > 0 => vec![StepTimer {
+            label: None,
+            seconds,
+            max_seconds: None,
+        }],
+        _ => stated,
+    }
 }
 
 /// The diary entry for `servings_eaten` servings at the recipe's effective nutrition, or the
@@ -433,9 +448,9 @@ async fn recipe(
             number: usize::from(s.position) + 1,
             section: s.section,
             lessons: lesson::for_step(&s.text),
+            timers: step_timers(&s.text, s.minutes),
             text: s.text,
             cue: s.cue,
-            minutes: s.minutes,
             clip: step_clip(&sources, s.position),
         })
         .collect();

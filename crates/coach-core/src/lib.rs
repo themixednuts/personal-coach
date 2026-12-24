@@ -21,6 +21,7 @@ pub mod recipe;
 pub mod recipe_identity;
 pub mod recipe_nutrition;
 pub mod schedule;
+pub mod step_timer;
 pub mod suggest;
 pub mod sync;
 pub mod training;

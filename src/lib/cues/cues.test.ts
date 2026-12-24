@@ -36,8 +36,8 @@ describe('cue templates', () => {
 			['restDone', { n: 1, total: 3 }],
 			['nextSet', { exercise: 'Goblet Squat', n: 2, total: 3, dose: '8–12 reps' }],
 			['nextExercise', { exercise: 'Plank', sets: 3, dose: '30–45 s' }],
-			['cookTimerStart', { minutes: 12 }],
-			['cookTimerDone', { number: 4 }]
+			['cookTimerStart', { name: 'Simmer', time: '12 min' }],
+			['cookTimerDone', { name: 'Simmer' }]
 		];
 		for (const [id, slots] of samples) assert.isTrue(fromTemplate(cueText(id, slots)!), id);
 		assert.isTrue(fromTemplate(cookStepCue({ number: 1, text: 'Boil water.', cue: null }, 2)!));
