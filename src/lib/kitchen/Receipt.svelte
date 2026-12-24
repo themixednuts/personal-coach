@@ -75,6 +75,7 @@
 		{receipt.scale === 1 ? '' : receipt.servingsMade ? `You made ${receipt.servingsMade} ${receipt.servingsMade === 1 ? 'serving' : 'servings'}.` : `You made ${measuredText({ quantity: receipt.scale, quantityMax: null, unit: null })} times the recipe.`}
 		{receipt.deductPantry ? '' : 'The kitchen is as it was.'}
 	</p>
+	{#if !receipt.foodLogged}<a class="pc-btn" href={byHand}>Log it by hand</a>{/if}
 	{#if receipt.pantryDeducted.length || toLookAt.length}
 		<ul class="pc-card is-flush pc-list" aria-label="Taken from the kitchen">
 			{#each receipt.pantryDeducted as d, i (i)}
@@ -149,8 +150,7 @@
 				<button class="pc-btn pc-btn--lg" name="cook" value={cook.id}>Undo</button>
 			</form>
 		{/if}
-		{#if receipt.foodLogged}<a class="pc-btn pc-btn--lg pc-btn--primary" href="/food">Open the diary</a>
-		{:else}<a class="pc-btn pc-btn--lg pc-btn--primary" href={byHand}>Log it by hand</a>{/if}
+		<a class="pc-btn pc-btn--lg pc-btn--primary" href="/food">Open the diary</a>
 	</div>
 {/if}
 

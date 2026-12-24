@@ -285,12 +285,18 @@
 
 	let saving = $state(false);
 	let justSaved = $state(false);
-	let eaten = $state('1');
-	let deduct = $state(true);
 	/** No answer: it may have been saved. The same press again is the same request. */
 	let unanswered = $state(false);
 	/** The receipt takes the place of the open sheet. */
 	const showReceipt = (href: string) => goto(href, { refreshAll: true, replace: true, persistState: true, state: page.state });
+	// Forward to a receipt after a reload brings back its address, but not the receipt itself.
+	let asked: string | null = null;
+	$effect(() => {
+		const named = page.url.searchParams.get('cook');
+		if (!named || named === done?.cook.id || named === asked) return;
+		asked = named;
+		void showReceipt(page.url.href);
+	});
 	function seeReceipt(event: MouseEvent, href: string) {
 		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
 		event.preventDefault();
@@ -496,11 +502,11 @@
 			<div class="pc-fields">
 				<label class="pc-field">
 					<span>Servings eaten</span>
-					<input name="servingsEaten" class="pc-num" inputmode="decimal" autocomplete="off" bind:value={eaten} required />
+					<input name="servingsEaten" class="pc-num" inputmode="decimal" autocomplete="off" defaultValue="1" required />
 				</label>
 				<label class="pc-field switch-field">
 					<span>Take ingredients out of the pantry</span>
-					<input class="pc-switch" type="checkbox" role="switch" name="deductPantry" bind:checked={deduct} />
+					<input class="pc-switch" type="checkbox" role="switch" name="deductPantry" defaultChecked />
 				</label>
 			</div>
 			{#if scale !== 1}
