@@ -152,7 +152,18 @@ struct Mention {
 struct Told {
     kind: Kind,
     destination: bool,
+    /// Something may go over it: "on top of the lamb", "over the lamb".
+    over: Over,
     serving: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Over {
+    No,
+    /// "Spoon the sauce over the lamb".
+    It,
+    /// "Pour over the stock" is the stock, "pour over the noodles" likely the sauce.
+    Unsure,
 }
 
 // ---- Names ----
@@ -409,7 +420,8 @@ impl Names {
                 }
             }
             names.divides.push(
-                own.last()
+                own.iter()
+                    .rfind(|word| !SHAPES.contains(&word.as_str()))
                     .is_some_and(|last| DIVIDES.contains(&last.as_str())),
             );
             names.own.push(own);
@@ -441,6 +453,17 @@ impl Names {
                     continue;
                 };
                 let mut share = place.share();
+                // It is in the dish or on the plate already. Herbs, cheese and stock are what goes
+                // over, and so is a food with its amount.
+                if match told.over {
+                    Over::No => false,
+                    Over::It => true,
+                    Over::Unsure => {
+                        !(self.divides[name[0]] || matches!(share, Share::Stated { .. }))
+                    }
+                } {
+                    continue;
+                }
                 let Some(line) = self.which(name, step, &share, lines) else {
                     continue;
                 };
@@ -846,9 +869,17 @@ impl Place<'_> {
         }
     }
 
+    /// Whether these come right after a word, each one of a few.
+    fn follows(&self, at: usize, next: &[&[&str]]) -> bool {
+        self.words
+            .get(at + 1..at + 1 + next.len())
+            .is_some_and(|words| words.iter().zip(next).all(|(word, any)| word.is(any)))
+    }
+
     /// What the step does with it, from the instruction it belongs to.
     fn told(&self) -> Option<Told> {
         let mut destination = false;
+        let mut over = Over::No;
         let mut with = false;
         for at in (0..self.at).rev() {
             let word = &self.words[at];
@@ -856,6 +887,13 @@ impl Place<'_> {
                 return None;
             }
             destination |= word.is(&["into", "on", "onto", "over", "to"]);
+            let top = self.follows(at + 1, &[&["top"]]) && !self.follows(at + 2, &[&["of"]]);
+            if word.is(&["over"]) && self.follows(at, &[&["the", "your"]]) && !top {
+                let bare = at > 0 && self.words[at - 1].is(PUT) && self.is_told(at - 1);
+                over = if bare { Over::Unsure } else { Over::It };
+            } else if word.is(&["on"]) && self.follows(at, &[&["top"], &["of"]]) {
+                over = Over::It;
+            }
             with |= word.is(&["with"]);
             if !self.is_told(at) {
                 continue;
@@ -879,6 +917,7 @@ impl Place<'_> {
             return (!forbidden).then(|| Told {
                 kind,
                 destination,
+                over,
                 serving: word.is(&["serve"]),
             });
         }
@@ -1115,6 +1154,47 @@ mod tests {
             "Onion skins are fine for stock.",
         ] {
             one(&["1 onion"], step, &[]);
+        }
+    }
+
+    #[test]
+    fn what_something_goes_over_is_not_used_again() {
+        let lines = [
+            "1 kg lamb",
+            "2 tbsp yoghurt",
+            "20 g coriander",
+            "200 ml stock",
+            "200 g noodles",
+        ];
+        for (step, expected) in [
+            (
+                "Sprinkle a couple of tablespoons on top of the lamb.",
+                &[][..],
+            ),
+            ("Spoon the yoghurt over the lamb.", &["yoghurt"]),
+            (
+                "Spoon the yoghurt over the top of the lamb and coriander.",
+                &["yoghurt"],
+            ),
+            (
+                "Spoon the sauce over the top, followed by the yoghurt.",
+                &["yoghurt"],
+            ),
+            ("Lay the lamb on top of the coriander.", &["lamb"]),
+            (
+                "Spoon the yoghurt over the lamb, then add the coriander.",
+                &["yoghurt", "coriander"],
+            ),
+            ("Cook the lamb over a low heat.", &["lamb"]),
+            // The stock, or the sauce over it?
+            (
+                "Pour over the stock and scatter over the coriander.",
+                &["stock", "coriander"],
+            ),
+            ("Pour over the noodles.", &[]),
+            ("Pour over the 200 g noodles.", &["noodles 200 g"]),
+        ] {
+            one(&lines, step, expected);
         }
     }
 
