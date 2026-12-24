@@ -39,6 +39,14 @@
 	);
 	const categories = $derived(groups.flatMap((g) => g.categories));
 	const overspent = $derived(categories.filter((c) => c.availableMilliunits < 0));
+	/** Where an overspent category can be covered from: what still has money, most first. */
+	const sources = $derived([
+		...(plan && plan.readyToAssignMilliunits > 0 ? [{ id: 'rta', name: 'Ready to assign', left: plan.readyToAssignMilliunits }] : []),
+		...categories
+			.filter((c) => c.kind === 'spending' && c.availableMilliunits > 0)
+			.toSorted((a, b) => b.availableMilliunits - a.availableMilliunits)
+			.map((c) => ({ id: c.id, name: c.name, left: c.availableMilliunits }))
+	]);
 	const targets = $derived(new Map((view.data?.targets.targets ?? []).map((t) => [t.categoryId, t])));
 	const activity = $derived(view.data?.activity.entries ?? []);
 	const nameOf = (id: string) => categories.find((c) => c.id === id)?.name ?? 'A category';
@@ -179,11 +187,20 @@
 
 		<div class="pc-cols"><div>
 		{#if overspent.length}
-			<a class="pc-card overspent" href={inspectHref(overspent[0].id)} onclick={(e) => inspect(e, overspent[0].id)}>
-				<span class="pc-dot pc-dot--soon" aria-hidden="true"></span>
-				{overspent.length === 1 ? `${overspent[0].name} is overspent` : `${overspent.length} envelopes overspent`}
-				<ChevronRight size={16} aria-hidden="true" />
-			</a>
+			<section aria-label="Overspent">
+				<ul class="pc-card is-flush pc-list">
+					{#each overspent as category (category.id)}
+						<li>
+							<a class="pc-row overspent" href={inspectHref(category.id)} onclick={(e) => inspect(e, category.id)}>
+								<span class="pc-dot pc-dot--soon" aria-hidden="true"></span>
+								<span class="pc-row__title">{category.name} is overspent</span>
+								<span class="pc-num">{canWrite ? 'Cover ' : ''}{money(-category.availableMilliunits)}</span>
+								<ChevronRight size={16} aria-hidden="true" />
+							</a>
+						</li>
+					{/each}
+				</ul>
+			</section>
 		{/if}
 
 		{#if canWrite}
@@ -316,6 +333,31 @@
 				</ul>
 			{/if}
 
+			{#if canWrite && inspected.availableMilliunits < 0}
+				{@const id = inspected.id}
+				{#if sources.length}
+					<form class="sheet-form cover" method="POST" action="?/move" data-form={`move:${id}`} use:enhance={write()}>
+						{@render hidden(`move:${id}`, plan.month, data.requestIds.move, revision)}
+						<input type="hidden" name="shown" value={id} />
+						<input type="hidden" name="to" value={id} />
+						<label class="pc-field">
+							<span>Cover from</span>
+							<select name="from" required>
+								{#each sources as source (source.id)}<option value={source.id}>{source.name} · {money(source.left)}</option>{/each}
+							</select>
+						</label>
+						<label class="pc-field">
+							<span>Amount</span>
+							<span class="pc-field__affix" aria-hidden="true">$</span>
+							<input class="pc-num" name="amount" inputmode="decimal" autocomplete="off" required value={amountInput(-inspected.availableMilliunits)} />
+						</label>
+						{@render problem(`move:${id}`)}
+						<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>{saving ? 'Saving…' : 'Cover it'}</button>
+					</form>
+				{:else}
+					<p class="pc-callout cover">Nothing has money left to cover this in {plan.monthLabel}.</p>
+				{/if}
+			{/if}
 			{#if canWrite}
 				<form class="sheet-form" method="POST" action="?/assign" data-form={`assign:${inspected.id}`} use:enhance={write()}>
 					{@render hidden(`assign:${inspected.id}`, plan.month, data.requestIds.assign, revision)}
@@ -327,9 +369,10 @@
 						<input class="pc-num" name="assigned" inputmode="decimal" autocomplete="off" value={amountInput(inspected.assignedMilliunits)} onfocus={(e) => e.currentTarget.select()} />
 					</label>
 					{@render problem(`assign:${inspected.id}`)}
-					<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>{saving ? 'Saving…' : 'Assign'}</button>
+					<button class="pc-btn pc-btn--lg" class:pc-btn--primary={inspected.availableMilliunits >= 0} disabled={saving}>{saving ? 'Saving…' : 'Assign'}</button>
 				</form>
 
+				{#if inspected.availableMilliunits >= 0}
 				<details class="more" open={failedForm === `move:${inspected.id}`}>
 					<summary>Move money</summary>
 					<form class="sheet-form" method="POST" action="?/move" data-form={`move:${inspected.id}`} use:enhance={write()}>
@@ -355,6 +398,7 @@
 						<button class="pc-btn" disabled={saving}>Move</button>
 					</form>
 				</details>
+				{/if}
 
 				<details class="more" open={failedForm === `target:${inspected.id}`}>
 					<summary>{target ? 'Change target' : 'Set a target'}</summary>
@@ -395,21 +439,29 @@
 						<button class="pc-btn" disabled={saving}>Save target</button>
 					</form>
 					{#if target}
-						<div class="pc-actions">
+						<div class="pc-actions pc-asks">
 							{#if !snoozed(target)}
+								<details name="target-ask">
+								<summary class="pc-btn pc-btn--sm">Snooze this month</summary>
 								<form method="POST" action="?/snooze" data-form={`target:${inspected.id}`} use:enhance={write()}>
 									{@render hidden(`target:${inspected.id}`, plan.month, data.requestIds.snooze, revision)}
 									<input type="hidden" name="targetId" value={target.targetId} />
 									<input type="hidden" name="categoryId" value={inspected.id} />
-									<button class="pc-btn pc-btn--sm" disabled={saving}>Snooze this month</button>
+									<p class="pc-row__meta">It won't ask for money in {plan.monthLabel}. It can't be taken back from here.</p>
+									<button class="pc-btn pc-btn--sm pc-btn--primary" disabled={saving}>Snooze it</button>
 								</form>
+							</details>
 							{/if}
-							<form method="POST" action="?/endTarget" data-form={`target:${inspected.id}`} use:enhance={write()}>
-								{@render hidden(`target:${inspected.id}`, plan.month, data.requestIds.end, revision)}
-								<input type="hidden" name="targetId" value={target.targetId} />
-								<input type="hidden" name="categoryId" value={inspected.id} />
-								<button class="pc-btn pc-btn--sm" disabled={saving}>Remove target</button>
-							</form>
+							<details name="target-ask">
+								<summary class="pc-btn pc-btn--sm">Remove target</summary>
+								<form method="POST" action="?/endTarget" data-form={`target:${inspected.id}`} use:enhance={write()}>
+									{@render hidden(`target:${inspected.id}`, plan.month, data.requestIds.end, revision)}
+									<input type="hidden" name="targetId" value={target.targetId} />
+									<input type="hidden" name="categoryId" value={inspected.id} />
+									<p class="pc-row__meta">{targetText(target)} goes. To have it again, set it again.</p>
+									<button class="pc-btn pc-btn--sm pc-btn--primary" disabled={saving}>Remove it</button>
+								</form>
+							</details>
 						</div>
 					{/if}
 				</details>
@@ -524,7 +576,17 @@
 		font-weight: 650;
 	}
 	.overspent {
+		margin-top: 0;
 		color: var(--danger);
+	}
+	.overspent .pc-row__title {
+		flex: 1;
+		min-width: 0;
+		color: inherit;
+		overflow-wrap: anywhere;
+	}
+	.cover {
+		margin-block: var(--space-4);
 	}
 	.grocery {
 		color: var(--ink);

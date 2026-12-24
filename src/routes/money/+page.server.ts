@@ -107,13 +107,15 @@ export const actions: Actions = {
 	/** Moves money between categories, or to/from Ready to Assign ("rta"). */
 	move: async (event) => {
 		const data = await event.request.formData();
-		const form = `move:${field(data, 'from')}`;
+		// Covering an overspent category moves money into the one that's open.
+		const form = `move:${field(data, 'shown') || field(data, 'from')}`;
 		const month = monthOf(data);
 		const amount = positiveAmount(data, 'amount');
 		const from = field(data, 'from');
 		const to = field(data, 'to');
 		if (!month) return invalid(form, 'This form is out of date. Reload and try again.');
 		if (!amount) return invalid(form, 'Enter an amount like 25.00.');
+		if (!from) return invalid(form, 'Choose where the money comes from.');
 		if (!to || from === to) return invalid(form, 'Choose where the money goes.');
 		return writeForm(
 			event,

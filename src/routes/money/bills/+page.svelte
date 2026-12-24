@@ -57,7 +57,7 @@
 		</span>
 		<span class="pc-row__trail pc-num amt">{money(bill.amountMilliunits)}</span>
 		{#if canWrite && day}
-			<div class="pc-actions acts">
+			<div class="pc-actions pc-asks acts">
 				<details name={`bill-${bill.id}`}>
 					<summary class="pc-btn pc-btn--sm">Enter now</summary>
 					<form method="POST" action="?/enter" data-form={`bill:${bill.id}`} use:enhance={change}>
@@ -184,21 +184,6 @@
 		flex-basis: 100%;
 		margin-top: var(--space-1);
 		padding-inline-start: 52px;
-	}
-	/* One question at a time, under the buttons. */
-	.acts details[open] {
-		order: 1;
-		flex-basis: 100%;
-	}
-	.acts details[open] > summary {
-		background: var(--ink);
-		color: var(--surface);
-	}
-	.acts details > form {
-		display: grid;
-		justify-items: start;
-		gap: var(--space-2);
-		margin-top: var(--space-2);
 	}
 	.add {
 		margin-top: var(--space-3);
