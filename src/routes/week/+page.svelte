@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
-	import { clockTime } from '#lib/dates.js';
+	import { clockTime, plusDays } from '#lib/dates.js';
 	import { besideSessions, measures } from '#lib/health.js';
 	import { actionHref, splitTitle } from '#lib/schedule/DayLine.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
@@ -15,15 +15,14 @@
 	const week = $derived(data.week);
 
 	const utc = (day: string) => new Date(`${day}T00:00:00Z`);
-	const shift = (day: string, by: number) => {
-		const d = utc(day);
-		d.setUTCDate(d.getUTCDate() + by);
-		return d.toISOString().slice(0, 10);
-	};
 	const md = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 	const weekday = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: 'UTC' });
 	const fmt = (n: number) => new Intl.NumberFormat('en-US').format(Math.round(n));
-	const range = $derived(`${md.format(utc(week.start))} – ${md.format(utc(week.end))}`);
+	// The year goes without saying only while it is this one.
+	const year = (day: string) => (day.slice(0, 4) === week.today.slice(0, 4) ? '' : `, ${day.slice(0, 4)}`);
+	const range = $derived(
+		`${md.format(utc(week.start))}${year(week.start) === year(week.end) ? '' : year(week.start)} – ${md.format(utc(week.end))}${year(week.end)}`
+	);
 	const failed = $derived([...new Set(week.days.flatMap((d) => d.failedSources))]);
 	const isThisWeek = $derived(week.days.some((d) => d.isToday));
 
@@ -121,9 +120,9 @@
 	<PageHeader title="Week" subtitle={range} back={{ href: '/', label: 'Today' }} />
 
 	<nav class="pc-chips range" aria-label="Week">
-		<a class="pc-chip" href="/week?start={shift(week.start, -7)}" data-sveltekit-noscroll><ChevronLeft size={16} aria-hidden="true" />Previous</a>
+		<a class="pc-chip" href="/week?start={plusDays(week.start, -7)}" data-sveltekit-noscroll><ChevronLeft size={16} aria-hidden="true" />Previous</a>
 		{#if !isThisWeek}<a class="pc-chip" href="/week">This week</a>{/if}
-		<a class="pc-chip" href="/week?start={shift(week.start, 7)}" data-sveltekit-noscroll>Next<ChevronRight size={16} aria-hidden="true" /></a>
+		<a class="pc-chip" href="/week?start={plusDays(week.start, 7)}" data-sveltekit-noscroll>Next<ChevronRight size={16} aria-hidden="true" /></a>
 	</nav>
 	{#if failed.length}
 		<p class="pc-section-note" role="status">Couldn't load {failed.join(', ')}. Showing other items.</p>
@@ -291,7 +290,6 @@
 		.pc-row__title {
 			font-size: 14px;
 			line-height: 19px;
-			overflow-wrap: break-word;
 			hyphens: auto;
 		}
 		.pc-row__sub {

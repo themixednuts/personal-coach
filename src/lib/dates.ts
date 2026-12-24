@@ -30,6 +30,13 @@ export const noon = (isoDay: string) => `${isoDay.slice(0, 10)}T12:00`;
 /** A calendar day ("2026-12-23"), which has no time zone. */
 export const dateLabel = (isoDay: string) => dayLabel(noon(isoDay));
 
+/** Whether it is a day of the calendar ("2026-02-30" isn't) in a year this app could show. */
+export function isCalendarDay(day: string) {
+	if (!/^20\d{2}-\d{2}-\d{2}$/.test(day)) return false;
+	const date = new Date(`${day}T00:00:00Z`);
+	return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(day);
+}
+
 /** `YYYY-MM-DD` plus `days` (calendar arithmetic in UTC, so no zone shift). */
 export function plusDays(day: string, days: number) {
 	const date = new Date(`${day}T00:00:00Z`);

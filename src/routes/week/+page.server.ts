@@ -1,5 +1,6 @@
 import { error } from '@sveltejs/kit';
 import { Effect } from 'effect';
+import { isCalendarDay } from '#lib/dates.js';
 import { whenAvailable } from '#lib/server/effect/errors.js';
 import { runLoad } from '#lib/server/effect/sveltekit.js';
 import { readWeights } from '#lib/server/body.js';
@@ -44,7 +45,7 @@ const readDay = (date: string) =>
 export const load: PageServerLoad = async (event) => {
 	event.depends('coach:agenda');
 	const start = event.url.searchParams.get('start');
-	if (start !== null && !/^\d{4}-\d{2}-\d{2}$/.test(start)) error(404, 'Week not found.');
+	if (start !== null && !isCalendarDay(start)) error(404, 'There is no such week.');
 	return runLoad(
 		event,
 		Effect.gen(function* () {
