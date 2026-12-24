@@ -15,6 +15,7 @@
 	import MuscleMap from '#lib/fitness/MuscleMap.svelte';
 	import { setupHref, setupTitle } from '#lib/fitness/setup.js';
 	import { focusChoices, minuteChoices, overrideQuery } from '#lib/fitness/overrides.js';
+	import { once } from '#lib/ui/action.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import type { PageProps } from './$types.js';
@@ -158,7 +159,7 @@
 					{#if data.active.title !== workout.title}<p class="pc-section-note">{data.active.title} is in progress.</p>{/if}
 				{:else}
 					<!-- The overrides ride in the action URL too, so a refused start re-renders the same workout. -->
-					<form class="start" method="POST" action="?/start{overrideQuery(chosen).replace('?', '&')}" use:enhance>
+					<form class="start" method="POST" action="?/start{overrideQuery(chosen).replace('?', '&')}" use:enhance={once()}>
 						<input type="hidden" name="requestId" value={data.requestId} />
 						{#if chosen.location}<input type="hidden" name="location" value={chosen.location} />{/if}
 						{#if chosen.minutes}<input type="hidden" name="minutes" value={chosen.minutes} />{/if}

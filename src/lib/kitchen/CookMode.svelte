@@ -28,7 +28,7 @@
 	import type { PantryItem } from '#lib/server/pantry.js';
 	import { dayTime } from '#lib/dates.js';
 	import { capital } from '#lib/text.js';
-	import { postAction } from '#lib/ui/action.js';
+	import { once, postAction } from '#lib/ui/action.js';
 	import { measuredText } from './amounts.js';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
@@ -364,7 +364,7 @@
 			{/if}
 
 			{#if old}
-				<form class="old" method="POST" action="?/startOver" use:enhance={() => ({ result }) => result.type === 'redirect' ? goto(result.location, { refreshAll: true }) : showToast("Couldn't start over. Try again.")}>
+				<form class="old" method="POST" action="?/startOver" use:enhance={once(() => ({ result }) => result.type === 'redirect' ? goto(result.location, { refreshAll: true }) : showToast("Couldn't start over. Try again."))}>
 					<span class="pc-section-note">Started {dayTime(old.startedAt)}</span>
 					<button class="pc-btn pc-btn--sm" name="cook" value={old.id}>Start over</button>
 				</form>

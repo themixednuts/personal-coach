@@ -5,6 +5,7 @@
 	 */
 	import { enhance } from '$app/forms';
 	import { capital } from '#lib/text.js';
+	import { once } from '#lib/ui/action.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import type { PageProps } from './$types.js';
 
@@ -32,7 +33,7 @@
 					</span>
 				</span>
 				{#if item.link}
-					<form method="POST" action="?/reject" use:enhance>
+					<form method="POST" action="?/reject" use:enhance={once()}>
 						<input type="hidden" name="fdcId" value={item.link.food.fdcId} />
 						<input type="hidden" name="requestId" value={data.requestId} />
 						<button class="pc-btn pc-btn--sm" aria-label="Not this food: {item.link.food.description}">Not this</button>
@@ -55,12 +56,12 @@
 							<span class="pc-row__meta">{dataset(food.sourceId)}{food.category ? ` · ${food.category}` : ''}</span>
 						</span>
 						<div class="buttons">
-							<form method="POST" action="?/reject" use:enhance>
+							<form method="POST" action="?/reject" use:enhance={once()}>
 								<input type="hidden" name="fdcId" value={food.fdcId} />
 								<input type="hidden" name="requestId" value={crypto.randomUUID()} />
 								<button class="pc-btn pc-btn--sm" aria-label="Not this: {food.description}">Not this</button>
 							</form>
-							<form method="POST" action="?/use" use:enhance>
+							<form method="POST" action="?/use" use:enhance={once()}>
 								<input type="hidden" name="fdcId" value={food.fdcId} />
 								<input type="hidden" name="requestId" value={crypto.randomUUID()} />
 								<button class="pc-btn pc-btn--sm pc-btn--primary" aria-label="Use {food.description}">Use this</button>

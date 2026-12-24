@@ -6,7 +6,7 @@
 	import { Apple, ChevronLeft, ChevronRight, CookingPot, ScanBarcode, Search, X } from '@lucide/svelte';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import { dayLabel as dayName } from '#lib/dates.js';
-	import { postAction } from '#lib/ui/action.js';
+	import { once, postAction } from '#lib/ui/action.js';
 	import BarcodeScanner from '#lib/ui/BarcodeScanner.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { closeSheet, openSheet } from '#lib/ui/sheet.svelte.js';
@@ -279,7 +279,7 @@
 							</span>
 						</span>
 						<span class="pc-row__trail">{entry.calories === null ? '? kcal' : `${fmt(entry.calories)} kcal`}</span>
-						<form method="POST" action={`?/remove&day=${data.day}`} use:enhance={remove(entry.requestId, entry.name, index)}>
+						<form method="POST" action={`?/remove&day=${data.day}`} use:enhance={once(remove(entry.requestId, entry.name, index))}>
 							<input type="hidden" name="requestId" value={entry.requestId} />
 							<button class="pc-iconbtn remove" aria-label="Remove {entry.name}, {entry.portion}"><X size={16} aria-hidden="true" /></button>
 						</form>
@@ -301,10 +301,10 @@
 <Sheet id="put-back" title="Remove {asking?.name ?? 'it'}?" initiallyOpen={!!ask}>
 	{#if asking}
 		<div class="choices">
-			<form method="POST" action={`?/putBack&day=${data.day}`} use:enhance={returnIt}>
+			<form method="POST" action={`?/putBack&day=${data.day}`} use:enhance={once(returnIt)}>
 				<button class="pc-btn pc-btn--lg pc-btn--primary" name="requestId" value={asking.requestId}>{asking.kind === 'cook' ? 'Put the ingredients back too' : 'Put the leftovers back too'}</button>
 			</form>
-			<form method="POST" action={`?/remove&day=${data.day}`} use:enhance={remove(asking.requestId, asking.name, asking.index)}>
+			<form method="POST" action={`?/remove&day=${data.day}`} use:enhance={once(remove(asking.requestId, asking.name, asking.index))}>
 				<input type="hidden" name="only" value="1" />
 				<button class="pc-btn pc-btn--lg" name="requestId" value={asking.requestId}>Only take it out of the diary</button>
 			</form>

@@ -2,6 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { ChevronRight } from '@lucide/svelte';
 	import { gearSummary } from '#lib/fitness/labels.js';
+	import { once } from '#lib/ui/action.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
@@ -23,11 +24,11 @@
 			method="POST"
 			action="?/undo"
 			role="status"
-			use:enhance={() =>
+			use:enhance={once(() =>
 				async ({ result, update }) => {
 					if (result.type === 'failure') showToast(String(result.data?.message ?? "Couldn't restore the place. Try again."));
 					await update();
-				}}
+				})}
 		>
 			<span>{data.removed.name} removed.</span>
 			<button class="pc-btn pc-btn--sm">Undo</button>
@@ -58,11 +59,11 @@
 		class="add"
 		method="POST"
 		action="?/add"
-		use:enhance={() =>
+		use:enhance={once(() =>
 			async ({ result, update }) => {
 				if (result.type === 'failure') showToast(String(result.data?.message ?? "Couldn't add the place. Try again."));
 				await update();
-			}}
+			})}
 	>
 		<h2 class="pc-sh" id="add-h">Add a place</h2>
 		<div class="choices" role="group" aria-labelledby="add-h">

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { Trash2 } from '@lucide/svelte';
+	import { once } from '#lib/ui/action.js';
 	import Choices from '#lib/ui/Choices.svelte';
 	import { equipmentGroups, placeEquipmentLabel } from '#lib/fitness/labels.js';
 	import SettingsForm from '#lib/ui/SettingsForm.svelte';
@@ -68,11 +69,11 @@
 		class="remove"
 		method="POST"
 		action="?/remove"
-		use:enhance={() =>
+		use:enhance={once(() =>
 			async ({ result, update }) => {
 				if (result.type === 'failure') showToast(String(result.data?.message ?? "Couldn't remove the place. Try again."));
 				await update();
-			}}
+			})}
 	>
 		<button class="pc-btn pc-btn--plain danger"><Trash2 size={18} aria-hidden="true" /> Remove place</button>
 	</form>

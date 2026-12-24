@@ -4,6 +4,7 @@
 	import { Check, CookingPot, ExternalLink, ShoppingCart, Timer } from '@lucide/svelte';
 	import { macroFitText, nutritionGap, recipeFacts, variationName } from '#lib/recipes.js';
 	import { capital } from '#lib/text.js';
+	import { once } from '#lib/ui/action.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import { useWebMcp } from '#lib/webmcp/use.svelte.js';
@@ -126,11 +127,11 @@
 					class="to-list"
 					method="POST"
 					action="?/toList"
-					use:enhance={() => ({ result }) =>
+					use:enhance={once(() => ({ result }) =>
 						showToast(
 							result.type === 'success' || result.type === 'failure' ? String(result.data?.message) : 'No connection. Try again in a moment.',
 							result.type === 'success' ? { label: 'See it', run: () => goto('/food/shopping') } : undefined
-						)}
+						))}
 				>
 					<button class="pc-btn pc-btn--lg"><ShoppingCart size={18} aria-hidden="true" />Add {data.toBuy} missing to the shopping list</button>
 				</form>

@@ -9,7 +9,7 @@
 	import { due, foods, isGone, leftoverDays, placeLabel, places, sameFood, soonest, totalText, type Food } from '#lib/kitchen/shelf.js';
 	import type { PantryItem, PastItem } from '#lib/server/pantry.js';
 	import { capital } from '#lib/text.js';
-	import { postAction, problemText } from '#lib/ui/action.js';
+	import { once, postAction, problemText, sendOnce } from '#lib/ui/action.js';
 	import BarcodeScanner from '#lib/ui/BarcodeScanner.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { sheetAbout } from '#lib/ui/sheet.svelte.js';
@@ -248,7 +248,7 @@
 				<ul class="pc-chips" aria-label="Staples">
 					{#each data.staples.pantryStaples as staple (staple)}
 						<li>
-							<form method="POST" action="?/staples" use:enhance={staplesSubmit}>
+							<form method="POST" action="?/staples" use:enhance={once(staplesSubmit)}>
 								<input type="hidden" name="version" value={data.staples.version} />
 								<button class="pc-chip is-soft" name="remove" value={staple} aria-label="Remove {staple}">{staple} <X size={14} aria-hidden="true" /></button>
 							</form>
@@ -257,7 +257,7 @@
 						<li class="pc-footnote">None. Every recipe line counts.</li>
 					{/each}
 				</ul>
-				<form class="pc-field add-staple" method="POST" action="?/staples" use:enhance={staplesSubmit}>
+				<form class="pc-field add-staple" method="POST" action="?/staples" use:enhance={once(staplesSubmit)}>
 					<input type="hidden" name="version" value={data.staples.version} />
 					<label class="pc-sr" for="staple-add">Add a staple</label>
 					<input id="staple-add" name="add" maxlength="40" autocomplete="off" placeholder="Add a staple, e.g. olive oil" />
@@ -357,7 +357,7 @@
 				{#each added as it (it.id)}
 					<li class="pc-row">
 						<span class="pc-row__body"><span class="pc-row__title">{capital(it.name)}</span><span class="pc-row__meta">{capital(amountText(it))} · {placeLabel(it.location)}</span></span>
-						<form method="POST" action="?/remove" onsubmit={(e) => { e.preventDefault(); void takeOut(it.id, it.name); }}>
+						<form method="POST" action="?/remove" onsubmit={(event) => sendOnce(event, () => takeOut(it.id, it.name))}>
 							<button class="pc-btn pc-btn--sm" name="id" value={it.id} aria-label="Undo adding {it.name}">Undo</button>
 						</form>
 					</li>

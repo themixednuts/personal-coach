@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { Ban, ChevronRight, Star } from '@lucide/svelte';
+	import { once } from '#lib/ui/action.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
@@ -34,12 +35,12 @@
 						<form
 							method="POST"
 							action="?/clear"
-							use:enhance={() =>
+							use:enhance={once(() =>
 								async ({ result, update }) => {
 									if (result.type === 'failure') showToast(String(result.data?.message ?? "Couldn't save. Try again."));
 									else if (result.type === 'success') showToast(`Cleared ${row.name}.`);
 									await update();
-								}}
+								})}
 						>
 							<input type="hidden" name="id" value={row.id} />
 							<button class="pc-btn pc-btn--plain pc-btn--sm" aria-label="Clear {row.name}">Clear</button>

@@ -10,7 +10,7 @@
 	import { due, isGone, leftoverDays, placeLabel, totalText } from '#lib/kitchen/shelf.js';
 	import type { PantryItem } from '#lib/server/pantry.js';
 	import { capital } from '#lib/text.js';
-	import { postAction, problemText } from '#lib/ui/action.js';
+	import { postAction, problemText, sendOnce } from '#lib/ui/action.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
@@ -31,12 +31,8 @@
 	let every = $state(false);
 	const history = $derived(every ? data.history : data.history.slice(0, 12));
 
-	async function remove(event: SubmitEvent, batch: PantryItem) {
-		event.preventDefault();
-		if (changes.busy) return;
-		changes.busy = true;
+	async function remove(batch: PantryItem) {
 		const result = await postAction('/food/pantry?/remove', { id: batch.id });
-		changes.busy = false;
 		if (result.type !== 'success') return showToast(problemText(result, false, "Couldn't remove it. Try again."));
 		await goto('/food/pantry', { refreshAll: true });
 		showToast(`Removed ${batch.name}.`, {
@@ -116,7 +112,7 @@
 							<button class="pc-btn">Save price</button>
 						</form>
 					{/if}
-					<form method="POST" action="/food/pantry?/remove" onsubmit={(event) => remove(event, batch)}>
+					<form method="POST" action="/food/pantry?/remove" onsubmit={(event) => sendOnce(event, () => remove(batch))}>
 						<button class="pc-btn remove" name="id" value={batch.id}>Added by mistake: remove</button>
 					</form>
 				</details>

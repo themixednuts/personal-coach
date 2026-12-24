@@ -7,6 +7,7 @@
 		goalLabel,
 		placeEquipmentLabel
 	} from '#lib/fitness/labels.js';
+	import { once } from '#lib/ui/action.js';
 	import Choices from '#lib/ui/Choices.svelte';
 	import { minuteChoices } from '#lib/fitness/overrides.js';
 	import {
@@ -119,7 +120,7 @@
 		</form>
 	{:else if step === 'place' && pickGear}
 		<!-- Exactly what's there: nothing is pre-checked. -->
-		<form method="POST" action="?/setupPlace&{stepQuery}&gear=1" use:enhance class="gear">
+		<form method="POST" action="?/setupPlace&{stepQuery}&gear=1" use:enhance={once()} class="gear">
 			{@render carry()}
 			<input type="hidden" name="preset" value="custom" />
 			<div class="pc-card is-flush gear-group">
@@ -136,7 +137,7 @@
 		</form>
 		<a class="skip" href={setupHref('place', answers)}>Use a preset</a>
 	{:else if step === 'place'}
-		<form method="POST" action="?/setupPlace&{stepQuery}" use:enhance>
+		<form method="POST" action="?/setupPlace&{stepQuery}" use:enhance={once()}>
 			{@render carry()}
 			<ul class="pc-card is-flush pc-list">
 				{#each presets as preset (preset.id)}
@@ -163,7 +164,7 @@
 		</form>
 		<p class="pc-section-note">Add more places later in My plan.</p>
 	{:else}
-		<form method="POST" action="?/setupLength" use:enhance>
+		<form method="POST" action="?/setupLength" use:enhance={once()}>
 			<div class="big-choices thirds" role="group" aria-labelledby="setup-h">
 				{#each minuteChoices as minutes (minutes)}
 					<button class="big wide-label" name="minutes" value={minutes}><span class="pc-num">{minutes}</span> min</button>

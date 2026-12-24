@@ -6,6 +6,7 @@
 	import { enhance } from '$app/forms';
 	import { ChevronRight } from '@lucide/svelte';
 	import { capital } from '#lib/text.js';
+	import { once } from '#lib/ui/action.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import type { PageProps } from './$types.js';
 
@@ -66,7 +67,7 @@
 							<span class="pc-row__meta">{state(source)}{source.license ? ` · ${source.license}` : ''}</span>
 						</span>
 						{#if !source.enabled || source.status === 'failed' || source.status === 'interrupted'}
-							<form method="POST" action="?/load" use:enhance>
+							<form method="POST" action="?/load" use:enhance={once()}>
 								<input type="hidden" name="source" value={source.id} />
 								<input type="hidden" name="version" value={source.version} />
 								<input type="hidden" name="requestId" value={data.requestId} />

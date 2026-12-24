@@ -158,6 +158,11 @@ body {
 	font: inherit;
 	color: inherit;
 }
+/* Sent, and no answer yet. */
+form[aria-busy='true'] :is(button, input[type='submit']) {
+	cursor: progress;
+	opacity: 0.4;
+}
 /* Quick taps (keypad, steppers) never zoom the page. */
 :where(button, a, label, input, summary) {
 	touch-action: manipulation;

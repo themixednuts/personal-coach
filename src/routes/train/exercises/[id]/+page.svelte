@@ -13,6 +13,7 @@
 	import { areaLabel, equipmentLabel } from '#lib/fitness/labels.js';
 	import MuscleMap from '#lib/fitness/MuscleMap.svelte';
 	import PhotoPair from '#lib/fitness/PhotoPair.svelte';
+	import { once } from '#lib/ui/action.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
@@ -146,13 +147,13 @@
 					action="?/pref"
 					class="pc-seg"
 					aria-labelledby="plan-h"
-					use:enhance={({ formData }) => {
+					use:enhance={once(({ formData }) => {
 						const choice = String(formData.get('pref')) as keyof typeof prefLabel;
 						return async ({ result, update }) => {
 							await update({ reset: false });
 							showToast(result.type === 'success' ? prefLabel[choice] : "Couldn't save. Try again.");
 						};
-					}}
+					})}
 				>
 					<button name="pref" value="none" aria-pressed={!data.pref}>Normal</button>
 					<button name="pref" value="prefer" aria-pressed={data.pref === 'prefer'}>Prefer</button>
