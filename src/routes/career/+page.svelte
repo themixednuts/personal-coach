@@ -4,7 +4,7 @@
 	import { finishStep, refreshCareer, type DueStep } from '#lib/career/finish.js';
 	import { postAction, problemText } from '#lib/ui/action.js';
 	import { Briefcase, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Pencil, Plus } from '@lucide/svelte';
-	import { dateLabel, monthDay, plusDays } from '#lib/dates.js';
+	import { dayLabel, monthDay, plusDays } from '#lib/dates.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { closeSheet, isOpen } from '#lib/ui/sheet.svelte.js';
 	import { showToast } from '#lib/ui/toast.svelte.js';
@@ -67,7 +67,7 @@
 					? 'Today'
 					: lead.dueInDays === 1
 						? 'Tomorrow'
-						: dateLabel(step.dueOn);
+						: dayLabel(step.dueOn);
 		return step.time && lead.dueInDays >= 0 ? `${day} ${step.time}` : day;
 	}
 	const dueTone = (days: number | null) =>

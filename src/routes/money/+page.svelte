@@ -10,7 +10,8 @@
 	import { ChevronLeft, ChevronRight, Plus, ShoppingBasket, Sparkles } from '@lucide/svelte';
 	import MoneyGate from '#lib/money/MoneyGate.svelte';
 	import SyncStrip from '#lib/money/SyncStrip.svelte';
-	import { ago, dayLabel, shiftMonth, strategyText, targetKindText } from '#lib/money/labels.js';
+	import { dayLabel } from '#lib/dates.js';
+	import { ago, shiftMonth, strategyText, targetKindText } from '#lib/money/labels.js';
 	import { keyFor, submitChange } from '#lib/money/submit.js';
 	import { amountInput, money as format } from '#lib/money.js';
 	import Sheet from '#lib/ui/Sheet.svelte';

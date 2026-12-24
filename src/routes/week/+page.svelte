@@ -57,7 +57,7 @@
 		const log = data.logged[day.date];
 		const rows: Row[] = (log?.workouts ?? []).map((w) => ({
 			key: w.id,
-			time: clockTime(w.finishedAt),
+			time: clockTime(w.startedAt),
 			area: 'Train',
 			title: w.title,
 			detail: `${w.sets} ${w.sets === 1 ? 'set' : 'sets'}`,

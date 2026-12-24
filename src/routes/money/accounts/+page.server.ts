@@ -1,4 +1,5 @@
 import { Effect } from 'effect';
+import { isoDay } from '#lib/dates.js';
 import { runLoad } from '#lib/server/effect/sveltekit.js';
 import { segment } from '#lib/server/effect/http.js';
 import { budgetRead, budgetWrite } from '#lib/server/money/api.js';
@@ -47,7 +48,7 @@ export const load: PageServerLoad = async (event) => {
 	return {
 		view,
 		category: category ? { id: category, name: categoryName } : null,
-		today: new Intl.DateTimeFormat('sv-SE').format(new Date()),
+		today: isoDay(Date.now()),
 		requestIds: requestIds('account')
 	};
 };

@@ -263,6 +263,7 @@ export const DaySummary = Schema.Struct({
 		Schema.Struct({
 			id: Schema.String,
 			title: Schema.String,
+			startedAt: Schema.String,
 			finishedAt: Schema.String,
 			sets: Schema.Number
 		})

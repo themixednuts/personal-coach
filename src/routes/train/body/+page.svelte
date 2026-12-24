@@ -6,7 +6,7 @@
 	import { postAction } from '#lib/ui/action.js';
 	import SettingsForm from '#lib/ui/SettingsForm.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
-	import { closeSheet } from '#lib/ui/sheet.svelte.js';
+	import { closeSheet, isOpen } from '#lib/ui/sheet.svelte.js';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
 
@@ -99,7 +99,11 @@
 					}
 				});
 			};
-	const now = clockTime(new Date());
+	// The time as the sheet opens; the reading itself gets the time it is saved.
+	const now = $derived.by(() => {
+		void isOpen('weigh');
+		return clockTime(Date.now());
+	});
 </script>
 
 <svelte:head><title>Body · Train</title></svelte:head>

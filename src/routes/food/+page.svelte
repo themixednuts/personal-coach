@@ -5,7 +5,7 @@
 	import { tick } from 'svelte';
 	import { Apple, ChevronLeft, ChevronRight, CookingPot, ScanBarcode, Search, X } from '@lucide/svelte';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
-	import { dateLabel } from '#lib/dates.js';
+	import { dayLabel as dayName } from '#lib/dates.js';
 	import { postAction } from '#lib/ui/action.js';
 	import BarcodeScanner from '#lib/ui/BarcodeScanner.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
@@ -45,7 +45,7 @@
 		return date.toISOString().slice(0, 10);
 	}
 	const utcDay = (day: string) => new Date(`${day}T00:00:00Z`);
-	const dayLabel = $derived(dateLabel(data.day));
+	const dayLabel = $derived(dayName(data.day));
 	const isToday = $derived(data.day === data.today);
 	// The week (Mon–Sun) around the chosen day, as a strip of tappable days.
 	const week = $derived.by(() => {

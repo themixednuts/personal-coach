@@ -43,3 +43,16 @@ test('refreshes keep the open sheet and wait for an answer', () => {
 		)
 	).toEqual([]);
 });
+
+test('days and times come from dates.ts, which knows the time zone they belong to', () => {
+	// Another formatter would use the browser's zone, and change the page's days once it is live.
+	expect(
+		found(
+			/new Intl\.DateTimeFormat\([^;]*?\)\.|new Intl\.DateTimeFormat\([^;]*;|\.toLocale(?:Date|Time)String\(|\.toDateString\(/g,
+			(match, name) =>
+				name === '/src/lib/dates.ts' ||
+				name.startsWith('/src/lib/server/') ||
+				match.includes("timeZone: 'UTC'")
+		)
+	).toEqual([]);
+});

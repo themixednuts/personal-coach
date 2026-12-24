@@ -1,6 +1,6 @@
 /** What the budget's scheduled transactions add up to: the bills to pay, and the money expected. */
 
-import { dateLabel } from '#lib/dates.js';
+import { dayLabel } from '#lib/dates.js';
 import { money } from '#lib/money.js';
 
 export type ScheduledAmount = {
@@ -39,7 +39,7 @@ export function billsText(bills: BillsNow | null) {
 	if (!bills) return { value: 'Unknown', note: "Your budget didn't answer", known: false };
 	const { due, soon, through, currency } = bills;
 	if (!soon.count) return { value: 'None', note: 'in the next 7 days', known: false };
-	const all = `${soon.count} by ${dateLabel(through)}`;
+	const all = `${soon.count} by ${dayLabel(through)}`;
 	return {
 		value: money(soon.milliunits, { currency }),
 		note: due.count ? `${due.count} due now · ${all}` : all,

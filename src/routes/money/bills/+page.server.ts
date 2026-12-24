@@ -1,4 +1,4 @@
-import { plusDays } from '#lib/dates.js';
+import { isoDay, plusDays } from '#lib/dates.js';
 import { runLoad } from '#lib/server/effect/sveltekit.js';
 import { segment } from '#lib/server/effect/http.js';
 import { budgetRead, budgetWrite } from '#lib/server/money/api.js';
@@ -21,7 +21,7 @@ import type { Actions, PageServerLoad } from './$types.js';
  */
 export const load: PageServerLoad = async (event) => {
 	event.setHeaders({ 'cache-control': 'private, no-store' });
-	const today = new Intl.DateTimeFormat('sv-SE').format(new Date());
+	const today = isoDay(Date.now());
 	const view = await runLoad(
 		event,
 		withBudget(() => ({

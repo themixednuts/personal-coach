@@ -1,4 +1,4 @@
-import { fullDate, noon } from '#lib/dates.js';
+import { fullDate } from '#lib/dates.js';
 
 /** Format seconds as m:ss, or m:ss.s when `tenths` is set. Never negative. */
 export function clock(seconds: number, tenths = false): string {
@@ -19,14 +19,5 @@ export function daysBetween(a: string, b: string): number | null {
 
 /** Display a YYYY-MM-DD string without shifting it through the local time zone. */
 export function shortDate(iso: string): string {
-	return Number.isFinite(Date.parse(noon(iso))) ? fullDate(noon(iso)) : iso;
-}
-
-/** Today as YYYY-MM-DD in the browser's local zone, optionally offset by whole days. */
-export function localISODate(offsetDays = 0): string {
-	const d = new Date();
-	d.setDate(d.getDate() + offsetDays);
-	const mm = String(d.getMonth() + 1).padStart(2, '0');
-	const dd = String(d.getDate()).padStart(2, '0');
-	return `${d.getFullYear()}-${mm}-${dd}`;
+	return Number.isFinite(Date.parse(iso)) ? fullDate(iso) : iso;
 }

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { untrack } from 'svelte';
-	import { monthDay } from '#lib/dates.js';
+	import { isoDay, monthDay } from '#lib/dates.js';
 	import { amountText } from '#lib/kitchen/amounts.js';
 	import { Changes, type Changed } from '#lib/kitchen/changes.svelte.js';
 	import { due, isCounted, isGone, places } from '#lib/kitchen/shelf.js';
@@ -17,7 +17,7 @@
 	let { data }: PageProps = $props();
 	const changes = new Changes();
 	const seenToday = (item: PantryItem) =>
-		new Date(item.seenAt).toDateString() === new Date(`${data.today}T12:00`).toDateString();
+		isoDay(item.seenAt) === data.today;
 	const here = $derived(data.items.filter((item) => item.location === data.place));
 	const open = (items: readonly PantryItem[]) => items.filter((item) => !isGone(item) && !seenToday(item));
 

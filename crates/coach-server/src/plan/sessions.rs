@@ -1077,6 +1077,8 @@ struct SummaryQuery {
 struct FinishedSession {
     id: String,
     title: String,
+    /// The workout belongs to this day, also when it ends after midnight.
+    started_at: String,
     finished_at: String,
     /// Working sets.
     sets: usize,
@@ -1149,6 +1151,7 @@ async fn day_summary(State(db): State<CoachDb>, Query(query): Query<SummaryQuery
                 }
                 finished_sessions.push(FinishedSession {
                     sets,
+                    started_at: row.started_at,
                     finished_at: row.finished_at.unwrap_or_default(),
                     id: row.id,
                     title: row.title,

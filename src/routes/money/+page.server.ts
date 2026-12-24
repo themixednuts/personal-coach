@@ -1,5 +1,6 @@
 import { error, fail } from '@sveltejs/kit';
 import { Effect } from 'effect';
+import { isoDay } from '#lib/dates.js';
 import { invokeAction, owner } from '#lib/actions/handlers.server.js';
 import { requestIdOf } from '#lib/server/effect/form.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
@@ -56,7 +57,7 @@ export const load: PageServerLoad = async (event) => {
 	return {
 		view,
 		categoryId: url.searchParams.get('category'),
-		today: new Intl.DateTimeFormat('sv-SE').format(new Date()),
+		today: isoDay(Date.now()),
 		requestIds: requestIds(
 			'assign',
 			'move',

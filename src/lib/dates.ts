@@ -1,34 +1,36 @@
 /**
  * Days and times as every screen writes them (design v2): a 24-hour clock ("07:05", "19:00") and
- * "Wed, Dec 23". Values are an ISO timestamp or a Date, shown in local time.
+ * "Wed, Dec 23". A moment is an ISO timestamp, milliseconds or a Date, shown in the coach's time
+ * zone wherever the browser is: the schedule, the diary and "today" are all kept in that zone. A
+ * calendar day ("2026-12-23") has no zone and is that same day everywhere.
  */
 type When = string | number | Date;
-const clockFormat = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
-const dayFormat = new Intl.DateTimeFormat('en-US', {
-	weekday: 'short',
-	month: 'short',
-	day: 'numeric'
-});
 
-const weekdayFormat = new Intl.DateTimeFormat('en-US', { weekday: 'short' });
-const monthDayFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
-const fullFormat = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium' });
+/** The coach's zone, which each page names (hooks.server.ts). On the server it is its own. */
+const timeZone =
+	typeof document === 'undefined' ? undefined : document.documentElement.dataset.zone;
 
-export const clockTime = (at: When) => clockFormat.format(new Date(at));
-export const dayLabel = (at: When) => dayFormat.format(new Date(at));
+function writer(locale: string, options: Intl.DateTimeFormatOptions) {
+	const moment = new Intl.DateTimeFormat(locale, { ...options, timeZone });
+	const day = new Intl.DateTimeFormat(locale, { ...options, timeZone: 'UTC' });
+	return (at: When) =>
+		(typeof at === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(at) ? day : moment).format(new Date(at));
+}
+const weekday = writer('en-US', { weekday: 'short' });
+const dayOfMonth = writer('en-US', { day: 'numeric' });
+
+export const clockTime = writer('en-GB', { hour: '2-digit', minute: '2-digit' });
+export const dayLabel = writer('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 export const dayTime = (at: When) => `${dayLabel(at)} · ${clockTime(at)}`;
+export const monthDay = writer('en-US', { month: 'short', day: 'numeric' });
+export const fullDate = writer('en-US', { dateStyle: 'medium' });
 /** "Wed 23": a day of the last few weeks, where the month goes without saying; else "Nov 3". */
-export const shortDay = (at: When, now: When = Date.now()) => {
-	const date = new Date(at);
-	const recent = Math.abs(new Date(now).getTime() - date.getTime()) < 27 * 86_400_000;
-	return recent ? `${weekdayFormat.format(date)} ${date.getDate()}` : monthDay(date);
-};
-export const monthDay = (at: When) => monthDayFormat.format(new Date(at));
-export const fullDate = (at: When) => fullFormat.format(new Date(at));
-/** A calendar day ("2026-12-23") as a time the formatters above show as that same day. */
-export const noon = (isoDay: string) => `${isoDay.slice(0, 10)}T12:00`;
-/** A calendar day ("2026-12-23"), which has no time zone. */
-export const dateLabel = (isoDay: string) => dayLabel(noon(isoDay));
+export const shortDay = (at: When, now: When = Date.now()) =>
+	Math.abs(new Date(now).getTime() - new Date(at).getTime()) < 27 * 86_400_000
+		? `${weekday(at)} ${dayOfMonth(at)}`
+		: monthDay(at);
+/** The calendar day of a moment, as `YYYY-MM-DD`. */
+export const isoDay = writer('sv-SE', { dateStyle: 'short' });
 
 /** Whether it is a day of the calendar ("2026-02-30" isn't) in a year this app could show. */
 export function isCalendarDay(day: string) {

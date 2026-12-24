@@ -2,7 +2,7 @@
 	import { enhance, type SubmitFunction } from '$app/forms';
 	import { ChevronRight, CookingPot, ListChecks, Package, Plus, Refrigerator, ScanBarcode, Search, ShoppingCart, Snowflake, X } from '@lucide/svelte';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
-	import { monthDay, noon } from '#lib/dates.js';
+	import { monthDay } from '#lib/dates.js';
 	import { amountText } from '#lib/kitchen/amounts.js';
 	import BatchControls from '#lib/kitchen/BatchControls.svelte';
 	import { Changes, refreshKitchen } from '#lib/kitchen/changes.svelte.js';
@@ -371,7 +371,7 @@
 			<ul class="pc-card is-flush pc-list">
 				{#each data.bought as b (b.requestId)}
 					<li class="pc-row">
-						<span class="pc-row__body"><span class="pc-row__title">{b.name}</span><span class="pc-row__meta">{amountText(b)} · {monthDay(noon(b.boughtOn))}</span></span>
+						<span class="pc-row__body"><span class="pc-row__title">{b.name}</span><span class="pc-row__meta">{amountText(b)} · {monthDay(b.boughtOn)}</span></span>
 						<form method="POST" action="?/addItem" use:enhance={changes.submit(justAdded)}>
 							<input type="hidden" name="bought" value="1" />
 							<input type="hidden" name="requestId" value={b.requestId} />

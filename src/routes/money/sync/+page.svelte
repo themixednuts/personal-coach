@@ -9,7 +9,8 @@
 	import { enhance } from '$app/forms';
 	import { RefreshCw } from '@lucide/svelte';
 	import { cashText } from '#lib/cash.js';
-	import { dayLabel, followedText, gateKey, gateTitle, operationLabel, reasonText } from '#lib/money/labels.js';
+	import { dayLabel } from '#lib/dates.js';
+	import { followedText, gateKey, gateTitle, operationLabel, reasonText } from '#lib/money/labels.js';
 	import { submitChange } from '#lib/money/submit.js';
 	import { money } from '#lib/money.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';

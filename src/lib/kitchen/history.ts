@@ -1,4 +1,4 @@
-import { monthDay, noon } from '#lib/dates.js';
+import { monthDay } from '#lib/dates.js';
 import type { PantryEvent } from '#lib/server/pantry.js';
 import { amountText } from './amounts.js';
 
@@ -10,10 +10,9 @@ type Line = Pick<
 >;
 
 function change({ field, from, to }: PantryEvent['details'][number]) {
-	const day = (value: string) => monthDay(noon(value));
 	if (field === 'location') return `moved to the ${to}`;
-	if (field === 'openedOn') return to ? `opened ${day(to)}` : 'not open after all';
-	if (field === 'expiresOn') return to ? `use by ${day(to)}` : 'date cleared';
+	if (field === 'openedOn') return to ? `opened ${monthDay(to)}` : 'not open after all';
+	if (field === 'expiresOn') return to ? `use by ${monthDay(to)}` : 'date cleared';
 	if (field === 'name') return `renamed from “${from}”`;
 	return to ? `one holds ${to}` : 'what one holds cleared';
 }

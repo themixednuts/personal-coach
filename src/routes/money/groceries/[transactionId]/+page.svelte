@@ -5,7 +5,7 @@
 	 */
 	import { enhance, type SubmitFunction } from '$app/forms';
 	import { goto } from '$app/navigation';
-	import { dayLabel } from '#lib/money/labels.js';
+	import { dayLabel } from '#lib/dates.js';
 	import { money } from '#lib/money.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';

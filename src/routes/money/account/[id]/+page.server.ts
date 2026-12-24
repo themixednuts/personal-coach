@@ -1,4 +1,5 @@
 import { error } from '@sveltejs/kit';
+import { isoDay } from '#lib/dates.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
 import { segment } from '#lib/server/effect/http.js';
 import { budgetRead, budgetWrite } from '#lib/server/money/api.js';
@@ -47,7 +48,7 @@ export const load: PageServerLoad = async (event) => {
 		account,
 		filters: { page, search, approval },
 		txId: url.searchParams.get('tx'),
-		today: new Intl.DateTimeFormat('sv-SE').format(new Date()),
+		today: isoDay(Date.now()),
 		requestIds: requestIds('add', 'edit', 'approve', 'transfer', 'remove', 'reconcile')
 	};
 };

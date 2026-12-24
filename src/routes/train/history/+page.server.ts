@@ -1,4 +1,5 @@
 import { Effect, Schema } from 'effect';
+import { isoDay } from '#lib/dates.js';
 import { whenAvailable } from '#lib/server/effect/errors.js';
 import { decodeRequest } from '#lib/server/effect/form.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
@@ -11,7 +12,6 @@ import { activeSession, daySummary, readPlan, readSession } from '#lib/server/pl
 import type { Actions, PageServerLoad } from './$types.js';
 
 const days = 14;
-const isoDay = (d: Date) => new Intl.DateTimeFormat('sv-SE').format(d);
 
 /**
  * Train · History: finished workouts over the last two weeks, one `/v1/fitness/summary` read per
@@ -75,8 +75,7 @@ export const load: PageServerLoad = async (event) => {
 		// Days whose read failed stay unknown rather than looking like rest days.
 		missing: summaries.filter((s) => !s).length,
 		/** Null when they didn't load. */
-		health:
-			health?.map((workout) => ({ ...workout, date: isoDay(new Date(workout.startedAt)) })) ?? null,
+		health: health?.map((workout) => ({ ...workout, date: isoDay(workout.startedAt) })) ?? null,
 		history: dates.map((date, i) => ({
 			date,
 			known: !!summaries[i],

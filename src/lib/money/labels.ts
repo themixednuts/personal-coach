@@ -1,7 +1,5 @@
 /** Money's words: ynab-rs ids and coach-server states as the owner reads them. */
 
-import { dateLabel } from '#lib/dates.js';
-
 /** ynab-rs `details.reason` on a refused or replayed change. */
 export const reasonText: Record<string, string> = {
 	revision_changed: 'The budget changed after this was prepared.',
@@ -129,9 +127,6 @@ export const frequencyText: Record<string, string> = {
 	monthly: 'Monthly',
 	yearly: 'Yearly'
 };
-
-/** `YYYY-MM-DD` as "Thu, Dec 10" (the date itself, no time-zone shift). */
-export const dayLabel = dateLabel;
 
 const monthFormat = new Intl.DateTimeFormat('en-US', {
 	month: 'long',

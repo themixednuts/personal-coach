@@ -7,7 +7,8 @@
 	import { enhance } from '$app/forms';
 	import { Building2, ExternalLink } from '@lucide/svelte';
 	import MoneyGate from '#lib/money/MoneyGate.svelte';
-	import { ago, dayLabel } from '#lib/money/labels.js';
+	import { dayLabel } from '#lib/dates.js';
+	import { ago } from '#lib/money/labels.js';
 	import { keyFor, submitChange } from '#lib/money/submit.js';
 	import { money as format } from '#lib/money.js';
 	import type { PageProps } from './$types.js';
@@ -25,7 +26,8 @@
 	const failedForm = $derived(form && 'form' in form && 'message' in form ? String(form.form) : null);
 	const failure = $derived(form && 'message' in form ? String(form.message) : null);
 	const when = (ms: number | null) => (ms ? ago(new Date(ms).toISOString()) : null);
-	const day = (ms: number | null) => (ms ? dayLabel(new Date(ms).toISOString()) : 'No date');
+	// The bank's own day, which feeds give as midnight or noon in UTC.
+	const day = (ms: number | null) => (ms ? dayLabel(new Date(ms).toISOString().slice(0, 10)) : 'No date');
 	const safeUrl = (url: string | null) => (url && /^https?:\/\//.test(url) ? url : null);
 
 	let saving = $state(false);

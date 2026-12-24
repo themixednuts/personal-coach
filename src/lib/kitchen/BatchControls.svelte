@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { Minus, Plus } from '@lucide/svelte';
-	import { monthDay, noon } from '#lib/dates.js';
+	import { monthDay } from '#lib/dates.js';
 	import type { PantryItem } from '#lib/server/pantry.js';
 	import { unitFor } from '#lib/text.js';
 	import { amountText, bare } from './amounts.js';
@@ -68,7 +68,7 @@
 			<button class="pc-chip" name="do" value="there">Still there</button>
 			{#if item.quantity && (!counted || item.quantity === 1)}<button class="pc-chip" name="do" value="half">About half left</button>{/if}
 			{#if item.openedOn}
-				<span class="pc-footnote opened">Opened {monthDay(noon(item.openedOn))}</span>
+				<span class="pc-footnote opened">Opened {monthDay(item.openedOn)}</span>
 			{:else if !item.cookId}
 				<button class="pc-chip" name="do" value="open">Opened today</button>
 			{/if}

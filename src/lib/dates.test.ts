@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vite-plus/test';
-import { dateLabel, isCalendarDay, plusDays } from './dates.js';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+import { dayLabel, isCalendarDay, plusDays } from './dates.js';
 
 describe('calendar days', () => {
 	it.each([
@@ -21,5 +21,43 @@ describe('calendar days', () => {
 		['nonsense', false]
 	])('%s is a day this app can show: %s', (day, ok) => expect(isCalendarDay(day)).toBe(ok));
 	it('is written as that same day in any time zone', () =>
-		expect(dateLabel('2026-12-23')).toBe('Wed, Dec 23'));
+		expect(dayLabel('2026-12-23')).toBe('Wed, Dec 23'));
+});
+
+describe('in a browser far from home', () => {
+	/** dates.ts as the browser loads it: the page names the coach's zone. */
+	const from = (zone: string) => {
+		vi.resetModules();
+		vi.stubGlobal('document', { documentElement: { dataset: { zone } } });
+		return import('./dates.js');
+	};
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('a moment has the day and time it has at home', async () => {
+		const tokyo = await from('Asia/Tokyo');
+		expect(tokyo.dayTime('2026-11-01T05:30:00Z')).toBe('Sun, Nov 1 · 14:30');
+		const home = await from('America/New_York');
+		expect(home.dayTime('2026-11-01T03:30:00Z')).toBe('Sat, Oct 31 · 23:30');
+		expect(home.isoDay('2026-11-01T03:30:00Z')).toBe('2026-10-31');
+		expect(home.shortDay('2026-11-01T03:30:00Z', '2026-11-02T03:30:00Z')).toBe('Sat 31');
+	});
+
+	it('the clocks changing move the time and never the day', async () => {
+		const { clockTime, isoDay } = await from('America/New_York');
+		const at = ['2026-11-01T05:30:00Z', '2026-11-01T06:30:00Z', '2026-11-02T04:59:00Z'];
+		expect(at.map(clockTime)).toEqual(['01:30', '01:30', '23:59']);
+		expect(new Set(at.map(isoDay))).toEqual(new Set(['2026-11-01']));
+		expect(['2027-03-14T06:59:00Z', '2027-03-14T07:00:00Z'].map(clockTime)).toEqual([
+			'01:59',
+			'03:00'
+		]);
+	});
+
+	it.each(['Pacific/Kiritimati', 'Pacific/Pago_Pago'])(
+		'a calendar day is itself in %s',
+		async (zone) => {
+			const { dayLabel, isoDay } = await from(zone);
+			expect([dayLabel('2026-12-23'), isoDay('2026-12-23')]).toEqual(['Wed, Dec 23', '2026-12-23']);
+		}
+	);
 });

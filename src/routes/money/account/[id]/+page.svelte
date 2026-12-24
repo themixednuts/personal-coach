@@ -8,7 +8,8 @@
 	import { ArrowLeftRight, Check, ChevronLeft, ChevronRight, Plus, Scale, Search } from '@lucide/svelte';
 	import MoneyGate from '#lib/money/MoneyGate.svelte';
 	import SyncStrip from '#lib/money/SyncStrip.svelte';
-	import { ago, dayLabel } from '#lib/money/labels.js';
+	import { dayLabel } from '#lib/dates.js';
+	import { ago } from '#lib/money/labels.js';
 	import { keyFor, submitChange } from '#lib/money/submit.js';
 	import { amountInput, money as format } from '#lib/money.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';

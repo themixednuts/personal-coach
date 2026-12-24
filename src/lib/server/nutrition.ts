@@ -1,10 +1,11 @@
 import { Schema } from 'effect';
+import { isoDay } from '#lib/dates.js';
 import { Diary, RemovedFood } from './contracts/food.js';
 import { exec, get, segment, send } from './effect/http.js';
 
 export { foodSources, type Diary } from './contracts/food.js';
 
-export const today = () => new Intl.DateTimeFormat('sv-SE').format(new Date());
+export const today = () => isoDay(Date.now());
 
 const diaryPath = (day: string) => `/v1/nutrition/diary/${day}`;
 

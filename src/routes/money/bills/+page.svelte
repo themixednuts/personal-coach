@@ -8,7 +8,8 @@
 	import { Plus, Repeat } from '@lucide/svelte';
 	import MoneyGate from '#lib/money/MoneyGate.svelte';
 	import SyncStrip from '#lib/money/SyncStrip.svelte';
-	import { ago, dayLabel, frequencyText } from '#lib/money/labels.js';
+	import { dayLabel } from '#lib/dates.js';
+	import { ago, frequencyText } from '#lib/money/labels.js';
 	import { billsThrough, incomeThrough } from '#lib/money/bills.js';
 	import { keyFor, submitChange } from '#lib/money/submit.js';
 	import { money as format } from '#lib/money.js';

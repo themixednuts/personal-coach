@@ -1,6 +1,6 @@
 import { error } from '@sveltejs/kit';
 import { Effect } from 'effect';
-import { isCalendarDay } from '#lib/dates.js';
+import { isCalendarDay, isoDay } from '#lib/dates.js';
 import { whenAvailable } from '#lib/server/effect/errors.js';
 import { runLoad } from '#lib/server/effect/sveltekit.js';
 import { readWeights } from '#lib/server/body.js';
@@ -9,8 +9,6 @@ import { readDiary } from '#lib/server/nutrition.js';
 import { daySummary } from '#lib/server/plan.js';
 import { readWeek } from '#lib/server/schedule.js';
 import type { PageServerLoad } from './$types.js';
-
-const isoDay = (at: string) => new Intl.DateTimeFormat('sv-SE').format(new Date(at));
 
 /** Weights and Apple Health workouts of the days gone by, read once for the whole week. */
 const readMeasured = (first: string, last: string) =>
@@ -66,7 +64,7 @@ export const load: PageServerLoad = async (event) => {
 					day && weights && health
 						? {
 								...day,
-								health: health.filter((w) => isoDay(w.endedAt) === date),
+								health: health.filter((w) => isoDay(w.startedAt) === date),
 								weightLb:
 									weights.entries.find((e) => isoDay(e.measuredAt) === date)?.weightLb ?? null
 							}

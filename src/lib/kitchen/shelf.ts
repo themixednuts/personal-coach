@@ -1,4 +1,4 @@
-import { monthDay, noon, plusDays } from '#lib/dates.js';
+import { isoDay, monthDay, plusDays } from '#lib/dates.js';
 import type { PantryItem } from '#lib/server/pantry.js';
 import { amountText } from './amounts.js';
 
@@ -37,31 +37,24 @@ export function due(item: PantryItem, today: string): Due | null {
 		const days = daysBetween(today, item.expiresOn);
 		const text =
 			days < 0
-				? `past its date, ${monthDay(noon(item.expiresOn))}`
+				? `past its date, ${monthDay(item.expiresOn)}`
 				: days === 0
 					? 'use today'
 					: days === 1
 						? 'use by tomorrow'
-						: `use by ${monthDay(noon(item.expiresOn))}`;
+						: `use by ${monthDay(item.expiresOn)}`;
 		return { text, soon: days <= 3, estimated: false };
 	}
 	if (item.cookId === null || item.location !== 'fridge') return null;
-	const age = daysBetween(localDay(item.addedAt), today);
+	const age = daysBetween(isoDay(item.addedAt), today);
 	return {
 		text:
 			age > leftoverDays.to
 				? `cooked ${age} days ago; ${leftoverDays.source}: ${leftoverDays.from} to ${leftoverDays.to}`
-				: `about ${monthDay(noon(plusDays(localDay(item.addedAt), leftoverDays.to)))} at the latest (${leftoverDays.source})`,
+				: `about ${monthDay(plusDays(isoDay(item.addedAt), leftoverDays.to))} at the latest (${leftoverDays.source})`,
 		soon: true,
 		estimated: true
 	};
-}
-
-/** The day it is where the owner is, of a moment in UTC. */
-function localDay(at: string) {
-	const date = new Date(at);
-	const two = (n: number) => String(n).padStart(2, '0');
-	return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 }
 
 const measures = new Set('g kg mg ml l oz lb cup tbsp tsp'.split(' ').concat('fl oz'));

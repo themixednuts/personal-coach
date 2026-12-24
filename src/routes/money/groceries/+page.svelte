@@ -8,7 +8,7 @@
 	import { ChevronRight } from '@lucide/svelte';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import MoneyGate from '#lib/money/MoneyGate.svelte';
-	import { dayLabel } from '#lib/money/labels.js';
+	import { dayLabel } from '#lib/dates.js';
 	import { money as format } from '#lib/money.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
