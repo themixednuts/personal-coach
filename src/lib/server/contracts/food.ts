@@ -219,6 +219,16 @@ export const PantryHistory = Schema.Array(
 );
 export type PantryEvent = (typeof PantryHistory.Type)[number];
 
+/** `GET /v1/pantry/meals/{requestId}`: the leftovers a meal in the diary came from. */
+export const MealSource = Schema.Struct({
+	/** The line of its history to undo. */
+	seq: Schema.Number,
+	itemId: Schema.String,
+	name: Schema.String,
+	/** Why they can't go back; null when they can. */
+	kept: Schema.NullOr(Schema.String)
+});
+
 /** `GET /v1/pantry/past`: each food as it was added last, newest first. */
 export const PantryPast = Schema.Array(
 	Schema.Struct({

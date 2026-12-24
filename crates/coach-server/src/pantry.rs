@@ -11,7 +11,8 @@
 //!   `location` goes where that food was kept last.
 //! - `GET /past` is what was added before, to add again; `GET /bought` is what Money's grocery
 //!   purchases say was bought and hasn't been put away.
-//! - Leftovers are batches of servings (`leftovers`): `POST /{id}/eat`.
+//! - Leftovers are batches of servings (`leftovers`): `POST /{id}/eat`. `GET /meals/{requestId}`
+//!   finds the ones a meal in the diary came from.
 //!
 //! An add may carry the price paid (`price`), and an item added without one may get it later
 //! (`POST /{id}/price`): one price per item, recorded as a `price_observation` for the item's
@@ -66,6 +67,7 @@ pub fn routes(foods: Foods) -> Router {
         .route("/past", get(past))
         .route("/bought", get(bought))
         .route("/events/{seq}/undo", post(undo))
+        .route("/meals/{request_id}", get(leftovers::meal_source))
         .route("/{id}", patch(update).delete(remove))
         .route("/{id}/history", get(history))
         .route("/{id}/check", post(check))

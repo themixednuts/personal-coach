@@ -1,5 +1,6 @@
 import {
 	EatenLeftovers,
+	MealSource,
 	Pantry,
 	PantryBought,
 	PantryHistory,
@@ -88,6 +89,10 @@ export const eatLeftovers = (
 	id: string,
 	input: { requestId: string; servings: number; day?: string }
 ) => send('POST', itemPath(id, '/eat'), input, EatenLeftovers);
+
+/** The leftovers eaten in one meal; 404 once they were put back. */
+export const mealSource = (requestId: string) =>
+	get(`/v1/pantry/meals/${segment(requestId)}`, MealSource);
 
 /** Every change to a batch, newest first. */
 export const pantryHistory = (id: string) => get(itemPath(id, '/history'), PantryHistory);

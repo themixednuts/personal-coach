@@ -1,3 +1,4 @@
+import { Effect } from 'effect';
 import { PantryItem } from './contracts/food.js';
 import { Cook, CookReceipt, CookRecipe, OpenCook, type CookTimer } from './contracts/recipes.js';
 import { exec, get, segment, send } from './effect/http.js';
@@ -20,6 +21,29 @@ export const updateCook = (
 	id: string,
 	changes: { version: number; step?: number; timers?: readonly CookTimer[] }
 ) => send('PATCH', cookPath(id), changes, OpenCook);
+
+export type CookChange = { step: number } | { start: CookTimer } | { stop: string };
+
+/**
+ * One change to the recipe's cook under way, which starts it if there is none. Two tabs changing
+ * it at once both get their change in, and the same change again does nothing.
+ */
+export const moveCook = (recipeId: string, requestId: string, change: CookChange) =>
+	startCook(recipeId, requestId).pipe(
+		Effect.flatMap(({ id, version, timers }) => {
+			if ('step' in change) return updateCook(id, { version, step: change.step });
+			const of = 'start' in change ? change.start.id : change.stop;
+			const others = timers.filter((timer) => timer.id !== of);
+			return updateCook(id, {
+				version,
+				timers: 'start' in change ? [...others, change.start] : others
+			});
+		}),
+		Effect.retry({
+			times: 4,
+			while: (e) => e._tag === 'CoachConflictError' && e.details?.version !== undefined
+		})
+	);
 
 /** Stops a cook that wasn't finished. Nothing was taken yet. */
 export const abandonCook = (id: string) => exec('POST', cookPath(id, '/abandon'));

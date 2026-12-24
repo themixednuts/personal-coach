@@ -944,6 +944,11 @@ async fn the_same_cook_is_recorded_once_and_a_second_one_only_on_purpose() {
     assert_eq!(status, 201);
     let (status, again) = kitchen.cook("stew", "tab-one-1", json!({})).await;
     assert_eq!((status, &again["id"]), (200, &json!("tab-one-1")));
+    // The answer was lost and it is sent again days later: still the day it was saved for.
+    let (status, again) = kitchen
+        .cook("stew", "tab-one-1", json!({"day": null}))
+        .await;
+    assert_eq!((status, &again["day"]), (200, &json!("2026-12-20")));
     // A page from before cooks were shared sends an id of its own.
     let (status, asked) = kitchen.cook("stew", "stale-page-1", json!({})).await;
     assert_eq!((status, &asked["code"]), (409, &json!("cookedAlready")));
@@ -1048,9 +1053,16 @@ async fn leftovers_are_eaten_by_the_serving_and_hold_their_cook() {
 
     // Taking the meal back frees it, and undoing removes the leftovers.
     let lines = kitchen.history(id).await;
+    let meal = "/v1/pantry/meals/eat-stew-01";
+    let (_, source) = kitchen.send("GET", meal, Value::Null).await;
+    assert_eq!(
+        (&source["seq"], &source["itemId"], &source["kept"]),
+        (&lines[0]["seq"], &json!(id), &Value::Null)
+    );
     let (_, item) = kitchen.undo(&lines[0], "undo-eat-01").await;
     assert_eq!(item["quantity"], 3.0);
     assert_eq!(kitchen.meals().await, 1);
+    assert_eq!(kitchen.send("GET", meal, Value::Null).await.0, 404);
     assert_eq!(kitchen.send("POST", &undo, json!({})).await.0, 200);
     assert_eq!(
         (kitchen.meals().await, kitchen.quantity(&eggs).await),

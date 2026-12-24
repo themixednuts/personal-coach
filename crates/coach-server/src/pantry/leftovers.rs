@@ -40,6 +40,43 @@ pub fn remove_meal(tx: &Tx<'_>, s: Schema, request_id: &str) -> DbResult<()> {
     Ok(())
 }
 
+/// The leftovers a meal in the diary came from.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Source {
+    /// The ledger line that took them, to undo it.
+    seq: i64,
+    item_id: String,
+    name: String,
+    /// Why they can't go back. Null when they can.
+    kept: Option<String>,
+}
+
+/// `GET /meals/{requestId}`: `requestId` as `eat` was sent it.
+pub async fn meal_source(
+    State(foods): State<Foods>,
+    Path(request_id): Path<String>,
+) -> Result<Json<Source>, Reply> {
+    foods
+        .db()
+        .read(move |tx, s| {
+            let Some(line) = ledger::receipt(tx, s, &request_id)? else {
+                return Ok(None);
+            };
+            let state = ledger::state(tx, s, &line)?;
+            Ok((!state.undone).then_some(Source {
+                seq: line.seq,
+                item_id: line.item_id,
+                name: state.name,
+                kept: state.kept,
+            }))
+        })
+        .await
+        .map_err(unavailable)?
+        .map(Json)
+        .ok_or_else(not_found)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Meal {

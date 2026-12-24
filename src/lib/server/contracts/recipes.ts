@@ -299,6 +299,7 @@ export const CookReceipt = Schema.Struct({
 		Schema.Struct({
 			position: Schema.Number,
 			line: Schema.String,
+			itemId: Schema.String,
 			itemName: Schema.String,
 			deducted: Schema.Number,
 			unit: Schema.String,

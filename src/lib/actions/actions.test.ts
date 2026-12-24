@@ -98,7 +98,7 @@ const samples: Record<
 		input: { recipeId: 'pollo-guisado', servingsEaten: 1, deductPantry: false },
 		method: 'POST',
 		path: /^\/v1\/cooking\/recipes\/pollo-guisado\/complete$/,
-		body: ['requestId', 'servingsEaten', 'deductPantry', 'day']
+		body: ['requestId', 'servingsEaten', 'deductPantry']
 	},
 	remove_body_weight: { input: { id: 'w1' }, method: 'DELETE', path: /^\/v1\/body\/weight\/w1$/ },
 	restore_body_weight: {

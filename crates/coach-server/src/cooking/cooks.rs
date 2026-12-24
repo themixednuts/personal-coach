@@ -8,6 +8,7 @@
 //! - `POST /recipes/{id}/complete {requestId, servingsEaten?, deductPantry?, day?, again?}` →
 //!   logs the meal when its nutrition is known and takes its ingredients out of the kitchen.
 //!   `requestId` is the cook's id when it was started. Sending it again gives the same receipt.
+//!   Without a `day` it is today's, and a resend after midnight still the day it was saved for.
 //!   409 `cookedAlready` when the recipe was just cooked: `again: true` records a second one.
 //! - `GET /cooks/{id}` → what it took, and what of that can go back.
 //! - `POST /cooks/{id}/undo` → takes the meal out of the diary and puts back exactly what it
@@ -452,23 +453,26 @@ pub async fn complete(
     let servings_eaten = f64::from(servings_eaten_hundredths) / 100.0;
     let deduct_pantry = input.deduct_pantry.unwrap_or(true);
     let day = match input.day.as_deref().map(str::trim) {
-        None | Some("") => today().to_string(),
-        Some(raw) if raw.len() == 10 && raw.parse::<jiff::civil::Date>().is_ok() => raw.to_owned(),
+        None | Some("") => None,
+        Some(raw) if raw.len() == 10 && raw.parse::<jiff::civil::Date>().is_ok() => {
+            Some(raw.to_owned())
+        }
         Some(_) => return Err(invalid("Choose a valid diary day (YYYY-MM-DD).")),
     };
-    let request = CompleteRequest {
-        recipe_id: id.clone(),
-        servings_eaten_hundredths,
-        deduct_pantry,
-        day: day.clone(),
-    };
-    let request_body =
-        serde_json::to_string(&request).map_err(|error| unavailable(error.into()))?;
     let (cook_id, again) = (input.request_id, input.again);
 
     let outcome = db
         .write(move |tx, s| {
             let started = find(tx, s, &cook_id)?;
+            let day = day
+                .or_else(|| started.as_ref().and_then(|row| row.day.clone()))
+                .unwrap_or_else(|| today().to_string());
+            let request_body = serde_json::to_string(&CompleteRequest {
+                recipe_id: id.clone(),
+                servings_eaten_hundredths,
+                deduct_pantry,
+                day: day.clone(),
+            })?;
             if let Some(row) = &started
                 && let Some(receipt) = receipt(row)
             {

@@ -556,7 +556,6 @@ const handlers = {
 				requestId: input.requestId ?? id(),
 				servingsEaten: input.servingsEaten,
 				deductPantry: input.deductPantry,
-				day: today(),
 				...(input.again ? { again: true } : {})
 			}),
 			(receipt) => ({
