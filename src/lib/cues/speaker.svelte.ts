@@ -8,6 +8,7 @@
  * - the last cue is also written to a polite live region.
  * Unsupported browsers change nothing: the toggle explains and nothing is spoken.
  */
+import { keepAwake } from './awake.svelte.js';
 import type { CueId } from './templates.js';
 
 const key = 'coach-cues';
@@ -25,7 +26,7 @@ export const cues = $state<{
 });
 
 let voice: SpeechSynthesisVoice | null = null;
-let wake: { release: () => Promise<void> } | null = null;
+let letSleep: (() => void) | null = null;
 
 function pickVoice() {
 	const voices = speechSynthesis.getVoices();
@@ -51,25 +52,21 @@ export function setUpCues() {
 	pickVoice();
 	speechSynthesis.addEventListener('voiceschanged', pickVoice);
 	cues.on = !!voice && localStorage.getItem(key) === 'on';
-	void keepAwake();
+	stayAwake();
 	return () => {
 		speechSynthesis.removeEventListener('voiceschanged', pickVoice);
 		speechSynthesis.cancel();
-		void wake?.release();
-		wake = null;
+		letSleep?.();
+		letSleep = null;
 	};
 }
 
-async function keepAwake() {
-	const lock = (
-		navigator as Navigator & {
-			wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
-		}
-	).wakeLock;
-	if (cues.on && lock && !wake) wake = await lock.request('screen').catch(() => null);
-	if (!cues.on && wake) {
-		await wake.release().catch(() => {});
-		wake = null;
+/** The screen stays on while cues are. */
+function stayAwake() {
+	if (cues.on) letSleep ??= keepAwake();
+	else {
+		letSleep?.();
+		letSleep = null;
 	}
 }
 
@@ -78,7 +75,7 @@ export function toggleCues() {
 	cues.on = !cues.on;
 	localStorage.setItem(key, cues.on ? 'on' : 'off');
 	if (!cues.on) speechSynthesis.cancel();
-	void keepAwake();
+	stayAwake();
 }
 
 /**

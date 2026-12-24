@@ -58,6 +58,7 @@ describe('speaker', () => {
 		});
 		Object.assign(globalThis, {
 			window: globalThis,
+			document: Object.assign(new EventTarget(), { visibilityState: 'visible' }),
 			localStorage: {
 				getItem: (k: string) => store.get(k) ?? null,
 				setItem: (k: string, v: string) => store.set(k, v)
