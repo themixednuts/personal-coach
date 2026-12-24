@@ -186,6 +186,13 @@
 	const keepDraft = () => sessionStorage.setItem(draftKey, JSON.stringify({ eaten, deduct }));
 	/** No answer: it may have been saved. The same press again is the same request. */
 	let unanswered = $state(false);
+	/** The receipt takes the place of the open sheet. */
+	const showReceipt = (href: string) => goto(href, { invalidateAll: true, replaceState: true, state: here.state });
+	function seeReceipt(event: MouseEvent, href: string) {
+		if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
+		event.preventDefault();
+		void showReceipt(href);
+	}
 	const complete: SubmitFunction = ({ cancel }) => {
 		if (saving) return cancel();
 		saving = true;
@@ -193,8 +200,7 @@
 		return async ({ result, update }) => {
 			if (result.type === 'redirect') {
 				sessionStorage.removeItem(draftKey);
-				// The receipt takes the place of the open sheet.
-				await goto(result.location, { invalidateAll: true, replaceState: true, state: here.state });
+				await showReceipt(result.location);
 				showToast('Saved. Enjoy.');
 				await tick();
 				toDiary?.focus();
@@ -391,7 +397,7 @@
 			</p>
 			{#if already}
 				<p class="pc-callout" role="alert">You recorded cooking this {dayTime(already.at)}.</p>
-				<a class="pc-btn pc-btn--lg pc-btn--primary" href={already.href}>See that one</a>
+				<a class="pc-btn pc-btn--lg pc-btn--primary" href={already.href} onclick={(event) => seeReceipt(event, already.href)}>See that one</a>
 				<button class="pc-btn pc-btn--lg" name="again" value="1" disabled={saving}>I cooked it again</button>
 			{:else}
 				{#if unanswered}<p class="error" role="alert">No answer. Save again: it won't be recorded twice.</p>
