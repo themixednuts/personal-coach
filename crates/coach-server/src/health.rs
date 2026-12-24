@@ -1,4 +1,4 @@
-//! Apple Health under `/v1/health`: what the iPhone's Shortcuts app sends (`import`), the
+//! Apple Health under `/v1/health`: what an iPhone sends (`import`), the
 //! workouts among it (`workouts`), and the iPhone app's link state and permission preferences
 //! (`/status`).
 //!

@@ -26,8 +26,9 @@ use serde_json::json;
 
 use super::{Imported, invalid, no_store, unavailable};
 use crate::storage::{
-    CoachDb, DbResult, InsertHealthWorkout, Schema, SelectHealthWorkout, SelectTrainingSet,
-    SelectWorkoutSession, Tx, UpdateHealthWorkout, now, nullable, set_nullable, time_text,
+    CoachDb, DbResult, InsertHealthSample, InsertHealthWorkout, Schema, SelectHealthSample,
+    SelectHealthWorkout, SelectTrainingSet, SelectWorkoutSession, Tx, UpdateHealthWorkout, now,
+    nullable, set_nullable, time_text,
 };
 
 const LONGEST_RANGE: SignedDuration = SignedDuration::from_hours(400 * 24);
@@ -43,7 +44,8 @@ pub fn routes(db: CoachDb) -> Router {
 // ---- Import ----
 
 /// Stores one workout, known by Apple Health's identifier. A later copy can fill in or correct
-/// a measure, but one that arrives without it doesn't erase it.
+/// a measure, but one that arrives without it doesn't erase it. A copy that was on its way when
+/// Apple Health said the workout was deleted adds nothing.
 pub fn import(tx: &Tx<'_>, s: Schema, reading: WorkoutReading) -> DbResult<Imported> {
     let table = s.health_workout;
     let started_at = time_text(reading.started_at);
@@ -54,6 +56,9 @@ pub fn import(tx: &Tx<'_>, s: Schema, reading: WorkoutReading) -> DbResult<Impor
         .r#where(eq(table.external_id, &reading.id))
         .get()?;
     let Some(row) = existing else {
+        if deleted_there(tx, s, &reading.id)? {
+            return Ok(Imported::Late);
+        }
         tx.insert(table)
             .values([InsertHealthWorkout::new(
                 uuid::Uuid::new_v4().to_string(),
@@ -64,6 +69,7 @@ pub fn import(tx: &Tx<'_>, s: Schema, reading: WorkoutReading) -> DbResult<Impor
             )
             .with_active_kcal(nullable(reading.active_kcal))
             .with_avg_bpm(nullable(reading.avg_bpm))
+            .with_max_bpm(nullable(reading.max_bpm))
             .with_distance_m(nullable(reading.distance_m))
             .with_source_name(nullable(reading.source))])
             .execute()?;
@@ -74,6 +80,7 @@ pub fn import(tx: &Tx<'_>, s: Schema, reading: WorkoutReading) -> DbResult<Impor
     }
     let active_kcal = reading.active_kcal.or(row.active_kcal);
     let avg_bpm = reading.avg_bpm.or(row.avg_bpm);
+    let max_bpm = reading.max_bpm.or(row.max_bpm);
     let distance_m = reading.distance_m.or(row.distance_m);
     let source_name = reading.source.or_else(|| row.source_name.clone());
     if (
@@ -82,6 +89,7 @@ pub fn import(tx: &Tx<'_>, s: Schema, reading: WorkoutReading) -> DbResult<Impor
         &ended_at,
         active_kcal,
         avg_bpm,
+        max_bpm,
         distance_m,
         &source_name,
     ) == (
@@ -90,6 +98,7 @@ pub fn import(tx: &Tx<'_>, s: Schema, reading: WorkoutReading) -> DbResult<Impor
         &row.ended_at,
         row.active_kcal,
         row.avg_bpm,
+        row.max_bpm,
         row.distance_m,
         &row.source_name,
     ) {
@@ -103,6 +112,7 @@ pub fn import(tx: &Tx<'_>, s: Schema, reading: WorkoutReading) -> DbResult<Impor
                 .with_ended_at(ended_at)
                 .with_active_kcal(set_nullable(active_kcal))
                 .with_avg_bpm(set_nullable(avg_bpm))
+                .with_max_bpm(set_nullable(max_bpm))
                 .with_distance_m(set_nullable(distance_m))
                 .with_source_name(set_nullable(source_name))
                 .with_updated_at(now()),
@@ -110,6 +120,35 @@ pub fn import(tx: &Tx<'_>, s: Schema, reading: WorkoutReading) -> DbResult<Impor
         .r#where(eq(table.id, row.id))
         .execute()?;
     Ok(Imported::Updated)
+}
+
+/// Takes out a workout that was deleted in Apple Health, and says whether one was showing. A
+/// session logged in Train at the same time isn't touched: it only loses what the watch measured.
+pub fn forget(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<bool> {
+    if deleted_there(tx, s, id)? {
+        return Ok(false);
+    }
+    tx.insert(s.health_sample)
+        .values([InsertHealthSample::new(id).with_deleted_at(nullable(Some(now())))])
+        .execute()?;
+    let table = s.health_workout;
+    let row: Option<SelectHealthWorkout> = tx
+        .select(())
+        .from(table)
+        .r#where(eq(table.external_id, id))
+        .get()?;
+    let Some(row) = row else { return Ok(false) };
+    tx.delete(table).r#where(eq(table.id, row.id)).execute()?;
+    Ok(row.deleted_at.is_none())
+}
+
+fn deleted_there(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<bool> {
+    let sample: Option<SelectHealthSample> = tx
+        .select(())
+        .from(s.health_sample)
+        .r#where(eq(s.health_sample.id, id))
+        .get()?;
+    Ok(sample.is_some_and(|sample| sample.deleted_at.is_some()))
 }
 
 // ---- The same workout in Train ----
@@ -201,6 +240,7 @@ struct WorkoutView {
     ended_at: String,
     active_kcal: Option<u32>,
     avg_bpm: Option<u32>,
+    max_bpm: Option<u32>,
     distance_m: Option<u32>,
     source_name: Option<String>,
     /// The Train session it covers, when there is one.
@@ -253,6 +293,7 @@ async fn list(State(db): State<CoachDb>, Query(range): Query<Range>) -> Response
                         ended_at: row.ended_at,
                         active_kcal: row.active_kcal,
                         avg_bpm: row.avg_bpm,
+                        max_bpm: row.max_bpm,
                         distance_m: row.distance_m,
                         source_name: row.source_name,
                     }

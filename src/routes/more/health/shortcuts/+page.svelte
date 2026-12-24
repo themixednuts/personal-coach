@@ -1,36 +1,19 @@
 <script lang="ts">
 	/**
-	 * Settings > Apple Health: what the iPhone's Shortcuts app last sent and when, and the steps to
-	 * set it up by hand. iOS only installs a ready-made shortcut that was signed on a Mac.
+	 * Settings > Apple Health > Shortcuts: the steps to send it with Apple's Shortcuts app, for whoever
+	 * would rather not install another. iOS only installs a ready-made shortcut that was signed on a
+	 * Mac, so it is built by hand.
 	 *
 	 * The labels are the ones iOS 26 shows. The steps ask for as little typing as they can: the
 	 * field names, and three things to paste.
 	 */
-	import { ChevronRight, Dumbbell, KeyRound, Scale } from '@lucide/svelte';
-	import { dayTime } from '#lib/dates.js';
-	import { lastUsed } from '#lib/devices.js';
-	import { latestProblem, type Received } from '#lib/health.js';
-	import { ago } from '#lib/money/labels.js';
+	import ImportAddress from '#lib/health/ImportAddress.svelte';
 	import CopyText from '#lib/ui/CopyText.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
-	import { unfolded } from '#lib/ui/unfolded.js';
 	import type { PageProps } from './$types.js';
 
 	let { data }: PageProps = $props();
 
-	const kinds = [
-		{ kind: 'weight', name: 'Weight', one: 'weight', many: 'weights', where: '/train/body', icon: Scale },
-		{ kind: 'workout', name: 'Workouts', one: 'workout', many: 'workouts', where: '/train/history', icon: Dumbbell }
-	] as const;
-	const receipt = (kind: Received['kind']) => data.received?.find((r) => r.kind === kind) ?? null;
-
-	// The browser's own address is the one the phone can reach; behind a proxy the server's may not be.
-	let origin = $state<string | null>(null);
-	$effect(() => {
-		origin = location.origin;
-	});
-	const address = $derived(`${origin ?? data.origin}/v1/health/import`);
-	const reachable = $derived(/^https:\/\/(?!localhost|127\.|\[)/.test(address));
 	const weightFields = [
 		['type', 'Type the word Weight'],
 		['value', 'Health Samples, then Value'],
@@ -51,7 +34,7 @@
 	] as const;
 </script>
 
-<svelte:head><title>Apple Health · Settings</title></svelte:head>
+<svelte:head><title>Shortcuts · Apple Health</title></svelte:head>
 
 {#snippet fields(rows: readonly (readonly [string, string])[])}
 	<dl class="fields">
@@ -62,79 +45,18 @@
 {/snippet}
 
 <div class="page narrow">
-	<PageHeader title="Apple Health" back={{ href: '/more', label: 'Settings' }} />
-
-	<section aria-labelledby="arrived-h">
-		<div class="pc-sh"><h2 class="pc-sh__title" id="arrived-h">What arrived</h2></div>
-		{#if data.received}
-			<ul class="pc-card is-flush pc-list">
-				{#each kinds as { kind, name, one, many, where, icon: Icon } (kind)}
-					{@const last = receipt(kind)}
-					{@const problem = last && latestProblem(last)}
-					<li>
-						<a class="pc-row top" href={where}>
-							<span class="pc-row__lead"><Icon size={20} aria-hidden="true" /></span>
-							<span class="pc-row__body">
-								<span class="pc-row__title">{name}</span>
-								{#if last}
-									<span class="pc-row__sub">Last received {ago(last.receivedAt, data.now)}, {dayTime(last.receivedAt)}</span>
-									<span class="pc-row__meta">Through {last.sender ?? 'this web app'}{problem ? '' : `: ${last.answer}`}</span>
-									<span class="pc-row__meta">
-										{last.kept
-											? `${last.kept} ${last.kept === 1 ? one : many} here from Apple Health${last.newestAt ? `, newest ${dayTime(last.newestAt)}` : ''}`
-											: `No ${many} here from Apple Health`}
-									</span>
-									{#if problem}<span class="pc-error">Last run: {problem}</span>{/if}
-								{:else}
-									<span class="pc-row__sub">Nothing received yet</span>
-								{/if}
-							</span>
-							<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
-						</a>
-					</li>
-				{/each}
-			</ul>
-		{:else}
-			<div class="pc-card">
-				<p class="pc-callout">Your coach server didn't answer, so what arrived is unknown. <a href="/more/health" data-sveltekit-reload>Try again</a></p>
-			</div>
-		{/if}
-		<p class="pc-section-note">
-			This comes through the Shortcuts app on your iPhone, and only when a shortcut runs. Apple Health can have newer data that hasn't been
-			sent. Nothing is sent back to Apple Health.
-		</p>
-	</section>
-
-	<section aria-labelledby="key-h">
-		<div class="pc-sh"><h2 class="pc-sh__title" id="key-h">Key</h2></div>
-		<div class="pc-card is-flush">
-			<a class="pc-row" href="/more/devices#key">
-				<span class="pc-row__lead"><KeyRound size={20} aria-hidden="true" /></span>
-				<span class="pc-row__body">
-					{#if !data.keys}
-						<span class="pc-row__title">Couldn't check</span>
-					{:else if data.keys.length}
-						<span class="pc-row__title">{data.keys.length === 1 ? 'One key' : `${data.keys.length} keys`}</span>
-						{#each data.keys as key (key.id)}<span class="pc-row__sub">{lastUsed(key, data.now)}</span>{/each}
-					{:else}
-						<span class="pc-row__title">No key yet</span>
-						<span class="pc-row__sub">You create one during the steps below</span>
-					{/if}
-				</span>
-				<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
-			</a>
-		</div>
-	</section>
+	<PageHeader title="Shortcuts" back={{ href: '/more/health', label: 'Apple Health' }} />
 
 	<section aria-labelledby="setup-h">
 		<div class="pc-sh"><h2 class="pc-sh__title" id="setup-h">Set it up on your iPhone</h2></div>
 		<div class="pc-card stack">
 			<p class="pc-callout">
-				Open this page on the iPhone, with Tailscale on, so you can copy from it. You build the shortcut once, by hand. The names below are
+				This sends weight without another app, but takes longer to set up than <a href="/more/health">the free app</a>. Open this page on the
+				iPhone, with Tailscale on, so you can copy from it. You build the shortcut once, by hand. The names below are
 				the ones iOS 26 uses; a newer iOS may word some differently.
 			</p>
 
-			<details id="weight" {...unfolded(!receipt('weight'))}>
+			<details id="weight" open>
 				<summary><span class="pc-headline">1. Weight</span></summary>
 				<ol class="steps">
 					<li>Open <b>Shortcuts</b>, tap <b>+</b> and name it <b>Send weight</b>.</li>
@@ -144,16 +66,12 @@
 					</li>
 					<li>
 						Add the action <b>Get Contents of URL</b> and paste this address as the URL:
-						{#if reachable}
-							<CopyText label="address" text={address} />
-						{:else}
-							<span class="note">Open this page on your iPhone to see the address. The one this browser uses ({address}) only works on this computer.</span>
-						{/if}
+						<ImportAddress served={data.origin} />
 					</li>
 					<li>
 						Open that action's details with its arrow. Set Method to <b>POST</b>. Under Headers, add one. Its key is:
 						<CopyText label="header name" text="Authorization" />
-						For its value, <a href="/more/devices#key">create a key</a> and paste it.
+						For its value, <a href="/more/health#key">create a key</a> and paste it.
 					</li>
 					<li>
 						Set Request Body to <b>JSON</b> and add these as Text fields. To fill one, tap it and pick <b>Health Samples</b> above the
@@ -201,7 +119,10 @@
 					<li>Choose <b>Run Immediately</b>, then pick <b>Send weight</b>.</li>
 					<li>Do the same for <b>Send workouts</b>.</li>
 				</ol>
-				<p class="pc-callout">Sending the same data again changes nothing, so it can run as often as you like.</p>
+				<p class="pc-callout">
+					Sending the same data again changes nothing, so it can run as often as you like. Deleting something in Apple Health doesn't remove it
+					here this way.
+				</p>
 			</details>
 
 			<details id="trouble">
@@ -228,7 +149,7 @@
 					<div>
 						<dt>“Personal Coach doesn't know this key”</dt>
 						<dd>
-							The key was removed or not pasted whole. <a href="/more/devices#key">Create a new one</a> and paste it in, with the word Bearer.
+							The key was removed or not pasted whole. <a href="/more/health#key">Create a new one</a> and paste it in, with the word Bearer.
 						</dd>
 					</div>
 					<div>
@@ -239,36 +160,16 @@
 			</details>
 		</div>
 	</section>
-
-	<section aria-labelledby="know-h">
-		<div class="pc-sh"><h2 class="pc-sh__title" id="know-h">Good to know</h2></div>
-		<ul class="pc-card know">
-			<li>A weight or workout you remove here stays removed, even when it's sent again. Apple Health keeps its own copy.</li>
-			<li>Deleting something in Apple Health doesn't remove it here.</li>
-			<li>A workout you also logged in Train shows with that session and counts once.</li>
-		</ul>
-	</section>
 </div>
 
 <style>
 	.narrow {
 		max-width: 42rem;
 	}
-	section + section {
-		margin-top: var(--space-6);
-	}
 	.stack {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-3);
-	}
-	.top {
-		align-items: flex-start;
-	}
-	.pc-error {
-		display: block;
-		margin-top: var(--space-1);
-		overflow-wrap: anywhere;
 	}
 	details {
 		padding-top: var(--space-3);
@@ -296,14 +197,6 @@
 	}
 	.steps :global(.copy) {
 		margin-block: var(--space-2);
-	}
-	.note {
-		display: block;
-		margin-top: var(--space-1);
-		color: var(--ink-2);
-		font-size: 14px;
-		line-height: 20px;
-		overflow-wrap: anywhere;
 	}
 	.fields,
 	.trouble {
@@ -333,14 +226,5 @@
 		font-size: 14px;
 		line-height: 20px;
 		font-weight: 600;
-	}
-	.know {
-		display: grid;
-		gap: var(--space-2);
-		padding-left: calc(var(--space-4) + var(--space-5));
-		list-style: disc;
-		color: var(--ink-2);
-		font-size: 14px;
-		line-height: 20px;
 	}
 </style>

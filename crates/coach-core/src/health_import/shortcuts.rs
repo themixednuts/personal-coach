@@ -1,4 +1,4 @@
-//! Apple Health samples as the iPhone's Shortcuts app posts them, read into typed readings.
+//! Apple Health samples as a shortcut built in Apple's Shortcuts app posts them.
 //!
 //! One request holds one kind of sample. Every field is a column: Shortcuts turns a list placed
 //! in a text field into one line per sample, so `"value": "81.4\n81.2"` is two samples. A single
@@ -11,195 +11,42 @@
 //!   "kcal": 312, "bpm": 141, "distance": "5.2 km", "source": "Apple Watch" }
 //! ```
 //!
-//! Nothing is guessed. A date needs its time and offset, a weight needs its unit, and a number
-//! that reads two ways (`1,234`) is refused with the reason. In an optional field the value is
-//! left out instead, and the report says so.
-//!
-//! To take another type: add a `Kind`, its reading and its `read_*` function here, and where it
-//! is stored in coach-server's `health::import`.
+//! A date needs its time and offset, a weight needs its unit, and a number that reads two ways
+//! (`1,234`) is refused with the reason. In an optional field the value is left out instead, and
+//! the report says so.
 
 use std::collections::{BTreeMap, HashMap};
 
-use jiff::{SignedDuration, Timestamp, civil, fmt::rfc2822};
+use jiff::{Timestamp, civil, fmt::rfc2822};
 use serde_json::{Map, Value};
 
-use crate::body::{parse_weight_kg, parse_weight_lb};
+use super::{
+    Batch, CLOCK_SLACK, DATE_FIX, Kind, MOST_BPM, MOST_KCAL, MOST_METRES, Readings, Refusal,
+    Unreadable, WeightReading, WorkoutReading, body_weight, identifier, possible, quoted, span,
+    whole, words,
+};
 
 pub const MAX_SAMPLES: usize = 1000;
-/// How far ahead of the server a phone's clock may be.
-const CLOCK_SLACK: SignedDuration = SignedDuration::from_mins(5);
-const LONGEST_WORKOUT: SignedDuration = SignedDuration::from_hours(7 * 24);
 const KCAL_PER_KJ: f64 = 1.0 / 4.184;
-/// Refusals spelled out in a report; a phone's notification has little room.
-const REASONS_SHOWN: usize = 3;
-const DATE_FIX: &str = "In the shortcut, set the date's format to ISO 8601 and turn on its time.";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Kind {
-    Weight,
-    Workout,
-}
-
-impl Kind {
-    pub const ALL: [Self; 2] = [Self::Weight, Self::Workout];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Weight => "weight",
-            Self::Workout => "workout",
-        }
-    }
-
-    /// The `type` a shortcut sends, however it is capitalised.
-    fn sent(name: &str) -> Option<Self> {
-        match name.to_lowercase().as_str() {
-            "weight" | "body mass" => Some(Self::Weight),
-            "workout" | "workouts" => Some(Self::Workout),
-            _ => None,
-        }
-    }
-
-    fn fields(self) -> &'static [&'static str] {
-        match self {
-            Self::Weight => &["type", "value", "unit", "start", "source"],
-            Self::Workout => &[
-                "type", "id", "activity", "start", "end", "kcal", "bpm", "distance", "source",
-            ],
-        }
-    }
-
-    fn count(self, n: usize) -> String {
-        format!("{n} {}{}", self.as_str(), if n == 1 { "" } else { "s" })
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WeightReading {
-    pub measured_at: Timestamp,
-    pub weight_tenths_lb: u32,
-    pub source: Option<String>,
-}
-
-/// A measure that didn't arrive is `None`, never zero.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WorkoutReading {
-    /// Apple Health's own identifier.
-    pub id: String,
-    /// What Apple Health calls it ("Running").
-    pub activity: String,
-    pub started_at: Timestamp,
-    pub ended_at: Timestamp,
-    pub active_kcal: Option<u32>,
-    pub avg_bpm: Option<u32>,
-    pub distance_m: Option<u32>,
-    pub source: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Readings {
-    Weight(Vec<WeightReading>),
-    Workout(Vec<WorkoutReading>),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Refusal {
-    /// Its place in the request, from 1.
-    pub item: usize,
-    pub reason: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Batch {
-    pub kind: Kind,
-    pub readings: Readings,
-    pub refused: Vec<Refusal>,
-    /// Optional values that couldn't be read; their samples were kept without them.
-    pub left_out: Vec<String>,
-}
-
-/// A request that can't be read at all.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Unreadable {
-    pub kind: Option<Kind>,
-    pub reason: String,
-}
-
-/// What became of the readings that were accepted.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Counts {
-    pub added: usize,
-    /// Already here, and Apple Health now says something else.
-    pub updated: usize,
-    pub already_there: usize,
-    /// The owner removed these here, so they stay removed.
-    pub kept_removed: usize,
-}
-
-impl Counts {
-    pub fn accepted(&self) -> usize {
-        self.added + self.updated + self.already_there + self.kept_removed
-    }
-}
-
-// ---- The report ----
-
-/// The outcome in plain words, for the phone's screen.
-pub fn report(kind: Kind, counts: &Counts, refused: &[Refusal], left_out: &[String]) -> String {
-    let mut parts = Vec::new();
-    if counts.added > 0 {
-        parts.push(format!("{} added.", kind.count(counts.added)));
-    }
-    if counts.updated > 0 {
-        parts.push(format!("{} updated.", kind.count(counts.updated)));
-    }
-    if counts.already_there > 0 {
-        parts.push(format!(
-            "{} already there.",
-            kind.count(counts.already_there)
-        ));
-    }
-    if counts.kept_removed > 0 {
-        parts.push(format!(
-            "{} you removed earlier left out.",
-            kind.count(counts.kept_removed)
-        ));
-    }
-    if !refused.is_empty() {
-        let shown: Vec<String> = refused
-            .iter()
-            .take(REASONS_SHOWN)
-            .map(|refusal| {
-                let reason = refusal.reason.trim_end_matches(DATE_FIX).trim_end();
-                format!("Number {}: {reason}", refusal.item)
-            })
-            .collect();
-        parts.push(format!(
-            "{} refused. {}",
-            kind.count(refused.len()),
-            shown.join(" ")
-        ));
-        if refused.len() > REASONS_SHOWN {
-            parts.push(format!("And {} more.", refused.len() - REASONS_SHOWN));
-        }
-        // Once is enough, however many dates need it.
-        if refused
-            .iter()
-            .any(|refusal| refusal.reason.ends_with(DATE_FIX))
-        {
-            parts.push(DATE_FIX.to_owned());
-        }
-    }
-    parts.extend(left_out.iter().take(REASONS_SHOWN).cloned());
-    if left_out.len() > REASONS_SHOWN {
-        parts.push(format!(
-            "And {} more values left out.",
-            left_out.len() - REASONS_SHOWN
-        ));
-    }
-    parts.join(" ")
-}
-
 // ---- The request ----
+
+/// The `type` a shortcut sends, however it is capitalised.
+fn sent_kind(name: &str) -> Option<Kind> {
+    match name.to_lowercase().as_str() {
+        "weight" | "body mass" => Some(Kind::Weight),
+        "workout" | "workouts" => Some(Kind::Workout),
+        _ => None,
+    }
+}
+
+fn fields_of(kind: Kind) -> &'static [&'static str] {
+    match kind {
+        Kind::Weight => &["type", "value", "unit", "start", "source"],
+        Kind::Workout => &[
+            "type", "id", "activity", "start", "end", "kcal", "bpm", "distance", "source",
+        ],
+    }
+}
 
 #[derive(Clone, Debug)]
 enum Cell {
@@ -218,15 +65,6 @@ impl Cell {
             Self::Text(text) => text.clone(),
         }
     }
-}
-
-/// The value as a report quotes it.
-fn quoted(text: &str) -> String {
-    let mut short: String = text.chars().filter(|c| !c.is_control()).take(40).collect();
-    if text.chars().count() > 40 {
-        short.push('…');
-    }
-    format!("“{short}”")
 }
 
 fn column(name: &str, value: &Value) -> Result<Vec<Cell>, String> {
@@ -301,7 +139,7 @@ impl Columns {
 }
 
 /// Reads one request. `now` is the server's clock: a sample can't be from the future.
-pub fn read(body: &[u8], now: Timestamp) -> Result<Batch, Unreadable> {
+pub(super) fn read(body: &[u8], now: Timestamp) -> Result<Batch, Unreadable> {
     let unread = |reason: String| Unreadable { kind: None, reason };
     if body.trim_ascii().is_empty() {
         return Err(unread(
@@ -340,7 +178,7 @@ pub fn read(body: &[u8], now: Timestamp) -> Result<Batch, Unreadable> {
                 "The field “type” is missing. Send Weight or Workout.".into(),
             ));
         }
-        [one] => Kind::sent(one).ok_or_else(|| {
+        [one] => sent_kind(one).ok_or_else(|| {
             unread(format!(
                 "Personal Coach doesn't take {} from Apple Health yet, only Weight and Workout.",
                 quoted(one)
@@ -356,12 +194,12 @@ pub fn read(body: &[u8], now: Timestamp) -> Result<Batch, Unreadable> {
     };
     if let Some(name) = fields
         .keys()
-        .find(|name| !kind.fields().contains(&name.as_str()))
+        .find(|name| !fields_of(kind).contains(&name.as_str()))
     {
         return Err(unread(format!(
             "Personal Coach doesn't know the field {}. It takes {}.",
             quoted(name),
-            kind.fields().join(", ")
+            fields_of(kind).join(", ")
         )));
     }
 
@@ -399,6 +237,7 @@ pub fn read(body: &[u8], now: Timestamp) -> Result<Batch, Unreadable> {
     Ok(Batch {
         kind,
         readings,
+        deleted: Vec::new(),
         refused,
         left_out: columns.left_out,
     })
@@ -434,11 +273,11 @@ fn sort_out<T: PartialEq, K: Eq + std::hash::Hash>(
         match result {
             Ok(reading) if !clashes => readings.push(reading),
             Ok(_) => refused.push(Refusal {
-                item: index + 1,
+                which: format!("Number {}", index + 1),
                 reason: clash.to_owned(),
             }),
             Err(reason) => refused.push(Refusal {
-                item: index + 1,
+                which: format!("Number {}", index + 1),
                 reason,
             }),
         }
@@ -456,6 +295,7 @@ fn read_weights(columns: &mut Columns, now: Timestamp) -> Result<Sorted<WeightRe
         .map(|i| {
             let unit = units.as_ref().map(|units| units[i].text());
             Ok(WeightReading {
+                id: None,
                 measured_at: date(&starts[i].text(), now)?,
                 weight_tenths_lb: weight(&values[i], unit.as_deref().unwrap_or_default())?,
                 source: name(sources[i].as_ref(), 120),
@@ -489,25 +329,16 @@ fn read_workouts(columns: &mut Columns, now: Timestamp) -> Result<Sorted<Workout
     };
     let results = (0..columns.len)
         .map(|i| {
-            let started_at = date(&starts[i].text(), now)?;
-            let ended_at = date(&ends[i].text(), now)?;
-            if ended_at <= started_at {
-                return Err("It ends before it starts.".to_owned());
-            }
-            if ended_at.duration_since(started_at) > LONGEST_WORKOUT {
-                return Err("It lasts more than a week.".to_owned());
-            }
-            let id = ids[i].text();
-            if id.is_empty() || id.len() > 100 || id.chars().any(char::is_control) {
-                return Err("Its “id” isn't an Apple Health identifier.".to_owned());
-            }
+            let (started_at, ended_at) =
+                span(date(&starts[i].text(), now)?, date(&ends[i].text(), now)?)?;
             Ok(WorkoutReading {
-                id,
+                id: identifier(&ids[i].text())?,
                 activity: name(Some(&activities[i]), 80).ok_or("Its “activity” is empty.")?,
                 started_at,
                 ended_at,
                 active_kcal: keep(i, "energy", energy(kcals[i].as_ref())),
                 avg_bpm: keep(i, "heart rate", heart_rate(bpms[i].as_ref())),
+                max_bpm: None,
                 distance_m: keep(i, "distance", distance(distances[i].as_ref())),
                 source: name(sources[i].as_ref(), 120),
             })
@@ -523,17 +354,8 @@ fn read_workouts(columns: &mut Columns, now: Timestamp) -> Result<Sorted<Workout
 
 // ---- Values ----
 
-/// Collapsed whitespace, shortened to `max` characters; `None` when blank.
 fn name(cell: Option<&Cell>, max: usize) -> Option<String> {
-    let text = cell?.text();
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let text: String = words
-        .join(" ")
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(max)
-        .collect();
-    (!text.is_empty()).then_some(text)
+    words(&cell?.text(), max)
 }
 
 /// A moment, only from a format that says its time and offset: ISO 8601 or RFC 2822, both of
@@ -556,13 +378,7 @@ fn date(text: &str, now: Timestamp) -> Result<Timestamp, String> {
             format!("The date {date} has no time. {DATE_FIX}")
         });
     };
-    if at > now + CLOCK_SLACK {
-        return Err(format!("The date {} is in the future.", quoted(text)));
-    }
-    if at < Timestamp::UNIX_EPOCH {
-        return Err(format!("The date {} is before 1970.", quoted(text)));
-    }
-    Ok(at)
+    possible(at, text, now + CLOCK_SLACK)
 }
 
 /// Reads digits with any thousands and decimal marks. When one mark could be either, that's an
@@ -646,33 +462,7 @@ fn weight(value: &Cell, unit: &str) -> Result<u32, String> {
             quoted(unit)
         ));
     }
-    let unit = if own.is_empty() { unit } else { &own };
-    match unit.to_lowercase().as_str() {
-        "kg" => parse_weight_kg(amount),
-        "g" => parse_weight_kg(amount / 1000.0),
-        "lb" | "lbs" => parse_weight_lb(amount),
-        "st" => parse_weight_lb(amount * 14.0),
-        "" => return Err("The weight has no unit.".into()),
-        _ => {
-            return Err(format!(
-                "{} isn't a weight unit Personal Coach knows. It takes kg, g, lb or st.",
-                quoted(unit)
-            ));
-        }
-    }
-    .map_err(|_| format!("{} {unit} isn't a likely body weight.", value.text()))
-}
-
-/// A whole number of at least 1. Zero means nothing was measured.
-fn whole(amount: f64, most: f64, cell: &Cell) -> Result<Option<u32>, String> {
-    if amount == 0.0 {
-        return Ok(None);
-    }
-    let rounded = amount.round().max(1.0);
-    if !(amount > 0.0 && rounded <= most) {
-        return Err(format!("{} isn't likely.", quoted(&cell.text())));
-    }
-    Ok(Some(rounded as u32))
+    body_weight(amount, if own.is_empty() { unit } else { &own })
 }
 
 fn unknown_unit(unit: &str) -> String {
@@ -689,7 +479,7 @@ fn energy(cell: Option<&Cell>) -> Result<Option<u32>, String> {
         "kJ" => amount * KCAL_PER_KJ,
         _ => return Err(unknown_unit(&unit)),
     };
-    whole(kcal, 30_000.0, cell)
+    whole(kcal, MOST_KCAL, &cell.text())
 }
 
 /// Beats per minute. The field is named for its unit, so a bare number is bpm.
@@ -697,7 +487,7 @@ fn heart_rate(cell: Option<&Cell>) -> Result<Option<u32>, String> {
     let Some(cell) = cell else { return Ok(None) };
     let (amount, unit) = measure(cell)?;
     match unit.to_lowercase().as_str() {
-        "" | "bpm" | "count/min" => whole(amount, 300.0, cell),
+        "" | "bpm" | "count/min" => whole(amount, MOST_BPM, &cell.text()),
         _ => Err(unknown_unit(&unit)),
     }
 }
@@ -716,7 +506,7 @@ fn distance(cell: Option<&Cell>) -> Result<Option<u32>, String> {
         "" => return Err(format!("{} has no unit.", quoted(&cell.text()))),
         _ => return Err(unknown_unit(&unit)),
     };
-    whole(metres, 2_000_000.0, cell)
+    whole(metres, MOST_METRES, &cell.text())
 }
 
 #[cfg(test)]
@@ -975,33 +765,5 @@ mod tests {
                 .reason
                 .contains("isn't JSON")
         );
-    }
-
-    #[test]
-    fn the_report_is_plain_words() {
-        let counts = Counts {
-            added: 1,
-            already_there: 4,
-            kept_removed: 1,
-            ..Counts::default()
-        };
-        let refused: Vec<Refusal> = (1..=5)
-            .map(|item| Refusal {
-                item,
-                reason: "The weight has no unit.".into(),
-            })
-            .collect();
-        assert_eq!(
-            report(Kind::Weight, &counts, &refused[..1], &[]),
-            "1 weight added. 4 weights already there. 1 weight you removed earlier left out. \
-             1 weight refused. Number 1: The weight has no unit."
-        );
-        assert!(report(Kind::Weight, &counts, &refused, &[]).ends_with("And 2 more."));
-
-        let dates = batch(&json!({
-            "type": "Weight", "value": "81\n82", "unit": "kg\nkg", "start": "2026-12-05\n2026-12-04",
-        }));
-        let said = report(Kind::Weight, &Counts::default(), &dates.refused, &[]);
-        assert_eq!(said.matches(DATE_FIX).count(), 1, "{said}");
     }
 }

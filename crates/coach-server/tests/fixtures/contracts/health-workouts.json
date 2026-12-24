@@ -7,9 +7,22 @@
       "distanceM": 1500,
       "endedAt": "2031-03-12T12:10:00.000Z",
       "id": "00000000-0000-4000-8000-000000000001",
+      "maxBpm": null,
       "sessionId": "00000000-0000-4000-8000-000000000002",
       "sourceName": "Pretend Watch",
       "startedAt": "2031-03-12T11:29:00.000Z"
+    },
+    {
+      "activeKcal": 302,
+      "activity": "Pretend Running",
+      "avgBpm": 141,
+      "distanceM": 5200,
+      "endedAt": "2031-03-11T12:30:00.000Z",
+      "id": "00000000-0000-4000-8000-000000000003",
+      "maxBpm": 167,
+      "sessionId": null,
+      "sourceName": "Pretend Watch",
+      "startedAt": "2031-03-11T12:00:00.000Z"
     },
     {
       "activeKcal": null,
@@ -17,7 +30,8 @@
       "avgBpm": null,
       "distanceM": null,
       "endedAt": "2031-03-10T23:31:00.000Z",
-      "id": "00000000-0000-4000-8000-000000000003",
+      "id": "00000000-0000-4000-8000-000000000004",
+      "maxBpm": null,
       "sessionId": null,
       "sourceName": null,
       "startedAt": "2031-03-10T23:00:00.000Z"

@@ -13,7 +13,7 @@
 	/**
 	 * Train · Body (StBody / StBodyLinked): the weight trend and readings from `/v1/body/weight`,
 	 * Log weight (StWeigh), and what Apple Health may share (StHealthSheet, `/v1/health/status`).
-	 * Weight can arrive through the iPhone's Shortcuts app (Settings > Apple Health). Linking happens
+	 * Weight can arrive from Apple Health on an iPhone (Settings > Apple Health). Linking happens
 	 * in the iPhone app; the web saves the choices for it.
 	 */
 	let { data, form }: PageProps = $props();
@@ -207,7 +207,7 @@
 	<section aria-labelledby="health-h">
 		<div class="pc-sh">
 			<h2 class="pc-sh__title" id="health-h">Apple Health</h2>
-			{#if health?.linked}<span class="pc-pill pc-pill--good">Connected</span>{:else if data.weightReceivedAt}<span class="pc-pill pc-pill--good">Through Shortcuts</span>{:else}<span class="pc-pill">Not linked</span>{/if}
+			{#if health?.linked}<span class="pc-pill pc-pill--good">Connected</span>{:else if data.weightReceivedAt}<span class="pc-pill pc-pill--good">Receiving</span>{:else}<span class="pc-pill">Not linked</span>{/if}
 		</div>
 		<div class="pc-card">
 			<div class="intro">
@@ -223,13 +223,12 @@
 					{:else if data.weightReceivedAt}
 						<p class="pc-headline">Weight from your iPhone</p>
 						<p class="pc-callout">
-							Last received {dayTime(data.weightReceivedAt)},
-							through the Shortcuts app.
+							Last received {dayTime(data.weightReceivedAt)}.
 						</p>
 					{:else}
 						<p class="pc-headline">Bring in Apple Health</p>
 						<p class="pc-callout">
-							The Shortcuts app on your iPhone can send your weight here, and Apple Watch workouts with one more app.
+							A free app on your iPhone can send your weight and Apple Watch workouts here.
 						</p>
 					{/if}
 				</div>

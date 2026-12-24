@@ -1,5 +1,5 @@
-//! The requests Apple's Shortcuts app makes, through the whole server: its headers, its text
-//! columns and its plain-text answers.
+//! The requests an iPhone makes, through the whole server: the pages Actually Free Health Data
+//! sends, and a shortcut's text columns. Each with its own headers.
 
 use axum::{
     body::{Body, to_bytes},
@@ -124,6 +124,58 @@ impl World {
             .await
     }
 
+    /// As Actually Free Health Data sends it, through `tailscale serve`.
+    async fn app(&self, key: &str, body: &str) -> (u16, String) {
+        let headers = [
+            ("host", "coach.tail1234.ts.net"),
+            ("x-forwarded-for", "100.64.0.9"),
+            ("x-forwarded-proto", "https"),
+            ("tailscale-user-login", "owner@example.com"),
+            ("content-type", "application/json"),
+            ("accept", "*/*"),
+            ("accept-encoding", "gzip, deflate, br"),
+            ("user-agent", "ActuallyFreeHealthData/1.0.0 (1)"),
+            ("authorization", key),
+        ];
+        self.send(
+            "POST",
+            "/v1/health/import",
+            &headers,
+            body.as_bytes().to_vec(),
+        )
+        .await
+    }
+
+    /// What Settings copies for the app's Authorization header.
+    async fn header(&self) -> String {
+        format!("Bearer {}", self.key().await)
+    }
+
+    async fn page(&self, key: &str, page: &Value) -> String {
+        let (status, said) = self.app(key, &page.to_string()).await;
+        assert_eq!(status, 200, "{said}");
+        said
+    }
+
+    async fn workouts(&self) -> Vec<Value> {
+        let range = format!(
+            "/v1/health/workouts?from={}&to={}",
+            time_text(ago(24 * 60)),
+            time_text(ago(-1))
+        );
+        let (_, list) = self.owner("GET", &range, None).await;
+        list["workouts"].as_array().unwrap().clone()
+    }
+
+    async fn received(&self) -> Value {
+        self.owner("GET", "/v1/health/received", None).await.1
+    }
+
+    async fn remove(&self, path: &str, row: &Value) {
+        let path = format!("{path}/{}", row["id"].as_str().unwrap());
+        assert_eq!(self.owner("DELETE", &path, None).await.0, 204);
+    }
+
     async fn weights(&self) -> Vec<Value> {
         let (_, list) = self.owner("GET", "/v1/body/weight", None).await;
         list["entries"].as_array().unwrap().clone()
@@ -219,8 +271,8 @@ fn good_samples_land_and_unclear_ones_say_why() {
             .await;
         let said: Value = serde_json::from_str(&said).unwrap();
         assert_eq!(
-            (&said["added"], &said["refused"][1]["item"]),
-            (&json!(0), &json!(2))
+            (&said["added"], &said["refused"][1]["which"]),
+            (&json!(0), &json!("Number 2"))
         );
     });
 }
@@ -235,7 +287,7 @@ fn requests_that_cant_be_read_get_plain_words() {
             ("", 422, "Nothing was sent"),
             ("Type=Weight&Value=81.4", 422, "Request Body to JSON"),
             (r#"{"Type":"Steps"}"#, 422, "only Weight and Workout"),
-            (&" ".repeat(MAX_BODY + 1), 413, "Lower the limit"),
+            (&" ".repeat(MAX_BODY + 1), 413, "lower the limit"),
         ] {
             let (answered, said) = world.shortcut(&key, "POST", path, body).await;
             assert_eq!(answered, status, "{said}");
@@ -303,12 +355,9 @@ fn an_apple_health_key_reaches_nothing_else() {
     });
 }
 
-#[test]
-fn a_watch_workout_joins_the_train_session_it_covers() {
-    on_a_big_stack(|| async {
-        let world = world("workout").await;
-        let key = world.key().await;
-        // A session in Train, from now until its one set.
+impl World {
+    /// A finished session in Train, from now until its one set. Answers with its id.
+    async fn train(&self) -> String {
         let plan = json!({
             "version": 0, "goal": "muscleGrowth", "experience": "intermediate",
             "daysPerWeek": 3, "preferredDays": ["mon", "wed", "fri"], "sessionMinutes": 45,
@@ -316,10 +365,10 @@ fn a_watch_workout_joins_the_train_session_it_covers() {
             "defaultRestSec": null, "includeWarmup": true,
             "locations": [{ "id": "home", "name": "Home", "isDefault": true, "equipment": [] }],
         });
-        let (status, saved) = world.owner("PUT", "/v1/fitness/plan", Some(plan)).await;
+        let (status, saved) = self.owner("PUT", "/v1/fitness/plan", Some(plan)).await;
         assert_eq!(status, 200, "{saved}");
         let start = json!({ "requestId": uuid::Uuid::new_v4() });
-        let (status, session) = world
+        let (status, session) = self
             .owner("POST", "/v1/fitness/plan/sessions", Some(start))
             .await;
         assert!(status < 300, "{session}");
@@ -328,14 +377,21 @@ fn a_watch_workout_joins_the_train_session_it_covers() {
             "requestId": uuid::Uuid::new_v4(), "exerciseId": "pushups",
             "reps": 8, "workoutSessionId": id,
         });
-        let (status, logged) = world
-            .owner("POST", "/v1/fitness/plan/sets", Some(set))
-            .await;
+        let (status, logged) = self.owner("POST", "/v1/fitness/plan/sets", Some(set)).await;
         assert!(status < 300, "{logged}");
         let path = format!("/v1/fitness/plan/sessions/{id}/finish");
-        let (status, done) = world.owner("POST", &path, Some(json!({}))).await;
+        let (status, done) = self.owner("POST", &path, Some(json!({}))).await;
         assert!(status < 300, "{done}");
+        id
+    }
+}
 
+#[test]
+fn a_watch_workout_joins_the_train_session_it_covers() {
+    on_a_big_stack(|| async {
+        let world = world("workout").await;
+        let key = world.key().await;
+        let id = world.train().await;
         let minutes = SignedDuration::from_mins;
         let now = Timestamp::now();
         let workout = |id: &str, start: Timestamp, end: Timestamp| {
@@ -418,5 +474,356 @@ fn settings_shows_the_latest_import_and_keeps_the_last_problem() {
                 .unwrap()
                 .contains("“start”")
         );
+    });
+}
+
+// ---- Actually Free Health Data ----
+
+fn page() -> Value {
+    json!({
+        "schema": "open-health-export/v1", "exportedAt": time_text(Timestamp::now()),
+        "app": { "name": "Actually Free Health Data", "version": "1.0.0 (1)" },
+        "workouts": [], "metrics": [], "sleep": [], "deleted": [],
+    })
+}
+
+/// Whole seconds in UTC, as the app writes them.
+fn app_time(at: Timestamp) -> String {
+    at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
+
+fn app_weights(samples: &[(&str, Timestamp, f64)]) -> Value {
+    let data: Vec<Value> = samples
+        .iter()
+        .map(
+            |(id, at, kg)| json!({ "id": id, "date": app_time(*at), "qty": kg, "source": "Scale" }),
+        )
+        .collect();
+    let mut page = page();
+    page["metrics"] = json!([{ "name": "weight_body_mass", "units": "kg", "data": data }]);
+    page
+}
+
+fn app_workout(id: &str, start: Timestamp, end: Timestamp) -> Value {
+    let mut page = page();
+    page["workouts"] = json!([{
+        "id": id, "type": "Traditional Strength Training", "durationMin": 33,
+        "start": app_time(start), "end": app_time(end),
+        "activeKcal": 212.4, "avgHr": 118.2, "maxHr": 161, "source": "Apple Watch",
+    }]);
+    page
+}
+
+fn gone(kind: &str, ids: &[&str]) -> Value {
+    let mut page = page();
+    page["deleted"] = ids
+        .iter()
+        .map(|id| json!({ "type": kind, "id": id }))
+        .collect();
+    page
+}
+
+const WEIGHT: &str = "weight_body_mass";
+
+#[test]
+fn the_apps_test_and_its_own_sample_page() {
+    on_a_big_stack(|| async {
+        let world = world("app-sample").await;
+        let key = world.header().await;
+        let mut test = page();
+        test["test"] = json!(true);
+        assert!(world.page(&key, &test).await.starts_with("Test received."));
+        let received = world.received().await;
+        assert_eq!(received["received"], json!([]));
+        assert_eq!(received["test"]["sender"], "Apple Health key");
+
+        // The field in the app already says "Bearer ", so the copied value may land after it.
+        let twice = format!("Bearer {key}");
+        assert_eq!(world.app(&twice, &test.to_string()).await.0, 200);
+
+        let sample = include_str!("../../../../coach-core/src/health_import/sample-payload.json");
+        let (status, said) = world.app(&key, sample).await;
+        assert_eq!((status, said.as_str()), (200, "1 workout added."));
+        let received = world.received().await;
+        assert_eq!(received["received"][0]["kept"], 1);
+        let names: Vec<_> = received["unused"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|unused| unused["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["Heart rate", "Steps", "Sleep"]);
+        assert_eq!(world.app(&key, sample).await.1, "1 workout already there.");
+    });
+}
+
+#[test]
+fn a_page_sent_again_doubles_nothing_and_a_bad_record_costs_only_itself() {
+    on_a_big_stack(|| async {
+        let world = world("app-pages").await;
+        let key = world.header().await;
+        let ids: Vec<String> = (0..60).map(|n| format!("W-{n}")).collect();
+        let all: Vec<(&str, Timestamp, f64)> = ids
+            .iter()
+            .zip(1i32..)
+            .map(|(id, n)| {
+                (
+                    id.as_str(),
+                    ago(i64::from(n) * 24),
+                    80.0 + f64::from(n) / 10.0,
+                )
+            })
+            .collect();
+        // The newest page first, and one whose answer never reached the phone.
+        for pages in [&all[40..], &all[..20], &all[..20], &all[20..40]] {
+            world.page(&key, &app_weights(pages)).await;
+        }
+        assert_eq!(world.weights().await.len(), 60);
+        assert_eq!(
+            world.page(&key, &app_weights(&all)).await,
+            "60 weights already there."
+        );
+
+        // An error would hold back this page and every later one, so it is a success.
+        let mut odd = app_weights(&[("N-1", ago(5), 81.0), ("N-2", ago(6), 9000.0)]);
+        odd["metrics"][0]["data"]
+            .as_array_mut()
+            .unwrap()
+            .push(Value::Null);
+        let said = world.page(&key, &odd).await;
+        assert!(
+            said.starts_with("1 weight added. 2 weights refused."),
+            "{said}"
+        );
+        assert_eq!(world.weights().await.len(), 61);
+        let only_bad = app_weights(&[("N-3", ago(6), 0.0)]);
+        world.page(&key, &only_bad).await;
+        world.page(&key, &app_weights(&all[..1])).await;
+        let problem = world.received().await["received"][0]["problem"].clone();
+        assert!(
+            problem.as_str().unwrap().contains("0 kg isn't"),
+            "{problem}"
+        );
+    });
+}
+
+#[test]
+fn what_cant_be_stored_yet_is_an_error_so_the_app_keeps_it() {
+    on_a_big_stack(|| async {
+        let world = world("app-errors").await;
+        let key = world.header().await;
+        let whole = app_weights(&[("E-1", ago(5), 81.0)]).to_string();
+        let newer = whole.replace("export/v1", "export/v2");
+        for (body, status, says) in [
+            (newer.as_str(), 422, "update Personal Coach"),
+            (&whole[..whole.len() - 9], 422, "isn't JSON"),
+            ("", 422, "Nothing was sent"),
+        ] {
+            let (answered, said) = world.app(&key, body).await;
+            assert_eq!(answered, status, "{said}");
+            assert!(said.contains(says), "{said}");
+            assert!(said.chars().count() <= 200, "the app shows 200: {said}");
+        }
+        let (status, said) = world.app("Bearer removed", &whole).await;
+        assert_eq!(status, 401);
+        assert!(said.contains("Settings > Apple Health"), "{said}");
+        assert!(world.weights().await.is_empty());
+        world
+            .page(&key, &serde_json::from_str(&whole).unwrap())
+            .await;
+        assert_eq!(world.weights().await.len(), 1);
+    });
+}
+
+#[test]
+fn a_weight_deleted_in_apple_health_goes_and_a_late_copy_stays_out() {
+    on_a_big_stack(|| async {
+        let world = world("app-deleted").await;
+        let key = world.header().await;
+        let by_hand = json!({ "requestId": uuid::Uuid::new_v4(), "weightLb": 179.5 });
+        assert_eq!(
+            world
+                .owner("POST", "/v1/body/weight", Some(by_hand))
+                .await
+                .0,
+            201
+        );
+
+        // Two apps wrote the same weigh-in: it shows once, until both copies are deleted.
+        let at = ago(30);
+        world
+            .page(&key, &app_weights(&[("A", at, 81.4), ("B", at, 81.4)]))
+            .await;
+        assert_eq!(world.weights().await.len(), 2);
+        assert_eq!(
+            world.page(&key, &gone(WEIGHT, &["a"])).await,
+            "Nothing to change."
+        );
+        assert_eq!(world.weights().await.len(), 2);
+        let said = world.page(&key, &gone(WEIGHT, &["B"])).await;
+        assert_eq!(said, "1 weight removed: deleted in Apple Health.");
+        assert_eq!(
+            world.page(&key, &gone(WEIGHT, &["B"])).await,
+            "Nothing to change."
+        );
+        let left = world.weights().await;
+        assert_eq!((left.len(), &left[0]["source"]), (1, &json!("manual")));
+
+        // The deletion overtook the page with the weight, or that page is sent again.
+        assert_eq!(
+            world.page(&key, &gone(WEIGHT, &["C"])).await,
+            "Nothing to change."
+        );
+        for id in ["B", "C"] {
+            let said = world.page(&key, &app_weights(&[(id, at, 81.4)])).await;
+            assert_eq!(said, "1 weight left out: deleted in Apple Health.");
+        }
+        // Corrected in Apple Health: the old one is deleted and a new one written.
+        world.page(&key, &app_weights(&[("D", at, 81.4)])).await;
+        let mut corrected = app_weights(&[("E", at, 80.9)]);
+        corrected["deleted"] = json!([{ "type": WEIGHT, "id": "D" }]);
+        world.page(&key, &corrected).await;
+        let left = world.weights().await;
+        assert_eq!((left.len(), &left[1]["weightLb"]), (2, &json!(178.4)));
+    });
+}
+
+#[test]
+fn what_the_owner_removed_stays_removed_whatever_apple_health_says() {
+    on_a_big_stack(|| async {
+        let world = world("app-removed").await;
+        let key = world.header().await;
+        let at = ago(30);
+        world.page(&key, &app_weights(&[("A", at, 81.4)])).await;
+        world
+            .remove("/v1/body/weight", &world.weights().await[0])
+            .await;
+        // Sent again, deleted there, and written there once more.
+        let again = "1 weight you removed earlier left out.";
+        assert_eq!(
+            world.page(&key, &app_weights(&[("A", at, 81.4)])).await,
+            again
+        );
+        assert_eq!(
+            world.page(&key, &gone(WEIGHT, &["A"])).await,
+            "Nothing to change."
+        );
+        assert_eq!(
+            world.page(&key, &app_weights(&[("B", at, 81.4)])).await,
+            again
+        );
+        assert!(world.weights().await.is_empty());
+
+        let run = app_workout("R", ago(30), ago(29));
+        world.page(&key, &run).await;
+        world
+            .remove("/v1/health/workouts", &world.workouts().await[0])
+            .await;
+        let again = "1 workout you removed earlier left out.";
+        assert_eq!(world.page(&key, &run).await, again);
+        assert_eq!(
+            world.page(&key, &gone("workouts", &["R"])).await,
+            "Nothing to change."
+        );
+        assert_eq!(
+            world.page(&key, &run).await,
+            "1 workout left out: deleted in Apple Health."
+        );
+        assert!(world.workouts().await.is_empty());
+    });
+}
+
+#[test]
+fn a_weight_that_came_both_ways_is_one() {
+    on_a_big_stack(|| async {
+        let world = world("app-both").await;
+        let (shortcut, key) = (world.key().await, world.header().await);
+        // Pounds and kilograms round to neighbouring tenths: 81.397 kg is 179.45 lb.
+        let mut in_pounds = weigh_ins(&[ago(2)], "179.45");
+        in_pounds["Unit"] = json!("lb");
+        let times = [ago(2), ago(26), ago(50)];
+        world.post(&shortcut, &in_pounds).await;
+        world.post(&shortcut, &weigh_ins(&times[1..2], "82")).await;
+        let from_app = app_weights(&[
+            ("A", times[0], 81.397),
+            ("B", times[1], 82.0),
+            ("C", times[2], 83.0),
+        ]);
+        world.page(&key, &from_app).await;
+        assert_eq!(world.weights().await.len(), 3);
+        world.post(&shortcut, &in_pounds).await;
+        let said = world
+            .post(&shortcut, &weigh_ins(&times[1..], "82\n83"))
+            .await
+            .1;
+        assert_eq!(said, "2 weights already there.");
+        assert_eq!(world.weights().await.len(), 3);
+        // Now that the app has named it, a deletion finds the one Shortcuts sent.
+        world.page(&key, &gone(WEIGHT, &["B"])).await;
+        assert_eq!(world.weights().await.len(), 2);
+
+        // A workout has the same identifier either way, and only the app knows the maximum.
+        let run = json!({
+            "type": "Workout", "id": "run-1", "activity": "Running", "source": "Apple Watch",
+            "start": phone_time(ago(5)), "end": phone_time(ago(4)), "bpm": "118.2",
+        });
+        world.post(&shortcut, &run).await;
+        let same = app_workout("RUN-1", ago(5), ago(4));
+        assert_eq!(world.page(&key, &same).await, "1 workout updated.");
+        let list = world.workouts().await;
+        assert_eq!((list.len(), &list[0]["maxBpm"]), (1, &json!(161)));
+        world.post(&shortcut, &run).await;
+        assert_eq!(world.workouts().await[0]["maxBpm"], 161);
+    });
+}
+
+#[test]
+fn deleting_the_watchs_workout_leaves_the_session_and_its_sets() {
+    on_a_big_stack(|| async {
+        let world = world("app-session").await;
+        let key = world.header().await;
+        let id = world.train().await;
+        let minutes = SignedDuration::from_mins;
+        let now = Timestamp::now();
+        let gym = app_workout("GYM", now - minutes(30), now + minutes(3));
+        world.page(&key, &gym).await;
+        assert_eq!(world.workouts().await[0]["sessionId"], id.as_str());
+        let sets = "/v1/fitness/plan/sets?exerciseId=pushups";
+        let before = world.owner("GET", sets, None).await;
+        assert_eq!(before.0, 200);
+        let said = world.page(&key, &gone("workouts", &["GYM"])).await;
+        assert_eq!(said, "1 workout removed: deleted in Apple Health.");
+        assert!(world.workouts().await.is_empty());
+        assert_eq!(world.owner("GET", sets, None).await, before);
+        assert!(before.1.to_string().contains("pushups"), "{}", before.1);
+    });
+}
+
+#[test]
+fn a_route_is_never_written_down() {
+    on_a_big_stack(|| async {
+        let world = world("app-route").await;
+        let key = world.header().await;
+        let mut run = app_workout("RUN", ago(5), ago(4));
+        run["workouts"][0]["route"] = (0..3000)
+            .map(|n| json!({ "t": app_time(ago(5)), "lat": 12.345_678, "lon": -98.765_432, "alt": n }))
+            .collect();
+        assert_eq!(world.page(&key, &run).await, "1 workout added.");
+        // A page that also has something to complain about.
+        run["workouts"][0]["id"] = json!("RUN-2");
+        run["workouts"][0]["maxHr"] = json!("high");
+        world.page(&key, &run).await;
+        let mut files = 0;
+        for entry in std::fs::read_dir(&world.dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_file() {
+                files += 1;
+                let bytes = std::fs::read(&path).unwrap();
+                for part in [&b"12.345"[..], b"98.765", b"\"lat\"", b"route"] {
+                    assert!(!bytes.windows(part.len()).any(|at| at == part), "{path:?}");
+                }
+            }
+        }
+        assert!(files > 0);
     });
 }

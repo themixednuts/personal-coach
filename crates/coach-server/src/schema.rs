@@ -1225,6 +1225,9 @@ pub struct BodyWeight {
 #[SQLiteIndex(name = "body_weight_measured")]
 pub struct BodyWeightMeasured(BodyWeight::deleted_at, BodyWeight::measured_at);
 
+#[SQLiteIndex(name = "body_weight_moment")]
+pub struct BodyWeightMoment(BodyWeight::measured_at);
+
 /// Per-device Apple Health link state and permission toggles (including read-only clinical
 /// health records).
 #[SQLiteTable]
@@ -1249,7 +1252,8 @@ pub struct HealthDeviceStatus {
 }
 
 /// A workout from Apple Health (`health::workouts`). A measure that never arrived is NULL,
-/// never 0. Rows are only ever soft-deleted, so a removed one isn't imported again.
+/// never 0. One the owner removes is only soft-deleted, so it isn't imported again. One deleted
+/// in Apple Health goes, and `HealthSample` remembers it.
 #[SQLiteTable(check(name = "health_workout_span", expr = "ended_at > started_at"))]
 pub struct HealthWorkout {
     #[column(primary, check = "length(id) BETWEEN 1 AND 64")]
@@ -1265,6 +1269,8 @@ pub struct HealthWorkout {
     pub active_kcal: Option<u32>,
     #[column(check = "avg_bpm > 0")]
     pub avg_bpm: Option<u32>,
+    #[column(check = "max_bpm > 0")]
+    pub max_bpm: Option<u32>,
     #[column(check = "distance_m > 0")]
     pub distance_m: Option<u32>,
     /// The app or watch that recorded it.
@@ -1280,10 +1286,35 @@ pub struct HealthWorkout {
 #[SQLiteIndex(name = "health_workout_started")]
 pub struct HealthWorkoutStarted(HealthWorkout::deleted_at, HealthWorkout::started_at);
 
-/// The latest import of each kind of Apple Health sample, for Settings > Apple Health.
+/// What Apple Health's own identifiers say beyond the rows made from them: which weigh-in a
+/// weight sample is, since two apps can write the same one, and what was deleted there, so a late
+/// copy doesn't bring it back.
+#[SQLiteTable(
+    without_rowid,
+    check(
+        name = "health_sample_says",
+        expr = "body_weight_id IS NOT NULL OR deleted_at IS NOT NULL"
+    )
+)]
+pub struct HealthSample {
+    #[column(primary, check = "length(id) BETWEEN 1 AND 100")]
+    pub id: String,
+    #[column(references = BodyWeight::id)]
+    pub body_weight_id: Option<String>,
+    pub deleted_at: Option<String>,
+}
+
+#[SQLiteIndex(name = "health_sample_weight")]
+pub struct HealthSampleWeight(HealthSample::body_weight_id);
+
+/// The latest of each kind from Apple Health, for Settings > Apple Health: what was imported,
+/// a test, and what came along unused (`coach_core::health_import::app::Unused`).
 #[SQLiteTable(without_rowid)]
 pub struct HealthReceipt {
-    #[column(primary, check = "kind IN ('weight', 'workout')")]
+    #[column(
+        primary,
+        check = "kind IN ('weight', 'workout', 'test', 'heart_rate', 'resting_heart_rate', 'heart_rate_variability', 'step_count', 'active_energy', 'apple_exercise_time', 'sleep_analysis', 'other')"
+    )]
     pub kind: String,
     pub received_at: String,
     /// The name of the paired device that sent it.
@@ -1502,9 +1533,12 @@ pub struct Schema {
     pub library_sync_item_cursor: LibrarySyncItemCursor,
     pub body_weight: BodyWeight,
     pub body_weight_measured: BodyWeightMeasured,
+    pub body_weight_moment: BodyWeightMoment,
     pub health_device_status: HealthDeviceStatus,
     pub health_workout: HealthWorkout,
     pub health_workout_started: HealthWorkoutStarted,
+    pub health_sample: HealthSample,
+    pub health_sample_weight: HealthSampleWeight,
     pub health_receipt: HealthReceipt,
     pub schedule_block_done: ScheduleBlockDone,
     pub cook: Cook,

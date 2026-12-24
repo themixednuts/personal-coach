@@ -37,7 +37,7 @@ The API listens on `127.0.0.1:4330` and keeps its data in `.coach-data/`. Set op
 
 ### Apple Health from an iPhone
 
-The iPhone's Shortcuts app can send weight and workouts to one API path, `/v1/health/import`, with a key that can only add that data. With [Tailscale](https://tailscale.com), serve that path beside the web app and nothing else of the API:
+A free App Store app, [Actually Free Health Data](https://github.com/elijahmurray/actually-free-health-data), can send weight and workouts to one API path, `/v1/health/import`, with a key that can only add that data. Apple's Shortcuts app can too. With [Tailscale](https://tailscale.com), serve that path beside the web app and nothing else of the API:
 
 ```sh
 tailscale serve --bg http://127.0.0.1:4320

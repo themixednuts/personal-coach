@@ -1,13 +1,20 @@
-//! What the iPhone's Shortcuts app sends from Apple Health.
+//! What an iPhone sends from Apple Health, through the App Store app Actually Free Health Data or
+//! a shortcut (`coach_core::health_import` has both formats).
 //!
-//! - `POST /v1/health/import`: one kind of sample, one or many (`coach_core::health_import` has
-//!   the format). Sending it again changes nothing. 200 when anything was accepted, 422 when
-//!   nothing was.
+//! - `POST /v1/health/import`: samples, one or many. Sending them again changes nothing.
 //! - `GET /v1/health/import`: whether the key works. It says nothing about the owner's data.
-//! - `GET /v1/health/received`: the latest import of each kind, for Settings > Apple Health.
+//! - `GET /v1/health/received`: the latest of each kind, for Settings > Apple Health.
 //!
-//! Import answers are plain text, because a shortcut shows an answer as it is. A caller that
-//! accepts `application/json` gets the counts too.
+//! The app moves on only after a 2xx, and sends the same page again after anything else, before
+//! everything that comes after it. So it gets 200 once a page is stored, even with refusals: those
+//! would be refused every time, and Settings shows them. An error means the page may work later:
+//! 503 when it couldn't be stored, 422 for a format from a newer app, 413 for a page with GPS
+//! routes that is too big, 401 for a key that was removed.
+//!
+//! A shortcut shows the answer to the owner, so it gets 422 when nothing was accepted.
+//!
+//! Answers are plain text, because both show an answer as it is. A caller that accepts
+//! `application/json` gets the counts too.
 
 use axum::{
     Extension, Json, Router,
@@ -17,7 +24,10 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use coach_core::health_import::{self, Counts, Kind, Readings, Refusal, Unreadable};
+use coach_core::health_import::{
+    self, Batch, Counts, Kind, Readings, Refusal, Sent, Unreadable,
+    app::{Page, Unused},
+};
 use drizzle::core::expr::{eq, is_null};
 use serde::Serialize;
 use serde_json::json;
@@ -30,8 +40,12 @@ use crate::storage::{
     SelectHealthReceipt, SelectHealthWorkout, StorageError, Tx, now, nullable,
 };
 
-/// Room for `MAX_SAMPLES` workouts.
-const MAX_BODY: usize = 1024 * 1024;
+/// The app's largest page, 5,000 workouts, is under 2 MB. The rest is for GPS routes, about 200 KB
+/// for an hour outdoors: they aren't kept, but refusing them would hold back the workouts.
+const MAX_BODY: usize = 64 * 1024 * 1024;
+/// The receipt of "Send test".
+const TEST: &str = "test";
+const TEST_ANSWER: &str = "Test received. Personal Coach is ready. Tap Save in the app to start.";
 
 pub fn routes(db: CoachDb) -> Router {
     Router::new()
@@ -48,6 +62,8 @@ pub(crate) enum Imported {
     Updated,
     AlreadyThere,
     KeptRemoved,
+    /// Apple Health said it was deleted before this copy came.
+    Late,
 }
 
 fn count(outcomes: impl Iterator<Item = DbResult<Imported>>) -> DbResult<Counts> {
@@ -58,6 +74,7 @@ fn count(outcomes: impl Iterator<Item = DbResult<Imported>>) -> DbResult<Counts>
             Imported::Updated => &mut counts.updated,
             Imported::AlreadyThere => &mut counts.already_there,
             Imported::KeptRemoved => &mut counts.kept_removed,
+            Imported::Late => &mut counts.late,
         } += 1;
     }
     Ok(counts)
@@ -68,8 +85,8 @@ fn count(outcomes: impl Iterator<Item = DbResult<Imported>>) -> DbResult<Counts>
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Refused {
-    /// Its place in the request, from 1.
-    item: usize,
+    /// Its place in the request, or its time.
+    which: String,
     reason: String,
 }
 
@@ -81,11 +98,17 @@ struct Answer {
     updated: usize,
     already_there: usize,
     kept_removed: usize,
+    deleted: usize,
+    late: usize,
     refused: Vec<Refused>,
     left_out: Vec<String>,
 }
 
 impl Answer {
+    fn words(message: impl Into<String>) -> Self {
+        Self::new(message.into(), Counts::default(), Vec::new(), Vec::new())
+    }
+
     fn new(message: String, counts: Counts, refused: Vec<Refusal>, left_out: Vec<String>) -> Self {
         Self {
             message,
@@ -93,9 +116,11 @@ impl Answer {
             updated: counts.updated,
             already_there: counts.already_there,
             kept_removed: counts.kept_removed,
+            deleted: counts.deleted,
+            late: counts.late,
             refused: refused
                 .into_iter()
-                .map(|Refusal { item, reason }| Refused { item, reason })
+                .map(|Refusal { which, reason }| Refused { which, reason })
                 .collect(),
             left_out,
         }
@@ -114,13 +139,9 @@ fn answer(headers: &HeaderMap, status: StatusCode, answer: Answer) -> Response {
     }
 }
 
-/// A request nothing could be read from.
-fn unread(headers: &HeaderMap, status: StatusCode, reason: String) -> Response {
-    answer(
-        headers,
-        status,
-        Answer::new(reason, Counts::default(), Vec::new(), Vec::new()),
-    )
+/// A request nothing was stored from.
+fn unread(headers: &HeaderMap, status: StatusCode, reason: impl Into<String>) -> Response {
+    answer(headers, status, Answer::words(reason))
 }
 
 fn storage_down(headers: &HeaderMap, error: StorageError) -> Response {
@@ -128,7 +149,7 @@ fn storage_down(headers: &HeaderMap, error: StorageError) -> Response {
     unread(
         headers,
         StatusCode::SERVICE_UNAVAILABLE,
-        "Personal Coach couldn't save this. Nothing was added. Run the shortcut again.".into(),
+        "Personal Coach couldn't save this. Nothing was added, and it's safe to send it again.",
     )
 }
 
@@ -154,14 +175,14 @@ async fn receive(
             return unread(
                 &headers,
                 StatusCode::PAYLOAD_TOO_LARGE,
-                "That's too much at once. Lower the limit in the shortcut's Find action.".into(),
+                "That's too much at once. In Actually Free Health Data, turn off Include GPS routes or lower the batch size. In a shortcut, lower the limit of its Find action.",
             );
         }
         Err(_) => {
             return unread(
                 &headers,
                 StatusCode::BAD_REQUEST,
-                "The request was cut off. Run the shortcut again.".into(),
+                "The request was cut off. Send it again.",
             );
         }
     };
@@ -169,13 +190,15 @@ async fn receive(
         Caller::Owner => None,
         Caller::Device(id) | Caller::HealthKey(id) => Some(id),
     };
-    let batch = match health_import::read(&body, crate::clock::now()) {
-        Ok(batch) => batch,
+    let sent = match health_import::read(&body, crate::clock::now()) {
+        Ok(sent) => sent,
         Err(Unreadable { kind, reason }) => {
             if let Some(kind) = kind {
                 let said = reason.clone();
                 let saved = db
-                    .write(move |tx, s| record(tx, s, kind, sender.as_deref(), &said, true))
+                    .write(move |tx, s| {
+                        record(tx, s, kind.as_str(), sender.as_deref(), &said, true)
+                    })
                     .await;
                 if let Err(error) = saved {
                     return storage_down(&headers, error);
@@ -184,29 +207,19 @@ async fn receive(
             return unread(&headers, StatusCode::UNPROCESSABLE_ENTITY, reason);
         }
     };
+    // Everything in a request is stored, or none of it.
     let saved = db
-        .write(move |tx, s| {
-            let counts = match batch.readings {
-                Readings::Weight(readings) => {
-                    count(readings.into_iter().map(|one| body::import(tx, s, one)))?
-                }
-                Readings::Workout(readings) => {
-                    count(readings.into_iter().map(|one| workouts::import(tx, s, one)))?
-                }
-            };
-            let message =
-                health_import::report(batch.kind, &counts, &batch.refused, &batch.left_out);
-            let problem = !batch.refused.is_empty() || !batch.left_out.is_empty();
-            record(tx, s, batch.kind, sender.as_deref(), &message, problem)?;
-            let status = if counts.accepted() == 0 {
-                StatusCode::UNPROCESSABLE_ENTITY
-            } else {
-                StatusCode::OK
-            };
-            Ok((
-                status,
-                Answer::new(message, counts, batch.refused, batch.left_out),
-            ))
+        .write(move |tx, s| match sent {
+            Sent::Shortcut(batch) => {
+                let (said, accepted) = store(tx, s, batch, sender.as_deref())?;
+                let status = if accepted == 0 {
+                    StatusCode::UNPROCESSABLE_ENTITY
+                } else {
+                    StatusCode::OK
+                };
+                Ok((status, said))
+            }
+            Sent::App(page) => Ok((StatusCode::OK, turn_page(tx, s, page, sender.as_deref())?)),
         })
         .await;
     match saved {
@@ -215,12 +228,70 @@ async fn receive(
     }
 }
 
+/// Stores one kind and its receipt. Also says how many readings found their place.
+fn store(tx: &Tx<'_>, s: Schema, batch: Batch, sender: Option<&str>) -> DbResult<(Answer, usize)> {
+    let mut counts = match batch.readings {
+        Readings::Weight(readings) => {
+            count(readings.into_iter().map(|one| body::import(tx, s, one)))?
+        }
+        Readings::Workout(readings) => {
+            count(readings.into_iter().map(|one| workouts::import(tx, s, one)))?
+        }
+    };
+    for id in &batch.deleted {
+        let removed = match batch.kind {
+            Kind::Weight => body::forget(tx, s, id)?,
+            Kind::Workout => workouts::forget(tx, s, id)?,
+        };
+        counts.deleted += usize::from(removed);
+    }
+    let message = health_import::report(batch.kind, &counts, &batch.refused, &batch.left_out);
+    let problem = !batch.refused.is_empty() || !batch.left_out.is_empty();
+    record(tx, s, batch.kind.as_str(), sender, &message, problem)?;
+    Ok((
+        Answer::new(message, counts, batch.refused, batch.left_out),
+        counts.accepted(),
+    ))
+}
+
+/// Stores a page from the app. It sends one kind at a time, but a page may hold several.
+fn turn_page(tx: &Tx<'_>, s: Schema, page: Page, sender: Option<&str>) -> DbResult<Answer> {
+    if page.test {
+        record(tx, s, TEST, sender, TEST_ANSWER, false)?;
+        return Ok(Answer::words(TEST_ANSWER));
+    }
+    for unused in page.unused {
+        let said = format!("{} isn't used yet.", unused.title());
+        record(tx, s, unused.as_str(), sender, &said, false)?;
+    }
+    let mut all = Answer::words("");
+    let mut messages = Vec::new();
+    for batch in page.batches {
+        let (said, _) = store(tx, s, batch, sender)?;
+        all.added += said.added;
+        all.updated += said.updated;
+        all.already_there += said.already_there;
+        all.kept_removed += said.kept_removed;
+        all.deleted += said.deleted;
+        all.late += said.late;
+        all.refused.extend(said.refused);
+        all.left_out.extend(said.left_out);
+        messages.push(said.message);
+    }
+    all.message = if messages.is_empty() {
+        "Nothing here that Personal Coach uses yet.".into()
+    } else {
+        messages.join(" ")
+    };
+    Ok(all)
+}
+
 /// Keeps the latest answer of each kind. A problem stays until a newer one, with its own time:
-/// a shortcut that sends workouts one by one would otherwise hide it with the next.
+/// the next page, or the next workout of a shortcut, would otherwise hide it.
 fn record(
     tx: &Tx<'_>,
     s: Schema,
-    kind: Kind,
+    kind: &str,
     sender: Option<&str>,
     message: &str,
     problem: bool,
@@ -229,7 +300,7 @@ fn record(
     let earlier: Option<SelectHealthReceipt> = tx
         .select(())
         .from(receipts)
-        .r#where(eq(receipts.kind, kind.as_str()))
+        .r#where(eq(receipts.kind, kind))
         .get()?;
     let device: Option<SelectDeviceToken> = match sender {
         Some(id) => tx
@@ -246,10 +317,10 @@ fn record(
         earlier.map_or((None, None), |row| (row.problem, row.problem_at))
     };
     tx.delete(receipts)
-        .r#where(eq(receipts.kind, kind.as_str()))
+        .r#where(eq(receipts.kind, kind))
         .execute()?;
     tx.insert(receipts)
-        .values([InsertHealthReceipt::new(kind.as_str(), at, message)
+        .values([InsertHealthReceipt::new(kind, at, message)
             .with_sender(nullable(device.map(|device| device.name)))
             .with_problem(nullable(problem))
             .with_problem_at(nullable(problem_at))])
@@ -299,18 +370,38 @@ fn kept(tx: &Tx<'_>, s: Schema, kind: Kind) -> DbResult<Vec<String>> {
     })
 }
 
+/// "Send test" in the app.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Tested {
+    received_at: String,
+    sender: Option<String>,
+}
+
+/// Something the app sends that isn't kept.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NotUsed {
+    /// What the app's own switch for it says.
+    name: &'static str,
+    received_at: String,
+}
+
 /// A kind that never arrived isn't listed.
 async fn received(State(db): State<CoachDb>) -> Response {
     let found = db
         .read(|tx, s| {
+            let receipt = |kind: &str| -> DbResult<Option<SelectHealthReceipt>> {
+                tx.select(())
+                    .from(s.health_receipt)
+                    .r#where(eq(s.health_receipt.kind, kind))
+                    .get()
+            };
             let mut list = Vec::new();
             for kind in Kind::ALL {
-                let row: Option<SelectHealthReceipt> = tx
-                    .select(())
-                    .from(s.health_receipt)
-                    .r#where(eq(s.health_receipt.kind, kind.as_str()))
-                    .get()?;
-                let Some(row) = row else { continue };
+                let Some(row) = receipt(kind.as_str())? else {
+                    continue;
+                };
                 let times = kept(tx, s, kind)?;
                 list.push(Received {
                     kind: kind.as_str(),
@@ -323,11 +414,24 @@ async fn received(State(db): State<CoachDb>) -> Response {
                     newest_at: times.into_iter().max(),
                 });
             }
-            Ok(list)
+            let test = receipt(TEST)?.map(|row| Tested {
+                received_at: row.received_at,
+                sender: row.sender,
+            });
+            let mut unused = Vec::new();
+            for kind in Unused::ALL {
+                if let Some(row) = receipt(kind.as_str())? {
+                    unused.push(NotUsed {
+                        name: kind.title(),
+                        received_at: row.received_at,
+                    });
+                }
+            }
+            Ok(json!({ "received": list, "test": test, "unused": unused }))
         })
         .await;
     match found {
-        Ok(list) => (no_store(), Json(json!({ "received": list }))).into_response(),
+        Ok(found) => (no_store(), Json(found)).into_response(),
         Err(error) => unavailable(error),
     }
 }

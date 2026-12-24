@@ -1,8 +1,8 @@
 <script lang="ts">
 	/**
 	 * Settings > Devices: pair an iPhone, Watch or Windows app with a short-lived code, see what's
-	 * paired, and remove one. Also creates the key that adds Apple Health data, shown
-	 * once in the same way. The code is a secret that coach-server sends once: it stays in this
+	 * paired, and remove one. The key that adds Apple Health data is listed too, and created
+	 * in Settings > Apple Health. The code is a secret that coach-server sends once: it stays in this
 	 * component, out of the URL, the title and every tool, and is dropped once it stops working.
 	 *
 	 * Without JavaScript the code shows in the answer to the post, and "Check if it paired" says
@@ -23,7 +23,6 @@
 	} from '#lib/devices.js';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import { clockTime } from '#lib/dates.js';
-	import CopyText from '#lib/ui/CopyText.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import { unfolded } from '#lib/ui/unfolded.js';
@@ -73,7 +72,7 @@
 	let heading = $state<HTMLElement>();
 	let devicesHeading = $state<HTMLElement>();
 	let busy = $state(false);
-	type Failure = { form: 'code' | 'key' | 'remove'; id?: string; message: string };
+	type Failure = { form: 'code' | 'remove'; id?: string; message: string };
 	let failure = $state<Failure | null>(untrack(() => (form?.message ? { form: form.form, id: 'id' in form ? form.id : undefined, message: form.message } : null)));
 
 	// ---- Waiting for the device ----
@@ -162,15 +161,6 @@
 		}
 		await tick();
 		heading?.focus();
-	});
-	// The Apple Health key, for as long as this page is open.
-	let key = $state<string | null>(untrack(() => form?.key ?? null));
-	let keyHeading = $state<HTMLElement>();
-	const keyCreated = press({ form: 'key' }, async (result) => {
-		key = String(result.key);
-		await refreshQuietly('coach:devices');
-		await tick();
-		keyHeading?.focus();
 	});
 	const removing = (device: Device) =>
 		press({ form: 'remove', id: device.id }, async () => {
@@ -299,26 +289,6 @@
 					{@render createButton('Create pairing code')}
 				{/if}
 				{#if failure?.form === 'code'}<p class="pc-error" role="alert">{failure.message}</p>{/if}
-			</section>
-			<section class="pc-card stack" id="key" aria-labelledby="key-h">
-				<h2 class="pc-headline" id="key-h" tabindex="-1" bind:this={keyHeading}>{key ? 'Your Apple Health key' : 'Apple Health key'}</h2>
-				{#if key}
-					<p class="pc-callout">
-						Copy it into the <b>Authorization</b> header of your shortcut, with the word Bearer. It's shown only now: if you lose it,
-						remove it below and create another.
-					</p>
-					<CopyText label="Apple Health key" text="Bearer {key}" secret />
-					<a class="pc-btn pc-btn--lg" href="/more/health#weight">Back to the steps</a>
-				{:else}
-					<p class="pc-callout">
-						Lets the Shortcuts app on your iPhone send Apple Health data here. The key can only add data. It can't read or change
-						anything. <a href="/more/health">How to set it up</a>
-					</p>
-					<form method="POST" action="?/key#key" use:enhance={keyCreated}>
-						<button class="pc-btn pc-btn--lg" disabled={busy}>Create Apple Health key</button>
-					</form>
-				{/if}
-				{#if failure?.form === 'key'}<p class="pc-error" role="alert">{failure.message}</p>{/if}
 			</section>
 		{/if}
 

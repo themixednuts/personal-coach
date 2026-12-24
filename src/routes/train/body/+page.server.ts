@@ -19,7 +19,7 @@ import type { Actions, PageServerLoad } from './$types.js';
 export const load: PageServerLoad = async (event) => {
 	event.depends('coach:body');
 	// Each part renders its own "unavailable" state; a contract mismatch fails the page.
-	const [goal, weights, health, received] = await runLoad(
+	const [goal, weights, health, mail] = await runLoad(
 		event,
 		Effect.all(
 			[
@@ -36,8 +36,8 @@ export const load: PageServerLoad = async (event) => {
 		goalKnown: goal !== null,
 		weights,
 		health,
-		/** When Shortcuts last sent a weight. */
-		weightReceivedAt: received?.find((r) => r.kind === 'weight')?.receivedAt ?? null,
+		/** When a weight last came from Apple Health. */
+		weightReceivedAt: mail?.received.find((r) => r.kind === 'weight')?.receivedAt ?? null,
 		requestId: crypto.randomUUID()
 	};
 };

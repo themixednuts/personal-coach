@@ -11,14 +11,24 @@
       "sender": "Apple Health key"
     },
     {
-      "answer": "2 workouts added.",
-      "kept": 2,
+      "answer": "1 workout added.",
+      "kept": 3,
       "kind": "workout",
       "newestAt": "2031-03-12T11:29:00.000Z",
       "problem": null,
       "problemAt": null,
-      "receivedAt": "2031-03-12T17:40:05.000Z",
-      "sender": null
+      "receivedAt": "2031-03-12T17:40:07.000Z",
+      "sender": "Apple Health key"
+    }
+  ],
+  "test": {
+    "receivedAt": "2031-03-12T17:40:06.000Z",
+    "sender": "Apple Health key"
+  },
+  "unused": [
+    {
+      "name": "Steps",
+      "receivedAt": "2031-03-12T17:40:07.000Z"
     }
   ]
 }

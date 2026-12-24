@@ -3,7 +3,6 @@ import { Effect } from 'effect';
 import {
 	cancelPairingCode,
 	createPairingCode,
-	createHealthKey,
 	readDevices,
 	removeDevice
 } from '#lib/server/devices.js';
@@ -13,8 +12,7 @@ import type { Actions, PageServerLoad } from './$types.js';
 const isoTime = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/;
 
 /**
- * Settings > Devices: pair an iPhone, Watch or Windows app, create a key for Apple Health
- * data, see what's paired, remove one.
+ * Settings > Devices: pair an iPhone, Watch or Windows app, see what's paired, remove one.
  */
 export const load: PageServerLoad = async (event) => {
 	event.setHeaders({ 'cache-control': 'private, no-store' });
@@ -41,17 +39,6 @@ export const actions: Actions = {
 			{
 				unavailable: "Couldn't create a code. Try again.",
 				failure: ({ message }) => ({ form: 'code' as const, message })
-			}
-		),
-
-	/** Like a code, the key is only ever in this answer. */
-	key: (event) =>
-		runAction(
-			event,
-			Effect.map(createHealthKey, ({ token }) => ({ key: token })),
-			{
-				unavailable: "Couldn't create a key. Try again.",
-				failure: ({ message }) => ({ form: 'key' as const, message })
 			}
 		),
 

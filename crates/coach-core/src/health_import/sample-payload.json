@@ -1,0 +1,42 @@
+{
+  "app": { "name": "Actually Free Health Data", "version": "1.0.0 (1)" },
+  "batch": { "count": 1, "index": 1 },
+  "deleted": [
+    { "id": "0C6B1D0E-2F5A-4E7B-9A51-3D3E8F9B6A11", "type": "heart_rate" }
+  ],
+  "exportedAt": "2026-12-14T15:02:11Z",
+  "metrics": [
+    {
+      "data": [
+        { "date": "2026-12-14T14:58:03Z", "id": "5E3B7F42-7A1C-4D0B-8E8F-2C1B0A9D7E61", "qty": 62, "source": "Apple Watch" }
+      ],
+      "name": "heart_rate",
+      "units": "count/min"
+    },
+    {
+      "data": [
+        { "date": "2026-12-14T07:00:00Z", "end": "2026-12-14T07:10:00Z", "id": "A1B2C3D4-0000-4000-8000-000000000001", "qty": 1204, "source": "iPhone" }
+      ],
+      "name": "step_count",
+      "units": "count"
+    }
+  ],
+  "schema": "open-health-export/v1",
+  "sleep": [
+    { "end": "2026-12-14T06:45:00Z", "id": "B7C8D9E0-1111-4222-8333-444455556666", "source": "Apple Watch", "stage": "deep", "start": "2026-12-14T06:10:00Z" }
+  ],
+  "workouts": [
+    {
+      "activeKcal": 412.3,
+      "avgHr": 151.2,
+      "distanceKm": 8.04,
+      "durationMin": 45.5,
+      "end": "2026-12-14T14:45:30Z",
+      "id": "9F8E7D6C-5B4A-4392-8170-6F5E4D3C2B1A",
+      "maxHr": 176,
+      "source": "Apple Watch",
+      "start": "2026-12-14T14:00:00Z",
+      "type": "Running"
+    }
+  ]
+}

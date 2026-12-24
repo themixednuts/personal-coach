@@ -16,15 +16,17 @@ use coach_core::body::{
 };
 use coach_core::health_import::WeightReading;
 use coach_core::sync::EntityType;
-use drizzle::core::expr::{eq, is_null};
+use drizzle::core::expr::{eq, gte, is_null, lt};
+use drizzle::error::DrizzleError;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::foods::{clean_text, valid_request_id};
 use crate::health::Imported;
 use crate::storage::{
-    CoachDb, DbResult, InsertBodyWeight, Schema, SelectBodyWeight, StorageError, Tx,
-    UpdateBodyWeight, now, nullable, set_nullable, time_text, vanished,
+    CoachDb, DbResult, InsertBodyWeight, InsertHealthSample, Schema, SelectBodyWeight,
+    SelectHealthSample, StorageError, Tx, UpdateBodyWeight, UpdateHealthSample, now, nullable,
+    set_nullable, time_text, vanished,
 };
 use crate::sync::touch;
 
@@ -384,52 +386,162 @@ async fn add(State(db): State<CoachDb>, Json(input): Json<NewWeight>) -> Result<
 
 // ---- Apple Health ----
 
-/// Stores one reading from Apple Health. Shortcuts gives samples no identifier, so the moment
-/// is what makes it the same weigh-in: another value for it is a correction, and one the owner
-/// removed stays removed.
+/// How far apart copies of one weight can be: each app rounds it in a unit of its own.
+const ROUNDING_TENTHS_LB: u32 = 1;
+
+/// Stores one reading from Apple Health. Two apps there can write the same weigh-in, and it can
+/// arrive from Shortcuts, which gives no identifiers, as well as from an app that does. So a
+/// reading is known by its identifier when it was here before, and otherwise by its moment and
+/// value. One the owner removed stays removed, whichever way it comes again.
 pub(crate) fn import(tx: &Tx<'_>, s: Schema, reading: WeightReading) -> DbResult<Imported> {
-    let weights = s.body_weight;
-    let measured_at = time_text(reading.measured_at);
-    let external_id = format!("appleHealth:weight:{measured_at}");
-    let existing: Option<SelectBodyWeight> = tx
-        .select(())
-        .from(weights)
-        .r#where(eq(weights.external_id, &external_id))
-        .get()?;
-    let (id, outcome) = match existing {
-        Some(row) if row.deleted_at.is_some() => return Ok(Imported::KeptRemoved),
-        Some(row) if row.weight_tenths_lb == reading.weight_tenths_lb => {
-            return Ok(Imported::AlreadyThere);
+    let sample = match &reading.id {
+        Some(id) => find_sample(tx, s, id)?,
+        None => None,
+    };
+    if let Some(sample) = sample {
+        if sample.deleted_at.is_some() {
+            return Ok(Imported::Late);
         }
-        Some(row) => {
-            tx.update(weights)
+        // A sample never changes in Apple Health; a correction there is a new one.
+        let row = match sample.body_weight_id {
+            Some(id) => find_row(tx, s, &id)?,
+            None => None,
+        };
+        let row = row.ok_or_else(|| vanished("the weight of a sample"))?;
+        return Ok(if row.deleted_at.is_some() {
+            Imported::KeptRemoved
+        } else {
+            Imported::AlreadyThere
+        });
+    }
+
+    let (id, outcome) = match same_weigh_in(tx, s, &reading)? {
+        Some((row, _)) if row.deleted_at.is_some() => (row.id, Imported::KeptRemoved),
+        // Without an identifier, another value for the moment is a correction.
+        Some((row, false)) if row.weight_tenths_lb != reading.weight_tenths_lb => {
+            tx.update(s.body_weight)
                 .set(
                     UpdateBodyWeight::default()
                         .with_weight_tenths_lb(reading.weight_tenths_lb)
                         .with_updated_at(now())
                         .with_version(row.version + 1),
                 )
-                .r#where(eq(weights.id, &row.id))
+                .r#where(eq(s.body_weight.id, &row.id))
                 .execute()?;
+            touch(tx, s, EntityType::BodyWeight, &row.id)?;
             (row.id, Imported::Updated)
         }
+        Some((row, _)) => (row.id, Imported::AlreadyThere),
         None => {
             let id = uuid::Uuid::new_v4().to_string();
-            tx.insert(weights)
+            tx.insert(s.body_weight)
                 .values([InsertBodyWeight::new(
                     &id,
                     reading.weight_tenths_lb,
-                    measured_at,
+                    time_text(reading.measured_at),
                     WeightSource::AppleHealth.as_str(),
                 )
-                .with_external_id(nullable(Some(external_id)))
                 .with_device_name(nullable(reading.source))])
                 .execute()?;
+            touch(tx, s, EntityType::BodyWeight, &id)?;
             (id, Imported::Added)
         }
     };
-    touch(tx, s, EntityType::BodyWeight, &id)?;
+    if let Some(sample) = reading.id {
+        tx.insert(s.health_sample)
+            .values([InsertHealthSample::new(sample).with_body_weight_id(nullable(Some(id)))])
+            .execute()?;
+    }
     Ok(outcome)
+}
+
+fn find_sample(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<SelectHealthSample>> {
+    tx.select(())
+        .from(s.health_sample)
+        .r#where(eq(s.health_sample.id, id))
+        .get()
+}
+
+/// The Apple Health weight a new reading is another copy of, and whether it is known by an
+/// identifier. Of several in the same second the closest value wins. A different value is only
+/// the same weigh-in when nothing with an identifier says otherwise.
+fn same_weigh_in(
+    tx: &Tx<'_>,
+    s: Schema,
+    reading: &WeightReading,
+) -> DbResult<Option<(SelectBodyWeight, bool)>> {
+    let weights = s.body_weight;
+    // One app sends whole seconds, the other may not.
+    let second = Timestamp::from_second(reading.measured_at.as_second())
+        .map_err(|error| DrizzleError::Other(error.to_string().into()))?;
+    let rows: Vec<SelectBodyWeight> = tx
+        .select(())
+        .from(weights)
+        .r#where((
+            gte(weights.measured_at, time_text(second)),
+            lt(
+                weights.measured_at,
+                time_text(second + SignedDuration::from_secs(1)),
+            ),
+            eq(weights.source, WeightSource::AppleHealth.as_str()),
+        ))
+        .all()?;
+    let mut found = Vec::new();
+    for row in rows {
+        let known = !samples_of(tx, s, &row.id)?.is_empty();
+        let apart = row.weight_tenths_lb.abs_diff(reading.weight_tenths_lb);
+        if apart <= ROUNDING_TENTHS_LB || !known {
+            found.push((apart, row, known));
+        }
+    }
+    Ok(found
+        .into_iter()
+        .min_by_key(|(apart, ..)| *apart)
+        .map(|(_, row, known)| (row, known)))
+}
+
+fn samples_of(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Vec<SelectHealthSample>> {
+    tx.select(())
+        .from(s.health_sample)
+        .r#where(eq(s.health_sample.body_weight_id, id))
+        .all()
+}
+
+/// Takes out the weight of a sample that was deleted in Apple Health, and says whether one was
+/// showing. It stays while another sample there still says the same. One the owner had removed
+/// keeps its row, so another copy doesn't bring it back.
+pub(crate) fn forget(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<bool> {
+    let samples = s.health_sample;
+    let Some(sample) = find_sample(tx, s, id)? else {
+        tx.insert(samples)
+            .values([InsertHealthSample::new(id).with_deleted_at(nullable(Some(now())))])
+            .execute()?;
+        return Ok(false);
+    };
+    if sample.deleted_at.is_some() {
+        return Ok(false);
+    }
+    tx.update(samples)
+        .set(UpdateHealthSample::default().with_deleted_at(set_nullable(Some(now()))))
+        .r#where(eq(samples.id, id))
+        .execute()?;
+    let Some(weight) = sample.body_weight_id else {
+        return Ok(false);
+    };
+    let row = find_row(tx, s, &weight)?.ok_or_else(|| vanished("the weight of a sample"))?;
+    let left = samples_of(tx, s, &weight)?;
+    if row.deleted_at.is_some() || left.iter().any(|sample| sample.deleted_at.is_none()) {
+        return Ok(false);
+    }
+    tx.update(samples)
+        .set(UpdateHealthSample::default().with_body_weight_id(set_nullable(None::<String>)))
+        .r#where(eq(samples.body_weight_id, &weight))
+        .execute()?;
+    tx.delete(s.body_weight)
+        .r#where(eq(s.body_weight.id, &weight))
+        .execute()?;
+    touch(tx, s, EntityType::BodyWeight, &weight)?;
+    Ok(true)
 }
 
 // ---- Remove & Restore ----

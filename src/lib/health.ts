@@ -14,6 +14,13 @@ export type Received = {
 	readonly newestAt: string | null;
 };
 
+/** Everything Settings › Apple Health shows of what arrived. */
+export type HealthMail = {
+	readonly received: readonly Received[];
+	readonly test: { readonly receivedAt: string; readonly sender: string | null } | null;
+	readonly unused: readonly { readonly name: string; readonly receivedAt: string }[];
+};
+
 export type HealthWorkout = {
 	readonly id: string;
 	readonly activity: string;
@@ -21,18 +28,35 @@ export type HealthWorkout = {
 	readonly endedAt: string;
 	readonly activeKcal: number | null;
 	readonly avgBpm: number | null;
+	readonly maxBpm: number | null;
 	readonly distanceM: number | null;
 	readonly sourceName: string | null;
 	/** The Train session that covers the same time: one workout, recorded twice. */
 	readonly sessionId: string | null;
 };
 
-/** A shortcut sends workouts one by one, so a run's problem may be a few answers back. */
-const runMs = 10 * 60_000;
+const weekMs = 7 * 86_400_000;
+const thisWeek = (at: string, now: number) => now - Date.parse(at) < weekMs;
 
-/** The problem of the latest run, if it had one. */
-export const latestProblem = ({ problem, problemAt, receivedAt }: Received) =>
-	problem && problemAt && Date.parse(receivedAt) - Date.parse(problemAt) <= runMs ? problem : null;
+/** A problem shows for a week: the app doesn't send what was refused a second time. */
+export const latestProblem = ({ problem, problemAt }: Received, now: number) =>
+	problem && problemAt && thisWeek(problemAt, now) ? { text: problem, at: problemAt } : null;
+
+/** What the app has lately sent for nothing: "heart rate, steps and sleep". */
+export function sentUnused(unused: HealthMail['unused'], now: number) {
+	const names = unused
+		.filter(({ receivedAt }) => thisWeek(receivedAt, now))
+		.map(({ name }) => name.toLowerCase());
+	return names.length > 1
+		? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+		: (names[0] ?? null);
+}
+
+/** "141 bpm average, 176 highest", with what is known of the two. */
+function heartRate({ avgBpm, maxBpm }: Pick<HealthWorkout, 'avgBpm' | 'maxBpm'>) {
+	if (avgBpm === null) return maxBpm === null ? 'heart rate unknown' : `${maxBpm} bpm highest`;
+	return `${avgBpm} bpm average${maxBpm === null ? '' : `, ${maxBpm} highest`}`;
+}
 
 const miles = (metres: number) => (metres / 1609.344).toFixed(metres < 16_093 ? 2 : 1);
 
@@ -49,7 +73,7 @@ export const measures = (workout: HealthWorkout) =>
 		minutes(workout),
 		workout.distanceM === null ? null : `${miles(workout.distanceM)} mi`,
 		workout.activeKcal === null ? 'energy unknown' : `${workout.activeKcal} active kcal`,
-		workout.avgBpm === null ? 'heart rate unknown' : `${workout.avgBpm} bpm average`
+		heartRate(workout)
 	]
 		.filter(Boolean)
 		.join(' · ');

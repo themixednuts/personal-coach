@@ -1067,8 +1067,9 @@ async fn body(world: &World) {
     world.keep("media.json", 200, "/v1/media").await;
 }
 
-/// What Shortcuts sent from Apple Health: weights with a paired key, one of them unreadable,
-/// and workouts from this machine, one of them the session logged in Train.
+/// What came from Apple Health: weights from a shortcut with a key, one of them unreadable,
+/// workouts from this machine, one of them the session logged in Train, and a test and a page
+/// from Actually Free Health Data.
 async fn apple_health(world: &World) {
     const KEY: &str = "example-health-key";
     world
@@ -1119,6 +1120,24 @@ async fn apple_health(world: &World) {
         }),
     )
     .await;
+    let page = |test: bool| {
+        json!({
+            "schema": "open-health-export/v1", "exportedAt": "2031-03-12T12:30:00Z", "test": test,
+            "workouts": [{
+                "id": "example-workout-3", "type": "Pretend Running", "durationMin": 30,
+                "start": "2031-03-11T12:00:00Z", "end": "2031-03-11T12:30:00Z",
+                "activeKcal": 301.5, "avgHr": 141.2, "maxHr": 167, "distanceKm": 5.2,
+                "source": "Pretend Watch"
+            }],
+            "metrics": [{
+                "name": "step_count", "units": "count",
+                "data": [{ "id": "example-steps", "date": "2031-03-11T12:00:00Z", "qty": 900 }]
+            }],
+            "sleep": [], "deleted": []
+        })
+    };
+    import(Some(KEY), page(true)).await;
+    import(Some(KEY), page(false)).await;
     world
         .keep("health-received.json", 200, "/v1/health/received")
         .await;

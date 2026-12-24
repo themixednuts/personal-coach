@@ -26,6 +26,7 @@ test('a run over midnight is on the evening it began', async () => {
 		endedAt: new Date(`${second}T00:10`).toISOString(),
 		activeKcal: null,
 		avgBpm: null,
+		maxBpm: null,
 		distanceM: null,
 		sourceName: null,
 		sessionId: null
