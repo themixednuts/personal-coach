@@ -142,7 +142,7 @@ async fn cook_view_loads_any_sqlite_recipe_with_pantry_availability_and_verified
     assert_eq!(coach_view.total_minutes, Some(45));
     assert_eq!(coach_view.step, 1);
     assert_eq!(coach_view.step_count, 5);
-    assert_eq!(coach_view.back, None);
+    assert_eq!(coach_view.back, Some(0));
     assert_eq!(coach_view.next, Some(2));
     let lessons: Vec<_> = coach_view.steps.iter().map(|s| s.lessons.clone()).collect();
     assert_eq!(

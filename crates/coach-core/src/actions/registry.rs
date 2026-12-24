@@ -585,6 +585,9 @@ fn build() -> Vec<ActionSpec> {
                     opt("recipeId", id()).describe("Defaults to the recipe on screen."),
                     req("servingsEaten", number(0.05, 50.0)),
                     req("deductPantry", Ty::Boolean),
+                    opt("scale", number(0.1, 20.0)).describe(
+                        "How much of the recipe was made: 2 for twice as much. Defaults to the cook under way's.",
+                    ),
                     opt("again", Ty::Boolean)
                         .describe("The owner cooked it a second time, not the same time twice."),
                     request_id(),

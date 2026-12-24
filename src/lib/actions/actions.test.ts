@@ -535,6 +535,8 @@ const answer = (seen: Seen) => {
 		return json({
 			recipeName: 'Pollo guisado',
 			servingsEaten: 1,
+			scale: 1,
+			servingsMade: 4,
 			foodLogged: false,
 			foodSkippedReason: 'noNutrition',
 			deductPantry: false,

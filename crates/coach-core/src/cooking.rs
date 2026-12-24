@@ -101,6 +101,108 @@ use crate::{
     units::Quantity,
 };
 
+/// How much of a recipe is made, against what it says. Only ingredient amounts follow it: times,
+/// temperatures and pan sizes don't.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scale {
+    milli: u32,
+    servings: Option<u32>,
+}
+
+impl Scale {
+    /// As it is stored. A recipe for `servings` made for a whole number of them is exact: 3 made
+    /// for 4 is 4/3, not 1.333.
+    pub fn new(milli: u32, servings: Option<u32>) -> Self {
+        Self {
+            milli,
+            servings: servings.filter(|n| *n > 0),
+        }
+    }
+
+    pub fn is_one(self) -> bool {
+        self.milli == 1000
+    }
+
+    pub fn factor(self) -> f64 {
+        let stored = f64::from(self.milli) / 1000.0;
+        let Some(servings) = self.servings.map(f64::from) else {
+            return stored;
+        };
+        let exact = (stored * servings).round() / servings;
+        if (exact * 1000.0).round() == f64::from(self.milli) {
+            exact
+        } else {
+            stored
+        }
+    }
+
+    /// How many servings that makes. None when the recipe doesn't say what it serves.
+    pub fn made(self) -> Option<f64> {
+        let made = f64::from(self.servings?) * self.factor();
+        Some((made * 100.0).round() / 100.0)
+    }
+
+    pub fn of(self, quantity: Quantity) -> Quantity {
+        Quantity::from_f64(quantity.as_f64() * self.factor()).unwrap_or(quantity)
+    }
+
+    /// An amount as a cook would measure it: 8 tbsp is ½ cup. The recipe's own amounts stay as
+    /// they are written.
+    pub fn measure(
+        self,
+        quantity: Quantity,
+        max: Option<Quantity>,
+        unit: Option<&str>,
+    ) -> Measured {
+        let as_written = Measured {
+            quantity: self.of(quantity),
+            quantity_max: max.map(|max| self.of(max)),
+            unit: unit.map(str::to_owned),
+        };
+        let spoons = [("cup", 48.0, 0.25), ("tbsp", 3.0, 1.0), ("tsp", 1.0, 0.0)];
+        let one = |unit: &str| spoons.iter().find(|(name, ..)| *name == unit).map(|s| s.1);
+        let Some(teaspoons) = unit.and_then(one).filter(|_| !self.is_one()) else {
+            return as_written;
+        };
+        let clean = |amount: f64, parts: f64| {
+            let parts = amount * parts;
+            (parts - parts.round()).abs() < 0.02
+        };
+        for (name, size, least) in spoons {
+            let into = |q: Quantity| q.as_f64() * self.factor() * teaspoons / size;
+            let amounts = || std::iter::once(quantity).chain(max).map(into);
+            let reads = |amount: f64| {
+                amount >= least
+                    && match name {
+                        "cup" => clean(amount, 4.0) || clean(amount, 3.0),
+                        "tbsp" => clean(amount, 2.0),
+                        _ => true,
+                    }
+            };
+            if amounts().all(reads)
+                && let Some(quantity) = Quantity::from_f64(into(quantity))
+            {
+                return Measured {
+                    quantity,
+                    quantity_max: max.and_then(|max| Quantity::from_f64(into(max))),
+                    unit: Some(name.to_owned()),
+                };
+            }
+        }
+        as_written
+    }
+}
+
+/// An amount to weigh, measure or count out.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Measured {
+    pub quantity: Quantity,
+    /// The upper end of a range.
+    pub quantity_max: Option<Quantity>,
+    pub unit: Option<String>,
+}
+
 /// One pantry item decremented during `POST /v1/cooking/recipes/{id}/complete`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -129,6 +231,8 @@ pub struct PantryDeduction {
 pub struct PantryShort {
     pub position: u16,
     pub line: String,
+    #[serde(default)]
+    pub item: Option<String>,
     pub needed: Quantity,
     /// How much of it wasn't there, in the line's unit.
     pub short: Quantity,
@@ -162,11 +266,17 @@ pub enum PantrySkipReason {
 }
 
 /// One ingredient line skipped during cook-completion pantry deduction, with its factual reason.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PantrySkip {
     pub position: u16,
+    /// As the recipe has it, for the servings the recipe makes.
     pub line: String,
+    #[serde(default)]
+    pub item: Option<String>,
+    /// How much of it this cook needed.
+    #[serde(default)]
+    pub needed: Option<Measured>,
     pub reason: PantrySkipReason,
     #[serde(default)]
     pub batches: Vec<PantryBatch>,
@@ -194,6 +304,12 @@ pub struct CookCompleteReceipt {
     pub recipe_name: String,
     pub day: String,
     pub servings_eaten: f64,
+    /// How much was made, against what the recipe says.
+    #[serde(default = "as_written")]
+    pub scale: f64,
+    /// How many servings that was. None when the recipe doesn't say.
+    #[serde(default)]
+    pub servings_made: Option<f64>,
     pub food_logged: bool,
     pub food_log_entry: Option<FoodEntry>,
     pub food_skipped_reason: Option<String>,
@@ -202,6 +318,10 @@ pub struct CookCompleteReceipt {
     #[serde(default)]
     pub pantry_short: Vec<PantryShort>,
     pub pantry_skipped: Vec<PantrySkip>,
+}
+
+fn as_written() -> f64 {
+    1.0
 }
 
 fn clip_utf16(text: &str, max_units: usize) -> String {
@@ -313,6 +433,39 @@ pub fn servings_of(one: &FoodEntry, servings: f64) -> FoodEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scale_is_exact_for_whole_servings() {
+        let q = |n: f64| Quantity::from_f64(n).unwrap();
+        // 3 servings made for 4: 600 g is 800 g, not 799.8.
+        assert_eq!(Scale::new(1333, Some(3)).of(q(600.0)), q(800.0));
+        assert_eq!(Scale::new(1333, Some(3)).made(), Some(4.0));
+        assert_eq!(Scale::new(1500, None).of(q(3.0)), q(4.5));
+        assert_eq!(Scale::new(1500, None).made(), None);
+        assert_eq!(Scale::new(1000, Some(4)).made(), Some(4.0));
+    }
+
+    #[test]
+    fn a_scaled_amount_is_one_a_spoon_or_a_cup_can_measure() {
+        let read = |scale: u32, amount: f64, unit: &str| {
+            let read = Scale::new(scale, None).measure(
+                Quantity::from_f64(amount).unwrap(),
+                None,
+                Some(unit),
+            );
+            format!("{} {}", read.quantity, read.unit.unwrap())
+        };
+        assert_eq!(read(2000, 2.0, "tbsp"), "0.25 cup");
+        assert_eq!(read(4000, 2.0, "tbsp"), "0.5 cup");
+        assert_eq!(read(500, 1.0, "tbsp"), "1.5 tsp");
+        assert_eq!(read(3000, 1.0, "tsp"), "1 tbsp");
+        assert_eq!(read(4000, 1.0, "tsp"), "4 tsp");
+        assert_eq!(read(500, 0.25, "cup"), "2 tbsp");
+        assert_eq!(read(2000, 250.0, "ml"), "500 ml");
+        assert_eq!(read(2000, 1.0, "can"), "2 can");
+        // The recipe's own amount isn't rewritten.
+        assert_eq!(read(1000, 4.0, "tbsp"), "4 tbsp");
+    }
 
     #[test]
     fn servings_of_a_meal_scale_what_is_known() {

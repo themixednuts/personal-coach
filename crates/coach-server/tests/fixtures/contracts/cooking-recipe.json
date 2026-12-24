@@ -1,5 +1,5 @@
 {
-  "back": null,
+  "back": 0,
   "canLogFood": true,
   "clip": null,
   "cook": null,
@@ -24,6 +24,11 @@
   "imageUrl": "/v1/recipes/00000000-0000-4000-8000-000000000002/image",
   "ingredients": [
     {
+      "amount": {
+        "quantity": 2.0,
+        "quantityMax": null,
+        "unit": "cup"
+      },
       "item": "examplebeans",
       "line": "2 cups examplebeans, rinsed",
       "note": "rinsed",
@@ -34,13 +39,15 @@
         "status": "have"
       },
       "position": 0,
-      "quantity": 2.0,
-      "quantityMax": null,
       "section": null,
-      "unit": "cup",
       "usage": "needed"
     },
     {
+      "amount": {
+        "quantity": 1.0,
+        "quantityMax": 2.0,
+        "unit": "tbsp"
+      },
       "item": "pretendoil",
       "line": "1 to 2 tbsp pretendoil",
       "note": null,
@@ -51,13 +58,15 @@
         "status": "amountUnknown"
       },
       "position": 1,
-      "quantity": 1.0,
-      "quantityMax": 2.0,
       "section": null,
-      "unit": "tbsp",
       "usage": "needed"
     },
     {
+      "amount": {
+        "quantity": 3.0,
+        "quantityMax": null,
+        "unit": null
+      },
       "item": "inventedpeppers",
       "line": "3 inventedpeppers",
       "note": null,
@@ -68,13 +77,11 @@
         "status": "none"
       },
       "position": 2,
-      "quantity": 3.0,
-      "quantityMax": null,
       "section": null,
-      "unit": null,
       "usage": "needed"
     },
     {
+      "amount": null,
       "item": null,
       "line": "salt to taste",
       "note": null,
@@ -85,13 +92,15 @@
         "status": "notCounted"
       },
       "position": 3,
-      "quantity": null,
-      "quantityMax": null,
       "section": null,
-      "unit": null,
       "usage": "toTaste"
     },
     {
+      "amount": {
+        "quantity": 0.25,
+        "quantityMax": null,
+        "unit": "cup"
+      },
       "item": "cilantro",
       "line": "1/4 cup cilantro, for garnish (optional)",
       "note": "for garnish (optional)",
@@ -102,10 +111,7 @@
         "status": "notCounted"
       },
       "position": 4,
-      "quantity": 0.25,
-      "quantityMax": null,
       "section": null,
-      "unit": "cup",
       "usage": "optional"
     }
   ],
@@ -211,8 +217,10 @@
     "servings": 4
   },
   "prepMinutes": null,
+  "scale": 1.0,
   "servingSize": "1 bowl",
   "servings": 4,
+  "servingsMade": 4.0,
   "sourceName": "recipes.example.com",
   "step": 1,
   "stepCount": 2,
@@ -220,12 +228,14 @@
     {
       "clip": null,
       "cue": null,
+      "ingredients": [],
       "lessons": [
         "simmer"
       ],
       "number": 1,
       "position": 0,
       "section": "Beans",
+      "statesAmount": false,
       "text": "Simmer the beans for 20 minutes.",
       "timers": [
         {
@@ -238,10 +248,12 @@
     {
       "clip": null,
       "cue": null,
+      "ingredients": [],
       "lessons": [],
       "number": 2,
       "position": 1,
       "section": "Bowl",
+      "statesAmount": false,
       "text": "Slice the peppers and toss with the oil.",
       "timers": []
     }

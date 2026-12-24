@@ -2,11 +2,12 @@
 //!
 //! - `POST /recipes/{id}/start {requestId}` → the cook under way, or a new one. A recipe has at
 //!   most one, so every tab is in the same one.
-//! - `PATCH /cooks/{id} {version, step?, timers?}` → where it is. 409 with the cook as it now
-//!   is when `version` is stale.
+//! - `PATCH /cooks/{id} {version, step?, timers?, scale?}` → where it is, and how much of the
+//!   recipe is made. 409 with the cook as it now is when `version` is stale.
 //! - `POST /cooks/{id}/abandon` → stops one that wasn't finished. Nothing was taken yet.
-//! - `POST /recipes/{id}/complete {requestId, servingsEaten?, deductPantry?, day?, again?}` →
-//!   logs the meal when its nutrition is known and takes its ingredients out of the kitchen.
+//! - `POST /recipes/{id}/complete {requestId, servingsEaten?, deductPantry?, day?, scale?,
+//!   again?}` → logs the meal when its nutrition is known and takes its ingredients out of the
+//!   kitchen, as many as `scale` makes; without one, the cook under way's.
 //!   `requestId` is the cook's id when it was started. Sending it again gives the same receipt.
 //!   Without a `day` it is today's, and a resend after midnight still the day it was saved for.
 //!   409 `cookedAlready` when the recipe was just cooked: `again: true` records a second one.
@@ -25,7 +26,7 @@ use axum::{
 use coach_core::{
     cooking::{
         CookCompleteReceipt, CookTimer, PantryBatch, PantryDeduction, PantryShort, PantrySkip,
-        PantrySkipReason,
+        PantrySkipReason, Scale,
     },
     ingredient_line::IngredientUsage,
     kitchen::{self, COUNT_UNIT, EventKind, Snapshot, Stock},
@@ -65,6 +66,8 @@ const SAME_COOK: SignedDuration = SignedDuration::from_hours(3);
 
 const MAX_TIMERS: usize = 20;
 const MAX_STEP: u32 = 500;
+/// A tenth of the recipe to twenty of it.
+const SCALES: std::ops::RangeInclusive<f64> = 0.1..=20.0;
 
 pub fn meal_id(cook_id: &str) -> String {
     format!("cook:{cook_id}")
@@ -98,6 +101,8 @@ pub struct OpenCook {
     id: String,
     step: u32,
     timers: Vec<CookTimer>,
+    /// How much of the recipe is made.
+    scale: Quantity,
     started_at: String,
     version: u32,
 }
@@ -108,9 +113,26 @@ impl From<SelectCook> for OpenCook {
             id: row.id,
             step: row.step,
             timers: row.timers,
+            scale: Quantity::from_milli(row.scale_milli.into()).unwrap_or(Quantity::ONE),
             started_at: row.started_at,
             version: row.version,
         }
+    }
+}
+
+/// How much of the recipe the cook under way makes; without one, what the recipe says.
+pub fn scale(cook: Option<&OpenCook>, recipe: &SelectRecipe) -> Scale {
+    let milli = cook.map_or(1000, |cook| cook.scale.milli() as u32);
+    Scale::new(milli, nutrition::servings(recipe))
+}
+
+fn scale_milli(scale: f64) -> Result<u32, Reply> {
+    if scale.is_finite() && SCALES.contains(&scale) {
+        Ok((scale * 1000.0).round() as u32)
+    } else {
+        Err(invalid(
+            "Make between a tenth of the recipe and 20 times it.",
+        ))
     }
 }
 
@@ -304,6 +326,8 @@ pub struct Progress {
     step: Option<u32>,
     #[serde(default)]
     timers: Option<Vec<CookTimer>>,
+    #[serde(default)]
+    scale: Option<f64>,
 }
 
 pub async fn progress(
@@ -324,6 +348,7 @@ pub async fn progress(
     {
         return Err(invalid("Stop a timer before starting another."));
     }
+    let scale = input.scale.map(scale_milli).transpose()?;
     let (status, cook) = db
         .write(move |tx, s| {
             let Some(row) = find(tx, s, &id)? else {
@@ -334,7 +359,8 @@ pub async fn progress(
             }
             let step = input.step.unwrap_or(row.step);
             let timers = input.timers.unwrap_or_else(|| row.timers.clone());
-            if (step, &timers) == (row.step, &row.timers) {
+            let scale = scale.unwrap_or(row.scale_milli);
+            if (step, &timers, scale) == (row.step, &row.timers, row.scale_milli) {
                 return Ok(Ok((StatusCode::OK, OpenCook::from(row))));
             }
             if row.version != input.version {
@@ -345,6 +371,7 @@ pub async fn progress(
                     UpdateCook::default()
                         .with_step(step)
                         .with_timers(timers)
+                        .with_scale_milli(scale)
                         .with_version(row.version + 1)
                         .with_updated_at(now()),
                 )
@@ -409,6 +436,9 @@ pub struct Complete {
     deduct_pantry: Option<bool>,
     #[serde(default)]
     day: Option<String>,
+    /// How much of the recipe was made, when the sender knows.
+    #[serde(default)]
+    scale: Option<f64>,
     /// The owner knows it was just cooked, and cooked it again.
     #[serde(default)]
     again: bool,
@@ -422,6 +452,9 @@ struct CompleteRequest {
     servings_eaten_hundredths: u32,
     deduct_pantry: bool,
     day: String,
+    /// Left out for the recipe as written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scale_milli: Option<u32>,
 }
 
 enum Completed {
@@ -459,6 +492,7 @@ pub async fn complete(
         }
         Some(_) => return Err(invalid("Choose a valid diary day (YYYY-MM-DD).")),
     };
+    let asked_scale = input.scale.map(scale_milli).transpose()?;
     let (cook_id, again) = (input.request_id, input.again);
 
     let outcome = db
@@ -467,11 +501,17 @@ pub async fn complete(
             let day = day
                 .or_else(|| started.as_ref().and_then(|row| row.day.clone()))
                 .unwrap_or_else(|| today().to_string());
+            let scale_milli = match (asked_scale, &started) {
+                (Some(scale), _) => scale,
+                (None, Some(row)) => row.scale_milli,
+                (None, None) => open_row(tx, s, &id)?.map_or(1000, |row| row.scale_milli),
+            };
             let request_body = serde_json::to_string(&CompleteRequest {
                 recipe_id: id.clone(),
                 servings_eaten_hundredths,
                 deduct_pantry,
                 day: day.clone(),
+                scale_milli: (scale_milli != 1000).then_some(scale_milli),
             })?;
             if let Some(row) = &started
                 && let Some(receipt) = receipt(row)
@@ -523,12 +563,15 @@ pub async fn complete(
                     }
                     Err(reason) => (false, None, Some(reason)),
                 };
+            let scale = Scale::new(scale_milli, nutrition::servings(&recipe));
             let mut receipt = CookCompleteReceipt {
                 id: cook_id.clone(),
                 recipe_id: recipe.id.clone(),
                 recipe_name: recipe.name.clone(),
                 day: day.clone(),
                 servings_eaten,
+                scale: scale.factor(),
+                servings_made: scale.made(),
                 food_logged,
                 food_log_entry,
                 food_skipped_reason,
@@ -538,7 +581,7 @@ pub async fn complete(
                 pantry_skipped: Vec::new(),
             };
             if deduct_pantry {
-                take_ingredients(tx, s, &recipe.id, &mut receipt)?;
+                take_ingredients(tx, s, &recipe.id, scale, &mut receipt)?;
             }
 
             let at = now();
@@ -547,6 +590,7 @@ pub async fn complete(
                 .with_finished_at(&at)
                 .with_updated_at(&at)
                 .with_version(started.map_or(1, |row| row.version + 1))
+                .with_scale_milli(scale_milli)
                 .with_day(&day)
                 .with_request_body(&request_body)
                 .with_response(receipt.clone());
@@ -621,6 +665,7 @@ fn take_ingredients(
     tx: &Tx<'_>,
     s: Schema,
     recipe_id: &str,
+    scale: Scale,
     receipt: &mut CookCompleteReceipt,
 ) -> DbResult<()> {
     let ingredients: Vec<SelectRecipeIngredient> = tx
@@ -634,11 +679,16 @@ fn take_ingredients(
     let mut shelf = pantry.open();
     for row in ingredients {
         let usage = IngredientUsage::parse(&row.usage).unwrap_or(IngredientUsage::Needed);
+        let quantity = row.quantity_milli.and_then(Quantity::from_milli);
+        let needed = quantity.map(|quantity| {
+            let max = row.quantity_max_milli.and_then(Quantity::from_milli);
+            scale.measure(quantity, max, row.unit.as_deref())
+        });
         let line = RecipeLine {
             position: row.position,
             line: row.line,
             item: row.item,
-            quantity: row.quantity_milli.and_then(Quantity::from_milli),
+            quantity: quantity.map(|quantity| scale.of(quantity)),
             unit: row.unit,
             usage,
         };
@@ -646,6 +696,8 @@ fn take_ingredients(
             receipt.pantry_skipped.push(PantrySkip {
                 position: line.position,
                 line: line.line.clone(),
+                item: line.item.clone(),
+                needed: needed.clone(),
                 reason,
                 batches,
             });
@@ -685,6 +737,7 @@ fn take_ingredients(
                 receipt.pantry_short.push(PantryShort {
                     position: line.position,
                     line: line.line.clone(),
+                    item: line.item.clone(),
                     needed: need,
                     short,
                     unit: unit.to_owned(),

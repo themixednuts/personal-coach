@@ -1186,6 +1186,118 @@ async fn a_started_cook_comes_back_and_abandoning_it_takes_nothing() {
 }
 
 #[tokio::test]
+async fn making_more_takes_more_and_a_serving_stays_a_serving() {
+    let kitchen = Kitchen::new("kitchen-scale").await;
+    let lines = &["600 g chicken thighs", "2 tbsp oil", "1 onion"];
+    kitchen.recipe("braise", lines).await;
+    let chicken = kitchen
+        .add("chicken-01", "Chicken thighs", json!(1000), "g")
+        .await;
+    let onions = kitchen.add("onions-0001", "Onions", json!(5), "each").await;
+    let view = "/v1/cooking/recipes/braise";
+    let (_, as_written) = kitchen.send("GET", view, Value::Null).await;
+    assert_eq!(
+        (&as_written["scale"], &as_written["servingsMade"]),
+        (&json!(1.0), &json!(4.0))
+    );
+
+    let begin = json!({"requestId": "cook-more-1"});
+    kitchen
+        .send("POST", &format!("{view}/start"), begin.clone())
+        .await;
+    let path = "/v1/cooking/cooks/cook-more-1";
+    for wrong in [0.0, 0.05, 21.0, -1.0] {
+        let change = json!({"version": 1, "scale": wrong});
+        assert_eq!(kitchen.send("PATCH", path, change).await.0, 422, "{wrong}");
+    }
+    // 8 servings of a recipe for 4: every tab and a reload show it.
+    let double = json!({"version": 1, "scale": 2});
+    let (status, cook) = kitchen.send("PATCH", path, double.clone()).await;
+    assert_eq!((status, &cook["scale"]), (200, &json!(2.0)));
+    assert_eq!(kitchen.send("PATCH", path, double).await.0, 200, "resent");
+    let (_, scaled) = kitchen.send("GET", view, Value::Null).await;
+    assert_eq!(scaled["servingsMade"], 8.0);
+    let of = |at: usize| &scaled["ingredients"][at];
+    assert_eq!(of(0)["line"], "600 g chicken thighs");
+    assert_eq!(
+        of(0)["amount"],
+        json!({"quantity": 1200.0, "quantityMax": null, "unit": "g"})
+    );
+    assert_eq!(
+        of(1)["amount"],
+        json!({"quantity": 0.25, "quantityMax": null, "unit": "cup"})
+    );
+    assert_eq!(
+        (&of(0)["pantry"]["status"], &of(0)["pantry"]["short"]),
+        (&json!("short"), &json!(200.0))
+    );
+
+    let (status, receipt) = kitchen
+        .cook("braise", "cook-more-1", json!({"servingsEaten": 2}))
+        .await;
+    assert_eq!(status, 201, "{receipt}");
+    assert_eq!(
+        (&receipt["scale"], &receipt["servingsMade"]),
+        (&json!(2.0), &json!(8.0))
+    );
+    // 300 kcal a serving, however many are made.
+    assert_eq!(receipt["foodLogEntry"]["calories"], 600);
+    assert_eq!(kitchen.quantity(&chicken).await, 0.0);
+    assert_eq!(kitchen.quantity(&onions).await, 3.0);
+    assert_eq!(receipt["pantryShort"][0]["short"], 200.0);
+    // Sent again without an answer, with or without the scale the page showed.
+    for more in [
+        json!({"servingsEaten": 2}),
+        json!({"servingsEaten": 2, "scale": 2}),
+    ] {
+        assert_eq!(kitchen.cook("braise", "cook-more-1", more).await.0, 200);
+    }
+    assert_eq!(kitchen.quantity(&onions).await, 3.0);
+    kitchen
+        .send("POST", &format!("{path}/undo"), json!({}))
+        .await;
+    assert_eq!(kitchen.quantity(&chicken).await, 1000.0);
+    assert_eq!(kitchen.quantity(&onions).await, 5.0);
+    // The next one is the recipe as written again.
+    let (_, after) = kitchen.send("GET", view, Value::Null).await;
+    assert_eq!(after["scale"], 1.0);
+}
+
+#[tokio::test]
+async fn what_the_page_showed_is_what_is_taken() {
+    let kitchen = Kitchen::new("kitchen-scale-shown").await;
+    kitchen.recipe("omelette", &["3 eggs"]).await;
+    let eggs = kitchen.add("eggs-00001", "Eggs", json!(12), "each").await;
+    let begin = json!({"requestId": "cook-eggs-1"});
+    kitchen
+        .send("POST", "/v1/cooking/recipes/omelette/start", begin)
+        .await;
+    let double = json!({"version": 1, "scale": 2});
+    kitchen
+        .send("PATCH", "/v1/cooking/cooks/cook-eggs-1", double)
+        .await;
+    // Another tab was still at the recipe's own amounts, or without a connection.
+    let (_, receipt) = kitchen
+        .cook("omelette", "cook-eggs-1", json!({"scale": 1}))
+        .await;
+    assert_eq!(receipt["scale"], 1.0);
+    assert_eq!(kitchen.quantity(&eggs).await, 9.0);
+    // One that never started a cook takes the scale of the one under way.
+    let begin = json!({"requestId": "cook-eggs-2"});
+    kitchen
+        .send("POST", "/v1/cooking/recipes/omelette/start", begin)
+        .await;
+    let five_servings = json!({"version": 1, "scale": 1.25});
+    kitchen
+        .send("PATCH", "/v1/cooking/cooks/cook-eggs-2", five_servings)
+        .await;
+    kitchen
+        .cook("omelette", "said-by-voice", json!({"again": true}))
+        .await;
+    assert_eq!(kitchen.quantity(&eggs).await, 5.25);
+}
+
+#[tokio::test]
 async fn leftovers_are_eaten_by_the_serving_and_hold_their_cook() {
     let kitchen = Kitchen::new("kitchen-leftovers").await;
     kitchen.recipe("stew", STEW).await;

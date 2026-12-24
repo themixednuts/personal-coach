@@ -512,6 +512,12 @@ export const actions = {
 			recipeId: Schema.optionalKey(Id('Defaults to the recipe on screen.')),
 			servingsEaten: Schema.Finite.check(Schema.isBetween({ minimum: 0.05, maximum: 50 })),
 			deductPantry: Schema.Boolean,
+			scale: Schema.optionalKey(
+				Schema.Finite.check(Schema.isBetween({ minimum: 0.1, maximum: 20 })).annotate({
+					description:
+						"How much of the recipe was made: 2 for twice as much. Defaults to the cook under way's."
+				})
+			),
 			again: Schema.optionalKey(
 				Schema.Boolean.annotate({
 					description: 'The owner cooked it a second time, not the same time twice.'

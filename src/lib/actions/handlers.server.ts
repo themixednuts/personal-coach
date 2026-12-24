@@ -544,6 +544,7 @@ const handlers = {
 			recipeId?: string;
 			servingsEaten: number;
 			deductPantry: boolean;
+			scale?: number;
 			again?: boolean;
 			requestId?: string;
 		},
@@ -556,6 +557,7 @@ const handlers = {
 				requestId: input.requestId ?? id(),
 				servingsEaten: input.servingsEaten,
 				deductPantry: input.deductPantry,
+				...(input.scale === undefined ? {} : { scale: input.scale }),
 				...(input.again ? { again: true } : {})
 			}),
 			(receipt) => ({

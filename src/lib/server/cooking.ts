@@ -19,10 +19,14 @@ const cookPath = (id: string, suffix = '') => `/v1/cooking/cooks/${segment(id)}$
 /** Where the cook is. A stale version is a 409 whose `details` hold the cook as it now is. */
 export const updateCook = (
 	id: string,
-	changes: { version: number; step?: number; timers?: readonly CookTimer[] }
+	changes: { version: number; step?: number; timers?: readonly CookTimer[]; scale?: number }
 ) => send('PATCH', cookPath(id), changes, OpenCook);
 
-export type CookChange = { step: number } | { start: CookTimer } | { stop: string };
+export type CookChange =
+	| { step: number }
+	| { scale: number }
+	| { start: CookTimer }
+	| { stop: string };
 
 /**
  * One change to the recipe's cook under way, which starts it if there is none. Two tabs changing
@@ -31,7 +35,7 @@ export type CookChange = { step: number } | { start: CookTimer } | { stop: strin
 export const moveCook = (recipeId: string, requestId: string, change: CookChange) =>
 	startCook(recipeId, requestId).pipe(
 		Effect.flatMap(({ id, version, timers }) => {
-			if ('step' in change) return updateCook(id, { version, step: change.step });
+			if ('step' in change || 'scale' in change) return updateCook(id, { version, ...change });
 			const of = 'start' in change ? change.start.id : change.stop;
 			const others = timers.filter((timer) => timer.id !== of);
 			return updateCook(id, {
@@ -59,6 +63,7 @@ export const completeCook = (
 		servingsEaten: number;
 		deductPantry: boolean;
 		day?: string;
+		scale?: number;
 		again?: boolean;
 	}
 ) => send('POST', `/v1/cooking/recipes/${segment(id)}/complete`, input, CookReceipt);

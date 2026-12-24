@@ -16,13 +16,14 @@ use axum::{
     routing::{get, post},
 };
 use coach_core::{
-    cooking::food_entry,
+    cooking::{Measured, Scale, food_entry},
     ingredient_line::IngredientUsage,
     kitchen::COUNT_UNIT,
     lesson::{self, Lesson},
     nutrition::FoodEntry,
     recipe::DeclaredNutrition,
     recipe_nutrition::{NutritionView, RecipeNutrition},
+    step_ingredients::{self, IngredientLine, Share, StepText, Used},
     step_timer::{self, StepTimer},
     suggest::{Line, LineState, NotCountedReason, Staples, line_state},
     units::{Quantity, canonical_unit},
@@ -137,17 +138,30 @@ struct IngredientPantryView {
 struct CookIngredientView {
     position: u16,
     section: Option<String>,
+    /// As the recipe has it, whatever is made of it.
     line: String,
-    quantity: Option<Quantity>,
-    quantity_max: Option<Quantity>,
-    unit: Option<String>,
+    /// What this cook needs. None when the recipe doesn't say.
+    amount: Option<Measured>,
     item: Option<String>,
     note: Option<String>,
     usage: IngredientUsage,
     pantry: IngredientPantryView,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+/// An ingredient a step uses, for the amount this cook makes.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StepIngredientView {
+    /// The ingredient line's.
+    position: u16,
+    amount: Option<Measured>,
+    /// The amount is all there is, of which the step takes some.
+    part: bool,
+    /// The step's own words give the amount.
+    stated: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CookStepView {
     position: u16,
@@ -155,6 +169,10 @@ struct CookStepView {
     section: Option<String>,
     text: String,
     cue: Option<String>,
+    /// What it uses, where its words leave no doubt.
+    ingredients: Vec<StepIngredientView>,
+    /// Its words give amounts, which are for what the recipe makes.
+    states_amount: bool,
     /// The times its words state, each with a name. Only a step without any falls back on the
     /// minutes recorded for it.
     timers: Vec<StepTimer>,
@@ -175,6 +193,10 @@ struct CookRecipeView {
     video_url: Option<String>,
     source_name: Option<String>,
     servings: Option<u32>,
+    /// How much is made, against what the recipe says.
+    scale: f64,
+    /// How many servings that is. None when the recipe doesn't say what it serves.
+    servings_made: Option<f64>,
     yield_text: Option<String>,
     serving_size: Option<String>,
     total_minutes: Option<u32>,
@@ -193,6 +215,33 @@ struct CookRecipeView {
     clip: Option<Clip>,
     /// The cook of it under way.
     cook: Option<cooks::OpenCook>,
+}
+
+fn step_ingredient(
+    used: Used,
+    rows: &[SelectRecipeIngredient],
+    scale: Scale,
+) -> StepIngredientView {
+    let line = rows.iter().find(|row| row.position == used.position);
+    let whole = || {
+        let line = line?;
+        let quantity = line.quantity_milli.and_then(Quantity::from_milli)?;
+        let max = line.quantity_max_milli.and_then(Quantity::from_milli);
+        Some(scale.measure(quantity, max, line.unit.as_deref()))
+    };
+    StepIngredientView {
+        position: used.position,
+        part: used.share == Share::Part,
+        stated: matches!(used.share, Share::Stated { .. }),
+        amount: match used.share {
+            Share::All | Share::Part => whole(),
+            Share::Stated {
+                quantity,
+                max,
+                unit,
+            } => Some(scale.measure(quantity, max, unit.as_deref())),
+        },
+    }
 }
 
 fn step_timers(text: &str, minutes: Option<u32>) -> Vec<StepTimer> {
@@ -253,6 +302,7 @@ async fn recipe(
     Path(id): Path<String>,
     Query(query): Query<StepQuery>,
 ) -> Result<(HeaderMap, Json<CookRecipeView>), Reply> {
+    // Step 0 is before the first one: everything the recipe needs.
     let requested_step = query.step.unwrap_or(1);
     let loaded = db
         .read(move |tx, s| {
@@ -323,9 +373,36 @@ async fn recipe(
 
     let step_count = step_rows.len();
     let finish = step_count + 1;
-    if !(1..=finish).contains(&requested_step) {
+    if requested_step > finish {
         return Err(not_found());
     }
+
+    let scale = cooks::scale(cook.as_ref(), &row);
+    let step_texts: Vec<StepText<'_>> = step_rows
+        .iter()
+        .map(|step| StepText {
+            section: step.section.as_deref(),
+            text: &step.text,
+        })
+        .collect();
+    let lines: Vec<IngredientLine<'_>> = ingredient_rows
+        .iter()
+        .map(|row| IngredientLine {
+            position: row.position,
+            section: row.section.as_deref(),
+            item: row.item.as_deref(),
+            quantity: row.quantity_milli.and_then(Quantity::from_milli),
+            unit: row.unit.as_deref(),
+        })
+        .collect();
+    let used: Vec<Vec<StepIngredientView>> = step_ingredients::for_steps(&lines, &step_texts)
+        .into_iter()
+        .map(|used| {
+            used.into_iter()
+                .map(|used| step_ingredient(used, &ingredient_rows, scale))
+                .collect()
+        })
+        .collect();
 
     let mut shelf = pantry.open();
     let staples = Staples::new(&pantry_staples);
@@ -339,7 +416,7 @@ async fn recipe(
             position: ing.position,
             line: ing.line.clone(),
             item: ing.item.clone(),
-            quantity,
+            quantity: quantity.map(|quantity| scale.of(quantity)),
             unit: ing.unit.clone(),
             usage,
         };
@@ -377,9 +454,8 @@ async fn recipe(
             position: ing.position,
             section: ing.section,
             line: ing.line,
-            quantity,
-            quantity_max,
-            unit: ing.unit,
+            amount: quantity
+                .map(|quantity| scale.measure(quantity, quantity_max, ing.unit.as_deref())),
             item: ing.item,
             note: ing.note,
             usage,
@@ -389,7 +465,10 @@ async fn recipe(
 
     let steps: Vec<CookStepView> = step_rows
         .into_iter()
-        .map(|s| CookStepView {
+        .zip(used)
+        .map(|(s, ingredients)| CookStepView {
+            ingredients,
+            states_amount: step_ingredients::states_amount(&s.text),
             position: s.position,
             number: usize::from(s.position) + 1,
             section: s.section,
@@ -404,6 +483,7 @@ async fn recipe(
         .get(requested_step.saturating_sub(1))
         .and_then(|s| s.clip.clone());
     let can_log_food = meal_entry(&row, &computed, 1.0).is_ok();
+    let servings = nutrition::servings(&row);
     let view = CookRecipeView {
         image_url: row.image_path.as_deref().map(|_| image_url(&row.id)),
         source_name: sources.first().and_then(|src| src.source_name.clone()),
@@ -412,8 +492,10 @@ async fn recipe(
         dish_id: row.dish_id,
         variation_label: row.label,
         name: row.name,
+        servings,
         video_url: row.video_url,
-        servings: row.servings_owner.or(row.servings),
+        scale: scale.factor(),
+        servings_made: scale.made(),
         yield_text: row.yield_text,
         serving_size: row.serving_size,
         total_minutes: row.total_minutes,
@@ -426,7 +508,7 @@ async fn recipe(
         steps,
         step: requested_step,
         step_count,
-        back: (requested_step > 1).then_some(requested_step - 1),
+        back: requested_step.checked_sub(1),
         next: (requested_step < finish).then_some(requested_step + 1),
         clip: current_clip,
         cook,

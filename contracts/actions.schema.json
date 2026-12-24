@@ -1578,6 +1578,12 @@
             "format": "uuid",
             "type": "string"
           },
+          "scale": {
+            "description": "How much of the recipe was made: 2 for twice as much. Defaults to the cook under way's.",
+            "maximum": 20.0,
+            "minimum": 0.1,
+            "type": "number"
+          },
           "servingsEaten": {
             "maximum": 50.0,
             "minimum": 0.05,

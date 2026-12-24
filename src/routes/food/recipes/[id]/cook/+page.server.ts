@@ -52,17 +52,17 @@ export const load: PageServerLoad = async (event) => {
 	event.depends('coach:kitchen');
 	const step = url.searchParams.get('step');
 	const cookId = url.searchParams.get('cook');
-	if (!valid(params.id) || !/^[1-9]\d{0,3}$/.test(step ?? '1') || (cookId && !valid(cookId)))
+	if (!valid(params.id) || !/^(0|[1-9]\d{0,3})$/.test(step ?? '0') || (cookId && !valid(cookId)))
 		error(404, 'Recipe not found.');
 	const program = Effect.gen(function* () {
 		const [first, done] = yield* Effect.all(
-			[readCookRecipe(params.id, step ?? '1'), cookId ? finished(cookId) : Effect.succeed(null)],
+			[readCookRecipe(params.id, step ?? '0'), cookId ? finished(cookId) : Effect.succeed(null)],
 			{ concurrency: 'unbounded' }
 		);
-		// Without a step in the address, a cook under way goes on where it is.
+		// Without a step in the address: what to gather, or where the cook under way is.
 		const at = step ? null : first.cook?.step;
 		const recipe =
-			at && at > 1 && at <= first.stepCount ? yield* readCookRecipe(params.id, String(at)) : first;
+			at && at <= first.stepCount ? yield* readCookRecipe(params.id, String(at)) : first;
 		return { recipe, done: done?.cook.receipt ? done : null, requestId: crypto.randomUUID() };
 	});
 	return runLoad(event, program, {
@@ -79,6 +79,8 @@ const CompleteForm = Schema.Struct({
 	requestId: textField,
 	deductPantry: Schema.optionalKey(Schema.String),
 	step: textField,
+	/** How much of the recipe the page showed. */
+	scale: Schema.optionalKey(Schema.FiniteFromString),
 	/** Said after being asked: it was cooked a second time. */
 	again: Schema.optionalKey(Schema.String)
 });
@@ -101,10 +103,16 @@ const ProgressForm = Schema.Struct({
 	change: Schema.fromJsonString(
 		Schema.Union([
 			Schema.Struct({ step: Schema.Number }),
+			Schema.Struct({ scale: Schema.Number }),
 			Schema.Struct({ start: CookTimer }),
 			Schema.Struct({ stop: Schema.String })
 		])
 	)
+});
+
+const MakeForm = Schema.Struct({
+	requestId: Schema.String.check(Schema.isMinLength(8)),
+	scale: Schema.FiniteFromString
 });
 
 /** Cook mode with a finished cook's receipt open, over the step it was at. */
@@ -127,6 +135,18 @@ export const actions: Actions = {
 				const { requestId, change } = yield* decodeRequest(ProgressForm)(event.request);
 				return { cook: yield* moveCook(event.params.id, requestId, change) };
 			})
+		),
+
+	/** How much to make, without JavaScript. */
+	make: (event) =>
+		runAction(
+			event,
+			Effect.gen(function* () {
+				const { requestId, scale } = yield* decodeRequest(MakeForm)(event.request);
+				yield* moveCook(event.params.id, requestId, { scale });
+				return { made: true as const };
+			}),
+			{ redirectTo: () => `/food/recipes/${encodeURIComponent(event.params.id)}/cook?step=0` }
 		),
 
 	/** Leaves the cook under way and begins at the first step. */
@@ -156,6 +176,7 @@ export const actions: Actions = {
 						recipeId: params.id,
 						servingsEaten,
 						deductPantry: form.deductPantry === 'on',
+						...(form.scale === undefined ? {} : { scale: form.scale }),
 						...(form.again ? { again: true } : {}),
 						...(/^[0-9a-f-]{36}$/i.test(form.requestId) ? { requestId: form.requestId } : {})
 					},

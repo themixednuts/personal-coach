@@ -4,7 +4,7 @@
 	import type { PantryItem } from '#lib/server/pantry.js';
 	import { capital } from '#lib/text.js';
 	import { showToast } from '#lib/ui/toast.svelte.js';
-	import { amountText } from './amounts.js';
+	import { amountText, measuredText } from './amounts.js';
 	import { Changes, sayChange } from './changes.svelte.js';
 	import { isGone } from './shelf.js';
 
@@ -14,15 +14,12 @@
 	 */
 	let {
 		cook,
-		servings,
 		leftovers,
 		ranOut,
 		requestId,
 		diaryLink = $bindable()
 	}: {
 		cook: Cook;
-		/** What the recipe makes. */
-		servings: number | null;
 		leftovers: readonly PantryItem[];
 		ranOut: readonly { name: string; listed: boolean }[];
 		requestId: string;
@@ -35,21 +32,22 @@
 	const toLookAt = $derived(receipt.pantrySkipped.filter((s) => s.batches.length));
 	const others = $derived(receipt.pantrySkipped.filter((s) => !s.batches.length));
 	const left = $derived(leftovers.filter((item) => !isGone(item)));
-	const toKeep = $derived(servings ? Math.max(0, servings - receipt.servingsEaten) : 0);
+	const toKeep = $derived(Math.max(0, (receipt.servingsMade ?? 0) - receipt.servingsEaten));
 	const why: Record<string, string> = {
-		optional: 'optional',
-		garnish: 'garnish',
-		toTaste: 'to taste',
-		staple: 'staple',
-		noQuantity: 'no amount',
-		noMatchKey: 'not matched',
-		notInPantry: 'not in the kitchen'
+		notInPantry: 'Not in the kitchen',
+		noQuantity: 'No amount in the recipe',
+		noMatchKey: 'Not matched to anything',
+		staple: 'Staples',
+		toTaste: 'To taste',
+		optional: 'Optional',
+		garnish: 'Garnish'
 	};
-	/** A line and why it was left out, unless the line says that itself. */
-	const leftOut = ({ line, reason }: { line: string; reason: string }) => {
-		const because = why[reason] ?? reason;
-		return line.toLowerCase().includes(because) ? line : `${line} (${because})`;
-	};
+	const leftOut = $derived(
+		Object.entries(why).flatMap(([reason, label]) => {
+			const names = others.filter((s) => s.reason === reason).map((s) => s.item ?? s.line);
+			return names.length ? [`${label}: ${names.join(', ')}.`] : [];
+		})
+	);
 	const itemHref = (id: string) => `/food/pantry/${encodeURIComponent(id)}`;
 </script>
 
@@ -69,6 +67,7 @@
 		{receipt.foodLogged
 			? `${receipt.servingsEaten} ${receipt.servingsEaten === 1 ? 'serving is' : 'servings are'} in the diary.`
 			: `Not in the diary. ${receipt.foodSkippedReason ?? ''}`}
+		{receipt.scale === 1 ? '' : receipt.servingsMade ? `You made ${receipt.servingsMade} ${receipt.servingsMade === 1 ? 'serving' : 'servings'}.` : `You made ${measuredText({ quantity: receipt.scale, quantityMax: null, unit: null })} times the recipe.`}
 		{receipt.deductPantry ? '' : 'The kitchen is as it was.'}
 	</p>
 	{#if receipt.pantryDeducted.length || toLookAt.length}
@@ -87,7 +86,7 @@
 				<li class="pc-row">
 					<span class="pc-row__body">
 						<a class="pc-row__title" href={itemHref(s.batches[0].id)}>{capital(s.batches[0].name)}</a>
-						<span class="pc-row__meta hot">{s.reason === 'amountUnknown' ? 'Not taken: how much you have isn’t known' : `Not taken: the recipe says “${s.line}”`}</span>
+						<span class="pc-row__meta hot">{s.reason === 'amountUnknown' ? 'Not taken: how much you have isn’t known' : `Not taken: it needed ${s.needed ? measuredText(s.needed) : `“${s.line}”`}`}</span>
 					</span>
 					<a class="pc-btn pc-btn--sm" href={itemHref(s.batches[0].id)} aria-label="Set how much {s.batches[0].name} is left">Set</a>
 				</li>
@@ -95,10 +94,13 @@
 		</ul>
 	{/if}
 	{#each receipt.pantryShort as s, i (i)}
-		<p class="pc-section-note">You were {amountText({ quantity: s.short, unit: s.unit })} short of “{s.line}”.</p>
+		<p class="pc-section-note">You were {amountText({ quantity: s.short, unit: s.unit })} short of {s.item ?? `“${s.line}”`}.</p>
 	{/each}
 	{#if others.length}
-		<p class="pc-section-note">Not taken: {others.map(leftOut).join(', ')}.</p>
+		<div class="pc-section-note">
+			<p>Not taken:</p>
+			{#each leftOut as group (group)}<p>{group}</p>{/each}
+		</div>
 	{/if}
 
 	{#if ranOut.length}

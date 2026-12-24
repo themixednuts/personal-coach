@@ -220,10 +220,16 @@ export const OpenCook = Schema.Struct({
 	id: Schema.String,
 	step: Schema.Number,
 	timers: Schema.Array(CookTimer),
+	/** How much of the recipe is made: 2 for twice as much. */
+	scale: Schema.Number,
 	startedAt: Schema.String,
 	version: Schema.Number
 });
 export type OpenCook = typeof OpenCook.Type;
+
+/** An amount to weigh, measure or count out; `quantityMax` is the upper end of a range. */
+const Measured = Schema.Struct({ quantity: Schema.Number, quantityMax: num, unit: text });
+export type Measured = typeof Measured.Type;
 
 /** `GET /v1/cooking/recipes/{id}?step=`: cook mode's read model for any library recipe (Wave 1.3). */
 export const CookRecipe = Schema.Struct({
@@ -234,6 +240,9 @@ export const CookRecipe = Schema.Struct({
 	imageUrl: text,
 	sourceName: text,
 	servings: num,
+	/** How much is made, against what the recipe says, and the servings that is. */
+	scale: Schema.Number,
+	servingsMade: num,
 	yieldText: text,
 	servingSize: text,
 	totalMinutes: num,
@@ -243,9 +252,10 @@ export const CookRecipe = Schema.Struct({
 		Schema.Struct({
 			position: Schema.Number,
 			section: text,
+			/** As the recipe has it. */
 			line: Schema.String,
-			quantity: num,
-			unit: text,
+			/** What this cook needs. */
+			amount: Schema.NullOr(Measured),
 			item: text,
 			note: text,
 			usage: Schema.String,
@@ -265,6 +275,19 @@ export const CookRecipe = Schema.Struct({
 			section: text,
 			text: Schema.String,
 			cue: text,
+			/** What the step uses, where its words leave no doubt; `position` is the line's. */
+			ingredients: Schema.Array(
+				Schema.Struct({
+					position: Schema.Number,
+					amount: Schema.NullOr(Measured),
+					/** The step takes some of that amount. */
+					part: Schema.Boolean,
+					/** The step's own words give it. */
+					stated: Schema.Boolean
+				})
+			),
+			/** Its words give amounts, which are the recipe's whatever is made. */
+			statesAmount: Schema.Boolean,
 			/** The times the step states; `label` is null when its words don't name one. */
 			timers: Schema.Array(Schema.Struct({ label: text, seconds: Schema.Number, maxSeconds: num })),
 			lessons: Schema.Array(Schema.Literals(lessonIds)),
@@ -293,6 +316,9 @@ export const CookReceipt = Schema.Struct({
 	id: Schema.String,
 	recipeName: Schema.String,
 	servingsEaten: Schema.Number,
+	/** How much was made, against what the recipe says, and the servings that was. */
+	scale: Schema.Number,
+	servingsMade: num,
 	foodLogged: Schema.Boolean,
 	foodSkippedReason: text,
 	deductPantry: Schema.Boolean,
@@ -317,6 +343,7 @@ export const CookReceipt = Schema.Struct({
 		Schema.Struct({
 			position: Schema.Number,
 			line: Schema.String,
+			item: text,
 			needed: Schema.Number,
 			short: Schema.Number,
 			unit: Schema.String
@@ -326,6 +353,9 @@ export const CookReceipt = Schema.Struct({
 		Schema.Struct({
 			position: Schema.Number,
 			line: Schema.String,
+			item: text,
+			/** How much of it this cook needed. */
+			needed: Schema.NullOr(Measured),
 			reason: Schema.String,
 			/** The ones to look at, when the amount or the unit is the problem. */
 			batches: Schema.Array(PantryBatch)

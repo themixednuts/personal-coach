@@ -88,22 +88,39 @@ pub fn parse(line: &str) -> Ingredient {
     let start = line
         .trim_start_matches(['-', '•', '*', '·', '▢', '□'])
         .trim_start();
-    let Some((low, rest)) = amount(start) else {
-        return ingredient;
-    };
+    match measure(start) {
+        Some(read) => named(ingredient, read),
+        None => ingredient,
+    }
+}
+
+/// An amount at the start of some words ("2 to 3 tbsp", "25g/1oz", "1 (14 oz) can").
+pub(crate) struct Measure<'a> {
+    pub quantity: Quantity,
+    /// The upper end of a range.
+    pub max: Option<Quantity>,
+    pub unit: Option<String>,
+    /// Sizes and second measures beside it.
+    notes: Vec<String>,
+    /// What it is an amount of, and whatever follows.
+    pub rest: &'a str,
+}
+
+pub(crate) fn measure(start: &str) -> Option<Measure<'_>> {
+    let (low, rest) = amount(start)?;
     let rest = rest.trim_start();
     if let Some((separator, after)) = range_separator(rest)
         && let Some((value, after)) = amount(after.trim_start())
     {
         if value > low {
-            return finish(ingredient, low, Some(value), after.trim_start());
+            return measured(low, Some(value), after.trim_start());
         }
         if separator == '-' && low.fract() == 0.0 && value < 1.0 {
             // "1-1/2 cups" is one and a half, not a range.
-            return finish(ingredient, low + value, None, after.trim_start());
+            return measured(low + value, None, after.trim_start());
         }
     }
-    finish(ingredient, low, None, rest)
+    measured(low, None, rest)
 }
 
 /// How much of what there is.
@@ -227,17 +244,13 @@ fn starts_with_word<'a>(s: &'a str, word: &str) -> Option<&'a str> {
     head.eq_ignore_ascii_case(word).then(|| &s[word.len()..])
 }
 
-fn finish(mut ingredient: Ingredient, low: f64, high: Option<f64>, rest: &str) -> Ingredient {
-    let Some(quantity) = bounded(low) else {
-        return ingredient;
-    };
-    let high = match high.map(bounded) {
-        Some(None) => return ingredient,
-        Some(high) => high,
+fn measured(low: f64, high: Option<f64>, mut rest: &str) -> Option<Measure<'_>> {
+    let quantity = bounded(low)?;
+    let max = match high {
+        Some(high) => Some(bounded(high)?),
         None => None,
     };
     let mut notes: Vec<String> = Vec::new();
-    let mut rest = rest;
     if let Some((inside, after)) = parenthetical(rest) {
         notes.push(inside.to_owned());
         rest = after;
@@ -263,7 +276,18 @@ fn finish(mut ingredient: Ingredient, low: f64, high: Option<f64>, rest: &str) -
     if let Some(after) = starts_with_word(rest, "of ") {
         rest = after;
     }
-    let (item_str, comment) = crate::recipe_identity::split_item_and_note(rest);
+    Some(Measure {
+        quantity,
+        max,
+        unit,
+        notes,
+        rest,
+    })
+}
+
+fn named(mut ingredient: Ingredient, read: Measure<'_>) -> Ingredient {
+    let mut notes = read.notes;
+    let (item_str, comment) = crate::recipe_identity::split_item_and_note(read.rest);
     let mut item = item_str.to_owned();
     if item.ends_with(')')
         && let Some(open) = item.rfind('(')
@@ -273,9 +297,9 @@ fn finish(mut ingredient: Ingredient, low: f64, high: Option<f64>, rest: &str) -
     }
     notes.extend(comment.map(str::to_owned));
     notes.retain(|note| !note.is_empty());
-    ingredient.quantity = Some(quantity);
-    ingredient.quantity_max = high;
-    ingredient.unit = unit;
+    ingredient.quantity = Some(read.quantity);
+    ingredient.quantity_max = read.max;
+    ingredient.unit = read.unit;
     ingredient.item = (!item.is_empty()).then_some(item);
     ingredient.note = (!notes.is_empty()).then(|| notes.join("; "));
     ingredient

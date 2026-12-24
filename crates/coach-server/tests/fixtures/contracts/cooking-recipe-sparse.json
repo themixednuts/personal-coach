@@ -1,5 +1,5 @@
 {
-  "back": null,
+  "back": 0,
   "canLogFood": false,
   "clip": null,
   "cook": null,
@@ -11,6 +11,7 @@
   "imageUrl": null,
   "ingredients": [
     {
+      "amount": null,
       "item": null,
       "line": "examplebeans",
       "note": null,
@@ -21,13 +22,11 @@
         "status": "amountUnknown"
       },
       "position": 0,
-      "quantity": null,
-      "quantityMax": null,
       "section": null,
-      "unit": null,
       "usage": "needed"
     },
     {
+      "amount": null,
       "item": null,
       "line": "a little of everything",
       "note": null,
@@ -38,10 +37,7 @@
         "status": "none"
       },
       "position": 1,
-      "quantity": null,
-      "quantityMax": null,
       "section": null,
-      "unit": null,
       "usage": "needed"
     }
   ],
@@ -95,8 +91,10 @@
     "servings": null
   },
   "prepMinutes": null,
+  "scale": 1.0,
   "servingSize": null,
   "servings": null,
+  "servingsMade": null,
   "sourceName": "recipes.example.com",
   "step": 1,
   "stepCount": 1,
@@ -104,10 +102,12 @@
     {
       "clip": null,
       "cue": null,
+      "ingredients": [],
       "lessons": [],
       "number": 1,
       "position": 0,
       "section": null,
+      "statesAmount": false,
       "text": "Cook until done.",
       "timers": []
     }

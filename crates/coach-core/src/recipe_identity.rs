@@ -41,7 +41,7 @@ const SINGULAR_EXCEPTIONS: &[&str] = &[
 
 /// Removable preparation/size/manner/quality descriptors used ONLY when computing
 /// dish-level core-ingredient overlap — NEVER stripped from exact variation fingerprints.
-const DESCRIPTORS: &[&str] = &[
+pub(crate) const DESCRIPTORS: &[&str] = &[
     "chopped",
     "diced",
     "minced",
@@ -184,7 +184,7 @@ fn alnum_tokens(folded: &str) -> Vec<&str> {
         .collect()
 }
 
-fn singularize(token: &str) -> String {
+pub(crate) fn singularize(token: &str) -> String {
     if SINGULAR_EXCEPTIONS.contains(&token) {
         return token.to_owned();
     }

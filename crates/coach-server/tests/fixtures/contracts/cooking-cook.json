@@ -47,6 +47,7 @@
     ],
     "pantryShort": [
       {
+        "item": "pretendoil",
         "line": "1 to 2 tbsp pretendoil",
         "needed": 1.0,
         "position": 1,
@@ -63,32 +64,54 @@
             "unit": "bottle"
           }
         ],
+        "item": "pretendoil",
         "line": "1 to 2 tbsp pretendoil",
+        "needed": {
+          "quantity": 1.0,
+          "quantityMax": 2.0,
+          "unit": "tbsp"
+        },
         "position": 1,
         "reason": "unitMismatch"
       },
       {
         "batches": [],
+        "item": "inventedpeppers",
         "line": "3 inventedpeppers",
+        "needed": {
+          "quantity": 3.0,
+          "quantityMax": null,
+          "unit": null
+        },
         "position": 2,
         "reason": "notInPantry"
       },
       {
         "batches": [],
+        "item": null,
         "line": "salt to taste",
+        "needed": null,
         "position": 3,
         "reason": "toTaste"
       },
       {
         "batches": [],
+        "item": "cilantro",
         "line": "1/4 cup cilantro, for garnish (optional)",
+        "needed": {
+          "quantity": 0.25,
+          "quantityMax": null,
+          "unit": "cup"
+        },
         "position": 4,
         "reason": "optional"
       }
     ],
     "recipeId": "00000000-0000-4000-8000-000000000005",
     "recipeName": "Example Bean Bowl",
-    "servingsEaten": 1.5
+    "scale": 1.0,
+    "servingsEaten": 1.5,
+    "servingsMade": 4.0
   },
   "recipeId": "00000000-0000-4000-8000-000000000005",
   "recipeName": "Example Bean Bowl",
