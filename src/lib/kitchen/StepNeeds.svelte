@@ -23,7 +23,7 @@
 {#if needs.length}
 	<ul class="needs" aria-label="For this step">
 		{#each needs as need (need.position)}
-			<li><span>{need.name}</span><b class="pc-num">{measuredText(need.amount)}{#if need.part}<span class="all"> in all</span>{/if}</b></li>
+			<li><span>{need.name}</span><b class="pc-num">{measuredText(need.amount)}{#if need.part}<span class="all">{" in all"}</span>{/if}</b></li>
 		{/each}
 	</ul>
 {/if}
