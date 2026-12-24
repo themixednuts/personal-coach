@@ -334,13 +334,14 @@ async fn drain_now(money: &Money) -> Result<(), StorageError> {
 }
 
 /// Whether ynab-rs's answer says what became of a write that may have been sent before. It
-/// looks for the key's receipt before it checks the change itself, so a conflict with the
-/// budget means the change was never made. Being refused access says nothing about the past.
+/// looks for the key's receipt before it checks the change itself or whether the budget and the
+/// account are open, so a conflict with the budget means the change was never made. Being refused
+/// access says nothing about the past.
 fn settles(reply: &Reply) -> bool {
     let reason = reply.body.pointer("/error/details/reason");
     let conflict = reason
         .and_then(Value::as_str)
-        .is_some_and(|reason| !matches!(reason, "idempotency_key_reused" | "lifecycle"));
+        .is_some_and(|reason| reason != "idempotency_key_reused");
     reply.ok() || reply.status == 422 || (reply.status == 409 && conflict)
 }
 
