@@ -1,3 +1,4 @@
+import { plusDays } from '#lib/dates.js';
 import { runLoad } from '#lib/server/effect/sveltekit.js';
 import { segment } from '#lib/server/effect/http.js';
 import { budgetRead, budgetWrite } from '#lib/server/money/api.js';
@@ -13,13 +14,6 @@ import {
 } from '#lib/server/money/forms.js';
 import { requestIds, withBudget } from '#lib/server/money/view.js';
 import type { Actions, PageServerLoad } from './$types.js';
-
-/** Today plus `days`, as `YYYY-MM-DD` (calendar arithmetic in UTC, so no zone shift). */
-const plusDays = (day: string, days: number) => {
-	const date = new Date(`${day}T00:00:00Z`);
-	date.setUTCDate(date.getUTCDate() + days);
-	return date.toISOString().slice(0, 10);
-};
 
 /**
  * Money › Bills: scheduled transactions from the budget with every occurrence due through the

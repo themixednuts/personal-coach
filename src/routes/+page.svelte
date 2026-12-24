@@ -30,6 +30,10 @@
 	const sourceText = (source: string) =>
 		source.endsWith('-preview') ? 'Preview from the schedule' : `${areaMeta(source).label} schedule`;
 
+	/** "17:30 · in 42 min"; "Overdue since 10:30" already says the time. */
+	const timed = (start: string, when: string) =>
+		[/^\d/.test(start) && !when.includes(start) ? start : null, when].filter(Boolean).join(' · ');
+
 	let shelf = $state<HTMLElement>();
 	let mounted = $state(false);
 	$effect(() => {
@@ -49,7 +53,7 @@
 			<div class="pc-card__head">
 				<p class="pc-caption">Up next · {m.label}</p>
 				{#if /^\d/.test(upNext.start) || w}
-					<span class="pc-pill pc-pill--soon">{[/^\d/.test(upNext.start) ? upNext.start : null, w].filter(Boolean).join(' · ')}</span>
+					<span class="pc-pill pc-pill--soon">{timed(upNext.start, w)}</span>
 				{/if}
 			</div>
 			<h2 class="pc-hero__title" id="up-h">{t.title}</h2>
@@ -108,6 +112,13 @@
 					<h2 class="pc-sh__title" id="line-h">Schedule</h2>
 					<span class="pc-sh__meta">{agenda.remaining} ahead</span>
 				</div>
+				{#if data.overdueSteps}
+					<a class="pc-card overdue" href="/career">
+						<span class="pc-dot pc-dot--soon" aria-hidden="true"></span>
+						{data.overdueSteps === 1 ? '1 career step from an earlier day' : `${data.overdueSteps} career steps from earlier days`}
+						<ChevronRight size={16} aria-hidden="true" />
+					</a>
+				{/if}
 				{#if agenda.blocks.length}
 					<div class="pc-card is-flush"><DayLine {agenda} selected={picked} /></div>
 				{:else}
@@ -133,7 +144,7 @@
 		<article class="detail" aria-labelledby="detail-h">
 			<a class="pc-back phone-back" href="/"><ChevronLeft size={22} aria-hidden="true" />Today</a>
 			<div class="pc-head">
-				<p class="pc-caption">{[meta.label, /^\d/.test(item.start) ? item.start : null, when].filter(Boolean).join(' · ')}</p>
+				<p class="pc-caption">{[meta.label, timed(item.start, when)].filter(Boolean).join(' · ')}</p>
 				<h2 class="pc-large-title" id="detail-h">{text.title}</h2>
 				{#if text.detail}<p class="pc-head__sub">{text.detail}</p>{/if}
 			</div>
@@ -215,6 +226,23 @@
 	}
 	.unavailable {
 		margin-top: var(--space-6);
+	}
+	.overdue {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-height: var(--tap);
+		margin-bottom: var(--space-3);
+		padding-block: var(--space-2);
+		color: var(--ink);
+		font-size: 15px;
+		font-weight: 600;
+		text-decoration: none;
+	}
+	.overdue > :global(svg) {
+		flex: none;
+		margin-left: auto;
+		color: var(--ink-3);
 	}
 	.more-links {
 		padding: var(--space-5) var(--space-1) 0;

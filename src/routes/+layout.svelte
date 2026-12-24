@@ -196,11 +196,13 @@
 				>
 					<div class="pc-top__row">
 						<p class="pc-top__date">{data.clock.date}</p>
-						<!-- Sample schedule data is Today's; it is labelled once, there. -->
-						{#if data.sample && lens === 'today'}<span class="pc-tag sample">Sample day</span>{/if}
 						{@render tools()}
 					</div>
-					<h1 class="pc-large-title">{area?.label}</h1>
+					<div class="title">
+						<h1 class="pc-large-title">{area?.label}</h1>
+						<!-- Sample schedule data is Today's; it is labelled once, there. -->
+						{#if data.sample && lens === 'today'}<span class="pc-tag sample">Sample day</span>{/if}
+					</div>
 				</header>
 				{#if subs.length}
 					<nav class="pc-toptabs" aria-label="{area?.label} sections">
@@ -268,6 +270,12 @@
 	main {
 		min-width: 0;
 		padding-bottom: var(--tabbar);
+	}
+	.title {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0 var(--space-3);
 	}
 	.sample {
 		height: 24px;

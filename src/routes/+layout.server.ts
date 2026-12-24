@@ -21,6 +21,7 @@ export const load: LayoutServerLoad = async (event) => {
 		primary: shell?.primary ?? { workout: null, careerStep: null },
 		status: shell?.status ?? {},
 		glance: shell?.glance ?? [],
+		overdueSteps: shell?.overdueSteps ?? 0,
 		sample: shell?.sample ?? false,
 		clock: shell?.clock ?? { date: '', time: null }
 	};

@@ -4,7 +4,7 @@
 	import { finishStep, refreshCareer, type DueStep } from '#lib/career/finish.js';
 	import { postAction, problemText } from '#lib/ui/action.js';
 	import { Briefcase, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Pencil, Plus } from '@lucide/svelte';
-	import { dateLabel, monthDay } from '#lib/dates.js';
+	import { dateLabel, monthDay, plusDays } from '#lib/dates.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import { useWebMcp } from '#lib/webmcp/use.svelte.js';
@@ -171,11 +171,7 @@
 	const proofs = $derived(
 		active.flatMap((l) => l.evidence.filter((e) => e.strength !== 'strong').map((e) => ({ ...e, lead: l })))
 	);
-	const tomorrow = $derived.by(() => {
-		const d = new Date(`${data.today}T00:00:00Z`);
-		d.setUTCDate(d.getUTCDate() + 1);
-		return d.toISOString().slice(0, 10);
-	});
+	const tomorrow = $derived(plusDays(data.today, 1));
 	const initial = (text: string) => (text.trim()[0] ?? '·').toUpperCase();
 	const stageTone = (stage: string) => (stage === 'interview' || stage === 'offer' ? 'pc-pill--soon' : stage === 'closed' ? '' : 'pc-pill--done');
 </script>

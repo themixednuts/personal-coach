@@ -29,3 +29,10 @@ export const fullDate = (at: When) => fullFormat.format(new Date(at));
 export const noon = (isoDay: string) => `${isoDay.slice(0, 10)}T12:00`;
 /** A calendar day ("2026-12-23"), which has no time zone. */
 export const dateLabel = (isoDay: string) => dayLabel(noon(isoDay));
+
+/** `YYYY-MM-DD` plus `days` (calendar arithmetic in UTC, so no zone shift). */
+export function plusDays(day: string, days: number) {
+	const date = new Date(`${day}T00:00:00Z`);
+	date.setUTCDate(date.getUTCDate() + days);
+	return date.toISOString().slice(0, 10);
+}

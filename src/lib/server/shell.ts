@@ -7,16 +7,18 @@
  */
 import type { RequestEvent } from '@sveltejs/kit';
 import { Duration, Effect } from 'effect';
+import { plusDays } from '#lib/dates.js';
+import { billsText, billsThrough, type BillsNow } from '#lib/money/bills.js';
 import { gateKey, gateWord } from '#lib/money/labels.js';
 import { money as amount } from '#lib/money.js';
 import type { TabId } from '#lib/workspaces.js';
 import { readAgenda, readExpected, type Agenda } from './agenda.js';
 import { readWeights, type Weights } from './body.js';
 import { readSummary } from './career.js';
-import { whenAvailable } from './effect/errors.js';
+import { whenAvailable, type CoachError } from './effect/errors.js';
 import { runLoad } from './effect/sveltekit.js';
 import { budgetRead, moneyStatus } from './money/api.js';
-import { MonthPlan } from './money/contracts.js';
+import { MonthPlan, Scheduled } from './money/contracts.js';
 import { readDiary, today } from './nutrition.js';
 import { daySummary, readPlan, type DaySummary } from './plan.js';
 
@@ -43,7 +45,7 @@ const blockFor = (agenda: Agenda | null, areas: string[]) =>
  * unknown (never a zero). `hot` marks something that needs a decision soon.
  */
 export type Glance = {
-	id: 'energy' | 'weight' | 'workout' | 'dinner' | 'money';
+	id: 'energy' | 'weight' | 'workout' | 'dinner' | 'money' | 'bills';
 	label: string;
 	value: string;
 	unit?: string;
@@ -53,20 +55,38 @@ export type Glance = {
 	known: boolean;
 };
 
-/** This month's Ready to assign, or the word for why there is none. */
-type MoneyNow = { value: string; known: boolean };
+/** The budget now: what's left to assign and the bills of the next week, or the word for why not. */
+type MoneyNow =
+	| { known: true; toAssign: string; bills: BillsNow | null }
+	| { known: false; word: string };
 
 /**
  * Asks the budget, which is another server: every page waits for the shell, so after a second and a
- * half it goes on without the figure.
+ * half it goes on without the figures.
  */
 const readMoney = Effect.gen(function* () {
-	const read = yield* whenAvailable(budgetRead('months/current', MonthPlan));
-	if (read?.kind === 'live')
+	const through = plusDays(today(), 7);
+	const [read, scheduled] = yield* Effect.all(
+		[
+			whenAvailable(budgetRead('months/current', MonthPlan)),
+			whenAvailable(budgetRead(`scheduled-transactions?throughDate=${through}`, Scheduled))
+		],
+		{ concurrency: 'unbounded' }
+	);
+	if (read?.kind === 'live') {
+		const currency = read.data.currencyCode;
+		const rows = scheduled?.kind === 'live' ? scheduled.data : null;
 		return {
-			value: amount(read.data.readyToAssignMilliunits, { currency: read.data.currencyCode }),
-			known: true
+			known: true,
+			toAssign: amount(read.data.readyToAssignMilliunits, { currency }),
+			bills: rows && {
+				due: billsThrough(rows.scheduledTransactions, rows.today),
+				soon: billsThrough(rows.scheduledTransactions, through),
+				through,
+				currency
+			}
 		} as MoneyNow;
+	}
 	if (read?.kind !== 'unavailable') return null;
 	// The read can't tell a sign-in that ran out from a budget that was never set up; the status can.
 	const status =
@@ -74,7 +94,7 @@ const readMoney = Effect.gen(function* () {
 			? yield* whenAvailable(moneyStatus())
 			: null;
 	const key = gateKey({ status: read.status, configured: status?.configured ?? true });
-	return { value: gateWord[key] ?? 'Not connected', known: false } as MoneyNow;
+	return { word: gateWord[key] ?? 'Not connected', known: false } as MoneyNow;
 }).pipe(
 	Effect.timeoutOrElse({
 		duration: Duration.millis(1500),
@@ -110,9 +130,11 @@ function readGlance(input: {
 		cards.push({
 			id: 'energy',
 			label: 'Energy left',
-			value: calories?.target == null ? 'No target' : 'Unknown',
-			note: calories?.target == null ? 'Set one in Goals' : 'Some entries have no energy',
-			href: calories?.target == null ? '/goals/targets' : '/food',
+			...(!calories
+				? { value: 'Unknown', note: "Your diary didn't answer", href: '/food' }
+				: calories.target === null
+					? { value: 'No target', note: 'Set one in Goals', href: '/goals/targets' }
+					: { value: 'Unknown', note: 'Some entries have no energy', href: '/food' }),
 			known: false
 		});
 
@@ -137,7 +159,7 @@ function readGlance(input: {
 					id: 'weight',
 					label: 'Weight',
 					value: weights ? 'Not logged' : 'Unknown',
-					note: 'Log on Train · Body',
+					note: weights ? 'Log on Train · Body' : "Your log didn't answer",
 					href: '/train/body',
 					known: false
 				}
@@ -172,6 +194,15 @@ function readGlance(input: {
 			href: '/train',
 			known: true
 		});
+	else if (!agenda || !fitness || agenda.failedSources.includes('fitness'))
+		cards.push({
+			id: 'workout',
+			label: 'Workout',
+			value: 'Unknown',
+			note: "Your plan didn't answer",
+			href: '/train',
+			known: false
+		});
 	else
 		cards.push({
 			id: 'workout',
@@ -187,9 +218,12 @@ function readGlance(input: {
 	cards.push({
 		id: 'dinner',
 		label: 'Dinner',
-		value: 'Not planned',
-		note:
-			dinner && /^\d/.test(dinner.start) ? `Decide by ${dinner.start}` : 'Pick from what is here',
+		value: agenda ? 'Not planned' : 'Unknown',
+		note: !agenda
+			? "Your schedule didn't answer"
+			: dinner && /^\d/.test(dinner.start)
+				? `Decide by ${dinner.start}`
+				: 'Pick from what is here',
 		href: '/food/cook',
 		hot: !!dinner && dinner.state !== 'past',
 		known: false
@@ -198,14 +232,31 @@ function readGlance(input: {
 	cards.push({
 		id: 'money',
 		label: 'Money',
-		value: money?.value ?? 'Unknown',
+		value: money ? (money.known ? money.toAssign : money.word) : 'Unknown',
 		note: money?.known ? 'to assign' : money ? 'Your budget' : "Your budget didn't answer",
 		href: '/money',
 		known: !!money?.known
 	});
+	cards.push({
+		id: 'bills',
+		label: 'Bills due',
+		href: '/money/bills',
+		...(money && !money.known
+			? { value: money.word, note: 'Your budget', known: false }
+			: billsText(money?.bills ?? null))
+	});
 
 	return cards;
 }
+
+/**
+ * A source the shell can do without. Every screen waits for the shell, so one that hangs is unknown
+ * after three seconds instead of holding the app for as long as its own screen would wait.
+ */
+const soon = <A, R>(read: Effect.Effect<A, CoachError, R>) =>
+	whenAvailable(read).pipe(
+		Effect.timeoutOrElse({ duration: Duration.seconds(3), orElse: () => Effect.succeed(null) })
+	);
 
 export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) {
 	const day = today();
@@ -215,13 +266,13 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 		event,
 		Effect.all(
 			[
-				whenAvailable(readAgenda),
-				whenAvailable(readDiary(day)),
-				whenAvailable(readWeights(30)),
-				whenAvailable(readPlan),
-				whenAvailable(daySummary(day)),
-				whenAvailable(readSummary(day)),
-				whenAvailable(readExpected),
+				soon(readAgenda),
+				soon(readDiary(day)),
+				soon(readWeights(30)),
+				soon(readPlan),
+				soon(daySummary(day)),
+				soon(readSummary(day)),
+				soon(readExpected),
 				readMoney
 			],
 			{ concurrency: 'unbounded' }
@@ -254,20 +305,25 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 			text: diary.entries.length ? `${diary.entries.length} logged` : 'none logged'
 		};
 
-	if (money) status.money = { text: money.known ? money.value : money.value.toLowerCase() };
+	if (money) status.money = { text: money.known ? money.toAssign : money.word.toLowerCase() };
 
 	let nextStep: { leadId: string; text: string; dueOn: string; time: string | null } | null = null;
 	if (career) {
 		const next = career.stages
 			.flatMap((s) => s.leads)
 			.filter((l) => l.nextStep && l.dueInDays !== null && l.dueInDays <= 0)
-			.sort((a, b) => (a.nextStep?.time ?? '99').localeCompare(b.nextStep?.time ?? '99'))[0];
+			.sort(
+				(a, b) =>
+					(a.dueInDays ?? 0) - (b.dueInDays ?? 0) ||
+					(a.nextStep?.time ?? '99').localeCompare(b.nextStep?.time ?? '99')
+			)[0];
 		if (next?.nextStep) nextStep = { leadId: next.id, ...next.nextStep };
 		const due = career.counts.dueToday + career.counts.overdue;
-		if (next?.nextStep?.time)
-			status.career = { text: next.nextStep.time, hot: true, badge: due || undefined };
-		else if (career.counts.overdue)
+		// A time on its own reads as today's, so an overdue step says that it is.
+		if (career.counts.overdue)
 			status.career = { text: `${career.counts.overdue} overdue`, hot: true, badge: due };
+		else if (next?.nextStep?.time)
+			status.career = { text: next.nextStep.time, hot: true, badge: due };
 		else if (career.counts.dueToday)
 			status.career = { text: `${career.counts.dueToday} today`, badge: due };
 		else status.career = { text: career.counts.active ? `${career.counts.active} open` : 'clear' };
@@ -286,6 +342,8 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 			careerStep: nextStep
 		},
 		glance,
+		/** Career steps from earlier days: the schedule lists only the day's own. */
+		overdueSteps: career?.counts.overdue ?? 0,
 		sample: !!agenda?.blocks.some((b) => b.sample),
 		clock: {
 			date: new Intl.DateTimeFormat('en-US', {
