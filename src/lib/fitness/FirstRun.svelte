@@ -173,7 +173,7 @@
 		<a class="skip" href="/train">Skip</a>
 	{/if}
 
-	{#if message}<p class="error" role="alert">{message}</p>{/if}
+	{#if message}<p class="pc-error" role="alert">{message}</p>{/if}
 </section>
 
 <style>
@@ -318,11 +318,6 @@
 	.name:focus-visible {
 		outline: 2.5px solid var(--done);
 		border-radius: 8px;
-	}
-	.error {
-		color: var(--danger);
-		font-size: 13px;
-		font-weight: 600;
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.big {

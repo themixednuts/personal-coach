@@ -76,7 +76,7 @@
 					</li>
 				{/each}
 			</ul>
-			{#if form?.message}<p class="error" role="alert">{form.message}</p>{/if}
+			{#if form?.message}<p class="pc-error" role="alert">{form.message}</p>{/if}
 			{#if anyOn}<p class="pc-section-note">U.S. Department of Agriculture, Agricultural Research Service. FoodData Central, 2026. fdc.nal.usda.gov.</p>{/if}
 		{/if}
 	</section>
@@ -150,8 +150,5 @@
 	}
 	.pc-row__meta {
 		overflow-wrap: anywhere;
-	}
-	.error {
-		color: var(--danger, var(--accent));
 	}
 </style>

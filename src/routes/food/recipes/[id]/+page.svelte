@@ -237,7 +237,7 @@
 
 			{#if !recipe.builtIn}
 				<form class="delete" method="POST" action="?/delete">
-					{#if form?.message}<p class="error" role="alert">{form.message}</p>{/if}
+					{#if form?.message}<p class="pc-error" role="alert">{form.message}</p>{/if}
 					<button class="pc-btn pc-btn--plain danger">Delete recipe</button>
 				</form>
 			{/if}
@@ -342,11 +342,6 @@
 	}
 	.danger {
 		color: var(--danger);
-	}
-	.error {
-		color: var(--danger);
-		font-size: 13px;
-		font-weight: 600;
 	}
 	.start {
 		margin-top: var(--space-4);

@@ -507,8 +507,8 @@
 				<a class="pc-btn pc-btn--lg pc-btn--primary" href={already.href} onclick={(event) => seeReceipt(event, already.href)}>See that one</a>
 				<button class="pc-btn pc-btn--lg" name="again" value="1" disabled={saving}>I cooked it again</button>
 			{:else}
-				{#if unanswered}<p class="error" role="alert">No answer. Save again: it won't be recorded twice.</p>
-				{:else if message}<p class="error" role="alert">{message}</p>{/if}
+				{#if unanswered}<p class="pc-error" role="alert">No answer. Save again: it won't be recorded twice.</p>
+				{:else if message}<p class="pc-error" role="alert">{message}</p>{/if}
 				<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
 			{/if}
 		</form>
@@ -765,11 +765,6 @@
 		justify-content: space-between;
 		gap: var(--space-3);
 		margin-bottom: var(--space-3);
-	}
-	.error {
-		color: var(--danger);
-		font-size: 13px;
-		font-weight: 600;
 	}
 	@media (min-width: 60rem) {
 		.controls {

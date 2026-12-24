@@ -19,7 +19,7 @@
 <div class="page narrow">
 	<PageHeader title="Exercise preferences" back={{ href: '/train/plan', label: 'My plan' }} />
 
-	{#if form?.message}<p class="field-error" role="alert">{form.message}</p>{/if}
+	{#if form?.message}<p class="pc-error" role="alert">{form.message}</p>{/if}
 
 	{#each groups as group (group.pref)}
 		<section class="group" aria-labelledby="{group.pref}-h">
@@ -88,9 +88,7 @@
 	.browse {
 		margin-top: var(--space-6);
 	}
-	.field-error {
+	.pc-error {
 		margin-bottom: var(--space-3);
-		color: var(--danger);
-		font-size: var(--fs-footnote);
 	}
 </style>

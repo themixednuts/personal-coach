@@ -61,7 +61,7 @@
 			{/each}
 		</div>
 		<p class="helper">Bodyweight exercises need nothing checked.</p>
-		{#if placeError}<p class="field-error" role="alert">{placeError}</p>{/if}
+		{#if placeError}<p class="pc-error" role="alert">{placeError}</p>{/if}
 	</SettingsForm>
 
 	<form

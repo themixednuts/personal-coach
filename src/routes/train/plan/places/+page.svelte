@@ -71,7 +71,7 @@
 			<button class="pc-chip" name="preset" value="bodyweight">Anywhere</button>
 			<button class="pc-chip" name="preset" value="custom">Custom</button>
 		</div>
-		{#if form?.message}<p class="field-error" role="alert">{form.message}</p>{/if}
+		{#if form?.message}<p class="pc-error" role="alert">{form.message}</p>{/if}
 	</form>
 </div>
 
@@ -102,9 +102,7 @@
 		flex-wrap: wrap;
 		gap: var(--space-2);
 	}
-	.field-error {
+	.pc-error {
 		margin-top: var(--space-2);
-		color: var(--danger);
-		font-size: var(--fs-footnote);
 	}
 </style>

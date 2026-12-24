@@ -134,7 +134,7 @@
 			</div>
 		</form>
 	{/if}
-	{#if changes.problem}<p class="error" role="alert">{changes.problem}</p>{/if}
+	{#if changes.problem}<p class="pc-error" role="alert">{changes.problem}</p>{/if}
 
 	<div class="end">
 		{#if cook.leftoversUsed}
@@ -183,10 +183,5 @@
 	.end {
 		grid-template-columns: auto minmax(0, 1fr);
 		align-items: center;
-	}
-	.error {
-		color: var(--danger);
-		font-size: 13px;
-		font-weight: 600;
 	}
 </style>

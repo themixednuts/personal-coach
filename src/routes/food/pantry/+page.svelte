@@ -263,7 +263,7 @@
 					<input id="staple-add" name="add" maxlength="40" autocomplete="off" placeholder="Add a staple, e.g. olive oil" />
 					<button class="pc-btn pc-btn--sm">Add</button>
 				</form>
-				{#if form?.staples?.message}<p class="error" role="alert">{form.staples.message}</p>{/if}
+				{#if form?.staples?.message}<p class="pc-error" role="alert">{form.staples.message}</p>{/if}
 			</div>
 		</section>
 	{/if}
@@ -347,7 +347,7 @@
 				{/each}
 			</div>
 		</fieldset>
-		{#if changes.problem ?? (draft && form?.message)}<p class="error" role="alert">{changes.problem ?? form?.message}</p>{/if}
+		{#if changes.problem ?? (draft && form?.message)}<p class="pc-error" role="alert">{changes.problem ?? form?.message}</p>{/if}
 		<button class="pc-btn pc-btn--lg pc-btn--primary">Add</button>
 	</form>
 	<div aria-live="polite">
@@ -419,7 +419,7 @@
 					<label><input type="radio" name="location" value={place.id} defaultChecked={single?.location === place.id} />{place.label}</label>
 				{/each}
 			</div>
-			{#if oneItem.problem ?? (single && form?.message)}<p class="error" role="alert">{oneItem.problem ?? form?.message}</p>{/if}
+			{#if oneItem.problem ?? (single && form?.message)}<p class="pc-error" role="alert">{oneItem.problem ?? form?.message}</p>{/if}
 			<button class="pc-btn pc-btn--lg">Add item</button>
 		</form>
 	</details>
@@ -557,10 +557,5 @@
 		padding: 0;
 		border: 0;
 		min-width: 0;
-	}
-	.error {
-		color: var(--danger);
-		font-size: 13px;
-		font-weight: 600;
 	}
 </style>

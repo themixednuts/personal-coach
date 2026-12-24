@@ -35,7 +35,7 @@
 			</label>
 		{/each}
 	</div>
-	{#if error}<p class="field-error" role="alert">{error}</p>{/if}
+	{#if error}<p class="pc-error" role="alert">{error}</p>{/if}
 </div>
 
 <style>

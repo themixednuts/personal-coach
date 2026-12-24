@@ -295,7 +295,7 @@
 				<dd>Personal Coach{health?.linked && health.writePrefs.weight ? ', then Apple Health' : ''}</dd>
 			</div>
 		</dl>
-		{#if form?.weigh?.message}<p class="error" role="alert">{form.weigh.message}</p>{/if}
+		{#if form?.weigh?.message}<p class="pc-error" role="alert">{form.weigh.message}</p>{/if}
 		<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
 	</form>
 </Sheet>
@@ -388,11 +388,6 @@
 		font-size: 28px;
 		font-weight: 700;
 		text-align: start;
-	}
-	.error {
-		color: var(--danger);
-		font-size: 13px;
-		font-weight: 600;
 	}
 	.lead {
 		font-weight: 400;

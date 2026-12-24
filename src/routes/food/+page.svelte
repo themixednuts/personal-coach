@@ -258,7 +258,7 @@
 				<button class="pc-btn pc-btn--sm">Undo</button>
 			</form>
 		{/if}
-		{#if problem}<p class="error" role="alert">{problem}</p>{/if}
+		{#if problem}<p class="pc-error" role="alert">{problem}</p>{/if}
 		{#if entries}
 			<ul class="pc-card is-flush pc-list" bind:this={list}>
 				{#each data.diary.entries as entry, index (entry.requestId)}
@@ -362,7 +362,7 @@
 				<input id="barcode-code" name="barcode" inputmode="numeric" autocomplete="off" placeholder="Barcode number" bind:value={code} onkeydown={(event) => event.key === 'Enter' && lookUp(event)} />
 				<button class="pc-btn pc-btn--sm" formmethod="GET" formaction="#log-food" formnovalidate onclick={lookUp}>Look up</button>
 			</div>
-			{#if lookupMessage}<p class="error" role="alert">{lookupMessage}</p>{/if}
+			{#if lookupMessage}<p class="pc-error" role="alert">{lookupMessage}</p>{/if}
 			{#if prefill}
 				<p class="pc-section-note found" role="status">
 					{[prefill.name ? null : 'No name recorded', prefill.brand, prefill.portion].filter(Boolean).join(' · ')}
@@ -433,7 +433,7 @@
 			<p class="pc-section-note">Leave unknown blank. Enter 0 only if stated.</p>
 		</fieldset>
 
-		{#if message}<p class="error" role="alert">{message}</p>{/if}
+		{#if message}<p class="pc-error" role="alert">{message}</p>{/if}
 		<button class="pc-btn pc-btn--lg pc-btn--primary" type="submit" disabled={saving}>{saving ? 'Adding…' : 'Add'}</button>
 	</form>
 </div>
@@ -649,10 +649,5 @@
 	}
 	.found a {
 		color: inherit;
-	}
-	.error {
-		color: var(--danger);
-		font-size: 13px;
-		font-weight: 600;
 	}
 </style>

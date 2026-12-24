@@ -54,7 +54,7 @@
 
 <div class="page food">
 	<PageHeader title={capital(item.name)} subtitle={live.length ? capital(totalText(live)) : 'None left'} back={{ href: '/food/pantry', label: 'Pantry' }} />
-	{#if form?.message}<p class="error" role="alert">{form.message}</p>{/if}
+	{#if form?.message}<p class="pc-error" role="alert">{form.message}</p>{/if}
 
 	<div class="pc-cols"><div>
 	{#if item.cookId && live.length}
@@ -224,10 +224,7 @@
 		color: var(--ink-3);
 		text-decoration: line-through;
 	}
-	.error {
+	.pc-error {
 		padding-bottom: var(--space-3);
-		color: var(--danger);
-		font-size: 14px;
-		font-weight: 600;
 	}
 </style>

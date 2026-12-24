@@ -820,7 +820,7 @@
 					<div><dt class="pc-stat__label">Volume</dt><dd class="pc-stat__value">{fmt(fromLb(summary.volumeLb, unit))}<small>{unit}</small></dd></div>
 				{/if}
 			</dl>
-			{#if form?.message}<p class="end-note" role="alert">{form.message}</p>{/if}
+			{#if form?.message}<p class="pc-error" role="alert">{form.message}</p>{/if}
 			<h2 class="pc-sr">Sets</h2>
 			<div class="logged"><LoggedSets moves={doneMoves} {unit} edit={editSets} /></div>
 			<div class="done-actions">
@@ -874,7 +874,7 @@
 				</a>
 			{/each}
 		</nav>
-		{#if form?.message}<p class="end-note" role="alert">{form.message}</p>{/if}
+		{#if form?.message}<p class="pc-error" role="alert">{form.message}</p>{/if}
 
 		{#if ex}
 			{@const g = data.exercises[ex.guide]?.guide}
@@ -1557,10 +1557,8 @@
 	.flow {
 		margin-top: var(--space-4);
 	}
-	.end-note {
+	.pc-error {
 		margin-top: var(--space-3);
-		color: var(--danger);
-		font-weight: 600;
 	}
 
 	/* Done */

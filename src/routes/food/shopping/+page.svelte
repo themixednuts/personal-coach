@@ -52,7 +52,7 @@
 			<button class="pc-btn pc-btn--sm">Add</button>
 		</div>
 	</form>
-	{#if form?.message ?? changes.problem}<p class="error" role="alert">{form?.message ?? changes.problem}</p>{/if}
+	{#if form?.message ?? changes.problem}<p class="pc-error" role="alert">{form?.message ?? changes.problem}</p>{/if}
 
 	{#if open.length}
 		<ul class="pc-card is-flush pc-list lines">
@@ -147,10 +147,7 @@
 		padding-top: var(--space-6);
 		text-align: center;
 	}
-	.error {
+	.pc-error {
 		padding-top: var(--space-2);
-		color: var(--danger);
-		font-size: 14px;
-		font-weight: 600;
 	}
 </style>

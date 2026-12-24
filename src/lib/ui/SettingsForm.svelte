@@ -89,10 +89,10 @@
 >
 	<input type="hidden" name="version" value={version} />
 	{@render children()}
-	{#if message && !hydrated}<p class="field-error" role="alert">{message}</p>{/if}
+	{#if message && !hydrated}<p class="pc-error" role="alert">{message}</p>{/if}
 	{#if problem && !held}
 		<div class="problem">
-			<p class="field-error">{problem}</p>
+			<p class="pc-error">{problem}</p>
 			<button class="pc-btn pc-btn--sm" disabled={saving}>Save again</button>
 		</div>
 	{/if}
@@ -141,11 +141,6 @@
 		font-size: 12px;
 		line-height: 16px;
 		font-weight: 500;
-	}
-	.settings-form :global(.field-error) {
-		color: var(--danger);
-		font-size: 13px;
-		font-weight: 600;
 	}
 	.problem {
 		display: flex;

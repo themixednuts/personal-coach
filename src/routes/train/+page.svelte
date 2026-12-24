@@ -164,7 +164,7 @@
 						{#if chosen.minutes}<input type="hidden" name="minutes" value={chosen.minutes} />{/if}
 						{#if chosen.focus}<input type="hidden" name="focus" value={chosen.focus} />{/if}
 						<button class="pc-btn pc-btn--lg pc-btn--primary">Start workout</button>
-						{#if form?.message}<p class="error" role="alert">{form.message}</p>{/if}
+						{#if form?.message}<p class="pc-error" role="alert">{form.message}</p>{/if}
 					</form>
 				{/if}
 			</section>
@@ -381,11 +381,8 @@
 		white-space: nowrap;
 		text-overflow: ellipsis;
 	}
-	.error {
+	.pc-error {
 		margin-top: var(--space-2);
-		color: var(--danger);
-		font-size: 13px;
-		font-weight: 600;
 	}
 	.facts dd {
 		margin: 0;

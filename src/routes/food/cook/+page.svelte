@@ -265,7 +265,7 @@
 			<span>Recipe URL</span>
 			<input name="url" type="url" inputmode="url" required autocomplete="off" placeholder="https://" defaultValue={importDraft?.url ?? ''} />
 		</label>
-		{#if importDraft?.message}<p class="error" role="alert">{importDraft.message}</p>{/if}
+		{#if importDraft?.message}<p class="pc-error" role="alert">{importDraft.message}</p>{/if}
 		<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={importing}>{importing ? 'Importing…' : 'Import'}</button>
 	</form>
 </Sheet>
@@ -303,10 +303,5 @@
 	.composer {
 		display: grid;
 		gap: var(--space-3);
-	}
-	.error {
-		color: var(--danger);
-		font-size: 13px;
-		font-weight: 600;
 	}
 </style>

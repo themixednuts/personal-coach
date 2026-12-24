@@ -92,7 +92,7 @@
 		</ol>
 		{#if data.missing}<p class="pc-section-note">{data.missing} {data.missing === 1 ? "day didn't" : "days didn't"} load, so these counts may be low.</p>{/if}
 		{#if !data.health}<p class="pc-section-note">Workouts from Apple Health didn't load, so these counts may be low.</p>{/if}
-		{#if form && 'message' in form}<p class="error" role="alert">{form.message}</p>{/if}
+		{#if form && 'message' in form}<p class="pc-error" role="alert">{form.message}</p>{/if}
 	</section>
 
 	<section aria-labelledby="done-h">
@@ -214,11 +214,8 @@
 		height: 36px;
 		color: var(--ink-3);
 	}
-	.error {
+	.pc-error {
 		margin-top: var(--space-2);
-		color: var(--danger);
-		font-size: 13px;
-		font-weight: 600;
 	}
 	.pc-triad {
 		margin: var(--space-2) calc(var(--space-2) * -1) 0;

@@ -29,7 +29,7 @@
 			{/each}
 		</div>
 		<p class="helper">Go lighter keeps exercises for that area with a note to use a lighter load. Avoid leaves them out.</p>
-		{#if errorFor('limitations')}<p class="field-error" role="alert">{errorFor('limitations')}</p>{/if}
+		{#if errorFor('limitations')}<p class="pc-error" role="alert">{errorFor('limitations')}</p>{/if}
 	</SettingsForm>
 </div>
 
