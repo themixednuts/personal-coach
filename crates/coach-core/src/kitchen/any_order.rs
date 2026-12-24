@@ -31,7 +31,7 @@ enum Did {
     },
     /// Some of an amount that wasn't known.
     TookSome,
-    /// All of an amount that wasn't known.
+    /// "All gone".
     TookAll,
     Counted {
         amount: Option<Quantity>,
@@ -94,6 +94,7 @@ impl Batch {
                 .map(|(held, now)| now.milli() - held.milli()),
             unit: next.unit.clone(),
             approximate,
+            all: did == Some(Did::TookAll),
             before: Some(self.now.clone()),
             undone: false,
         });
@@ -217,15 +218,7 @@ impl Batch {
             5 => {
                 next.quantity = Some(Quantity::ZERO);
                 next.approximate = false;
-                let did = match now.quantity {
-                    None => Did::TookAll,
-                    Some(amount) => Did::Took {
-                        amount,
-                        unit: now.unit.clone(),
-                        about: false,
-                    },
-                };
-                (EventKind::ThrewOut, did)
+                (EventKind::ThrewOut, Did::TookAll)
             }
             6..=8 => {
                 let amount = Quantity::from_milli(dice.below(500_000) as i64);
@@ -302,6 +295,7 @@ impl Batch {
                     Refused::CountedSince => {
                         entry.kind.sets_amount() && since(|kind| kind == EventKind::Counted)
                     }
+                    Refused::GoneSince => entry.kind.sets_amount() && later.iter().any(|l| l.all),
                     Refused::ChangedSince if entry.kind == EventKind::Restored => {
                         since(|kind| kind != EventKind::Checked)
                     }

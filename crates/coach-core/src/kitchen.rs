@@ -12,7 +12,7 @@
 //!
 //! [`undo`] takes back one line of a batch's ledger, in any order: the batch becomes what the
 //! lines that still stand make it. A later count beats arithmetic: nothing older than it changes
-//! the batch any more.
+//! the batch any more. So does "all gone": the owner looked, and there was none.
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -414,10 +414,23 @@ pub struct Entry {
     pub unit: String,
     /// The change is an estimate.
     pub approximate: bool,
+    /// The owner said that nothing was left ("All gone", "Threw it out"), not how much went.
+    pub all: bool,
     /// The batch as it was then. `None` in a batch's first line, and in lines from before the
     /// ledger kept it.
     pub before: Option<Snapshot>,
     pub undone: bool,
+}
+
+impl Entry {
+    /// The owner said what there is, so nothing older matters to the amount.
+    fn settles(&self) -> Option<Refused> {
+        match self.kind {
+            EventKind::Counted => Some(Refused::CountedSince),
+            kind if kind.takes() && self.all => Some(Refused::GoneSince),
+            _ => None,
+        }
+    }
 }
 
 /// Why a line can't be taken back.
@@ -429,6 +442,8 @@ pub enum Refused {
     NothingToUndo,
     /// The owner counted the batch after it, so the amount is right as it is.
     CountedSince,
+    /// The owner said after it that there was none left.
+    GoneSince,
     /// Something later changed the same thing.
     ChangedSince,
     /// The batch isn't in the kitchen any more.
@@ -517,10 +532,10 @@ impl Ledger<'_> {
                     state.unit.clone_from(&after.unit);
                     state.approximate = after.approximate;
                 }
+                // However much that was.
+                kind if kind.takes() && entry.all => milli = Some(0),
                 kind if kind.takes() => match entry.change {
                     Some(0) => {}
-                    // All of it, however much that was.
-                    None if after.quantity.is_some_and(Quantity::is_zero) => milli = Some(0),
                     _ => {
                         milli = milli
                             .zip(taken(entry, &state.unit))
@@ -577,8 +592,10 @@ pub fn undo(entries: &[Entry], seq: i64, now: &Snapshot) -> Result<Snapshot, Ref
             if now.removed {
                 return Err(Refused::Removed);
             }
-            if kind.sets_amount() && later_kind(|kind| kind == EventKind::Counted) {
-                return Err(Refused::CountedSince);
+            if kind.sets_amount()
+                && let Some(settled) = later().rev().find_map(|at| entries[at].settles())
+            {
+                return Err(settled);
             }
             if entry.before.is_none() && entry.change.is_none() {
                 return Err(Refused::TooOld);
@@ -822,6 +839,7 @@ mod tests {
             change: Some(((after - before) * 1000.0) as i64),
             unit: "g".to_owned(),
             approximate: false,
+            all: false,
             before: Some(state(before)),
             undone: false,
         }
@@ -888,6 +906,27 @@ mod tests {
     }
 
     #[test]
+    fn all_gone_settles_it_until_it_is_undone_itself() {
+        let gone = Entry {
+            all: true,
+            ..entry(3, EventKind::ThrewOut, 400.0, 0.0)
+        };
+        let mut ledger = vec![added(500.0), entry(2, EventKind::Used, 500.0, 400.0), gone];
+        assert_eq!(undo(&ledger, 2, &state(0.0)), Err(Refused::GoneSince));
+        assert_eq!(undo(&ledger, 3, &state(0.0)), Ok(state(400.0)));
+        ledger[2].undone = true;
+        ledger.push(entry(4, EventKind::Undone, 0.0, 400.0));
+        assert_eq!(undo(&ledger, 2, &state(400.0)), Ok(state(500.0)));
+        // Using up the last of it by amount says nothing about the rest.
+        let last = [
+            added(500.0),
+            entry(2, EventKind::Used, 500.0, 400.0),
+            entry(3, EventKind::Used, 400.0, 0.0),
+        ];
+        assert_eq!(undo(&last, 2, &state(0.0)), Ok(state(100.0)));
+    }
+
+    #[test]
     fn an_estimate_leaves_with_the_use_that_made_it() {
         let about = |quantity| Snapshot {
             approximate: true,
@@ -941,6 +980,7 @@ mod tests {
         };
         let gone = Entry {
             change: None,
+            all: true,
             before: Some(some.clone()),
             ..entry(1, EventKind::Used, 0.0, 0.0)
         };

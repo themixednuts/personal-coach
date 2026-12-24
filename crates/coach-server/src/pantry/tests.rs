@@ -934,11 +934,11 @@ fn replayed(history: &[Value]) -> Value {
         match line["kind"].as_str().unwrap() {
             _ if line["undone"] == true => {}
             "added" | "counted" => there = after,
+            "used" | "threwOut" if line["amount"].is_null() => there = Some(0.0),
             "used" | "cooked" | "threwOut" => {
                 there = match (before, after) {
                     (Some(before), Some(after)) if before == after => there,
                     (Some(before), Some(after)) => there.map(|there| there - (before - after)),
-                    (None, Some(0.0)) => Some(0.0),
                     _ => None,
                 }
             }
@@ -1001,7 +1001,9 @@ async fn uses_counts_and_cooks_undone_in_any_order_leave_the_right_amounts() {
             for line in undone["taken"].as_array().unwrap() {
                 let why = line["kept"].as_str();
                 assert!(
-                    line["returned"] == true || why.is_some_and(|why| why.contains("counted")),
+                    line["returned"] == true
+                        || why
+                            .is_some_and(|why| why.contains("counted") || why.contains("all gone")),
                     "{line}"
                 );
             }

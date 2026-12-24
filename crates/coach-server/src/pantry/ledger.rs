@@ -166,12 +166,15 @@ fn entries(lines: &[SelectPantryEvent]) -> Vec<Entry> {
     lines
         .iter()
         .filter_map(|line| {
+            let kind = EventKind::parse(&line.kind)?;
             Some(Entry {
                 seq: line.seq,
-                kind: EventKind::parse(&line.kind)?,
+                kind,
                 change: line.change_milli,
                 unit: line.unit.clone(),
                 approximate: line.approximate,
+                // A cook's line never says what was asked for; it took what the recipe needed.
+                all: kind.takes() && kind != EventKind::Cooked && line.amount_milli.is_none(),
                 before: line.before.clone(),
                 undone: lines.iter().any(|other| other.undoes == Some(line.seq)),
             })
@@ -194,6 +197,9 @@ pub fn refusal(refused: Refused, name: &str) -> String {
         Refused::NothingToUndo => "There is nothing to undo there.".to_owned(),
         Refused::CountedSince => {
             format!("You counted “{name}” after that, so its amount is right as it is.")
+        }
+        Refused::GoneSince => {
+            format!("You said after that that “{name}” was all gone. Undo that first.")
         }
         Refused::ChangedSince => {
             format!("“{name}” changed again after that. Correct it instead.")
