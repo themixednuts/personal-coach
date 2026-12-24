@@ -138,6 +138,13 @@ async fn a_slow_budget_is_answered_for_in_time_and_the_change_finishes_by_itself
 }
 
 impl World {
+    /// Waits until the budget has a write to answer.
+    async fn sending(&self) {
+        while self.fake.state().writes.is_empty() {
+            pause(5).await;
+        }
+    }
+
     /// Waits until this many changes are up for review: how long sending takes depends on how
     /// busy the machine is.
     async fn reviews(&self, count: i64) {
@@ -165,10 +172,13 @@ async fn a_refusal_nobody_waited_for_goes_to_review_body() {
     let world = World::connected("money-hangup", TTL).await;
     world.fake.state().api_delay = Some(Duration::from_millis(400));
     world.fake.state().next_write.push_back("422");
-    // The browser goes away while the change is being sent.
-    let sent = world.add_transaction("hangup-0001", "Corner Market");
-    let gone = tokio::time::timeout(Duration::from_millis(100), sent).await;
-    assert!(gone.is_err());
+    // The browser goes away while the change is being sent. Not after a fixed time: on a busy
+    // machine that could be before the change was even recorded, with nothing to refuse.
+    tokio::select! {
+        biased;
+        () = world.sending() => {}
+        _ = world.add_transaction("hangup-0001", "Corner Market") => panic!("it was answered"),
+    }
     world.reviews(1).await;
     world.finish();
 }
