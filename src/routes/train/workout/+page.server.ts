@@ -194,11 +194,16 @@ function sessionFrom(form: FormData) {
 	return uuid.test(session) ? session : null;
 }
 
-/** The server's first field message, else its message, for 422/409; otherwise the fallback. */
+/**
+ * The server's first field message, else its message, for 422/409; otherwise the fallback. Without
+ * a clear answer it may have been saved, which the page under this message shows.
+ */
 const workoutError = (problem: ActionProblem, fallback: string) =>
 	problem.status === 422 || problem.status === 409
 		? (Object.values(problem.fields)[0] ?? problem.message)
-		: fallback;
+		: problem.status >= 500
+			? 'Not confirmed: it may be saved already. Check this page before trying again.'
+			: fallback;
 
 const exerciseFrom = (form: FormData) => {
 	const value = String(form.get('exerciseId') ?? '');
@@ -341,7 +346,9 @@ export const actions: Actions = {
 		if (!session) return fail(422, { message: 'Reload and try again.' });
 		return runAction(event, Effect.as(finishSession(session), { finished: true }), {
 			redirectTo: () => `/train/workout?session=${session}`,
-			failure: () => ({ message: "Couldn't finish the workout. Try again." })
+			failure: (problem) => ({
+				message: workoutError(problem, "Couldn't finish the workout. Try again.")
+			})
 		});
 	},
 

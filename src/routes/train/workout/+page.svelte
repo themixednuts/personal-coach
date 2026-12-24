@@ -35,7 +35,7 @@
 	import CueToggle from '#lib/cues/CueToggle.svelte';
 	import { say } from '#lib/cues/speaker.svelte.js';
 	import { cueText } from '#lib/cues/templates.js';
-	import { postAction } from '#lib/ui/action.js';
+	import { postAction, unanswered } from '#lib/ui/action.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { closeSheet, openSheet, sheetAbout } from '#lib/ui/sheet.svelte.js';
 	import { showToast } from '#lib/ui/toast.svelte.js';
@@ -354,7 +354,18 @@
 	}
 
 	// ---- Logging ----
+	/**
+	 * Whether it was done. An answer can get lost after the server saved: then the page is read again,
+	 * and `done` looks for the change in it.
+	 */
+	async function wentThrough(result: ActionResult, done: () => boolean) {
+		if (!unanswered(result)) return result.type === 'success';
+		if (!(await refreshQuietly('coach:workout'))) return false;
+		await tick();
+		return done();
+	}
 	const problem = (result: ActionResult, fallback: string) => {
+		if (unanswered(result)) return "Not confirmed: it may be saved already. Try again, it won't be done twice.";
 		const message = result.type === 'failure' ? result.data?.message : null;
 		return typeof message === 'string' ? message : fallback;
 	};
@@ -389,6 +400,7 @@
 			...setPayload(move, row),
 			...(anyway ? {} : { loggedBefore: move.rows.filter((r) => r.done).length })
 		});
+		const saved = await wentThrough(result, () => setsOf(move.exerciseId).some((s) => s.id === row.id));
 		row.saving = false;
 		if (result.type === 'failure' && result.status === 409) {
 			const mine = { ...row };
@@ -404,10 +416,10 @@
 				}
 			});
 		}
-		if (result.type !== 'success')
-			return showToast(
-				problem(result, result.type === 'error' ? 'No connection, so this set isn\'t saved yet. Try again.' : "Couldn't log set. Try again.")
-			);
+		if (!saved) return showToast(problem(result, "Couldn't log set. Try again."));
+		// Read again, the page has new rows.
+		move = exercises.find((e) => e.exerciseId === move.exerciseId) ?? move;
+		row = move.rows.find((r) => r.id === row.id) ?? row;
 		const typedIn = !padOpen && !!table?.contains(document.activeElement);
 		row.done = true;
 		row.version = 1;
@@ -429,12 +441,12 @@
 		// The move's last set: say what's next. With no rest, the next set is said now.
 		if (!left && !next) sayNextExercise();
 		else if (!rest) sayNextSet();
-		showToast(`Logged ${rowText(move, row)}.`, { label: 'Undo', run: () => unlog(row.id) });
+		showToast(`Logged ${rowText(move, row)}.`, { label: 'Undo', run: () => unlog(move.exerciseId, row.id) });
 	}
 	/** Takes a set just logged back to its row, with what was typed. */
-	async function unlog(id: string) {
+	async function unlog(exerciseId: string, id: string) {
 		const result = await postAction(actionUrl('removeSet'), { workoutSessionId: data.session.id, id });
-		if (result.type !== 'success') return showToast(problem(result, "Couldn't undo it. Try again."));
+		if (!(await wentThrough(result, () => !setsOf(exerciseId).some((s) => s.id === id)))) return showToast(problem(result, "Couldn't undo it. Try again."));
 		const row = exercises.flatMap((e) => e.rows).find((r) => r.id === id);
 		// A new id: the old one stays the removed set's.
 		if (row) Object.assign(row, { id: crypto.randomUUID(), version: 0, done: false });
@@ -590,6 +602,11 @@
 			...setPayload(opened, values),
 			...(done ? { id, version } : { requestId: id, loggedBefore: setsOf(exerciseId).length })
 		});
+		const saved = rowText(opened, values);
+		const wasSaved = await wentThrough(result, () => {
+			const now = setsOf(exerciseId).find((s) => s.id === id);
+			return !!now && now.version > version && rowText(moves.find((m) => m.exerciseId === exerciseId)!, logged(now)) === saved;
+		});
 		busy = false;
 		if (result.type === 'failure' && result.status === 409) {
 			await refreshQuietly('coach:workout');
@@ -598,8 +615,7 @@
 			else await closeSheet();
 			return showToast(result.data?.elsewhere ? 'This exercise already got a set somewhere else. Check it before adding another.' : problem(result, 'This set changed. Check it.'));
 		}
-		if (result.type !== 'success') return showToast(problem(result, 'No connection, so nothing is saved yet. Try again.'));
-		const saved = rowText(opened, values);
+		if (!wasSaved) return showToast(problem(result, "Couldn't save the set. Try again."));
 		await closeSheet();
 		await refreshQuietly('coach:workout');
 		showToast(done ? `Corrected: ${saved}.` : `Added ${saved}.`);
@@ -617,17 +633,18 @@
 		}
 		busy = true;
 		const fields = { workoutSessionId: data.session.id, id };
-		const result = await postAction(actionUrl('removeSet'), fields);
-		busy = false;
-		if (result.type !== 'success') return showToast(problem(result, "Couldn't remove the set. Try again."));
 		const removed = rowText(opened, values);
+		const result = await postAction(actionUrl('removeSet'), fields);
+		const gone = await wentThrough(result, () => !setsOf(exerciseId).some((s) => s.id === id));
+		busy = false;
+		if (!gone) return showToast(problem(result, "Couldn't remove the set. Try again."));
 		await closeSheet();
 		await refreshQuietly('coach:workout');
 		showToast(`Removed ${removed}.`, {
 			label: 'Undo',
 			run: async () => {
 				const back = await postAction(actionUrl('restoreSet'), fields);
-				if (back.type !== 'success') return showToast(problem(back, "Couldn't bring the set back. Try again."));
+				if (!(await wentThrough(back, () => setsOf(exerciseId).some((s) => s.id === id)))) return showToast(problem(back, "Couldn't bring the set back. Try again."));
 				await refreshQuietly('coach:workout');
 			}
 		});
@@ -640,8 +657,10 @@
 		busy = true;
 		const fields = { workoutSessionId: data.session.id };
 		const result = await postAction(actionUrl(action), fields);
+		// A removed workout has no page to read again: removing it once more tells.
+		const changed = action === 'remove' ? result.type === 'success' : await wentThrough(result, () => !!data.session.finishedAt === (action === 'finish'));
 		busy = false;
-		if (result.type !== 'success') return showToast(problem(result, 'No connection, so nothing changed. Try again.'));
+		if (!changed) return showToast(problem(result, "Couldn't change the workout. Try again."));
 		if (action === 'remove') {
 			const { title } = data.session.workout;
 			const restorable = setCount > 0;
@@ -736,7 +755,7 @@
 			const form = new FormData(event.currentTarget as HTMLFormElement);
 			const fields = Object.fromEntries([...new Set(form.keys())].map((key) => [key, form.getAll(key).map(String)]));
 			const result = await postAction(actionUrl('edit'), fields);
-			if (result.type !== 'success') {
+			if (!(await wentThrough(result, () => data.session.version > Number(fields.version[0])))) {
 				if (result.type === 'failure' && result.status === 409) await refreshQuietly('coach:workout');
 				showToast(problem(result, "Couldn't change the workout. Try again."));
 				return;
