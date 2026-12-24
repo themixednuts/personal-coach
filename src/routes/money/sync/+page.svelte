@@ -62,7 +62,7 @@
 	};
 	const lastError: Record<string, string> = {
 		unreachable: "Your budget couldn't be reached",
-		maintenance: 'Your budget was updating',
+		maintenance: "Your budget wasn't taking changes",
 		reauthRequired: 'Your budget connection expired; reconnect in Settings › Budget'
 	};
 	/** Why it hasn't gone, agreeing with the status above: an old "expired" means nothing without an address. */

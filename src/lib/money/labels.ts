@@ -79,7 +79,7 @@ export const gateTitle: Record<string, string> = {
 	budgetNotChosen: 'Choose a budget',
 	reauthRequired: 'Reconnect your budget',
 	scopeInsufficient: 'Your budget refused access',
-	maintenance: 'Your budget is updating',
+	maintenance: "Your budget isn't taking changes right now",
 	unreachable: "Can't reach your budget"
 };
 
@@ -91,7 +91,7 @@ export const gateWord: Record<string, string> = {
 	budgetNotChosen: 'No budget chosen',
 	reauthRequired: 'Expired',
 	scopeInsufficient: 'No access',
-	maintenance: 'Updating',
+	maintenance: 'Paused',
 	unreachable: 'Unreachable'
 };
 

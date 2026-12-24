@@ -1013,7 +1013,11 @@ fn every_golden_fixture_is_classified() {
                 Down::from_reply(&reply),
                 Some(Down::ScopeInsufficient(_))
             )),
-            503 => assert_eq!(Down::from_reply(&reply), Some(Down::Maintenance(None))),
+            // In ynab-rs's words: it may be updating, or out of disk space.
+            503 => assert_eq!(
+                Down::from_reply(&reply).map(|down| down.message()),
+                Some(reply.error()["message"].as_str().unwrap().to_owned())
+            ),
             409 => assert!(
                 reply
                     .body

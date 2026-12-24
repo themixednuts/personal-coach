@@ -116,7 +116,11 @@ pub enum Down {
     ReauthRequired(String),
     /// ynab-rs's 403 error.
     ScopeInsufficient(Value),
-    Maintenance(Option<u64>),
+    /// ynab-rs takes no changes for now, and says why: it's updating, or its disk is almost full.
+    Maintenance {
+        message: String,
+        retry_after: Option<u64>,
+    },
     /// The request never got to ynab-rs.
     Unreachable,
     /// The request may have got to ynab-rs, but no usable answer came back.
@@ -142,7 +146,7 @@ impl Down {
             Self::BudgetNotChosen => "budgetNotChosen",
             Self::ReauthRequired(_) => "reauthRequired",
             Self::ScopeInsufficient(_) => "scopeInsufficient",
-            Self::Maintenance(_) => "maintenance",
+            Self::Maintenance { .. } => "maintenance",
             Self::Unreachable | Self::NoAnswer => "unreachable",
         }
     }
@@ -152,7 +156,7 @@ impl Down {
             Self::NotConnected(_) | Self::BudgetNotChosen => StatusCode::CONFLICT,
             Self::ReauthRequired(_) => StatusCode::UNAUTHORIZED,
             Self::ScopeInsufficient(_) => StatusCode::FORBIDDEN,
-            Self::Maintenance(_) | Self::Unreachable | Self::NoAnswer => {
+            Self::Maintenance { .. } | Self::Unreachable | Self::NoAnswer => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
         }
@@ -160,7 +164,9 @@ impl Down {
 
     fn message(&self) -> String {
         match self {
-            Self::NotConnected(message) | Self::ReauthRequired(message) => message.clone(),
+            Self::NotConnected(message)
+            | Self::ReauthRequired(message)
+            | Self::Maintenance { message, .. } => message.clone(),
             Self::BudgetNotChosen => "Choose which budget to use in Settings › Budget.".into(),
             Self::ScopeInsufficient(error) => error["message"]
                 .as_str()
@@ -168,7 +174,6 @@ impl Down {
                     "This connection can't do that. Reconnect and allow changes to your budget.",
                 )
                 .to_owned(),
-            Self::Maintenance(_) => "Your budget is updating. Try again shortly.".into(),
             Self::Unreachable | Self::NoAnswer => "Can't reach your budget right now.".into(),
         }
     }
@@ -179,7 +184,11 @@ impl Down {
             "message": self.message(),
             "checkedAt": now(),
         });
-        if let Self::Maintenance(Some(seconds)) = self {
+        if let Self::Maintenance {
+            retry_after: Some(seconds),
+            ..
+        } = self
+        {
             body["retryAfterSeconds"] = json!(seconds);
         }
         body
@@ -188,9 +197,13 @@ impl Down {
     /// The state behind a ynab-rs reply that isn't the request's own outcome.
     fn from_reply(reply: &Reply) -> Option<Self> {
         match reply.status {
-            503 if reply.error_code() == "maintenance" => {
-                Some(Self::Maintenance(reply.retry_after))
-            }
+            503 if reply.error_code() == "maintenance" => Some(Self::Maintenance {
+                message: reply.error()["message"]
+                    .as_str()
+                    .unwrap_or("Your budget isn't taking changes right now. Try again shortly.")
+                    .to_owned(),
+                retry_after: reply.retry_after,
+            }),
             // It failed on the way, perhaps after the change was made.
             500..=599 => Some(Self::NoAnswer),
             403 => Some(Self::ScopeInsufficient(reply.error())),

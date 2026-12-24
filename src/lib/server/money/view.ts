@@ -34,7 +34,7 @@ const defaultMessage: Record<UnavailableState, string> = {
 	budgetNotChosen: 'Choose a budget in Settings › Budget.',
 	reauthRequired: 'Your budget connection expired. Reconnect in Settings › Budget.',
 	scopeInsufficient: "Your budget didn't allow this.",
-	maintenance: 'Your budget is updating. Try again shortly.',
+	maintenance: "Your budget isn't taking changes right now. Try again shortly.",
 	unreachable: "Can't reach your budget right now."
 };
 
