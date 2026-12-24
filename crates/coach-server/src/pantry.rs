@@ -37,7 +37,7 @@ use coach_core::{
 };
 use drizzle::core::{
     asc, desc,
-    expr::{alias, eq, gte, in_array, is_null, max},
+    expr::{alias, eq, gte, in_array, is_not_null, is_null, max},
 };
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -890,9 +890,35 @@ pub struct NewBatch<'a> {
     pub batch: Snapshot,
 }
 
+/// What the owner said one can (or bag, or head) of this food holds, the last time.
+fn held_before(tx: &Tx<'_>, s: Schema, new: &NewBatch<'_>) -> DbResult<Option<(Quantity, String)>> {
+    let key = |name: &str| match_key(name, None).map(|key| compact_key(&key));
+    let Some(food) = key(&new.batch.name) else {
+        return Ok(None);
+    };
+    let rows: Vec<SelectPantryItem> = tx
+        .select(())
+        .from(s.pantry_item)
+        .r#where((
+            eq(s.pantry_item.unit, &new.batch.unit),
+            is_not_null(s.pantry_item.each_milli),
+        ))
+        .order_by((desc(s.pantry_item.added_at), desc(s.pantry_item.id)))
+        .all()?;
+    Ok(rows
+        .into_iter()
+        // A scanned product's label knows better than another brand's can.
+        .filter(|row| new.product_id.is_none() || row.product_id.as_deref() == new.product_id)
+        .find(|row| key(&row.name).as_ref() == Some(&food))
+        .and_then(|row| Quantity::from_milli(row.each_milli?).zip(row.each_unit)))
+}
+
 /// Adds a batch and the first line of its ledger. Returns its id.
-pub fn insert(tx: &Tx<'_>, s: Schema, new: NewBatch<'_>) -> DbResult<String> {
+pub fn insert(tx: &Tx<'_>, s: Schema, mut new: NewBatch<'_>) -> DbResult<String> {
     let id = uuid::Uuid::new_v4().to_string();
+    if new.batch.each.is_none() && new.cook_id.is_none() {
+        new.batch.each = held_before(tx, s, &new)?;
+    }
     let batch = &new.batch;
     let at = now();
     tx.insert(s.pantry_item)
@@ -910,6 +936,10 @@ pub fn insert(tx: &Tx<'_>, s: Schema, new: NewBatch<'_>) -> DbResult<String> {
         .with_gtin(nullable(new.gtin))
         .with_cook_id(nullable(new.cook_id))
         .with_expires_on(nullable(batch.expires_on.as_deref()))
+        .with_each_milli(nullable(
+            batch.each.as_ref().map(|(amount, _)| amount.milli()),
+        ))
+        .with_each_unit(nullable(batch.each.as_ref().map(|(_, unit)| unit.as_str())))
         .with_added_at(&at)
         .with_updated_at(&at)])
         .execute()?;

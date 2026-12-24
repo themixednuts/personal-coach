@@ -116,10 +116,19 @@ impl Stock {
         rank(self).cmp(&rank(other))
     }
 
+    /// "4 thighs" of chicken thighs are 4 of them: a unit that is the food's own name only counts.
+    fn counted<'u>(&self, unit: &'u str) -> &'u str {
+        if self.key.split_whitespace().last() == Some(unit) {
+            COUNT_UNIT
+        } else {
+            unit
+        }
+    }
+
     /// How many of this batch's units one `unit` on a recipe line is.
     fn rate(&self, unit: &str, line: &str) -> Option<Rate> {
         let weights = self.weights.as_deref();
-        exact(unit, &self.unit)
+        exact(self.counted(unit), self.counted(&self.unit))
             .or_else(|| on_line(unit, &self.unit, line))
             .or_else(|| {
                 let size = self.size.as_ref()?;
@@ -525,6 +534,19 @@ mod tests {
                 portion(PortionKind::Volume, "tsp", 2.8),
             ],
         }))
+    }
+
+    #[test]
+    fn a_unit_that_is_the_foods_own_name_counts_it() {
+        let taken = |name: &str, unit: &str, asked: &str| {
+            take(q(4.0), asked, "", &mut [batch(name, 10.0, unit)])
+        };
+        for (unit, asked) in [("each", "thighs"), ("thighs", "each"), ("thigh", "thigh")] {
+            let taken = taken("Chicken thighs", unit, asked);
+            assert_eq!(taken.takes[0].left, q(6.0));
+            assert!(!taken.takes[0].approximate);
+        }
+        assert_eq!(taken("Garlic", "head", "cloves").other_unit, [0]);
     }
 
     #[test]

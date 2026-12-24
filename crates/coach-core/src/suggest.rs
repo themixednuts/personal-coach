@@ -75,6 +75,19 @@ pub fn compact_key(key: &str) -> String {
     key.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
+/// A compact key without the words for a cut, so thighs on the shelf are the recipe's "bone-in,
+/// skin-on" thighs. Only for finding food: the names stay as they are.
+fn any_cut(compact: &str) -> String {
+    let food = ["bonein", "skinon", "boneless", "skinless"]
+        .iter()
+        .fold(compact.to_owned(), |food, cut| food.replace(cut, ""));
+    if food.is_empty() {
+        compact.to_owned()
+    } else {
+        food
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Meal {
@@ -135,22 +148,22 @@ pub fn match_key(name: &str, brand: Option<&str>) -> Option<String> {
     (!kept.is_empty()).then(|| without_descriptors(&kept.join(" ")))
 }
 
-/// Pantry stock by space-folded match key.
+/// Pantry stock by food (`any_cut`).
 #[derive(Debug, Default)]
 pub struct Pantry {
-    by_key: HashMap<String, Vec<Stock>>,
+    by_food: HashMap<String, Vec<Stock>>,
 }
 
 impl Pantry {
     pub fn new(stocks: impl IntoIterator<Item = Stock>) -> Self {
-        let mut by_key: HashMap<String, Vec<Stock>> = HashMap::new();
+        let mut by_food: HashMap<String, Vec<Stock>> = HashMap::new();
         for stock in stocks {
-            by_key
-                .entry(compact_key(&stock.key))
+            by_food
+                .entry(any_cut(&compact_key(&stock.key)))
                 .or_default()
                 .push(stock);
         }
-        Self { by_key }
+        Self { by_food }
     }
 
     /// The pantry as one recipe goes through it.
@@ -169,12 +182,22 @@ pub struct Shelf<'p> {
 }
 
 impl Shelf<'_> {
-    /// The batches an ingredient matches, to take from.
+    /// The batches an ingredient matches, to take from: the cut it names, else any of that food.
     pub fn batches(&mut self, key: &str) -> &mut [Stock] {
         let key = compact_key(key);
-        match self.pantry.by_key.get(&key) {
-            Some(stocks) => self.taken_from.entry(key).or_insert_with(|| stocks.clone()),
-            None => &mut [],
+        let food = any_cut(&key);
+        let Some(stocks) = self.pantry.by_food.get(&food) else {
+            return &mut [];
+        };
+        let batches = self
+            .taken_from
+            .entry(food)
+            .or_insert_with(|| stocks.clone());
+        let named = |stock: &Stock| compact_key(&stock.key) == key;
+        batches.sort_by_key(|stock| !named(stock));
+        match batches.iter().filter(|stock| named(stock)).count() {
+            0 => batches,
+            of_that_cut => &mut batches[..of_that_cut],
         }
     }
 }
@@ -498,13 +521,13 @@ fn uses<'c>(candidate: &Candidate, foods: &'c [String], staples: &Staples) -> Ve
         .iter()
         .filter_map(|line| {
             let key = line.key()?;
-            (staples.not_counted(line, Some(&key)).is_none()).then(|| compact_key(&key))
+            (staples.not_counted(line, Some(&key)).is_none()).then(|| any_cut(&compact_key(&key)))
         })
         .collect();
     foods
         .iter()
         .map(String::as_str)
-        .filter(|food| needed.contains(*food))
+        .filter(|food| needed.contains(&any_cut(food)))
         .collect()
 }
 
@@ -936,6 +959,35 @@ mod tests {
         assert_ne!(key("canned tomatoes"), key("tomatoes"));
         assert_eq!(key("(optional)"), None);
         assert_eq!(match_key("Goya", Some("Goya")), None);
+    }
+
+    #[test]
+    fn a_cut_is_found_by_its_food_and_its_own_name_comes_first() {
+        let thighs = "Bone-in, skin-on chicken thighs";
+        let found = |pantry: &Pantry, item: &str| {
+            let key = match_key(item, None).unwrap();
+            let names: Vec<String> = pantry
+                .open()
+                .batches(&key)
+                .iter()
+                .map(|stock| stock.key.clone())
+                .collect();
+            names
+        };
+        let plain = Pantry::new([stock("Chicken thighs", 6.0, "each")]);
+        assert_eq!(found(&plain, thighs), ["chicken thigh"]);
+        assert!(found(&plain, "Chicken breasts").is_empty());
+        let both = Pantry::new([
+            stock("Boneless, skinless chicken thighs", 6.0, "each"),
+            stock(thighs, 4.0, "each"),
+        ]);
+        assert_eq!(found(&both, thighs), ["bone in skin on chicken thigh"]);
+        assert_eq!(found(&both, "Chicken thighs").len(), 2);
+        // Two lines for one food share what there is.
+        let mut shelf = plain.open();
+        shelf.batches("chicken thigh")[0].quantity = Quantity::from_f64(1.0);
+        let left = shelf.batches("bone in chicken thigh")[0].quantity;
+        assert_eq!(left, Quantity::from_f64(1.0));
     }
 
     #[test]

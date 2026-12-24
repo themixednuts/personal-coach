@@ -1143,6 +1143,34 @@ async fn several_lines_are_added_at_once_and_go_where_each_food_was_kept_last() 
 }
 
 #[tokio::test]
+async fn what_one_holds_is_only_said_once_for_a_food() {
+    let kitchen = Kitchen::new("kitchen-holds").await;
+    let id = kitchen
+        .add("beans-0001", "Black beans", json!(1), "can")
+        .await;
+    let holds = json!({"version": 1, "each": {"amount": 240, "unit": "g"}});
+    let path = format!("/v1/pantry/{id}");
+    assert_eq!(kitchen.send("PATCH", &path, holds).await.0, 200);
+    kitchen
+        .add("beans-0002", "black beans", json!(2), "can")
+        .await;
+    kitchen
+        .add("beans-0003", "Black beans", json!(1), "bag")
+        .await;
+    kitchen
+        .add("corn-00001", "Sweet corn", json!(1), "can")
+        .await;
+    let each: Vec<Value> = kitchen
+        .pantry()
+        .await
+        .iter()
+        .map(|item| json!([item["quantity"], item["unit"], item["each"]["amount"]]))
+        .collect();
+    assert_eq!(each.iter().filter(|e| e[2] == json!(240.0)).count(), 2);
+    assert!(each.contains(&json!([2.0, "can", 240.0])), "{each:?}");
+}
+
+#[tokio::test]
 async fn what_was_added_before_is_offered_as_it_was_added() {
     let kitchen = Kitchen::new("kitchen-past").await;
     let milk = kitchen.add("milk-00001", "Milk", json!(1), "l").await;
