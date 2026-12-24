@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { Check, X } from '@lucide/svelte';
+	import { Check, ShoppingCart, X } from '@lucide/svelte';
 	import { amountText } from '#lib/kitchen/amounts.js';
 	import { Changes, refreshKitchen, type Changed } from '#lib/kitchen/changes.svelte.js';
 	import { capital } from '#lib/text.js';
@@ -73,7 +73,11 @@
 			{/each}
 		</ul>
 	{:else}
-		<p class="pc-section-note none">{ticked.length ? 'All bought.' : 'Nothing to buy. A recipe can add what it is missing.'}</p>
+		<div class="pc-empty none">
+			<span class="pc-empty__icon"><ShoppingCart size={24} aria-hidden="true" /></span>
+			<p class="pc-empty__title">{ticked.length ? 'All bought' : 'Nothing to buy'}</p>
+			{#if !ticked.length}<p class="pc-empty__body">Type what you need, or let a recipe add what it is missing.</p>{/if}
+		</div>
 	{/if}
 
 	{#if ticked.length}
@@ -104,7 +108,7 @@
 
 <style>
 	.shopping {
-		max-width: 44rem;
+		max-width: 42rem;
 	}
 	.add input {
 		text-align: start;
@@ -144,8 +148,7 @@
 		width: fit-content;
 	}
 	.none {
-		padding-top: var(--space-6);
-		text-align: center;
+		margin-top: var(--space-4);
 	}
 	.pc-error {
 		padding-top: var(--space-2);

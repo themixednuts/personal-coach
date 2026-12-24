@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { Check, Package } from '@lucide/svelte';
 	import { untrack } from 'svelte';
 	import { isoDay, monthDay } from '#lib/dates.js';
 	import { amountText } from '#lib/kitchen/amounts.js';
@@ -78,7 +79,10 @@
 			{/each}
 		</ul>
 	{:else}
-		<p class="pc-section-note none">{done.length ? 'Everything here was seen today.' : 'Nothing on this shelf.'}</p>
+		<div class="pc-empty none">
+			<span class="pc-empty__icon">{#if done.length}<Check size={24} aria-hidden="true" />{:else}<Package size={24} aria-hidden="true" />{/if}</span>
+			<p class="pc-empty__title">{done.length ? 'All checked today' : 'Nothing on this shelf'}</p>
+		</div>
 	{/if}
 	{#if done.length}
 		<details class="pc-card seen">
@@ -90,7 +94,7 @@
 
 <style>
 	.check {
-		max-width: 44rem;
+		max-width: 42rem;
 	}
 	.pc-seg a {
 		text-decoration: none;
@@ -103,8 +107,7 @@
 		margin-block: var(--space-2);
 	}
 	.none {
-		padding-top: var(--space-6);
-		text-align: center;
+		margin-top: var(--space-4);
 	}
 	.row {
 		display: flex;
