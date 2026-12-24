@@ -84,7 +84,7 @@
 											? `${last.kept} ${last.kept === 1 ? one : many} here from Apple Health${last.newestAt ? `, newest ${dayTime(last.newestAt)}` : ''}`
 											: `No ${many} here from Apple Health`}
 									</span>
-									{#if problem}<span class="warn">Last run: {problem}</span>{/if}
+									{#if problem}<span class="pc-error">Last run: {problem}</span>{/if}
 								{:else}
 									<span class="pc-row__sub">Nothing received yet</span>
 								{/if}
@@ -265,13 +265,9 @@
 	.top {
 		align-items: flex-start;
 	}
-	.warn {
+	.pc-error {
 		display: block;
 		margin-top: var(--space-1);
-		color: var(--danger);
-		font-size: 13px;
-		line-height: 18px;
-		font-weight: 600;
 		overflow-wrap: anywhere;
 	}
 	details {

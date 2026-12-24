@@ -87,10 +87,10 @@
 {/snippet}
 
 {#snippet problem(item: Item)}
-	{#if failedForm === `item:${item.id}`}<p class="error" role="alert">{failure}</p>{/if}
+	{#if failedForm === `item:${item.id}`}<p class="pc-error" role="alert">{failure}</p>{/if}
 {/snippet}
 
-<div class="page sync">
+<div class="page narrow">
 	<PageHeader title="Waiting to sync" back={{ href: '/money', label: 'Money' }} />
 	<p class="pc-row__meta intro">
 		{#if unknown}Kept on your coach server until your budget confirms it. A change that may already be saved was sent, but no answer came back: don't enter it again.
@@ -176,7 +176,7 @@
 				<button class="pc-btn" disabled={saving}><RefreshCw size={16} aria-hidden="true" />Retry now</button>
 				<span class="pc-row__meta">They also retry on their own every 30 seconds, in order.</span>
 			</form>
-			{#if failedForm === 'retry'}<p class="error" role="alert">{failure}</p>{/if}
+			{#if failedForm === 'retry'}<p class="pc-error" role="alert">{failure}</p>{/if}
 		{/if}
 	</section>
 
@@ -224,6 +224,9 @@
 </div>
 
 <style>
+	.narrow {
+		max-width: 42rem;
+	}
 	.intro + .pc-callout {
 		margin-top: var(--space-2);
 	}
@@ -277,10 +280,7 @@
 		align-items: center;
 		cursor: pointer;
 	}
-	.error {
+	.pc-error {
 		flex-basis: 100%;
-		color: var(--danger);
-		font-size: 13px;
-		font-weight: 600;
 	}
 </style>

@@ -114,7 +114,7 @@
 								{/if}
 							</div>
 						{/if}
-						{#if failedForm === `item:${item.itemId}`}<p class="error acts" role="alert">{failure}</p>{/if}
+						{#if failedForm === `item:${item.itemId}`}<p class="pc-error acts" role="alert">{failure}</p>{/if}
 					</li>
 				{:else}
 					<li class="pc-row"><span class="pc-row__meta">{data.attention === 'all' ? 'No imported items.' : 'Nothing to review.'}</span></li>
@@ -151,10 +151,5 @@
 	.acts .pc-btn {
 		white-space: normal;
 		text-align: start;
-	}
-	.error {
-		color: var(--danger);
-		font-size: 13px;
-		font-weight: 600;
 	}
 </style>

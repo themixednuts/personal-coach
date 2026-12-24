@@ -163,7 +163,7 @@
 							{/if}
 						</div>
 					{/if}
-					{#if problem ?? preparedProblem}<p class="error" role="alert">{problem ?? preparedProblem}</p>{/if}
+					{#if problem ?? preparedProblem}<p class="pc-error" role="alert">{problem ?? preparedProblem}</p>{/if}
 					<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={!!progress}><Download size={18} aria-hidden="true" />{downloadLabel}</button>
 				</form>
 			</section>
@@ -203,7 +203,7 @@
 							</select>
 						</label>
 					{/if}
-					{#if form?.message}<p class="error" role="alert">{form.message}</p>{/if}
+					{#if form?.message}<p class="pc-error" role="alert">{form.message}</p>{/if}
 					<button class="pc-btn pc-btn--lg">Save</button>
 					<p class="pc-row__meta">Changing these doesn't change Hex's own settings and never downloads anything.</p>
 				</form>
@@ -264,9 +264,5 @@
 	}
 	.progress progress {
 		width: 100%;
-	}
-	.error {
-		color: var(--danger);
-		font-weight: 600;
 	}
 </style>

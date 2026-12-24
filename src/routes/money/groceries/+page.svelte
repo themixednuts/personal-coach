@@ -26,7 +26,7 @@
 		return names.length > 4 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ');
 	});
 
-	const skip: SubmitFunction = () => {
+	const skip = (payee: string): SubmitFunction => () => {
 		saving = true;
 		return async ({ result, update }) => {
 			try {
@@ -34,7 +34,7 @@
 					const id = String(result.data.id);
 					await refreshQuietly('all');
 					if (!result.data.undone)
-						showToast('Skipped.', {
+						showToast(`Skipped ${payee}.`, {
 							label: 'Undo',
 							run: async () => {
 								const body = new FormData();
@@ -54,7 +54,7 @@
 
 <svelte:head><title>Log grocery prices · Money</title></svelte:head>
 
-<div class="page groceries">
+<div class="page narrow">
 	<PageHeader title="Log grocery prices" back={{ href: '/money', label: 'Money' }} />
 
 	{#if toPutAway}
@@ -90,12 +90,12 @@
 							<span class="pc-row__meta">{dayLabel(item.date)} · {item.accountName}{item.amountMilliunits !== item.transactionAmountMilliunits ? ` · groceries ${money(-item.amountMilliunits)} of ${money(-item.transactionAmountMilliunits)}` : ''}{item.memo ? ` · ${item.memo}` : ''}</span>
 						</a>
 						<span class="pc-row__trail pc-num">{money(-item.amountMilliunits)}</span>
-						<form method="POST" action="?/skip" use:enhance={skip}>
+						<form method="POST" action="?/skip" use:enhance={skip(item.payee || 'a purchase')}>
 							<input type="hidden" name="transactionId" value={item.transactionId} />
 							<button class="pc-btn pc-btn--sm" disabled={saving} aria-label={`Skip ${item.payee} on ${dayLabel(item.date)}`}>Skip</button>
 						</form>
 						<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
-						{#if failedForm === `item:${item.transactionId}`}<p class="error" role="alert">{failure}</p>{/if}
+						{#if failedForm === `item:${item.transactionId}`}<p class="pc-error" role="alert">{failure}</p>{/if}
 					</li>
 				{:else}
 					<li class="pc-row"><span class="pc-row__meta">Nothing to itemise. New grocery transactions show up here.</span></li>
@@ -106,6 +106,9 @@
 </div>
 
 <style>
+	.narrow {
+		max-width: 42rem;
+	}
 	.intro {
 		margin-bottom: var(--space-3);
 	}
@@ -121,10 +124,7 @@
 		flex: 1 1 10rem;
 		min-width: 0;
 	}
-	.error {
+	.pc-error {
 		flex-basis: 100%;
-		color: var(--danger);
-		font-size: 13px;
-		font-weight: 600;
 	}
 </style>

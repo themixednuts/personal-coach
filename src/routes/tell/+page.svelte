@@ -64,8 +64,8 @@
 
 	<TellField value={heard} id="tell-page-text" titled />
 
-	{#if form?.message}<p class="error" role="alert">{form.message}</p>
-	{:else if data.unread && !spoken}<p class="error" role="alert">The coach couldn't read that right now. Nothing was saved. Check it again in a moment.</p>{/if}
+	{#if form?.message}<p class="pc-error" role="alert">{form.message}</p>
+	{:else if data.unread && !spoken}<p class="pc-error" role="alert">The coach couldn't read that right now. Nothing was saved. Check it again in a moment.</p>{/if}
 
 	{#if outcome}
 		<section class="pc-card result" id="result" tabindex="-1" aria-labelledby="heard-h">
@@ -167,8 +167,5 @@
 	[aria-disabled='true'] {
 		opacity: 0.5;
 		cursor: not-allowed;
-	}
-	.error {
-		color: var(--danger, var(--accent));
 	}
 </style>

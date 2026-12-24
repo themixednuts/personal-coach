@@ -142,7 +142,7 @@
 				<input name="date" type="date" defaultValue={data.today} required />
 			</label>
 			<p class="pc-section-note credit-hint">Use a minus for card debt (e.g. −420.00).</p>
-			{#if failure}<p class="error" role="alert">{failure}</p>{/if}
+			{#if failure}<p class="pc-error" role="alert">{failure}</p>{/if}
 			<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>{saving ? 'Adding…' : 'Add account'}</button>
 		</form>
 	</Sheet>
@@ -201,10 +201,5 @@
 	}
 	.sheet-form:has(input[name='kind'][value='credit']:checked) .credit-hint {
 		display: block;
-	}
-	.error {
-		color: var(--danger);
-		font-size: 13px;
-		font-weight: 600;
 	}
 </style>

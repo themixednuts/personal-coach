@@ -34,7 +34,7 @@
 	<form method="POST" action="/more/budget/connect">
 		<button class="pc-btn pc-btn--lg pc-btn--primary">{label}</button>
 	</form>
-	{#if data.connectError}<p class="error" role="alert">{data.connectError}</p>{/if}
+	{#if data.connectError}<p class="pc-error" role="alert">{data.connectError}</p>{/if}
 {/snippet}
 
 <div class="page narrow">
@@ -87,7 +87,7 @@
 						<p class="pc-row__meta">Your budget lists no budgets for this sign-in.</p>
 					{/each}
 				</fieldset>
-				{#if failed('choose')}<p class="error" role="alert">{failed('choose')}</p>{/if}
+				{#if failed('choose')}<p class="pc-error" role="alert">{failed('choose')}</p>{/if}
 				{#if status.budgets.length}<button class="pc-btn">Use this budget</button>{/if}
 			</form>
 		{/if}
@@ -112,7 +112,7 @@
 						{/each}
 					</fieldset>
 				{/each}
-				{#if failed('groceries')}<p class="error" role="alert">{failed('groceries')}</p>{/if}
+				{#if failed('groceries')}<p class="pc-error" role="alert">{failed('groceries')}</p>{/if}
 				<button class="pc-btn">Save grocery categories</button>
 			</form>
 		</section>
@@ -131,7 +131,7 @@
 						<button class="pc-btn pc-btn--accent">Disconnect your budget</button>
 					</form>
 				</details>
-				{#if failed('disconnect')}<p class="error" role="alert">{failed('disconnect')}</p>{/if}
+				{#if failed('disconnect')}<p class="pc-error" role="alert">{failed('disconnect')}</p>{/if}
 			</div>
 		</section>
 	{/if}
@@ -210,9 +210,5 @@
 	}
 	.outbox {
 		margin-top: var(--space-3);
-	}
-	.error {
-		color: var(--danger);
-		font-weight: 600;
 	}
 </style>

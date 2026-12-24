@@ -264,7 +264,7 @@
 						</p>
 					{/if}
 					{#if list.pairing && list.pairing.attemptsLeft < codeTries}
-						<p class="warn">{tries(list.pairing.attemptsLeft)}</p>
+						<p class="pc-error">{tries(list.pairing.attemptsLeft)}</p>
 					{/if}
 					{#if !shown}{@render createButton('Create a new code')}{/if}
 					{@render checkLink(openUntil)}
@@ -298,7 +298,7 @@
 					</p>
 					{@render createButton('Create pairing code')}
 				{/if}
-				{#if failure?.form === 'code'}<p class="warn" role="alert">{failure.message}</p>{/if}
+				{#if failure?.form === 'code'}<p class="pc-error" role="alert">{failure.message}</p>{/if}
 			</section>
 			<section class="pc-card stack" id="shortcuts" aria-labelledby="key-h">
 				<h2 class="pc-headline" id="key-h" tabindex="-1" bind:this={keyHeading}>{key ? 'Your Shortcuts key' : 'Shortcuts key'}</h2>
@@ -318,7 +318,7 @@
 						<button class="pc-btn pc-btn--lg" disabled={busy}>Create Shortcuts key</button>
 					</form>
 				{/if}
-				{#if failure?.form === 'shortcuts'}<p class="warn" role="alert">{failure.message}</p>{/if}
+				{#if failure?.form === 'shortcuts'}<p class="pc-error" role="alert">{failure.message}</p>{/if}
 			</section>
 		{/if}
 
@@ -351,7 +351,7 @@
 										Its next request to your coach is refused. This can't be undone:
 										{device.platform === 'shortcuts' ? 'your shortcuts then need a new key.' : 'to use it again, pair it with a new code.'}
 									</p>
-									{#if failure?.form === 'remove' && failure.id === device.id}<p class="warn" role="alert">{failure.message}</p>{/if}
+									{#if failure?.form === 'remove' && failure.id === device.id}<p class="pc-error" role="alert">{failure.message}</p>{/if}
 									<button class="pc-btn pc-btn--accent" disabled={busy}>Remove this device</button>
 								</form>
 							</details>
@@ -403,12 +403,6 @@
 		border-radius: var(--radius-full);
 		background: var(--positive-tint);
 		color: var(--positive);
-	}
-	.warn {
-		color: var(--danger);
-		font-size: 14px;
-		line-height: 20px;
-		font-weight: 600;
 	}
 	.steps {
 		display: grid;

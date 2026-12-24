@@ -94,7 +94,7 @@
 {/snippet}
 
 {#snippet problem(name: string)}
-	{#if failedForm === name && failure}<p class="error" role="alert">{failure}</p>{/if}
+	{#if failedForm === name && failure}<p class="pc-error" role="alert">{failure}</p>{/if}
 {/snippet}
 
 {#snippet transactionFields(row: (typeof rows)[number] | null, adding: boolean)}
@@ -451,10 +451,5 @@
 	.danger > summary {
 		list-style: none;
 		width: fit-content;
-	}
-	.error {
-		color: var(--danger);
-		font-size: 13px;
-		font-weight: 600;
 	}
 </style>

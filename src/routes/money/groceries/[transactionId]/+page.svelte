@@ -52,7 +52,7 @@
 			</fieldset>
 		{/each}
 		<datalist id="units">{#each ['g', 'kg', 'ml', 'l', 'oz', 'lb', 'each', 'can'] as u (u)}<option value={u}></option>{/each}</datalist>
-		{#if failure}<p class="error" role="alert">{failure}</p>{/if}
+		{#if failure}<p class="pc-error" role="alert">{failure}</p>{/if}
 		<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>{saving ? 'Saving…' : 'Save prices'}</button>
 	</form>
 
@@ -96,10 +96,5 @@
 	}
 	.skip {
 		margin-top: var(--space-3);
-	}
-	.error {
-		color: var(--danger);
-		font-size: 13px;
-		font-weight: 600;
 	}
 </style>

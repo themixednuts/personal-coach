@@ -219,7 +219,7 @@
 										<button class="pc-btn pc-btn--sm" disabled={busy}>Tomorrow</button>
 									</form>
 								</div>
-								{#if failure && form && 'id' in form && form.id === lead.id}<p class="error" role="alert">{failure}</p>{/if}
+								{#if failure && form && 'id' in form && form.id === lead.id}<p class="pc-error" role="alert">{failure}</p>{/if}
 							</li>
 						{/each}
 						{#if !allSteps}
@@ -337,7 +337,7 @@
 							<a class="pc-btn pc-btn--primary" href="#next-step">Set next step</a>
 						</div>
 					{/if}
-					{#if failure && form && 'id' in form && form.id === lead.id}<p class="error" role="alert">{failure}</p>{/if}
+					{#if failure && form && 'id' in form && form.id === lead.id}<p class="pc-error" role="alert">{failure}</p>{/if}
 				</section>
 
 				{#if lead.contact?.name || lead.fit}
@@ -420,7 +420,7 @@
 							<input name="time" type="time" defaultValue={lead.nextStep?.time ?? ''} />
 						</label>
 					</div>
-					{#if nextProblem}<p class="error" role="alert">{nextProblem}</p>{/if}
+					{#if nextProblem}<p class="pc-error" role="alert">{nextProblem}</p>{/if}
 					<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={busy}>Save</button>
 				</form>
 			</Sheet>
@@ -478,7 +478,7 @@
 				<input name="dueOn" type="date" defaultValue={form && 'create' in form ? form.create?.dueOn : data.today} />
 			</label>
 		</div>
-		{#if form && 'create' in form && form.create?.message}<p class="error" role="alert">{form.create.message}</p>{/if}
+		{#if form && 'create' in form && form.create?.message}<p class="pc-error" role="alert">{form.create.message}</p>{/if}
 		<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={busy}>{busy ? 'Adding…' : 'Add'}</button>
 	</form>
 </Sheet>
@@ -732,11 +732,8 @@
 	.danger {
 		color: var(--danger);
 	}
-	.error {
+	.pc-error {
 		margin-top: var(--space-2);
-		color: var(--danger);
-		font-size: 13px;
-		font-weight: 600;
 	}
 	.sheet-form {
 		display: grid;

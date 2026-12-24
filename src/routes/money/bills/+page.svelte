@@ -93,7 +93,7 @@
 				</details>
 			</div>
 		{/if}
-		{#if failedForm === `bill:${bill.id}`}<p class="error acts" role="alert">{failure}</p>{/if}
+		{#if failedForm === `bill:${bill.id}`}<p class="pc-error acts" role="alert">{failure}</p>{/if}
 	</li>
 {/snippet}
 
@@ -161,7 +161,7 @@
 			</label>
 			<label class="pc-field"><span>Every (1 = each time)</span><input name="interval" type="number" min="1" max="99" defaultValue="1" /></label>
 			<label class="pc-field"><span>Next date</span><input name="nextOccurrenceDate" type="date" required defaultValue={data.today} /></label>
-			{#if failedForm === 'add'}<p class="error" role="alert">{failure}</p>{/if}
+			{#if failedForm === 'add'}<p class="pc-error" role="alert">{failure}</p>{/if}
 			<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>Add bill</button>
 		</form>
 	</Sheet>
@@ -199,10 +199,5 @@
 	}
 	.pc-seg.wide > label {
 		flex: 1;
-	}
-	.error {
-		color: var(--danger);
-		font-size: 13px;
-		font-weight: 600;
 	}
 </style>

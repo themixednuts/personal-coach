@@ -495,6 +495,13 @@ summary {
 	line-height: 16px;
 	font-weight: 500;
 }
+/* Why something didn't go through, beside the form it came from. */
+.pc-error {
+	color: var(--danger);
+	font-size: 13px;
+	line-height: 18px;
+	font-weight: 600;
+}
 /* A screen's subject under the navbar or tabs: small kicker, title, sub. */
 .pc-head {
 	padding: var(--space-2) var(--space-1) var(--space-4);

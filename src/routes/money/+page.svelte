@@ -124,7 +124,7 @@
 
 {#snippet problem(name: string)}
 	{#if failedForm === name && failure}
-		<p class="error" role="alert">{reasonNote(reason) ?? failure}</p>
+		<p class="pc-error" role="alert">{reasonNote(reason) ?? failure}</p>
 	{/if}
 {/snippet}
 
@@ -710,10 +710,5 @@
 	.target-form:has(option[value='custom']:checked) .when-dated,
 	.target-form:has(option[value='custom']:checked) .when-custom {
 		display: grid;
-	}
-	.error {
-		color: var(--danger);
-		font-size: 13px;
-		font-weight: 600;
 	}
 </style>
