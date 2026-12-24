@@ -34,6 +34,11 @@
 		if (id === value || categoryGroups.some((g) => g.categories.some((c) => c.id === id))) return null;
 		return { value, name: register?.categories.find((c) => c.id === id)?.name ?? 'Its category now' };
 	};
+	/** The budget doesn't move an entry to another month. */
+	const monthOf = (day: string) => {
+		const [year, month] = day.split('-').map(Number);
+		return { min: `${day.slice(0, 7)}-01`, max: new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10) };
+	};
 	const payees = $derived(view.data?.payees.payees ?? []);
 
 	const failedForm = $derived(form && 'form' in form && 'message' in form ? String(form.form) : null);
@@ -153,7 +158,7 @@
 	{/if}
 	<label class="pc-field">
 		<span>Date</span>
-		<input name="date" type="date" required defaultValue={row?.date ?? data.today} />
+		<input name="date" type="date" required defaultValue={row?.date ?? data.today} {...row ? monthOf(row.date) : {}} />
 	</label>
 	<label class="pc-field">
 		<span>Memo</span>
@@ -286,7 +291,7 @@
 						<span class="pc-field__affix" aria-hidden="true">$</span>
 						<input class="pc-num" name="amount" inputmode="decimal" required defaultValue={amountInput(Math.abs(editing.amountMilliunits))} />
 					</label>
-					<label class="pc-field"><span>Date</span><input name="date" type="date" required defaultValue={editing.date} /></label>
+					<label class="pc-field"><span>Date</span><input name="date" type="date" required defaultValue={editing.date} {...monthOf(editing.date)} /></label>
 					<label class="pc-field"><span>Memo</span><input name="memo" maxlength="500" defaultValue={editing.memo ?? ''} /></label>
 					{@render problem(`edit:${editing.id}`)}
 					<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>Save transfer</button>
