@@ -122,9 +122,12 @@ fn is_direct_loopback(headers: &HeaderMap) -> bool {
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {
-    let (scheme, token) = sole(headers, "authorization")?.split_once(' ')?;
-    let token = token.trim();
-    (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then_some(token)
+    let mut words = sole(headers, "authorization")?.split_ascii_whitespace();
+    let scheme = |word: &&str| word.eq_ignore_ascii_case("bearer");
+    words.next().filter(scheme)?;
+    // An app whose field already says "Bearer" gets the copied "Bearer <key>" pasted after it.
+    let token = words.find(|word| !scheme(word))?;
+    words.next().is_none().then_some(token)
 }
 
 fn refused(status: StatusCode, code: &str, message: &str) -> Response {
@@ -284,7 +287,18 @@ mod tests {
             bearer(&headers(&[("authorization", "bearer abc")])),
             Some("abc")
         );
-        for bad in ["abc", "Basic abc", "Bearer ", "Bearer"] {
+        assert_eq!(
+            bearer(&headers(&[("authorization", "Bearer Bearer abc")])),
+            Some("abc")
+        );
+        for bad in [
+            "abc",
+            "Basic abc",
+            "Bearer ",
+            "Bearer",
+            "Bearer Bearer",
+            "Bearer abc def",
+        ] {
             assert_eq!(bearer(&headers(&[("authorization", bad)])), None, "{bad}");
         }
         assert_eq!(
