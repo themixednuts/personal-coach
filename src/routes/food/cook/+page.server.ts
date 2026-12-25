@@ -7,6 +7,7 @@ import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
 import { today } from '#lib/server/nutrition.js';
 import { listPantry } from '#lib/server/pantry.js';
 import { importRecipe, restoreRecipe, suggest } from '#lib/server/recipes.js';
+import { readSetup } from '#lib/server/setup.js';
 import { readStaples } from '#lib/server/preferences.js';
 import { meals } from '#lib/recipes.js';
 import type { Actions, PageServerLoad } from './$types.js';
@@ -22,7 +23,7 @@ export const load: PageServerLoad = async (event) => {
 	const uses = (url.searchParams.get('uses') ?? '').slice(0, 80) || null;
 	const offset = Math.max(0, Math.min(500, Number(url.searchParams.get('from')) || 0));
 	// Null renders each part's "unavailable" state; drift still fails loudly.
-	const [suggestions, pantry, staples] = await runLoad(
+	const [suggestions, pantry, staples, setup] = await runLoad(
 		event,
 		Effect.all(
 			[
@@ -38,7 +39,8 @@ export const load: PageServerLoad = async (event) => {
 					})
 				),
 				whenAvailable(listPantry),
-				whenAvailable(readStaples)
+				whenAvailable(readStaples),
+				whenAvailable(readSetup)
 			],
 			{ concurrency: 'unbounded' }
 		)
@@ -49,6 +51,8 @@ export const load: PageServerLoad = async (event) => {
 		pantryCount: pantry ? foods(pantry).length : null,
 		staples,
 		suggestions,
+		/** Nobody has asked yet what to leave out. */
+		askFoods: setup?.questions.some((q) => q.topic === 'avoidFoods' && q.state === 'open') ?? false,
 		filters: { meal, cookNow, quick, offset, uses },
 		/** What the pantry calls it. */
 		usesName: uses && (pantry?.find((item) => item.foodKey === uses)?.name ?? uses)

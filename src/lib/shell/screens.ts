@@ -1,5 +1,6 @@
 /** The Settings screens, listed beside the open one on wide screens and on `/more` elsewhere. */
 export const settingsScreens = [
+	{ href: '/more/setup', label: 'Your setup' },
 	{ href: '/goals', label: 'Goals' },
 	{ href: '/more/budget', label: 'Budget' },
 	{ href: '/more/voice', label: 'Voice' },
@@ -8,7 +9,7 @@ export const settingsScreens = [
 ] as const;
 
 export const planScreens = [
-	{ href: '/train/plan/goal', label: 'Goal & experience' },
+	{ href: '/train/plan/goal', label: 'Experience & split' },
 	{ href: '/train/plan/schedule', label: 'Schedule' },
 	{ href: '/train/plan/places', label: 'Places & equipment' },
 	{ href: '/train/plan/limits', label: 'Limitations' },

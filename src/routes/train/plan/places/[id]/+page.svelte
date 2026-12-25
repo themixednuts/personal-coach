@@ -2,8 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { Trash2 } from '@lucide/svelte';
 	import { once } from '#lib/ui/action.js';
-	import Choices from '#lib/ui/Choices.svelte';
-	import { equipmentGroups, placeEquipmentLabel } from '#lib/fitness/labels.js';
+	import GearPicker from '#lib/fitness/GearPicker.svelte';
 	import SettingsForm from '#lib/ui/SettingsForm.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
@@ -50,17 +49,7 @@
 			</label>
 		</div>
 
-		<div class="pc-card is-flush group">
-			{#each equipmentGroups as group (group.label)}
-				<Choices
-					name="equipment"
-					label={group.label}
-					options={group.items.map((id) => [id, placeEquipmentLabel[id]] as const)}
-					current={place.equipment}
-					multiple
-				/>
-			{/each}
-		</div>
+		<GearPicker {place} unit={data.plan.units} />
 		<p class="helper">Bodyweight exercises need nothing checked.</p>
 		{#if placeError}<p class="pc-error" role="alert">{placeError}</p>{/if}
 	</SettingsForm>

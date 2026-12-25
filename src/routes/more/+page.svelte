@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Apple, CalendarDays, ChevronRight, HeartPulse, Mic, MonitorSmartphone, PanelTop, SlidersHorizontal, Target, Video, Wallet } from '@lucide/svelte';
+	import { Apple, CalendarDays, ChevronRight, HeartPulse, ListChecks, Mic, MonitorSmartphone, PanelTop, SlidersHorizontal, Target, Video, Wallet } from '@lucide/svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import { tabById, type Tab } from '#lib/workspaces.js';
@@ -11,7 +11,8 @@
 	const tabs = $derived(data.tabs.map(tabById).filter((t): t is Tab => !!t));
 
 	const setup = [
-		{ name: 'Goals', detail: 'Body, targets, cuisines', href: '/goals', icon: Target },
+		{ name: 'Your setup', detail: 'What the app knows about you', href: '/more/setup', icon: ListChecks },
+		{ name: 'Goals', detail: 'Training, body and food', href: '/goals', icon: Target },
 		{ name: 'Budget', detail: 'Connection for Money', href: '/more/budget', icon: Wallet },
 		{ name: 'Voice', detail: 'Speech in Tell the coach', href: '/more/voice', icon: Mic },
 		{ name: 'Apple Health', detail: 'What your iPhone sends, and how to set it up', href: '/more/health', icon: HeartPulse },

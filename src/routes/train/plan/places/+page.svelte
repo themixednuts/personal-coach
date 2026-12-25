@@ -68,7 +68,7 @@
 		<h2 class="pc-sh" id="add-h">Add a place</h2>
 		<div class="choices" role="group" aria-labelledby="add-h">
 			<button class="pc-chip" name="preset" value="commercialGym">Gym</button>
-			<button class="pc-chip" name="preset" value="homeGym">Home gym</button>
+			<button class="pc-chip" name="preset" value="homeGym">Home</button>
 			<button class="pc-chip" name="preset" value="bodyweight">Anywhere</button>
 			<button class="pc-chip" name="preset" value="custom">Custom</button>
 		</div>

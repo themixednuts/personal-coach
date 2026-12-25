@@ -28,12 +28,12 @@
 		const places = [...plan.locations].sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
 		const limits = plan.limitations.filter((l) => l.active);
 		return [
+			{ href: '/goals', title: 'Goals', detail: goalLabel[plan.goal] },
 			{
 				href: '/train/plan/goal',
-				title: 'Goal & experience',
+				title: 'Experience & split',
 				detail: join(
 					[
-						goalLabel[plan.goal],
 						plan.experience && experienceLabel[plan.experience],
 						`${splitLabel[plan.splitMode]} split`
 					],

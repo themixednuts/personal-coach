@@ -6,11 +6,6 @@ export const actions: Actions = {
 	save: (event) =>
 		saveSection(event, (current, form) => ({
 			...current,
-			goal: pick(
-				form.get('goal'),
-				['strength', 'muscleGrowth', 'general', 'endurance'],
-				current.goal
-			),
 			experience: (form.get('experience') || null) as Plan['experience'],
 			splitMode: pick(
 				form.get('splitMode'),

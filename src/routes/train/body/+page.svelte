@@ -148,7 +148,7 @@
 					{#if data.goalWeight !== null}
 						<p class="pc-headline pc-num">{data.goalWeight} lb</p>
 					{:else}
-						<a class="pc-headline goal" href="/goals/body">{data.goalKnown ? 'Not set' : 'Unknown'}</a>
+						<a class="pc-headline goal" href="/train/setup/goal?from=goals">{data.goalKnown ? 'Not set' : 'Unknown'}</a>
 					{/if}
 				{/if}
 			</div>

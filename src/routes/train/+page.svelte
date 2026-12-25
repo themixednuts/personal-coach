@@ -11,12 +11,10 @@
 		placeEquipmentLabel,
 		regionLabel
 	} from '#lib/fitness/labels.js';
-	import FirstRun from '#lib/fitness/FirstRun.svelte';
 	import MuscleMap from '#lib/fitness/MuscleMap.svelte';
-	import { setupHref, setupTitle } from '#lib/fitness/setup.js';
 	import { focusChoices, minuteChoices, overrideQuery } from '#lib/fitness/overrides.js';
 	import { once } from '#lib/ui/action.js';
-	import PageHeader from '#lib/ui/PageHeader.svelte';
+	import AskCard from '#lib/ui/AskCard.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import type { PageProps } from './$types.js';
 
@@ -33,8 +31,10 @@
 	const minutes = $derived(workout?.minutes ?? chosen.minutes ?? data.plan.sessionMinutes ?? 45);
 	const minutesText = $derived(`${minutes} min`);
 	const focusText = $derived(chosen.focus ? dayTypeLabel[chosen.focus as keyof typeof dayTypeLabel] : 'Auto');
-	// The plastic barbell's weight is unknown (StGear), so its moves log reps only.
-	const plasticBar = $derived(!!currentPlace?.equipment.includes('plasticBarbell'));
+	// A plastic barbell nobody has weighed (StGear): its moves log reps only.
+	const unweighedBar = $derived(
+		!!currentPlace?.equipment.includes('plasticBarbell') && !currentPlace.sizes.bars.some((bar) => bar.kind === 'plasticBarbell')
+	);
 	const gear = $derived((currentPlace?.equipment ?? []).map((id) => placeEquipmentLabel[id] ?? id));
 	const gearHref = $derived(currentPlace ? `/train/plan/places/${encodeURIComponent(currentPlace.id)}?from=fitness` : '/train/plan/places');
 	const totalSets = $derived(workout?.exercises.reduce((n, e) => n + e.sets, 0) ?? 0);
@@ -70,13 +70,6 @@
 			source
 		] ?? source;
 
-	const setupBack = $derived.by(() => {
-		const setup = data.setup;
-		if (setup?.step === 'days') return setupHref('goal', setup.answers);
-		if (setup?.step === 'place') return setupHref('days', setup.answers);
-		return null;
-	});
-
 	let shelf = $state<HTMLElement>();
 	let mounted = $state(false);
 	$effect(() => {
@@ -86,13 +79,7 @@
 </script>
 
 <svelte:head>
-	<title
-		>{data.setup
-			? `${setupTitle[data.setup.step]} · Set up Train`
-			: workout
-				? `${workout.title} · Train`
-				: 'Train · Personal Coach'}</title
-	>
+	<title>{workout ? `${workout.title} · Train` : 'Train · Personal Coach'}</title>
 </svelte:head>
 
 {#snippet choice(href: string, label: string, current: boolean)}
@@ -102,16 +89,6 @@
 {/snippet}
 
 <div class="page train">
-	{#if data.setup}
-		<PageHeader title="Set up Train" back={setupBack ? { href: setupBack, label: 'Back' } : undefined} />
-		<FirstRun
-			step={data.setup.step}
-			answers={data.setup.answers}
-			presets={data.setup.presets}
-			pickGear={data.setup.pickGear}
-			message={form?.message}
-		/>
-	{:else}
 		<!-- Today-only place: it never changes the saved plan. -->
 		<nav class="pc-chips is-scroll places" aria-label="Place, today only">
 			{#each data.plan.locations as location (location.id)}
@@ -125,6 +102,8 @@
 			{/each}
 			{#if currentPlace}<a class="pc-chip is-soft" href={gearHref} aria-label="Edit {currentPlace.name} gear">Edit gear</a>{/if}
 		</nav>
+
+		{#if data.ask}<AskCard {...data.ask} />{/if}
 
 		{#if workout}
 			<section class="pc-card session" aria-labelledby="session-h">
@@ -205,7 +184,7 @@
 					{#each workout.exercises as exercise, index (exercise.exerciseId)}
 						{@const detail = data.exercises[index]}
 						{@const needs = detail?.equipment.map((x) => equipmentLabel[x] ?? x).join(', ') || 'Bodyweight'}
-						{@const unweighed = plasticBar && !!detail?.equipment.includes('barbell')}
+						{@const unweighed = unweighedBar && !!detail?.equipment.includes('barbell')}
 						<li>
 							<a class="pc-row" href="/train/exercises/{exercise.exerciseId}?from=fitness">
 								<span class="pc-thumb">
@@ -233,8 +212,7 @@
 						</li>
 					{/each}
 				</ol>
-				{#if plasticBar}
-					<!-- TODO(server): no bar weight is stored yet, so it is always unmeasured. -->
+				{#if unweighedBar}
 					<p class="pc-section-note">Barbell weight not measured, so barbell moves log reps only. <a href={gearHref}>Edit gear</a></p>
 				{/if}
 			</section>
@@ -282,7 +260,6 @@
 				</li>
 			</ul>
 		</section>
-	{/if}
 </div>
 
 <Sheet id="minutes-sheet" title="Length">

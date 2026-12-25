@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Choices from '#lib/ui/Choices.svelte';
-	import { dayTypeLabel, experienceLabel, goalLabel, splitLabel } from '#lib/fitness/labels.js';
+	import { dayTypeLabel, experienceLabel, splitLabel } from '#lib/fitness/labels.js';
 	import SettingsForm from '#lib/ui/SettingsForm.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import type { PageProps } from './$types.js';
@@ -10,13 +10,12 @@
 	const errors = $derived((form?.errors ?? {}) as Record<string, string>);
 </script>
 
-<svelte:head><title>Goal & experience · My plan</title></svelte:head>
+<svelte:head><title>Experience & split · My plan</title></svelte:head>
 
 <div class="page narrow">
-	<PageHeader title="Goal & experience" back={{ href: '/train/plan', label: 'My plan' }} />
+	<PageHeader title="Experience & split" back={{ href: '/train/plan', label: 'My plan' }} />
 	<SettingsForm failure="Couldn't save your plan. Try again." version={plan.version} message={form?.message}>
 		<div class="pc-card is-flush group">
-			<Choices name="goal" label="Goal" options={Object.entries(goalLabel)} current={plan.goal} error={errors.goal} />
 			<Choices
 				name="experience"
 				label="Experience"

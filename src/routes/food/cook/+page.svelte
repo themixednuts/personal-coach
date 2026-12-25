@@ -5,6 +5,7 @@
 	import DishCard from '#lib/kitchen/DishCard.svelte';
 	import { costText, macroFitText, meals, recipeFacts, type Meal, type Suggestion } from '#lib/recipes.js';
 	import { goto } from '$app/navigation';
+	import AskCard from '#lib/ui/AskCard.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { chooseInSheet, closeSheet } from '#lib/ui/sheet.svelte.js';
 	import type { PageProps } from './$types.js';
@@ -156,7 +157,18 @@
 		{@render chip(cookHref({ now: !filters.cookNow, from: 0 }), 'Nothing to buy', filters.cookNow)}
 		{@render chip(cookHref({ quick: !filters.quick, from: 0 }), '30 min or less', !!filters.quick)}
 	</nav>
-	<p class="pc-section-note rule">Most on hand first, then cost, fit, cuisine and time. Nothing is hidden.</p>
+	<p class="pc-section-note rule">
+		Most on hand first, then cost, fit, cuisine and time.
+		{#if suggestions?.leftOut}<a href="/goals/foods">{suggestions.leftOut} left out</a> for foods you avoid.{:else}Nothing is hidden.{/if}
+	</p>
+	{#if data.askFoods}
+		<AskCard
+			title="Anything you don't eat?"
+			body="Suggestions leave it out, for an allergy or just taste."
+			answer={{ label: 'Choose foods', href: '/goals/foods' }}
+			dismiss={{ label: 'I eat everything', action: '/goals/foods?/nothing' }}
+		/>
+	{/if}
 
 	{#if deleted}
 		<form class="pc-card undo-row" method="POST" action="?/restoreRecipe" role="status">

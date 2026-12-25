@@ -1,6 +1,6 @@
 import { error } from '@sveltejs/kit';
 import { Effect } from 'effect';
-import { sizesOf } from '#lib/fitness/gear.js';
+import { readGear } from '#lib/server/gear-form.js';
 import { rememberRemovedPlace, runPlanAction, saveSection } from '#lib/server/plan-edit.js';
 import { readPlan, savePlan } from '#lib/server/plan.js';
 import type { Actions, PageServerLoad } from './$types.js';
@@ -21,8 +21,10 @@ export const actions: Actions = {
 		saveSection(
 			event,
 			(current, form) => {
+				const place = current.locations.find((l) => l.id === event.params.id);
+				const gear = place && readGear(form, place);
+				if (gear === null) return 'Enter weights as numbers, like 28 or 22.5.';
 				const makeDefault = form.get('default') === 'on';
-				const equipment = form.getAll('equipment').map(String);
 				return {
 					...current,
 					locations: current.locations.map((location) =>
@@ -31,8 +33,7 @@ export const actions: Actions = {
 									...location,
 									name: String(form.get('name') ?? '').trim() || location.name,
 									isDefault: makeDefault || location.isDefault,
-									equipment,
-									sizes: sizesOf(equipment, location.sizes)
+									...gear
 								}
 							: { ...location, isDefault: makeDefault ? false : location.isDefault }
 					)

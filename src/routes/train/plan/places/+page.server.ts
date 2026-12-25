@@ -1,13 +1,16 @@
 import { fail } from '@sveltejs/kit';
 import { Effect } from 'effect';
-import { unknownSizes } from '#lib/fitness/gear.js';
 import {
 	forgetRemovedPlace,
+	newPlace,
 	pick,
+	placeKinds,
 	readRemovedPlace,
-	runPlanAction
+	runPlanAction,
+	startPlace
 } from '#lib/server/plan-edit.js';
-import { locationPreset, readPlan, savePlan } from '#lib/server/plan.js';
+import { readPlan, savePlan } from '#lib/server/plan.js';
+import { markSetup } from '#lib/server/setup.js';
 import type { Actions, PageServerLoad } from './$types.js';
 
 export const load: PageServerLoad = ({ cookies, url }) => {
@@ -41,46 +44,19 @@ export const actions: Actions = {
 		return runPlanAction(event, program, () => '/train/plan/places', true);
 	},
 
-	/** Adds a place from a server preset (or empty, for Custom), then opens it to check its gear. */
+	/** Adds a place, then opens it to say what is there. */
 	add: async (event) => {
 		const form = await event.request.formData();
-		const preset = pick(
-			form.get('preset'),
-			['commercialGym', 'homeGym', 'bodyweight', 'custom'] as const,
-			'bodyweight'
-		);
+		const kind = pick(form.get('preset'), placeKinds, 'bodyweight');
 		const program = Effect.gen(function* () {
-			const [plan, starter] = yield* Effect.all(
-				[
-					readPlan,
-					preset === 'custom'
-						? Effect.succeed({ name: 'New place', equipment: [] as readonly string[] })
-						: locationPreset(preset)
-				],
-				{ concurrency: 'unbounded' }
-			);
-			const base =
-				starter.name
-					.toLowerCase()
-					.replace(/[^a-z0-9]+/g, '-')
-					.replace(/^-|-$/g, '') || 'place';
-			let id = base;
-			for (let n = 2; plan.locations.some((l) => l.id === id); n++) id = `${base}-${n}`;
-			yield* savePlan({
-				...plan,
-				locations: [
-					...plan.locations,
-					{
-						id,
-						name: starter.name,
-						isDefault: plan.locations.length === 0,
-						equipment: starter.equipment,
-						without: [],
-						sizes: unknownSizes
-					}
-				]
+			const [plan, starter] = yield* Effect.all([readPlan, startPlace(kind)], {
+				concurrency: 'unbounded'
 			});
-			return `/train/plan/places/${encodeURIComponent(id)}`;
+			const place = newPlace(plan, starter);
+			yield* savePlan({ ...plan, locations: [...plan.locations, place] });
+			// "Anywhere" is the answer that there is no gear.
+			if (kind === 'bodyweight') yield* markSetup({ [`gear@${place.id}`]: 'answered' });
+			return `/train/plan/places/${encodeURIComponent(place.id)}`;
 		});
 		return runPlanAction(event, program, (to) => to, true);
 	}
