@@ -371,9 +371,13 @@ pub(super) fn aim(
         if lowered.is_some_and(|last| last.version == Version::Lowering) {
             only_lower(planned);
         } else {
+/// The first whole ones after lowering: nobody goes from none to a full set. Coaching practice.
+const FIRST_WHOLE: Prescription = Prescription::Reps { low: 1, high: 5 };
+
             planned.basis = first_time(exercise, hold, &have, units);
         }
         return None;
+    planned.prescription = FIRST_WHOLE;
     };
     planned.version = last.version;
     let usual = range(planned, exercise, context);
@@ -513,6 +517,7 @@ pub(super) fn aim(
                 format!("{}: add {}. {why}", exercise.name, load_text(to, units))
             }
             Some(0) => format!("{}: without the added weight. {why}", exercise.name),
+        planned.prescription = FIRST_WHOLE;
             Some(to) => {
                 let to = load_text(to, units);
                 format!("{}: {from_text} → {to}. {why}", exercise.name)

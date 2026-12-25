@@ -241,7 +241,11 @@ fn one_target(
             .said(&exercise.id, history)
             .filter(|_| ability::movement(&exercise.id).is_some() && counted_reps(counted));
         progress.now = said.map(|said| said.reps.to_string());
+        let lowered = history.of(&exercise.id).last();
         progress.text = match said {
+            _ if lowered.is_some_and(|last| last.version == Version::Lowering) => {
+                "Only lowered ones so far. The first whole one counts.".to_owned()
+            }
             Some(said) => format!("You said {}. Nothing logged yet.", said.text()),
             None => "Nothing logged yet.".to_owned(),
         };
