@@ -20,6 +20,9 @@
 	const heard = $derived(spoken?.text ?? data.text);
 	const outcome = $derived(spoken ? (spoken.outcome as typeof data.outcome) : data.outcome);
 	let sending = $state(false);
+	// Of several changes in one sentence, the ones confirmed. The page stays until the last.
+	let saved = $state<{ of: unknown; done: number[] }>({ of: null, done: [] });
+	const done = $derived(saved.of === outcome ? saved.done : []);
 
 	// The answer is where you go on, and is read out from there.
 	afterNavigate(() => {
@@ -52,6 +55,9 @@
 		carbsG: 'Carbs (g)',
 		fatG: 'Fat (g)',
 		nutrition: 'Nutrition',
+		weights: 'Weight',
+		pullUps: 'Pull-ups',
+		pushUps: 'Push-ups',
 		name: 'What it was'
 	};
 	const field = (key: string) => fieldName[key] ?? key;
@@ -85,23 +91,29 @@
 								sending = false;
 								if (result.type === 'success' && result.data) {
 									showToast(String(result.data.message ?? 'Done.'));
+									saved = { of: outcome, done: [...done, i] };
+									if (saved.done.length < (outcome?.proposals.length ?? 0)) return;
 									await goto(String(result.data.href ?? '/'), { refreshAll: true });
 								} else await update();
 							};
 						}}
 					>
 						<p class="pc-title">{proposal.line}</p>
-						{#each proposal.numbers as n (n.field)}
+						{#each proposal.numbers as n, k (k)}
 							<p class="pc-row__meta">{field(n.field)}: {n.value} · {source[n.source]}{n.detail && n.detail !== 'said' ? ` (${n.detail})` : ''}</p>
 						{/each}
-						{#each proposal.assumptions as assumption (assumption)}<p class="pc-row__meta">{assumption}</p>{/each}
+						{#each proposal.assumptions as assumption, k (k)}<p class="pc-row__meta">{assumption}</p>{/each}
 						<input type="hidden" name="tool" value={proposal.tool} />
 						<input type="hidden" name="input" value={JSON.stringify(proposal.input)} />
 						<input type="hidden" name="text" value={heard} />
-						<div class="pc-actions">
-							<a class="pc-btn" href="/">Cancel</a>
-							<button class="pc-btn pc-btn--primary" disabled={sending}>{sending ? 'Saving…' : 'Confirm'}</button>
-						</div>
+						{#if done.includes(i)}
+							<p class="pc-row__meta" role="status">Saved</p>
+						{:else}
+							<div class="pc-actions">
+								<a class="pc-btn" href="/">Cancel</a>
+								<button class="pc-btn pc-btn--primary" disabled={sending}>{sending ? 'Saving…' : 'Confirm'}</button>
+							</div>
+						{/if}
 					</form>
 				{/each}
 				{#if outcome.screen}<p class="pc-row__meta">Details: <a href={outcome.screen.href}>{outcome.screen.label}</a></p>{/if}
