@@ -368,7 +368,7 @@ pub fn generate(
             ..*today
         };
         (0..workout.day_type.slots().len())
-            .filter_map(|nth| session(plan, library, &index, history, &today, Some(nth)).ok())
+            .filter_map(|nth| session(plan, library, &index, &fresh, &today, Some(nth)).ok())
             .collect()
     };
     if let Some(note) = more_time(plan, &workout, all, &index, history) {
@@ -386,6 +386,8 @@ fn session(
     today: &Today,
     nth: Option<usize>,
 ) -> Result<GeneratedWorkout, Unavailable> {
+    // What a whole week gives, however much of this one is done.
+    let fresh = History::new(library, history.now, [], Vec::new(), BTreeMap::new());
     let (location, location_source) = match today.location {
         Some(id) => (
             plan.location(id).ok_or(Unavailable::UnknownLocation)?,

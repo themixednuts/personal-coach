@@ -1097,6 +1097,8 @@ fn report() {
             println!(" session {} (week {})", at + 1, run.sessions[at].0);
             line(&run.sessions[at].1);
         }
+    // It's about a whole week, however much of this one is done.
+    assert!(notes.iter().all(|one| one.text == note.text), "{notes:?}");
         let sets: Vec<_> = training::ALL_AREAS
             .into_iter()
             .map(|area| format!("{area:?} {:.1}", run.weekly(area)))
