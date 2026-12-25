@@ -3,7 +3,7 @@
 	import dmSansLatin from '@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2?url';
 	import { enhance } from '$app/forms';
 	import { beforeNavigate } from '$app/navigation';
-	import { navigating, page } from '$app/state';
+	import { navigating, page, updated } from '$app/state';
 	import { Check, Moon, Play, Plus, SlidersHorizontal, Sun } from '@lucide/svelte';
 	import { finishStep } from '#lib/career/finish.js';
 	import Customize from '#lib/shell/Customize.svelte';
@@ -117,7 +117,8 @@
 		let timer: ReturnType<typeof setTimeout>;
 		let running = false;
 		const refresh = async () => {
-			if (document.visibilityState !== 'visible' || running) return;
+			// After an update this page's code is too old for what the server sends. The next link loads it anew.
+			if (document.visibilityState !== 'visible' || running || updated.current) return;
 			running = true;
 			clearTimeout(timer);
 			const day = data.clock.date;
@@ -152,8 +153,13 @@
 
 	// Without a connection a link would lead to the browser's own error page, away from this one.
 	// A sheet or the next step of a cook is already here.
-	beforeNavigate(({ cancel, willUnload, shallow }) => {
-		if (willUnload || shallow || navigator.onLine) return;
+	beforeNavigate(({ cancel, willUnload, shallow, to }) => {
+		if (willUnload || shallow) return;
+		if (navigator.onLine) {
+			// The app was updated while this page was open: load the next one whole, with the new code.
+			if (updated.current && to) location.href = to.url.href;
+			return;
+		}
 		cancel();
 		connection.lost = true;
 		showToast('No connection. This screen stays open.');

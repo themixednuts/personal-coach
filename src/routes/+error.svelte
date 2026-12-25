@@ -24,7 +24,7 @@
 				: (page.error?.message ?? 'Reload to try again.')}
 		</p>
 		<div class="pc-actions">
-			<a class="pc-btn pc-btn--primary" href={notFound ? '/' : page.url.pathname + page.url.search}>{notFound ? 'Go to Today' : 'Reload'}</a>
+			<a class="pc-btn pc-btn--primary" href={notFound ? '/' : page.url.pathname + page.url.search} data-sveltekit-reload={notFound ? undefined : true}>{notFound ? 'Go to Today' : 'Reload'}</a>
 		</div>
 	</div>
 </div>
