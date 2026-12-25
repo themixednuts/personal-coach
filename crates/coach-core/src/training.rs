@@ -1,55 +1,53 @@
 //! Recommendation policy `training-context`: builds today's session from the plan
-//! (`plan.rs`), the exercise library and logged sets. Every rule is a table, a data file or a
-//! documented ordering below, and every number traces to a source in `EVIDENCE`. Set counts
-//! are observations of logged sets, not estimates of readiness, recovery or effective volume,
-//! and the policy never sets loads.
+//! (`plan.rs`), the exercise library and what was logged. Same input, same session. Every rule
+//! is a table, a data file or a documented ordering, and says what is evidence and what is
+//! coaching practice.
 //!
 //! 1. **Place**: the requested location id, else the plan's default.
 //! 2. **Candidates**: library entries in `WORKING_CATEGORIES` with a body-map area, whose
-//!    equipment (ignoring `bodyOnly`) is all checked at the place, not excluded by the
-//!    owner, not loading an active `avoidLoading` limitation (`LIMITATION_RULES`), not
-//!    needing a partner or specialty setup (`needs_partner_or_special_setup`, unless marked
-//!    `prefer`), and at or below the experience tier (`allowed_levels`; no experience yet
-//!    counts as beginner). Each rejected entry is counted once, under the first failing rule.
-//! 3. **Split**: `split_for` (automatic: up to 3 days or unset → full body, 4 → upper/lower,
-//!    5 or more → push/pull/legs).
-//! 4. **Day type**: today's focus, else the plan's standing focus, else among the split's
-//!    day types that have candidates: automatic mode takes the fewest logged sets in the
-//!    last `WINDOW_DAYS` days, then the least recently trained, then split order; explicit
-//!    modes take the least recently trained, then split order.
-//! 5. **Patterns**: `classify_pattern` puts every candidate in one `MovementPattern` from its
-//!    library metadata (primary areas, mechanic, force) and the movement word in its name
-//!    (`PATTERN_RULES`).
-//! 6. **Picks**: `DayType::slots` pairs target areas with a target pattern; the
-//!    `VOLUME_TABLE` row for the session minutes (today's, else the plan's, else
-//!    `DEFAULT_SESSION_MINUTES`) sets how many exercises. Four passes, each a round over the
-//!    slots repeated until nothing more fits:
-//!    1. staples (`staples`, curated in `data/staple-exercises.txt`) and preferred
-//!       exercises, each primary pattern at most once;
-//!    2. any candidate whose pattern is exactly the slot's, each primary pattern at most once;
-//!    3. staples and preferred exercises, repeating a pattern;
-//!    4. any remaining candidate.
-//!
-//!    So a session repeats a pattern only when the slot count needs it, and a non-staple only
-//!    fills a slot no staple can. Within a slot, `slot_rank_key` decides.
-//! 7. **Order**: primary multi-joint patterns first, then accessories, then core
-//!    (`EXERCISE_ORDER_REVIEW`).
-//! 8. **Dose**: `prescribe` picks one `PrescriptionRule` per exercise; sets come from the
-//!    volume row.
+//!    equipment is all at the place (a second kettlebell is never assumed), not excluded by the
+//!    owner, not loading an active `avoidLoading` limitation (`LIMITATION_RULES`), not needing a
+//!    partner or specialty setup, and at or below the experience tier.
+//! 3. **Split**: `split_for` the days a week, or the days really trained when those are fewer.
+//! 4. **Day type**: today's focus, else the plan's, else the one trained longest ago. So a
+//!    missed session comes next instead of piling up.
+//! 5. **Session**: each day type has several (`slots`), taken in turn.
+//! 6. **Exercises**: one per slot (`pick`). What was done there last time stays, so it can
+//!    progress, until it stalls or has nothing left to add.
+//! 7. **Sets**: `volume` says how many each muscle may still get, `budget` how many fit.
+//! 8. **Targets**: `aim` works out load and reps from the log (`progress`). Nothing logged means
+//!    no number.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::exercises::{
-    Category, Exercise, ExerciseEquipment, Force, Level, Mechanic, MediaKind, MuscleArea, fold,
+    Category, Exercise, ExerciseEquipment, Force, Level, Mechanic, MuscleArea, fold,
 };
 use crate::plan::{
     DayType, ExercisePref, Experience, Limitation, LimitationRegion, PlanGoal, SESSION_MINUTES,
-    Severity, SplitMode, TrainingPlan,
+    Severity, SplitMode, TrainingPlan, Units,
 };
+
+pub mod aim;
+pub mod budget;
+pub mod facts;
+pub mod generate;
+pub mod history;
+mod pick;
+pub mod progress;
+pub mod slots;
+pub mod volume;
+
+pub use generate::generate;
+
+use aim::{Aim, Change};
+use facts::Facts;
+use history::{Easier, History, Version};
+use slots::Slot;
 
 pub const POLICY: &str = "training-context";
 /// ACSM position stand, "Progression models in resistance training for healthy adults"
@@ -74,9 +72,15 @@ pub const NSCA_FITNESS_PROGRAMMING: &str = "https://www.nsca.com/contentassets/8
 /// repeated holds of at most 10 seconds.
 pub const ISOMETRIC_CORE_TRAINING: &str = "https://pubmed.ncbi.nlm.nih.gov/26010794/";
 
-pub const EVIDENCE: [&str; 7] = [
+/// Pelland et al. 2026: weekly sets per muscle for growth and strength (`volume`).
+pub const WEEKLY_SETS: &str = "https://pubmed.ncbi.nlm.nih.gov/41343037/";
+/// Zhang et al. 2025: supersets (`budget`).
+pub const SUPERSETS: &str = "https://pubmed.ncbi.nlm.nih.gov/39903375/";
+
+pub const EVIDENCE: [&str; 8] = [
     "https://pmc.ncbi.nlm.nih.gov/articles/PMC12965823/",
-    "https://bjsm.bmj.com/content/57/18/1211",
+    WEEKLY_SETS,
+    SUPERSETS,
     ACSM_PROGRESSION,
     EXERCISE_ORDER_REVIEW,
     REPETITION_CONTINUUM,
@@ -215,9 +219,9 @@ fn endurance_reps(experience: Experience) -> (u8, u8) {
         .map_or((10, 15), |(_, low, high)| (low, high))
 }
 
-/// One isometric hold, at most 10 s; endurance grows with more holds, not longer ones
-/// (`ISOMETRIC_CORE_TRAINING`).
-pub const ISOMETRIC_HOLD_SEC: u16 = 10;
+/// Holds start at the 10 s of `ISOMETRIC_CORE_TRAINING`. Building up to 30 s is coaching
+/// practice.
+pub const ISOMETRIC_HOLD_SEC: (u16, u16) = (10, 30);
 
 /// Equipment that adds load beyond body mass. An exercise using none of these (and no pull-up
 /// bar) only moves body mass; benches, balls and foam rolls just support it. `Other` is
@@ -242,68 +246,8 @@ pub fn is_unloaded(exercise: &Exercise) -> bool {
         .any(|item| LOAD_EQUIPMENT.contains(item))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct VolumeRow {
-    pub from_minutes: u16,
-    pub exercises: u8,
-    pub compound_sets: u8,
-    pub other_sets: u8,
-}
-
-/// Session budget: the last row whose `from_minutes` is at or below the session length.
-pub const VOLUME_TABLE: [VolumeRow; 7] = [
-    VolumeRow {
-        from_minutes: 10,
-        exercises: 2,
-        compound_sets: 2,
-        other_sets: 2,
-    },
-    VolumeRow {
-        from_minutes: 20,
-        exercises: 3,
-        compound_sets: 3,
-        other_sets: 2,
-    },
-    VolumeRow {
-        from_minutes: 30,
-        exercises: 4,
-        compound_sets: 3,
-        other_sets: 3,
-    },
-    VolumeRow {
-        from_minutes: 45,
-        exercises: 5,
-        compound_sets: 3,
-        other_sets: 3,
-    },
-    VolumeRow {
-        from_minutes: 60,
-        exercises: 6,
-        compound_sets: 3,
-        other_sets: 3,
-    },
-    VolumeRow {
-        from_minutes: 75,
-        exercises: 7,
-        compound_sets: 3,
-        other_sets: 3,
-    },
-    VolumeRow {
-        from_minutes: 90,
-        exercises: 8,
-        compound_sets: 4,
-        other_sets: 3,
-    },
-];
-
-pub fn volume_row(minutes: u16) -> VolumeRow {
-    VOLUME_TABLE
-        .into_iter()
-        .rev()
-        .find(|row| row.from_minutes <= minutes)
-        .unwrap_or(VOLUME_TABLE[0])
-}
+/// Sets of an exercise added or swapped in by hand.
+pub const USUAL_SETS: u8 = 3;
 
 /// The dose rules, first match wins:
 /// 1. `Isometric`: `Force::Static` → `ISOMETRIC_HOLD_SEC` per set, the endurance goal's
@@ -336,8 +280,8 @@ pub fn prescribe(
     if exercise.force == Some(Force::Static) {
         return (
             Prescription::Seconds {
-                low: ISOMETRIC_HOLD_SEC,
-                high: ISOMETRIC_HOLD_SEC,
+                low: ISOMETRIC_HOLD_SEC.0,
+                high: ISOMETRIC_HOLD_SEC.1,
             },
             rest(endurance.rest_low_sec),
             PrescriptionRule::Isometric,
@@ -697,6 +641,41 @@ pub fn needs_partner_or_special_setup(exercise: &Exercise) -> bool {
         && exercise.equipment.contains(&ExerciseEquipment::Bands))
 }
 
+/// Name phrases of kettlebell exercises done with a pair. Two of the same weight are never
+/// assumed.
+const TWO_KETTLEBELL_PHRASES: &[&str] = &[
+    "two arm",
+    "double",
+    "two kettlebells",
+    "alternating",
+    "seesaw",
+    "thruster",
+];
+
+pub fn needs_two_kettlebells(exercise: &Exercise) -> bool {
+    let name = fold(&exercise.name);
+    exercise.equipment.contains(&ExerciseEquipment::Kettlebell)
+        && (name_has_word(&name, TWO_KETTLEBELL_PHRASES) || name.contains("two kettlebells"))
+}
+
+/// Done one side at a time, so its reps are for each side.
+pub fn is_one_sided(exercise: &Exercise) -> bool {
+    const ONE_SIDE: &[&str] = &[
+        "one arm",
+        "single arm",
+        "single leg",
+        "one leg",
+        "one legged",
+        "pistol",
+        "side bridge",
+        "kettlebell seated press",
+        "kettlebell arnold press",
+        "leg over floor press",
+    ];
+    classify_pattern(exercise) == MovementPattern::Lunge
+        || name_has_word(&fold(&exercise.name), ONE_SIDE)
+}
+
 /// Unilateral and alternating versions rank behind bilateral ones among non-staples.
 const UNILATERAL_PHRASES: &[&str] = &[
     "alternating",
@@ -854,7 +833,8 @@ pub fn split_for(mode: SplitMode, days_per_week: Option<u8>) -> Split {
         SplitMode::PushPullLegs => Split::PushPullLegs,
         SplitMode::Automatic => match days_per_week {
             None | Some(0..=3) => Split::FullBody,
-            Some(4) => Split::UpperLower,
+            // Every muscle on two days or more each week.
+            Some(4 | 5) => Split::UpperLower,
             Some(_) => Split::PushPullLegs,
         },
     }
@@ -894,85 +874,6 @@ const PULL: &[MuscleArea] = &[
     MuscleArea::Forearm,
 ];
 
-/// One pick: an exercise training any of `areas`, ideally of `pattern`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Slot {
-    pub areas: &'static [MuscleArea],
-    pub pattern: MovementPattern,
-}
-
-const fn slot(areas: &'static [MuscleArea], pattern: MovementPattern) -> Slot {
-    Slot { areas, pattern }
-}
-
-const CORE_AREAS: &[MuscleArea] = &[MuscleArea::Abs, MuscleArea::Obliques];
-const HINGE_AREAS: &[MuscleArea] = &[
-    MuscleArea::Hamstring,
-    MuscleArea::Gluteal,
-    MuscleArea::LowerBack,
-];
-const LEG_AREAS: &[MuscleArea] = &[MuscleArea::Quadriceps, MuscleArea::Gluteal];
-
-const FULL_BODY_SLOTS: &[Slot] = &[
-    slot(&[MuscleArea::Quadriceps], MovementPattern::Squat),
-    slot(&[MuscleArea::Chest], MovementPattern::HorizontalPush),
-    slot(&[MuscleArea::UpperBack], MovementPattern::HorizontalPull),
-    slot(HINGE_AREAS, MovementPattern::Hinge),
-    slot(&[MuscleArea::FrontDeltoids], MovementPattern::VerticalPush),
-    slot(CORE_AREAS, MovementPattern::Core),
-    slot(&[MuscleArea::UpperBack], MovementPattern::VerticalPull),
-    slot(LEG_AREAS, MovementPattern::Lunge),
-    slot(&[MuscleArea::Triceps], MovementPattern::Accessory),
-    slot(&[MuscleArea::Biceps], MovementPattern::Accessory),
-];
-
-const UPPER_SLOTS: &[Slot] = &[
-    slot(&[MuscleArea::Chest], MovementPattern::HorizontalPush),
-    slot(&[MuscleArea::UpperBack], MovementPattern::HorizontalPull),
-    slot(&[MuscleArea::FrontDeltoids], MovementPattern::VerticalPush),
-    slot(&[MuscleArea::UpperBack], MovementPattern::VerticalPull),
-    slot(&[MuscleArea::Triceps], MovementPattern::Accessory),
-    slot(&[MuscleArea::Biceps], MovementPattern::Accessory),
-    slot(&[MuscleArea::BackDeltoids], MovementPattern::Accessory),
-    slot(&[MuscleArea::Chest], MovementPattern::Accessory),
-];
-
-const LOWER_SLOTS: &[Slot] = &[
-    slot(&[MuscleArea::Quadriceps], MovementPattern::Squat),
-    slot(HINGE_AREAS, MovementPattern::Hinge),
-    slot(LEG_AREAS, MovementPattern::Lunge),
-    slot(CORE_AREAS, MovementPattern::Core),
-    slot(&[MuscleArea::Calves], MovementPattern::Accessory),
-    slot(
-        &[MuscleArea::Hamstring, MuscleArea::Gluteal],
-        MovementPattern::Accessory,
-    ),
-    slot(&[MuscleArea::Quadriceps], MovementPattern::Accessory),
-    slot(
-        &[MuscleArea::Adductor, MuscleArea::Abductors],
-        MovementPattern::Accessory,
-    ),
-];
-
-const PUSH_SLOTS: &[Slot] = &[
-    slot(&[MuscleArea::Chest], MovementPattern::HorizontalPush),
-    slot(&[MuscleArea::FrontDeltoids], MovementPattern::VerticalPush),
-    slot(&[MuscleArea::Triceps], MovementPattern::Accessory),
-    slot(&[MuscleArea::FrontDeltoids], MovementPattern::Accessory),
-    slot(&[MuscleArea::Chest], MovementPattern::Accessory),
-    slot(&[MuscleArea::Triceps], MovementPattern::Accessory),
-];
-
-const PULL_SLOTS: &[Slot] = &[
-    slot(&[MuscleArea::UpperBack], MovementPattern::VerticalPull),
-    slot(&[MuscleArea::UpperBack], MovementPattern::HorizontalPull),
-    slot(&[MuscleArea::BackDeltoids], MovementPattern::Accessory),
-    slot(&[MuscleArea::Biceps], MovementPattern::Accessory),
-    slot(&[MuscleArea::Trapezius], MovementPattern::Accessory),
-    slot(&[MuscleArea::Biceps], MovementPattern::Accessory),
-    slot(&[MuscleArea::Forearm], MovementPattern::Accessory),
-];
-
 impl DayType {
     /// Muscle areas this day trains. An exercise fits the day when all its primary areas do.
     pub fn areas(self) -> &'static [MuscleArea] {
@@ -985,14 +886,14 @@ impl DayType {
         }
     }
 
-    /// Pick order.
-    pub fn slots(self) -> &'static [Slot] {
+    /// The day's sessions, taken in turn.
+    pub fn slots(self) -> &'static [&'static [Slot]] {
         match self {
-            Self::FullBody => FULL_BODY_SLOTS,
-            Self::Upper => UPPER_SLOTS,
-            Self::Lower | Self::Legs => LOWER_SLOTS,
-            Self::Push => PUSH_SLOTS,
-            Self::Pull => PULL_SLOTS,
+            Self::FullBody => slots::FULL_BODY,
+            Self::Upper => slots::UPPER_BODY,
+            Self::Lower | Self::Legs => slots::LOWER_BODY,
+            Self::Push => slots::PUSH_DAY,
+            Self::Pull => slots::PULL_DAY,
         }
     }
 
@@ -1008,53 +909,16 @@ impl DayType {
     }
 }
 
-// ---- History ----
-
-/// Logged sets for one library exercise.
-#[derive(Debug, Clone)]
-pub struct LoggedSets {
-    pub exercise_id: String,
-    pub sets_in_window: u64,
-    pub last_performed: Option<Timestamp>,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ExerciseHistory {
-    pub sets_in_window: u64,
-    pub last_performed: Option<Timestamp>,
-}
-
-/// Merges logged rows per library exercise; rows for ids missing from the library are dropped.
-pub fn resolve_history(
-    library: &[Exercise],
-    rows: &[LoggedSets],
-) -> BTreeMap<String, ExerciseHistory> {
-    let known: HashSet<&str> = library
-        .iter()
-        .map(|exercise| exercise.id.as_str())
-        .collect();
-    let mut history: BTreeMap<String, ExerciseHistory> = BTreeMap::new();
-    for row in rows {
-        if known.contains(row.exercise_id.as_str()) {
-            let entry = history.entry(row.exercise_id.clone()).or_default();
-            entry.sets_in_window = entry.sets_in_window.saturating_add(row.sets_in_window);
-            entry.last_performed = entry.last_performed.max(row.last_performed);
-        }
-    }
-    history
-}
-
 // ---- Session context ----
 
 /// What a generated session was planned with, so a pinned session can plan swapped or added
 /// exercises the same way after the plan changes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionContext {
     pub goal: PlanGoal,
     pub experience: Experience,
     pub default_rest_sec: Option<u16>,
-    pub volume: VolumeRow,
     /// Active limitations only.
     pub limitations: Vec<Limitation>,
     /// The place's equipment; body-only exercises are always available.
@@ -1063,6 +927,11 @@ pub struct SessionContext {
     /// travelling. Workouts from before this was kept have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone: Option<String>,
+    /// What the owner said about the place's weights and their own strength.
+    #[serde(default)]
+    pub facts: Facts,
+    #[serde(default)]
+    pub units: Units,
 }
 
 impl SessionContext {
@@ -1086,15 +955,16 @@ impl SessionContext {
             .collect()
     }
 
-    /// Plans one exercise: pattern, dose and sets as `generate` would.
+    /// Plans one exercise: pattern, dose and rest as `generate` would.
     pub fn plan(&self, exercise: &Exercise) -> PlannedExercise {
-        let pattern = classify_pattern(exercise);
-        let sets = if exercise.mechanic == Some(Mechanic::Compound) && pattern.is_primary() {
-            self.volume.compound_sets
-        } else {
-            self.volume.other_sets
-        };
-        self.plan_with_sets(exercise, sets)
+        self.plan_with_sets(exercise, USUAL_SETS)
+    }
+
+    /// Plans one with a target from what was logged of it.
+    pub fn plan_from(&self, exercise: &Exercise, sets: u8, history: &History) -> PlannedExercise {
+        let mut planned = self.plan_with_sets(exercise, sets);
+        aim::aim(&mut planned, exercise, self, history, false);
+        planned
     }
 
     pub fn plan_with_sets(&self, exercise: &Exercise, sets: u8) -> PlannedExercise {
@@ -1125,6 +995,10 @@ impl SessionContext {
                 )
             }),
             superset: None,
+            per_side: is_one_sided(exercise),
+            version: Version::Full,
+            aim: None,
+            basis: String::new(),
         }
     }
 }
@@ -1137,6 +1011,19 @@ pub struct Today<'a> {
     pub location: Option<&'a str>,
     pub minutes: Option<u16>,
     pub focus: Option<DayType>,
+    /// The owner wants a lighter day.
+    pub easier: bool,
+    pub signals: Signals,
+}
+
+/// What other parts of the app know about the last days. All of it may be unknown, and it only
+/// ever leads to a suggestion.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Signals {
+    /// Nights in a row, up to last night, shorter than the owner's usual.
+    pub short_nights: Option<u8>,
+    /// Minutes of running, cycling and the like yesterday.
+    pub leg_cardio_minutes: Option<u16>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1181,14 +1068,33 @@ pub struct GeneratedWorkout {
     pub location_name: String,
     pub minutes: u16,
     pub include_warmup: bool,
+    /// What the session should take, warm-up included.
+    pub estimated_minutes: u16,
+    /// Which of the day type's sessions this is.
+    pub variant: u8,
+    pub easier: Option<Easier>,
     pub exercises: Vec<PlannedExercise>,
+    /// What is different because of the log, refused changes too.
+    pub changes: Vec<Change>,
+    /// Something to consider. Nothing changes unless the owner takes it.
+    pub suggestion: Option<String>,
+    /// Muscles nothing here trains directly.
+    pub gaps: Vec<Gap>,
     pub rationale: Rationale,
     /// Kept by pinned sessions; not part of the generated JSON.
     #[serde(skip)]
     pub context: SessionContext,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Gap {
+    pub area: MuscleArea,
+    /// An exercise that still helps with it.
+    pub helped_by: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlannedExercise {
     pub exercise_id: String,
@@ -1200,12 +1106,23 @@ pub struct PlannedExercise {
     pub prescription: Prescription,
     pub prescription_rule: PrescriptionRule,
     pub rest_sec: u16,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub lighter_load_note: Option<String>,
     /// Exercises with the same number are done back to back, and rest comes after the last of
-    /// them. The owner pairs them; nothing here does.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// them.
+    #[serde(default)]
     pub superset: Option<u8>,
+    /// The reps are for each side.
+    #[serde(default)]
+    pub per_side: bool,
+    #[serde(default)]
+    pub version: Version,
+    /// Missing until something was logged.
+    #[serde(default)]
+    pub aim: Option<Aim>,
+    /// Why this target, in a sentence with its numbers.
+    #[serde(default)]
+    pub basis: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1220,7 +1137,6 @@ pub struct Rationale {
     pub area_sets: Vec<AreaSets>,
     pub candidates: usize,
     pub excluded: Vec<Exclusion>,
-    pub volume: VolumeRow,
     pub goal_rule: GoalRule,
     pub rest_source: Source,
 }
@@ -1232,6 +1148,8 @@ pub struct Inputs {
     pub experience: Option<Experience>,
     pub experience_used: Experience,
     pub days_per_week: Option<u8>,
+    /// Fewer than planned when fewer were trained lately.
+    pub days_used: u8,
     pub split_mode: SplitMode,
     pub location_source: Source,
     pub minutes_source: Source,
@@ -1264,385 +1182,12 @@ pub struct Exclusion {
     pub count: usize,
 }
 
-struct Candidate<'a> {
-    exercise: &'a Exercise,
-    pattern: MovementPattern,
-    staple_rank: Option<usize>,
-    preferred: bool,
-    unilateral: bool,
-    word_count: usize,
-    last_performed: Option<Timestamp>,
-}
-
-impl Candidate<'_> {
-    fn staple_or_preferred(&self) -> bool {
-        self.preferred || self.staple_rank.is_some()
-    }
-}
-
-/// Within a slot, lower wins: the slot's pattern, `prefer`, staple order, then for
-/// non-staples a compound mechanic (primary slots), external load, bilateral form, lower
-/// level, our 3D clip then photos, least recently performed, fewer words, and the id.
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct SlotRankKey<'a> {
-    pattern_miss: bool,
-    not_preferred: bool,
-    staple_rank: usize,
-    mechanic_miss: bool,
-    unloaded: bool,
-    unilateral: bool,
-    level: Level,
-    media_rank: u8,
-    last_performed: Option<Timestamp>,
-    word_count: usize,
-    id: &'a str,
-}
-
-fn slot_rank_key<'a>(candidate: &Candidate<'a>, target: MovementPattern) -> SlotRankKey<'a> {
-    let exercise = candidate.exercise;
-    SlotRankKey {
-        pattern_miss: candidate.pattern != target,
-        not_preferred: !candidate.preferred,
-        staple_rank: candidate.staple_rank.unwrap_or(usize::MAX),
-        mechanic_miss: target.is_primary() && exercise.mechanic != Some(Mechanic::Compound),
-        unloaded: is_unloaded(exercise),
-        unilateral: candidate.unilateral,
-        level: exercise.level,
-        media_rank: match exercise.media_kind() {
-            MediaKind::Video3d => 0,
-            MediaKind::Images => 1,
-            MediaKind::None => 2,
-        },
-        last_performed: candidate.last_performed,
-        word_count: candidate.word_count,
-        id: &exercise.id,
-    }
-}
-
-fn session_order_tier(pattern: MovementPattern) -> u8 {
-    match pattern {
-        MovementPattern::Accessory => 1,
-        MovementPattern::Core => 2,
-        _ => 0,
-    }
-}
-
-/// One pick pass: which candidates may fill a slot.
-#[derive(Clone, Copy)]
-struct Pass {
-    staples_only: bool,
-    repeat_patterns: bool,
-    exact_pattern: bool,
-}
-
-const PASSES: [Pass; 4] = [
-    Pass {
-        staples_only: true,
-        repeat_patterns: false,
-        exact_pattern: false,
-    },
-    Pass {
-        staples_only: false,
-        repeat_patterns: false,
-        exact_pattern: true,
-    },
-    Pass {
-        staples_only: true,
-        repeat_patterns: true,
-        exact_pattern: false,
-    },
-    Pass {
-        staples_only: false,
-        repeat_patterns: true,
-        exact_pattern: false,
-    },
-];
-
-fn pick<'c, 'a>(
-    candidates: &[&'c Candidate<'a>],
-    slots: &[Slot],
-    target_count: usize,
-) -> Vec<&'c Candidate<'a>> {
-    let mut picked: Vec<&Candidate> = Vec::new();
-    let mut used_ids: HashSet<&str> = HashSet::new();
-    let mut used_patterns: HashSet<MovementPattern> = HashSet::new();
-    for pass in PASSES {
-        loop {
-            let mut progressed = false;
-            for slot in slots {
-                if picked.len() >= target_count {
-                    return picked;
-                }
-                let repeats = |pattern: MovementPattern| {
-                    pattern != MovementPattern::Accessory && used_patterns.contains(&pattern)
-                };
-                if !pass.repeat_patterns && repeats(slot.pattern) {
-                    continue;
-                }
-                let next = candidates
-                    .iter()
-                    .copied()
-                    .filter(|candidate| {
-                        !used_ids.contains(candidate.exercise.id.as_str())
-                            && (!pass.staples_only || candidate.staple_or_preferred())
-                            && (!pass.exact_pattern || candidate.pattern == slot.pattern)
-                            && (pass.repeat_patterns || !repeats(candidate.pattern))
-                            && candidate
-                                .exercise
-                                .primary_areas
-                                .iter()
-                                .any(|area| slot.areas.contains(area))
-                    })
-                    .min_by(|a, b| {
-                        slot_rank_key(a, slot.pattern).cmp(&slot_rank_key(b, slot.pattern))
-                    });
-                if let Some(candidate) = next {
-                    picked.push(candidate);
-                    used_ids.insert(candidate.exercise.id.as_str());
-                    used_patterns.insert(candidate.pattern);
-                    progressed = true;
-                }
-            }
-            if !progressed {
-                break;
-            }
-        }
-    }
-    picked
-}
-
-pub fn generate(
-    plan: &TrainingPlan,
-    library: &[Exercise],
-    history: &BTreeMap<String, ExerciseHistory>,
-    today: &Today,
-) -> Result<GeneratedWorkout, Unavailable> {
-    let (location, location_source) = match today.location {
-        Some(id) => (
-            plan.location(id).ok_or(Unavailable::UnknownLocation)?,
-            Source::Request,
-        ),
-        None => (
-            plan.default_location().ok_or(Unavailable::NoLocation)?,
-            Source::Plan,
-        ),
-    };
-    let (minutes, minutes_source) = match (today.minutes, plan.session_minutes) {
-        (Some(minutes), _) if SESSION_MINUTES.contains(&minutes) => (minutes, Source::Request),
-        (Some(_), _) => return Err(Unavailable::InvalidMinutes),
-        (None, Some(minutes)) => (minutes, Source::Plan),
-        (None, None) => (DEFAULT_SESSION_MINUTES, Source::Default),
-    };
-    let experience = plan.experience.unwrap_or(Experience::Beginner);
-    let active: Vec<Limitation> = plan
-        .limitations
-        .iter()
-        .filter(|limitation| limitation.active)
-        .cloned()
-        .collect();
-    let volume = volume_row(minutes);
-    let context = SessionContext {
-        goal: plan.goal,
-        experience,
-        default_rest_sec: plan.default_rest_sec,
-        volume,
-        limitations: active.clone(),
-        equipment: location.equipment.clone(),
-        zone: None,
-    };
-
-    let ranks = staple_ranks();
-    let mut excluded: BTreeMap<(ExclusionReason, Option<LimitationRegion>), usize> =
-        BTreeMap::new();
-    let mut candidates = Vec::new();
-    for exercise in library {
-        let avoided = active.iter().find(|limitation| {
-            limitation.severity == Severity::AvoidLoading
-                && loads_region(exercise, limitation.region)
-        });
-        let preference = plan.exercise_prefs.get(&exercise.id);
-        let preferred = preference == Some(&ExercisePref::Prefer);
-        let reason = if !WORKING_CATEGORIES.contains(&exercise.category) {
-            Some((ExclusionReason::NotWorkingSets, None))
-        } else if exercise.primary_areas.is_empty() {
-            Some((ExclusionReason::NoBodyMapArea, None))
-        } else if !context.has_equipment(exercise) {
-            Some((ExclusionReason::Equipment, None))
-        } else if preference == Some(&ExercisePref::Exclude) {
-            Some((ExclusionReason::ExcludedByYou, None))
-        } else if let Some(limitation) = avoided {
-            Some((ExclusionReason::Limitation, Some(limitation.region)))
-        } else if !preferred && needs_partner_or_special_setup(exercise) {
-            Some((ExclusionReason::SpecialSetup, None))
-        } else if !allowed_levels(experience).contains(&exercise.level) {
-            Some((ExclusionReason::Experience, None))
-        } else {
-            None
-        };
-        if let Some(key) = reason {
-            *excluded.entry(key).or_default() += 1;
-            continue;
-        }
-        let folded = fold(&exercise.name);
-        candidates.push(Candidate {
-            exercise,
-            pattern: classify_pattern(exercise),
-            staple_rank: ranks.get(exercise.id.as_str()).copied(),
-            preferred,
-            unilateral: name_has_word(&folded, UNILATERAL_PHRASES),
-            word_count: folded.split(' ').filter(|word| !word.is_empty()).count(),
-            last_performed: history
-                .get(&exercise.id)
-                .and_then(|entry| entry.last_performed),
-        });
-    }
-    // Library order never affects ties.
-    candidates.sort_by(|a, b| a.exercise.id.cmp(&b.exercise.id));
-
-    let index: HashMap<&str, &Exercise> = library
-        .iter()
-        .map(|exercise| (exercise.id.as_str(), exercise))
-        .collect();
-    let logged: Vec<(&Exercise, &ExerciseHistory)> = history
-        .iter()
-        .filter_map(|(id, entry)| Some((*index.get(id.as_str())?, entry)))
-        .collect();
-    let fits = |exercise: &Exercise, day_type: DayType| {
-        exercise
-            .primary_areas
-            .iter()
-            .all(|area| day_type.areas().contains(area))
-    };
-
-    let split = split_for(plan.split_mode, plan.days_per_week);
-    let day_types: Vec<DayTypeLoad> = split
-        .day_types()
-        .iter()
-        .map(|&day_type| {
-            let mut load = DayTypeLoad {
-                day_type,
-                sets_in_window: 0,
-                last_trained: None,
-                candidates: candidates
-                    .iter()
-                    .filter(|candidate| fits(candidate.exercise, day_type))
-                    .count(),
-            };
-            for (exercise, entry) in &logged {
-                if exercise
-                    .primary_areas
-                    .iter()
-                    .any(|area| day_type.areas().contains(area))
-                {
-                    load.sets_in_window = load.sets_in_window.saturating_add(entry.sets_in_window);
-                    load.last_trained = load.last_trained.max(entry.last_performed);
-                }
-            }
-            load
-        })
-        .collect();
-    let (day_type, day_type_source) = match (today.focus, plan.focus) {
-        (Some(focus), _) => (focus, Source::Request),
-        (None, Some(focus)) => (focus, Source::Plan),
-        (None, None) => {
-            let with_candidates: Vec<_> = day_types
-                .iter()
-                .enumerate()
-                .filter(|(_, load)| load.candidates > 0)
-                .collect();
-            let pool = if with_candidates.is_empty() {
-                day_types.iter().enumerate().collect()
-            } else {
-                with_candidates
-            };
-            let chosen = if plan.split_mode == SplitMode::Automatic {
-                pool.into_iter()
-                    .min_by_key(|(order, load)| (load.sets_in_window, load.last_trained, *order))
-            } else {
-                pool.into_iter()
-                    .min_by_key(|(order, load)| (load.last_trained, *order))
-            };
-            (
-                chosen.map_or(split.day_types()[0], |(_, load)| load.day_type),
-                Source::Split,
-            )
-        }
-    };
-
-    let fitting: Vec<&Candidate> = candidates
-        .iter()
-        .filter(|candidate| fits(candidate.exercise, day_type))
-        .collect();
-    let mut picked = pick(&fitting, day_type.slots(), usize::from(volume.exercises));
-    picked.sort_by_key(|candidate| session_order_tier(candidate.pattern));
-    let exercises = picked
-        .into_iter()
-        .map(|candidate| context.plan(candidate.exercise))
-        .collect();
-
-    let area_sets = ALL_AREAS
-        .iter()
-        .map(|&area| AreaSets {
-            area,
-            sets: logged
-                .iter()
-                .filter(|(exercise, _)| exercise.primary_areas.contains(&area))
-                .map(|(_, entry)| entry.sets_in_window)
-                .sum(),
-        })
-        .collect();
-
-    Ok(GeneratedWorkout {
-        title: format!("{} · {}", day_type.label(), location.name),
-        day_type,
-        location_id: location.id.clone(),
-        location_name: location.name.clone(),
-        minutes,
-        include_warmup: plan.include_warmup,
-        exercises,
-        rationale: Rationale {
-            policy: POLICY,
-            evidence: &EVIDENCE,
-            inputs: Inputs {
-                goal: plan.goal,
-                experience: plan.experience,
-                experience_used: experience,
-                days_per_week: plan.days_per_week,
-                split_mode: plan.split_mode,
-                location_source,
-                minutes_source,
-                window_days: WINDOW_DAYS,
-                active_limitations: active,
-            },
-            split,
-            day_type_source,
-            day_types,
-            area_sets,
-            candidates: candidates.len(),
-            excluded: excluded
-                .into_iter()
-                .map(|((reason, region), count)| Exclusion {
-                    reason,
-                    region,
-                    count,
-                })
-                .collect(),
-            volume,
-            goal_rule: goal_rule(plan.goal),
-            rest_source: if plan.default_rest_sec.is_some() {
-                Source::Plan
-            } else {
-                Source::Goal
-            },
-        },
-        context,
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
+    use super::history::PastSession;
+    use super::progress::{DoneSet, Exposure};
     use super::*;
     use crate::exercises::TechniqueVideo;
     use crate::exercises::{ExerciseMedia, ExerciseSource, ImageMedia};
@@ -1915,30 +1460,30 @@ mod tests {
         }
     }
 
-    fn at(day: &str) -> Option<Timestamp> {
-        Some(format!("2026-11-{day}T10:00:00Z").parse().unwrap())
+    fn at(day: &str) -> Timestamp {
+        format!("2026-11-{day}T10:00:00Z").parse().unwrap()
     }
 
-    fn logged(entries: &[(&str, u64, Option<Timestamp>)]) -> BTreeMap<String, ExerciseHistory> {
-        entries
-            .iter()
-            .map(|(id, sets, last)| {
-                (
-                    (*id).to_owned(),
-                    ExerciseHistory {
-                        sets_in_window: *sets,
-                        last_performed: *last,
-                    },
-                )
-            })
-            .collect()
+    /// Exercises with how many sets of 8 were done on a day, seen from the end of November.
+    fn logged(entries: &[(&str, usize, &str)]) -> History {
+        let log = entries.iter().map(|(id, sets, day)| {
+            let set = DoneSet {
+                reps: 8,
+                load: None,
+                rpe_tenths: None,
+            };
+            let done = Exposure {
+                at: at(day),
+                sets: vec![set; *sets],
+                easier: false,
+                version: Version::Full,
+            };
+            ((*id).to_owned(), vec![done])
+        });
+        History::new(&library(), at("30"), log, Vec::new(), BTreeMap::new())
     }
 
-    fn run(
-        plan: &TrainingPlan,
-        history: &BTreeMap<String, ExerciseHistory>,
-        today: Today,
-    ) -> GeneratedWorkout {
+    fn run(plan: &TrainingPlan, history: &History, today: Today) -> GeneratedWorkout {
         generate(plan, &library(), history, &today).unwrap()
     }
 
@@ -1963,7 +1508,7 @@ mod tests {
     #[test]
     fn location_comes_from_the_request_or_the_default_and_minutes_are_checked() {
         let plan = plan();
-        let empty = BTreeMap::new();
+        let empty = History::default();
         let gym = run(&plan, &empty, Today::default());
         assert_eq!(
             (
@@ -2021,7 +1566,7 @@ mod tests {
         plan.locations[1].equipment.insert(Eq::Dumbbells);
         let home = run(
             &plan,
-            &BTreeMap::new(),
+            &History::default(),
             Today {
                 location: Some("home"),
                 minutes: Some(90),
@@ -2045,7 +1590,7 @@ mod tests {
     #[test]
     fn experience_filters_by_library_level_and_unset_counts_as_beginner() {
         let mut plan = plan();
-        let empty = BTreeMap::new();
+        let empty = History::default();
         let count = |plan: &TrainingPlan| {
             let workout = run(plan, &empty, Today::default());
             (
@@ -2107,7 +1652,7 @@ mod tests {
         ];
         let workout = run(
             &plan,
-            &BTreeMap::new(),
+            &History::default(),
             Today {
                 minutes: Some(90),
                 ..Today::default()
@@ -2157,7 +1702,7 @@ mod tests {
             .insert("barbell-squat".into(), ExercisePref::Exclude);
         plan.exercise_prefs
             .insert("bodyweight-squat".into(), ExercisePref::Prefer);
-        let workout = run(&plan, &BTreeMap::new(), Today::default());
+        let workout = run(&plan, &History::default(), Today::default());
         assert_eq!(ids(&workout)[0], "bodyweight-squat");
         assert_eq!(excluded(&workout, ExclusionReason::ExcludedByYou), 1);
     }
@@ -2169,7 +1714,7 @@ mod tests {
         assert_eq!(split_for(Automatic, Some(1)), Split::FullBody);
         assert_eq!(split_for(Automatic, Some(3)), Split::FullBody);
         assert_eq!(split_for(Automatic, Some(4)), Split::UpperLower);
-        assert_eq!(split_for(Automatic, Some(5)), Split::PushPullLegs);
+        assert_eq!(split_for(Automatic, Some(5)), Split::UpperLower);
         assert_eq!(split_for(Automatic, Some(6)), Split::PushPullLegs);
         assert_eq!(split_for(Automatic, Some(7)), Split::PushPullLegs);
         assert_eq!(split_for(UpperLower, Some(2)), Split::UpperLower);
@@ -2178,7 +1723,7 @@ mod tests {
 
         let mut plan = plan();
         plan.days_per_week = Some(4);
-        let workout = run(&plan, &BTreeMap::new(), Today::default());
+        let workout = run(&plan, &History::default(), Today::default());
         assert_eq!(workout.rationale.split, Split::UpperLower);
         // Nothing logged: split order decides.
         assert_eq!(workout.day_type, DayType::Upper);
@@ -2191,15 +1736,15 @@ mod tests {
     }
 
     #[test]
-    fn automatic_day_type_takes_the_fewest_logged_sets_then_least_recent() {
+    fn the_day_trained_longest_ago_comes_next_unless_the_owner_chose() {
         let mut plan = plan();
         plan.days_per_week = Some(4);
-        let upper_heavy = logged(&[
-            ("dumbbell-bench-press", 6, at("28")),
-            ("barbell-squat", 3, at("29")),
+        let history = logged(&[
+            ("dumbbell-bench-press", 6, "28"),
+            ("barbell-squat", 3, "29"),
         ]);
-        let workout = run(&plan, &upper_heavy, Today::default());
-        assert_eq!(workout.day_type, DayType::Lower);
+        let workout = run(&plan, &history, Today::default());
+        assert_eq!(workout.day_type, DayType::Upper);
         assert_eq!(workout.rationale.day_type_source, Source::Split);
         let loads: Vec<_> = workout
             .rationale
@@ -2208,36 +1753,24 @@ mod tests {
             .map(|l| (l.day_type, l.sets_in_window))
             .collect();
         assert_eq!(loads, [(DayType::Upper, 6), (DayType::Lower, 3)]);
-        let chest = workout
-            .rationale
-            .area_sets
-            .iter()
-            .find(|a| a.area == A::Chest)
-            .unwrap();
-        assert_eq!(chest.sets, 6);
-
-        // Equal sets: the one trained longer ago.
-        let even = logged(&[
-            ("dumbbell-bench-press", 3, at("27")),
-            ("barbell-squat", 3, at("29")),
-        ]);
-        assert_eq!(run(&plan, &even, Today::default()).day_type, DayType::Upper);
+        let mut areas = workout.rationale.area_sets.iter();
+        assert_eq!(areas.find(|a| a.area == A::Chest).unwrap().sets, 6);
 
         // Today's focus and the plan's standing focus win over history.
         let today = Today {
             focus: Some(DayType::Push),
             ..Today::default()
         };
-        let pushed = run(&plan, &upper_heavy, today);
+        let pushed = run(&plan, &history, today);
         assert_eq!(
             (pushed.day_type, pushed.rationale.day_type_source),
             (DayType::Push, Source::Request)
         );
-        plan.focus = Some(DayType::Upper);
-        let pinned = run(&plan, &upper_heavy, Today::default());
+        plan.focus = Some(DayType::Lower);
+        let pinned = run(&plan, &history, Today::default());
         assert_eq!(
             (pinned.day_type, pinned.rationale.day_type_source),
-            (DayType::Upper, Source::Plan)
+            (DayType::Lower, Source::Plan)
         );
     }
 
@@ -2245,21 +1778,21 @@ mod tests {
     fn explicit_splits_cycle_to_the_least_recently_trained_day() {
         let mut plan = plan();
         plan.split_mode = SplitMode::PushPullLegs;
-        let empty = BTreeMap::new();
+        let empty = History::default();
         assert_eq!(run(&plan, &empty, Today::default()).day_type, DayType::Push);
         // Pull was trained longest ago even though it has the most sets.
         let history = logged(&[
-            ("dumbbell-bench-press", 3, at("29")),
-            ("seated-cable-rows", 9, at("25")),
-            ("barbell-squat", 3, at("27")),
+            ("dumbbell-bench-press", 3, "29"),
+            ("seated-cable-rows", 9, "25"),
+            ("barbell-squat", 3, "27"),
         ]);
         assert_eq!(
             run(&plan, &history, Today::default()).day_type,
             DayType::Pull
         );
         let never_legs = logged(&[
-            ("dumbbell-bench-press", 3, at("29")),
-            ("seated-cable-rows", 3, at("28")),
+            ("dumbbell-bench-press", 3, "29"),
+            ("seated-cable-rows", 3, "28"),
         ]);
         assert_eq!(
             run(&plan, &never_legs, Today::default()).day_type,
@@ -2268,112 +1801,45 @@ mod tests {
     }
 
     #[test]
-    fn minutes_pick_a_volume_row_and_each_rule_sets_the_dose() {
-        let rows: Vec<_> = [10, 19, 20, 29, 30, 45, 59, 60, 75, 90, 180]
-            .into_iter()
-            .map(|m| {
-                let row = volume_row(m);
-                (m, row.exercises, row.compound_sets, row.other_sets)
-            })
-            .collect();
-        assert_eq!(
-            rows,
-            [
-                (10, 2, 2, 2),
-                (19, 2, 2, 2),
-                (20, 3, 3, 2),
-                (29, 3, 3, 2),
-                (30, 4, 3, 3),
-                (45, 5, 3, 3),
-                (59, 5, 3, 3),
-                (60, 6, 3, 3),
-                (75, 7, 3, 3),
-                (90, 8, 4, 3),
-                (180, 8, 4, 3)
-            ]
-        );
-
+    fn each_rule_sets_the_dose_and_longer_sessions_hold_more() {
+        use Prescription::Reps;
         let mut plan = plan();
         plan.goal = PlanGoal::Strength;
         plan.session_minutes = Some(90);
-        let workout = run(&plan, &BTreeMap::new(), Today::default());
-        assert_eq!(workout.exercises.len(), 8);
+        let workout = run(&plan, &History::default(), Today::default());
         assert_eq!(workout.rationale.inputs.minutes_source, Source::Plan);
-        let doses: Vec<_> = workout
-            .exercises
-            .iter()
-            .map(|e| {
-                (
-                    e.exercise_id.as_str(),
-                    e.sets,
-                    e.prescription,
-                    e.rest_sec,
-                    e.prescription_rule,
-                )
-            })
-            .collect();
-        use Prescription::Reps;
-        use PrescriptionRule::*;
-        assert_eq!(
-            doses,
-            [
-                // Loaded primary lifts: the strength row, compound rest at its long end.
-                ("barbell-squat", 4, Reps { low: 3, high: 6 }, 180, Primary),
-                (
-                    "dumbbell-bench-press",
-                    4,
-                    Reps { low: 3, high: 6 },
-                    180,
-                    Primary
-                ),
-                (
-                    "seated-cable-rows",
-                    4,
-                    Reps { low: 3, high: 6 },
-                    180,
-                    Primary
-                ),
-                (
-                    "romanian-deadlift",
-                    4,
-                    Reps { low: 3, high: 6 },
-                    180,
-                    Primary
-                ),
-                (
-                    "dumbbell-shoulder-press",
-                    4,
-                    Reps { low: 3, high: 6 },
-                    180,
-                    Primary
-                ),
-                // A pull-up bar counts as load: pull-ups stay a strength lift.
-                ("pullups", 4, Reps { low: 3, high: 6 }, 180, Primary),
-                // Assistance in a strength plan: NSCA's 8–12 with a minute's rest.
-                (
-                    "leg-extensions",
-                    3,
-                    Reps { low: 8, high: 12 },
-                    60,
-                    Assistance
-                ),
-                // Body mass only: ACSM's advanced endurance range, endurance rest.
-                ("crunches", 3, Reps { low: 10, high: 25 }, 45, Unloaded),
-            ]
-        );
-        let twenty = run(
-            &plan,
-            &BTreeMap::new(),
-            Today {
-                minutes: Some(20),
+        let dose = |id: &str| {
+            let one = workout.exercises.iter().find(|e| e.exercise_id == id);
+            let one = one.unwrap_or_else(|| panic!("{id} in {:?}", ids(&workout)));
+            (one.prescription, one.rest_sec, one.prescription_rule)
+        };
+        // Loaded primary lifts, and pull-ups: the strength row, compound rest at its long end.
+        for id in ["barbell-squat", "dumbbell-bench-press", "pullups"] {
+            let strength = (Reps { low: 3, high: 6 }, 180, PrescriptionRule::Primary);
+            assert_eq!(dose(id), strength, "{id}");
+        }
+        // Assistance in a strength plan: NSCA's 8–12 with a minute's rest.
+        let assistance = (Reps { low: 8, high: 12 }, 60, PrescriptionRule::Assistance);
+        assert_eq!(dose("triceps-pushdown"), assistance);
+        // Body mass only: ACSM's advanced endurance range, endurance rest.
+        let unloaded = (Reps { low: 10, high: 25 }, 45, PrescriptionRule::Unloaded);
+        assert_eq!(dose("crunches"), unloaded);
+
+        let sets = |minutes| {
+            let today = Today {
+                minutes: Some(minutes),
                 ..Today::default()
-            },
-        );
-        assert_eq!(twenty.exercises.len(), 3);
+            };
+            let workout = run(&plan, &History::default(), today);
+            assert!(workout.estimated_minutes <= minutes, "{minutes}");
+            let sets = workout.exercises.iter().map(|e| u32::from(e.sets));
+            sets.sum::<u32>()
+        };
+        assert!(sets(20) < sets(45) && sets(45) < sets(90));
 
         plan.goal = PlanGoal::Endurance;
         plan.default_rest_sec = Some(75);
-        let endurance = run(&plan, &BTreeMap::new(), Today::default());
+        let endurance = run(&plan, &History::default(), Today::default());
         for planned in &endurance.exercises {
             assert_eq!(planned.rest_sec, 75);
             // The endurance range starts above the unloaded floor, so every rule uses it.
@@ -2471,7 +1937,7 @@ mod tests {
         let upper = generate(
             &plan,
             &extra,
-            &BTreeMap::new(),
+            &History::default(),
             &Today {
                 minutes: Some(90),
                 focus: Some(DayType::Upper),
@@ -2489,11 +1955,12 @@ mod tests {
         let lower = generate(
             &plan,
             &extra,
-            &BTreeMap::new(),
+            &History::default(),
             &Today {
                 location: Some("home"),
                 minutes: Some(30),
                 focus: Some(DayType::Lower),
+                ..Today::default()
             },
         )
         .unwrap();
@@ -2542,26 +2009,20 @@ mod tests {
         let plan = plan();
         let workout = run(
             &plan,
-            &BTreeMap::new(),
+            &History::default(),
             Today {
                 minutes: Some(90),
                 ..Today::default()
             },
         );
-        // Full-body slots in order: squat, horizontal push, horizontal pull, hinge, vertical
-        // push, core, vertical pull, lunge. With no lunge staple, the lunge slot takes the
-        // quadriceps accessory staple before the count of 8 is reached.
+        // Squat, horizontal push and vertical pull lead the first full-body session.
         assert_eq!(
-            ids(&workout),
+            ids(&workout)[..4],
             [
                 "barbell-squat",
                 "dumbbell-bench-press",
-                "seated-cable-rows",
-                "romanian-deadlift",
-                "dumbbell-shoulder-press",
                 "pullups",
-                "leg-extensions",
-                "crunches"
+                "romanian-deadlift"
             ]
         );
         assert_eq!(
@@ -2586,7 +2047,7 @@ mod tests {
             .insert("barbell-squat".into(), ExercisePref::Exclude);
         let workout = run(
             &no_barbell,
-            &BTreeMap::new(),
+            &History::default(),
             Today {
                 minutes: Some(20),
                 ..Today::default()
@@ -2596,38 +2057,66 @@ mod tests {
     }
 
     #[test]
-    fn non_staples_rotate_by_least_recently_performed() {
-        let library = vec![
-            ex(
-                "front-raise-a",
-                &[A::FrontDeltoids],
-                &[Eq::Dumbbells],
-                B,
-                I,
-                Media::Photos,
-            ),
-            ex(
-                "front-raise-b",
-                &[A::FrontDeltoids],
-                &[Eq::Dumbbells],
-                B,
-                I,
-                Media::Photos,
-            ),
-        ];
-        let today = Today {
-            minutes: Some(10),
-            focus: Some(DayType::Push),
-            ..Today::default()
+    fn an_exercise_stays_so_it_can_progress_until_it_stalls() {
+        let plan = TrainingPlan {
+            split_mode: SplitMode::FullBody,
+            days_per_week: Some(3),
+            ..plan()
         };
-        let fresh = generate(&plan(), &library, &BTreeMap::new(), &today).unwrap();
-        assert_eq!(fresh.exercises[0].exercise_id, "front-raise-a");
-        let history = logged(&[
-            ("front-raise-a", 3, at("29")),
-            ("front-raise-b", 3, at("20")),
-        ]);
-        let rotated = generate(&plan(), &library, &history, &today).unwrap();
-        assert_eq!(rotated.exercises[0].exercise_id, "front-raise-b");
+        let squats = |days: &[&str]| {
+            let done = |day: &&str| Exposure {
+                at: at(day),
+                sets: vec![
+                    DoneSet {
+                        reps: 8,
+                        load: Some(1350),
+                        rpe_tenths: None,
+                    };
+                    3
+                ],
+                easier: false,
+                version: Version::Full,
+            };
+            let sessions = days.iter().map(|day| PastSession {
+                at: at(day),
+                day_type: DayType::FullBody,
+                variant: 0,
+                easier: None,
+                exercises: vec!["barbell-squat".into()],
+            });
+            let log = days.iter().map(done).collect();
+            History::new(
+                &library(),
+                at("30"),
+                [("barbell-squat".to_owned(), log)],
+                // The next one is the day's first session again.
+                sessions
+                    .chain([PastSession {
+                        at: at("29"),
+                        day_type: DayType::FullBody,
+                        variant: 2,
+                        easier: None,
+                        exercises: Vec::new(),
+                    }])
+                    .collect(),
+                BTreeMap::new(),
+            )
+        };
+        let once = run(&plan, &squats(&["20"]), Today::default());
+        assert_eq!(once.exercises[0].exercise_id, "barbell-squat");
+        assert!(once.exercises[0].basis.contains("135 lb × 8, 8, 8"));
+        assert!(once.changes.is_empty());
+
+        let stalled = run(
+            &plan,
+            &squats(&["16", "18", "20", "22", "24"]),
+            Today::default(),
+        );
+        assert_eq!(stalled.exercises[0].exercise_id, "goblet-squat");
+        assert_eq!(
+            stalled.changes[0].text,
+            "goblet squat instead of barbell squat: it hasn't improved in 4 sessions."
+        );
     }
 
     #[test]
@@ -2662,9 +2151,9 @@ mod tests {
                 cable_crunch.clone(),
                 crunches.clone(),
             ],
-            &BTreeMap::new(),
+            &History::default(),
             &Today {
-                minutes: Some(20),
+                minutes: Some(45),
                 focus: Some(DayType::Lower),
                 ..Today::default()
             },
@@ -2690,11 +2179,12 @@ mod tests {
             location: Some("home"),
             minutes: Some(10),
             focus: Some(DayType::Lower),
+            ..Today::default()
         };
         let held = generate(
             &plan,
             &[plank.clone(), crunches.clone()],
-            &BTreeMap::new(),
+            &History::default(),
             &home,
         )
         .unwrap();
@@ -2706,14 +2196,14 @@ mod tests {
                 held.exercises[0].prescription_rule
             ),
             (
-                Prescription::Seconds { low: 10, high: 10 },
+                Prescription::Seconds { low: 10, high: 30 },
                 45,
                 PrescriptionRule::Isometric
             )
         );
 
         plan.goal = PlanGoal::Endurance;
-        let counted = generate(&plan, &[crunches], &BTreeMap::new(), &home).unwrap();
+        let counted = generate(&plan, &[crunches], &History::default(), &home).unwrap();
         assert_eq!(
             counted.exercises[0].prescription,
             Prescription::Reps { low: 12, high: 20 }
@@ -2730,14 +2220,16 @@ mod tests {
             active: true,
             note: None,
         }];
-        let workout = run(&plan, &BTreeMap::new(), Today::default());
+        let workout = run(&plan, &History::default(), Today::default());
         let library = library();
         for planned in &workout.exercises {
             let exercise = library
                 .iter()
                 .find(|e| e.id == planned.exercise_id)
                 .unwrap();
-            assert_eq!(&workout.context.plan(exercise), planned);
+            let swap = workout.context.plan(exercise);
+            assert_eq!(swap.prescription, planned.prescription);
+            assert_eq!(swap.lighter_load_note, planned.lighter_load_note);
         }
         let press = library
             .iter()
@@ -2747,7 +2239,7 @@ mod tests {
         assert!(workout.context.has_equipment(press));
         let home = run(
             &plan,
-            &BTreeMap::new(),
+            &History::default(),
             Today {
                 location: Some("home"),
                 ..Today::default()
@@ -2815,7 +2307,7 @@ mod tests {
         let workout = generate(
             &plan(),
             &lib,
-            &BTreeMap::new(),
+            &History::default(),
             &Today {
                 minutes: Some(45),
                 focus: Some(DayType::Upper),
@@ -2826,16 +2318,16 @@ mod tests {
         // The non-staple overhead press covers the vertical push before the second bench
         // press repeats the horizontal push.
         assert_eq!(
-            ids(&workout),
+            ids(&workout)[..4],
             [
                 "dumbbell-bench-press",
                 "seated-cable-rows",
-                "wide-grip-lat-pulldown",
                 "arnold-dumbbell-press",
-                "barbell-bench-press-medium-grip"
+                "wide-grip-lat-pulldown"
             ]
         );
     }
+
     #[test]
     fn partner_and_special_setup_exercises_are_excluded_unless_preferred() {
         let mut partner = ex(
@@ -2885,7 +2377,7 @@ mod tests {
         let workout = generate(
             &plan,
             &lib,
-            &BTreeMap::new(),
+            &History::default(),
             &Today {
                 minutes: Some(45),
                 ..Today::default()
@@ -2901,7 +2393,7 @@ mod tests {
         let opted_in = generate(
             &plan,
             &lib,
-            &BTreeMap::new(),
+            &History::default(),
             &Today {
                 minutes: Some(45),
                 ..Today::default()
@@ -2983,7 +2475,7 @@ mod tests {
         let workout = generate(
             &plan(),
             &lib,
-            &BTreeMap::new(),
+            &History::default(),
             &Today {
                 minutes: Some(45),
                 focus: Some(DayType::Upper),
@@ -3010,7 +2502,7 @@ mod tests {
     fn output_is_deterministic_and_independent_of_library_order() {
         let mut plan = plan();
         plan.days_per_week = Some(5);
-        let history = logged(&[("pushups", 4, at("29")), ("hammer-curls", 2, at("26"))]);
+        let history = logged(&[("pushups", 4, "29"), ("hammer-curls", 2, "26")]);
         let today = Today {
             minutes: Some(60),
             ..Today::default()
@@ -3024,43 +2516,11 @@ mod tests {
         assert_eq!(first, again);
         let json: serde_json::Value = serde_json::from_str(&first).unwrap();
         assert_eq!(json["rationale"]["policy"], "training-context");
-        assert_eq!(json["rationale"]["evidence"].as_array().unwrap().len(), 7);
-        assert_eq!(json["rationale"]["evidence"][2], ACSM_PROGRESSION);
-        assert_eq!(json["dayType"], "legs");
-        assert!(json["exercises"][0].get("lighterLoadNote").is_none());
+        assert_eq!(json["rationale"]["evidence"].as_array().unwrap().len(), 8);
+        assert_eq!(json["dayType"], "lower");
+        assert!(json["exercises"][0]["lighterLoadNote"].is_null());
         assert!(json["exercises"][0]["prescription"]["kind"].is_string());
         assert!(json["exercises"][0]["prescriptionRule"].is_string());
-    }
-
-    #[test]
-    fn history_merges_rows_per_library_exercise_and_drops_unknown_ids() {
-        let library = library();
-        let rows = [
-            LoggedSets {
-                exercise_id: "barbell-squat".into(),
-                sets_in_window: 2,
-                last_performed: at("20"),
-            },
-            LoggedSets {
-                exercise_id: "barbell-squat".into(),
-                sets_in_window: 3,
-                last_performed: at("28"),
-            },
-            LoggedSets {
-                exercise_id: "retired".into(),
-                sets_in_window: 9,
-                last_performed: at("29"),
-            },
-        ];
-        let history = resolve_history(&library, &rows);
-        assert_eq!(history.len(), 1);
-        assert_eq!(
-            history["barbell-squat"],
-            ExerciseHistory {
-                sets_in_window: 5,
-                last_performed: at("28")
-            }
-        );
     }
 
     #[test]
@@ -3075,7 +2535,7 @@ mod tests {
         let workout = generate(
             &plan,
             &library,
-            &BTreeMap::new(),
+            &History::default(),
             &Today {
                 location: Some("home"),
                 ..Today::default()

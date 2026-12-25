@@ -24,7 +24,7 @@
 //! - `GET /v1/fitness/summary?date=YYYY-MM-DD&zone=` → that day's sets, the unfinished
 //!   session and the sessions finished that day. `zone` (IANA) defaults to the server's.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::{
@@ -35,13 +35,14 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use coach_core::exercises::{self, ExerciseEquipment, ExerciseQuery};
+use coach_core::exercises::{self, Exercise, ExerciseEquipment, ExerciseQuery};
 use coach_core::fitness::{LibrarySet, SetEffort, SetKind, working_sets};
 use coach_core::plan::DayType;
 use coach_core::schedule::ScheduleDay;
 use coach_core::sync::EntityType;
 use coach_core::training::{
     self, PlannedExercise, Prescription, SessionContext, Today, Unavailable,
+    history::{Easier, History, PastSession, Version},
 };
 use drizzle::core::{
     asc,
@@ -52,7 +53,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::sets::{LoggedSet, logged_sets, working};
+use super::sets::{LoggedSet, exposures, work_sets, working};
 use super::{
     PlanState, field, message, parse_body, parse_sql_time, read_plan, reply, sql_time, unavailable,
 };
@@ -64,8 +65,7 @@ use crate::storage::{
 };
 use crate::sync::touch;
 
-/// Sets for an exercise added by hand. A validation bound only; added exercises default to
-/// the session's volume row.
+/// Sets for an exercise added by hand.
 const ADDED_SETS: std::ops::RangeInclusive<u8> = 1..=10;
 const SUPERSET: std::ops::RangeInclusive<usize> = 2..=4;
 
@@ -125,6 +125,78 @@ fn planned(row: &SelectWorkoutSession) -> Vec<PlannedExercise> {
     serde_json::from_value(row.workout["exercises"].clone()).unwrap_or_default()
 }
 
+/// How a finished workout was planned, as far as it says. One from before sessions took turns
+/// was the first of its kind.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlannedAs {
+    day_type: DayType,
+    #[serde(default)]
+    variant: u8,
+    #[serde(default)]
+    easier: Option<Easier>,
+}
+
+/// Everything trained so far, as the rules read it.
+pub(super) fn training_history(tx: &Tx<'_>, s: Schema, state: &PlanState) -> DbResult<History> {
+    let sessions = s.workout_session;
+    let rows: Vec<SelectWorkoutSession> = tx
+        .select(())
+        .from(sessions)
+        .r#where(is_null(sessions.deleted_at))
+        .order_by(asc(sessions.started_at))
+        .all()?;
+    let sets = work_sets(tx, s)?;
+    let mut done: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for set in &sets {
+        if let Some(session) = set.workout_session_id.as_deref() {
+            done.entry(session).or_default().insert(&set.exercise_id);
+        }
+    }
+    let mut versions: HashMap<(String, String), Version> = HashMap::new();
+    let mut easier = HashSet::new();
+    let mut past = Vec::new();
+    for row in &rows {
+        for one in planned(row) {
+            versions.insert((row.id.clone(), one.exercise_id), one.version);
+        }
+        let Ok(as_planned) = serde_json::from_value::<PlannedAs>(row.workout.clone()) else {
+            continue;
+        };
+        if as_planned.easier.is_some() {
+            easier.insert(row.id.clone());
+        }
+        if let Some(done) = done.get(row.id.as_str())
+            && let Ok(at) = row.started_at.parse()
+            && row.finished_at.is_some()
+        {
+            past.push(PastSession {
+                at,
+                day_type: as_planned.day_type,
+                variant: as_planned.variant,
+                easier: as_planned.easier,
+                exercises: planned(row)
+                    .into_iter()
+                    .map(|one| one.exercise_id)
+                    .filter(|id| done.contains(id.as_str()))
+                    .collect(),
+            });
+        }
+    }
+    let log = exposures(sets, |session, exercise| {
+        let key = (session.to_owned(), exercise.to_owned());
+        let version = versions.get(&key).copied().unwrap_or_default();
+        (version, easier.contains(session))
+    });
+    Ok(History::new(
+        &state.library,
+        clock::now(),
+        log,
+        past,
+        BTreeMap::new(),
+    ))
+}
+
 /// A workout's sets in the order they were done.
 pub(super) fn session_sets(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Vec<SelectTrainingSet>> {
     let sets = s.training_set;
@@ -179,7 +251,14 @@ fn view(
     row: SelectWorkoutSession,
 ) -> DbResult<SessionView> {
     let sets = session_sets(tx, s, &row.id)?;
-    let logged = group_sets(state, &planned(&row), sets);
+    let exercises = planned(&row);
+    let logged = group_sets(state, &exercises, sets);
+    // A workout from an older version says what it didn't know then, too.
+    let mut workout = row.workout;
+    workout["exercises"] = serde_json::to_value(&exercises)?;
+    if workout["changes"].is_null() {
+        workout["changes"] = json!([]);
+    }
     Ok(SessionView {
         summary: row.finished_at.as_ref().map(|_| summarize(&logged)),
         logged,
@@ -188,7 +267,7 @@ fn view(
         started_at: row.started_at,
         finished_at: row.finished_at,
         zone: row.context.zone,
-        workout: row.workout,
+        workout,
     })
 }
 
@@ -393,11 +472,6 @@ pub(super) async fn start(State(state): State<Arc<PlanState>>, body: Bytes) -> R
         );
     };
     let request_id = body.request_id.to_string();
-    let through = clock::now();
-    let Ok(since) = through.checked_sub(SignedDuration::from_hours(training::WINDOW_DAYS * 24))
-    else {
-        return message(StatusCode::INTERNAL_SERVER_ERROR, "Clock error.");
-    };
     let worker = state.clone();
     let started = state
         .db
@@ -416,12 +490,12 @@ pub(super) async fn start(State(state): State<Arc<PlanState>>, body: Bytes) -> R
                 });
             }
             let plan = read_plan(tx, s)?;
-            let history =
-                training::resolve_history(&worker.library, &logged_sets(tx, s, since, through)?);
+            let history = training_history(tx, s, &worker)?;
             let today = Today {
                 location: request.location.as_deref(),
                 minutes: request.minutes,
                 focus: request.focus,
+                ..Today::default()
             };
             let mut workout =
                 match training::generate(&plan.plan, &worker.library, &history, &today) {
@@ -641,7 +715,7 @@ impl PlanState {
         id: &str,
         context: &SessionContext,
         exercises: &[PlannedExercise],
-    ) -> Result<PlannedExercise, Response> {
+    ) -> Result<&Exercise, Response> {
         let exercise = self
             .exercise(id)
             .ok_or_else(|| field(name, "Unknown exercise."))?;
@@ -654,7 +728,7 @@ impl PlanState {
         if exercises.iter().any(|e| e.exercise_id == exercise.id) {
             return Err(field(name, "That exercise is already in this workout."));
         }
-        Ok(context.plan(exercise))
+        Ok(exercise)
     }
 
     /// The workout's exercises after `op`, or the field error. `logged` counts the working
@@ -663,6 +737,7 @@ impl PlanState {
         &self,
         op: Op,
         context: &SessionContext,
+        history: &History,
         mut exercises: Vec<PlannedExercise>,
         logged: impl Fn(&str) -> usize,
     ) -> Result<Vec<PlannedExercise>, Response> {
@@ -675,26 +750,22 @@ impl PlanState {
         match op {
             Op::Swap { from, to } => {
                 let at = position(&exercises, "from", &from)?;
-                let mut next = self.addable("to", &to, context, &exercises)?;
+                let exercise = self.addable("to", &to, context, &exercises)?;
                 // Only what is left of it moves over: the sets done stay with the exercise they
                 // were done on.
                 let done = u8::try_from(logged(&from)).unwrap_or(u8::MAX);
                 let sets = exercises[at].sets.saturating_sub(done).max(1);
-                next = self
-                    .exercise(&next.exercise_id)
-                    .map_or(next, |exercise| context.plan_with_sets(exercise, sets));
+                let mut next = context.plan_from(exercise, sets, history);
                 next.superset = exercises[at].superset;
                 exercises[at] = next;
             }
             Op::Add { exercise_id, sets } => {
-                let mut next = self.addable("exerciseId", &exercise_id, context, &exercises)?;
-                if let Some(sets) = sets {
-                    if !ADDED_SETS.contains(&sets) {
-                        return Err(field("sets", "Choose 1 to 10 sets."));
-                    }
-                    next.sets = sets;
+                let exercise = self.addable("exerciseId", &exercise_id, context, &exercises)?;
+                let sets = sets.unwrap_or(training::USUAL_SETS);
+                if !ADDED_SETS.contains(&sets) {
+                    return Err(field("sets", "Choose 1 to 10 sets."));
                 }
-                exercises.push(next);
+                exercises.push(context.plan_from(exercise, sets, history));
             }
             Op::Remove { exercise_id } => {
                 let at = position(&exercises, "exerciseId", &exercise_id)?;
@@ -798,7 +869,9 @@ pub(super) async fn edit(
             let sets = session_sets(tx, s, &id)?;
             let logged =
                 |exercise: &str| working(sets.iter().filter(|set| set.exercise_id == exercise));
-            let exercises = match worker.apply(edit.op, &row.context, planned(&row), logged) {
+            let history = training_history(tx, s, &worker)?;
+            let applied = worker.apply(edit.op, &row.context, &history, planned(&row), logged);
+            let exercises = match applied {
                 Ok(exercises) => exercises,
                 Err(response) => return Ok(Edited::Invalid(response)),
             };

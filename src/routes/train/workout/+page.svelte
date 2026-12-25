@@ -64,7 +64,7 @@
 		areas: readonly string[];
 		restSec: number;
 		target: string;
-		superset: number | undefined;
+		superset: number | null;
 		lastDone: string | undefined;
 		previous: readonly SetNumbers[];
 		/** Index into data.exercises. */

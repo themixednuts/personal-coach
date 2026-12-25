@@ -32,18 +32,19 @@ use coach_core::schedule::{
 use coach_core::sync::{EntityType, SINGLETON_ID};
 use coach_core::training::{self, Today, Unavailable};
 use drizzle::core::expr::eq;
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
 
 mod sessions;
 mod sets;
+#[cfg(test)]
+mod simulations;
 
 pub use sessions::summary_routes;
 pub(crate) use sessions::{active as active_session, session_missing, session_record};
 pub(crate) use sets::set_record;
 
-use crate::clock;
 use crate::storage::{
     CoachDb, DbResult, InsertTrainingPlan, Schema, SelectTrainingPlan, SelectWorkoutSession,
     StorageError, Tx, UpdateTrainingPlan,
@@ -193,24 +194,25 @@ async fn today(State(state): State<Arc<PlanState>>, Query(query): Query<TodayQue
             }
         }
     };
-    let through = clock::now();
-    let Ok(since) = through.checked_sub(SignedDuration::from_hours(training::WINDOW_DAYS * 24))
-    else {
-        return message(StatusCode::INTERNAL_SERVER_ERROR, "Clock error.");
-    };
+    let worker = state.clone();
     let loaded = state
         .db
-        .read(move |tx, s| Ok((read_plan(tx, s)?, sets::logged_sets(tx, s, since, through)?)))
+        .read(move |tx, s| {
+            Ok((
+                read_plan(tx, s)?,
+                sessions::training_history(tx, s, &worker)?,
+            ))
+        })
         .await;
-    let (plan, rows) = match loaded {
+    let (plan, history) = match loaded {
         Ok(loaded) => loaded,
         Err(error) => return unavailable(error),
     };
-    let history = training::resolve_history(&state.library, &rows);
     let request = Today {
         location: location.as_deref(),
         minutes,
         focus,
+        ..Today::default()
     };
     match training::generate(&plan.plan, &state.library, &history, &request) {
         Ok(workout) => Json(workout).into_response(),
@@ -759,7 +761,7 @@ mod tests {
         assert_eq!(workout["title"], "Full body · Gym");
         assert_eq!(workout["minutes"], 45);
         let exercises = workout["exercises"].as_array().unwrap();
-        assert_eq!(exercises.len(), 5);
+        assert_eq!(exercises.len(), 6);
         for exercise in exercises {
             let expected = match exercise["prescriptionRule"].as_str().unwrap() {
                 // Body mass only (the preferred push-ups): ACSM's endurance range.
@@ -773,7 +775,7 @@ mod tests {
         let rationale = &workout["rationale"];
         assert_eq!(rationale["policy"], "training-context");
         assert_eq!(rationale["split"], "fullBody");
-        assert_eq!(rationale["evidence"].as_array().unwrap().len(), 7);
+        assert_eq!(rationale["evidence"].as_array().unwrap().len(), 8);
         // Same inputs, same session.
         let (_, again) = send(addr, "GET", "/v1/fitness/plan/today", None).await;
         assert_eq!(again, workout);
@@ -787,7 +789,8 @@ mod tests {
         .await;
         assert_eq!(short["title"], "Upper body · Home");
         assert_eq!(short["dayType"], "upper");
-        assert_eq!(short["exercises"].as_array().unwrap().len(), 3);
+        // Without gear there is only pushing to do.
+        assert_eq!(short["exercises"].as_array().unwrap().len(), 2);
         assert_eq!(short["rationale"]["inputs"]["minutesSource"], "request");
         for bad in ["minutes=500", "minutes=abc", "focus=arms", "location=cabin"] {
             let (status, _) =
@@ -983,7 +986,7 @@ mod tests {
         assert_eq!(session["finishedAt"], Value::Null);
         assert!(session["startedAt"].as_str().unwrap().ends_with('Z'));
         assert_eq!(session["workout"]["title"], "Upper body · Gym");
-        assert_eq!(session["workout"]["exercises"].as_array().unwrap().len(), 4);
+        assert_eq!(session["workout"]["exercises"].as_array().unwrap().len(), 5);
         assert_eq!(
             session["workout"]["exercises"][0]["prescription"]["kind"],
             "reps"
@@ -1079,7 +1082,7 @@ mod tests {
         assert_eq!(added["version"], 3);
         let added_ids = exercise_ids(&added);
         assert_eq!(added_ids.last().unwrap(), "hammer-curls");
-        assert_eq!(added["workout"]["exercises"][4]["sets"], 2);
+        assert_eq!(added["workout"]["exercises"][5]["sets"], 2);
         let reversed: Vec<_> = added_ids.iter().rev().cloned().collect();
         let (_, reordered) = send(
             addr,
@@ -1097,7 +1100,7 @@ mod tests {
         )
         .await;
         assert_eq!(removed["version"], 5);
-        assert_eq!(exercise_ids(&removed).len(), 4);
+        assert_eq!(exercise_ids(&removed).len(), 5);
 
         // Sets log only against an unfinished session.
         assert_eq!(
@@ -1121,7 +1124,7 @@ mod tests {
         .await;
         assert_eq!(status, 200, "{added_hold}");
         assert_eq!(
-            added_hold["workout"]["exercises"][4]["prescription"]["kind"],
+            added_hold["workout"]["exercises"][5]["prescription"]["kind"],
             "seconds"
         );
         assert_eq!(log_set(addr, "plank", 12, None, &id).await.0, 422);
@@ -1537,7 +1540,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .all(|e| e.get("superset").is_none()),
+                .all(|e| e["superset"] != 1),
             "one alone is no superset"
         );
         let (status, removed) =
@@ -1770,7 +1773,7 @@ mod tests {
             .iter()
             .map(|s| (s.exercise_id, s.pattern))
             .collect();
-        let no_history = std::collections::BTreeMap::new();
+        let no_history = training::history::History::default();
         for minutes in [45, 90] {
             for preset in PRESETS {
                 for goal in GOALS {
@@ -1833,7 +1836,7 @@ mod tests {
                             .enumerate()
                             .any(|(i, p)| p.is_primary() && picked[..i].contains(p));
                         if repeats {
-                            for slot in day_type.slots() {
+                            for slot in day_type.slots()[0] {
                                 let fillable = exercises.iter().any(|e| {
                                     training::classify_pattern(e) == slot.pattern
                                         && staples.contains_key(e.id.as_str())

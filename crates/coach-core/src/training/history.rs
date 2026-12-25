@@ -1,0 +1,225 @@
+//! What was trained before, as the rules read it.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
+
+use super::progress::Exposure;
+use crate::exercises::{Exercise, ExerciseEquipment, MuscleArea};
+use crate::plan::DayType;
+
+/// Longer than this without training is a break, not a missed session.
+pub const BREAK_DAYS: i64 = 14;
+/// How far back habits are read: days trained, weekly sets, falling results.
+pub const HABIT_DAYS: i64 = 28;
+
+/// How an exercise is done, when not the usual way.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Version {
+    #[default]
+    Full,
+    /// Only the lowering, for a pull-up that can't be done yet.
+    Lowering,
+    /// Three seconds down, when there is nothing heavier.
+    Slow,
+}
+
+/// Why a session was planned lighter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Easier {
+    /// The owner asked for it, that day only.
+    Today,
+    /// Several exercises were getting worse.
+    Week,
+}
+
+/// A finished workout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PastSession {
+    pub at: Timestamp,
+    pub day_type: DayType,
+    /// Which of the day type's sessions it was.
+    pub variant: u8,
+    pub easier: Option<Easier>,
+    pub exercises: Vec<String>,
+}
+
+/// What the owner said about a change, by its key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "verdict", rename_all = "camelCase")]
+pub enum Decision {
+    Accepted,
+    Refused,
+    /// Another load than the one offered, in tenths of a pound.
+    #[serde(rename_all = "camelCase")]
+    Instead {
+        load_tenths_lb: i32,
+    },
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct History {
+    pub now: Timestamp,
+    /// By exercise, oldest first.
+    exercises: BTreeMap<String, Vec<Exposure>>,
+    /// Oldest first.
+    sessions: Vec<PastSession>,
+    decisions: BTreeMap<String, Decision>,
+    /// The kettlebells that were lifted, in tenths of a pound, lightest first.
+    kettlebells: Vec<i32>,
+}
+
+impl History {
+    /// Exercises missing from the library are dropped, and so is everything after `now`.
+    pub fn new(
+        library: &[Exercise],
+        now: Timestamp,
+        exercises: impl IntoIterator<Item = (String, Vec<Exposure>)>,
+        sessions: Vec<PastSession>,
+        decisions: BTreeMap<String, Decision>,
+    ) -> Self {
+        let known: HashMap<&str, &Exercise> = library.iter().map(|e| (e.id.as_str(), e)).collect();
+        let mut by_id: BTreeMap<String, Vec<Exposure>> = BTreeMap::new();
+        let mut kettlebells = BTreeSet::new();
+        for (id, log) in exercises {
+            let Some(exercise) = known.get(id.as_str()) else {
+                continue;
+            };
+            let log = log.into_iter().filter(|exposure| exposure.at <= now);
+            let entry = by_id.entry(id).or_default();
+            entry.extend(log);
+            entry.sort_by_key(|exposure| exposure.at);
+            if exercise.equipment.contains(&ExerciseEquipment::Kettlebell) {
+                let loads = entry.iter().flat_map(|exposure| &exposure.sets);
+                kettlebells.extend(loads.filter_map(|set| set.load).filter(|load| *load > 0));
+            }
+        }
+        by_id.retain(|_, log| !log.is_empty());
+        let mut sessions = sessions;
+        sessions.retain(|session| session.at <= now);
+        sessions.sort_by_key(|session| session.at);
+        Self {
+            now,
+            exercises: by_id,
+            sessions,
+            decisions,
+            kettlebells: kettlebells.into_iter().collect(),
+        }
+    }
+
+    pub fn of(&self, id: &str) -> &[Exposure] {
+        self.exercises.get(id).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.exercises.keys().map(String::as_str)
+    }
+
+    pub fn sessions(&self) -> &[PastSession] {
+        &self.sessions
+    }
+
+    pub fn kettlebells(&self) -> &[i32] {
+        &self.kettlebells
+    }
+
+    pub fn decision(&self, key: &str) -> Option<Decision> {
+        self.decisions.get(key).copied()
+    }
+
+    pub fn refused(&self, key: &str) -> bool {
+        self.decision(key) == Some(Decision::Refused)
+    }
+
+    fn since(&self, days: i64) -> Timestamp {
+        self.now
+            .checked_sub(SignedDuration::from_hours(days * 24))
+            .unwrap_or(Timestamp::MIN)
+    }
+
+    pub fn days_since(&self, at: Timestamp) -> i64 {
+        self.now.duration_since(at).as_hours() / 24
+    }
+
+    pub fn sets_within(&self, id: &str, days: i64) -> u64 {
+        let since = self.since(days);
+        let recent = self.of(id).iter().filter(|exposure| exposure.at >= since);
+        recent.map(|exposure| exposure.sets.len() as u64).sum()
+    }
+
+    pub fn last_performed(&self, id: &str) -> Option<Timestamp> {
+        self.of(id).last().map(|exposure| exposure.at)
+    }
+
+    /// The first day of training since the last break.
+    fn started(&self) -> Option<Timestamp> {
+        let days: BTreeSet<Timestamp> = self
+            .exercises
+            .values()
+            .flatten()
+            .map(|exposure| exposure.at)
+            .collect();
+        let mut started = *days.first()?;
+        for (before, after) in days.iter().zip(days.iter().skip(1)) {
+            if after.duration_since(*before).as_hours() >= BREAK_DAYS * 24 {
+                started = *after;
+            }
+        }
+        Some(started)
+    }
+
+    /// When anything was last trained.
+    pub fn last(&self) -> Option<Timestamp> {
+        self.exercises
+            .values()
+            .filter_map(|log| log.last())
+            .map(|exposure| exposure.at)
+            .max()
+    }
+
+    /// Days since anything was trained, once that is a break.
+    pub fn break_days(&self) -> Option<i64> {
+        self.last()
+            .map(|at| self.days_since(at))
+            .filter(|days| *days >= BREAK_DAYS)
+    }
+
+    /// Weeks of training to average over: as many as there were since the last break, up to
+    /// `HABIT_DAYS`.
+    pub fn recent_weeks(&self) -> u32 {
+        let days = self.started().map_or(0, |at| self.days_since(at));
+        u32::try_from(days.min(HABIT_DAYS)).map_or(1, |days| days.div_ceil(7).max(1))
+    }
+
+    /// Days a week trained lately, once there are `HABIT_DAYS` since the last break.
+    pub fn days_a_week(&self) -> Option<u8> {
+        if self.days_since(self.started()?) < HABIT_DAYS || self.break_days().is_some() {
+            return None;
+        }
+        let since = self.since(HABIT_DAYS);
+        let days: BTreeSet<i64> = self
+            .exercises
+            .values()
+            .flatten()
+            .filter(|exposure| exposure.at >= since)
+            .map(|exposure| self.days_since(exposure.at))
+            .collect();
+        u8::try_from((days.len() + 2) / 4)
+            .ok()
+            .map(|days| days.max(1))
+    }
+
+    /// Half sets a muscle got in the last `days`: two for each set it was the target of, one for
+    /// each it helped in (`volume`).
+    pub fn half_sets(&self, index: &HashMap<&str, &Exercise>, area: MuscleArea, days: i64) -> u32 {
+        self.ids()
+            .filter_map(|id| Some((index.get(id)?, self.sets_within(id, days))))
+            .map(|(exercise, sets)| {
+                super::volume::halves(exercise, area) * u32::try_from(sets).unwrap_or(u32::MAX)
+            })
+            .sum()
+    }
+}

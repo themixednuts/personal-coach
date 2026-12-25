@@ -447,24 +447,7 @@ const session = {
 		minutes: 30,
 		includeWarmup: true,
 		exercises: [],
-		rationale: {
-			policy: 'training-context',
-			evidence: [],
-			inputs: {
-				goal: 'general',
-				experienceUsed: 'beginner',
-				windowDays: 7,
-				locationSource: 'plan',
-				minutesSource: 'plan',
-				activeLimitations: []
-			},
-			split: 'fullBody',
-			dayTypeSource: 'split',
-			dayTypes: [],
-			areaSets: [],
-			candidates: 0,
-			excluded: []
-		}
+		changes: []
 	}
 };
 

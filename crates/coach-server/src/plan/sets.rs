@@ -13,7 +13,7 @@
 //! A set added to a finished workout was done during it, so it takes the workout's end as its
 //! time. Removed sets are kept, and count nowhere.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use axum::{
@@ -28,10 +28,11 @@ use coach_core::fitness::{
     working_sets,
 };
 use coach_core::sync::EntityType;
-use coach_core::training::LoggedSets;
+use coach_core::training::history;
+use coach_core::training::progress::{DoneSet, Exposure};
 use drizzle::core::{
-    desc,
-    expr::{alias, coalesce, eq, gte, is_null, lte, max},
+    asc, desc,
+    expr::{coalesce, eq, is_null},
 };
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
@@ -555,45 +556,95 @@ fn exercise_sets(tx: &Tx<'_>, s: Schema, exercise_id: &str) -> DbResult<Vec<Logg
     Ok(rows.into_iter().map(LoggedSet::from).collect())
 }
 
-/// Per exercise: working sets performed in `since..=through`, and the last time it was performed.
-pub(super) fn logged_sets(
-    tx: &Tx<'_>,
-    s: Schema,
-    since: Timestamp,
-    through: Timestamp,
-) -> DbResult<Vec<LoggedSets>> {
+/// Every working set, in the order they were done.
+pub(super) fn work_sets(tx: &Tx<'_>, s: Schema) -> DbResult<Vec<SelectTrainingSet>> {
     let sets = s.training_set;
-    let performed = || coalesce(sets.performed_at, sets.recorded_at);
-    let (since, through) = (sql_time(since), sql_time(through));
-    let last: Vec<(String, Option<String>)> = tx
-        .select((sets.exercise_id, alias(max(performed()), "last_performed")))
-        .from(sets)
-        .r#where((is_null(sets.deleted_at), lte(performed(), through.clone())))
-        .group_by(sets.exercise_id)
-        .all()?;
-    let recent: Vec<SelectTrainingSet> = tx
-        .select(())
+    tx.select(())
         .from(sets)
         .r#where((
             is_null(sets.deleted_at),
-            gte(performed(), since),
-            lte(performed(), through),
+            eq(sets.kind, SetKind::Work.as_str()),
         ))
-        .all()?;
-    let mut in_window: HashMap<&str, Vec<&SelectTrainingSet>> = HashMap::new();
-    for row in &recent {
-        in_window.entry(&row.exercise_id).or_default().push(row);
+        .order_by((
+            asc(coalesce(sets.performed_at, sets.recorded_at)),
+            asc(sets.id),
+        ))
+        .all()
+}
+
+/// Working sets by exercise, workout by workout. Sets logged outside a workout belong together
+/// by day. `planned` says how an exercise of a workout was planned.
+pub(super) fn exposures(
+    rows: Vec<SelectTrainingSet>,
+    planned: impl Fn(&str, &str) -> (history::Version, bool),
+) -> BTreeMap<String, Vec<Exposure>> {
+    let mut groups: BTreeMap<(String, String), Vec<SelectTrainingSet>> = BTreeMap::new();
+    for row in rows {
+        let time = row.performed_at.as_deref().unwrap_or(&row.recorded_at);
+        let day = time.get(..10).unwrap_or(time).to_owned();
+        let group = row.workout_session_id.clone().unwrap_or(day);
+        let key = (row.exercise_id.clone(), group);
+        groups.entry(key).or_default().push(row);
     }
-    Ok(last
-        .into_iter()
-        .map(|(exercise_id, last_performed)| LoggedSets {
-            sets_in_window: in_window
-                .get(exercise_id.as_str())
-                .map_or(0, |rows| working(rows.iter().copied())) as u64,
-            last_performed: last_performed.as_deref().and_then(parse_sql_time),
-            exercise_id,
-        })
-        .collect())
+    let mut log: BTreeMap<String, Vec<Exposure>> = BTreeMap::new();
+    for ((exercise, group), rows) in groups {
+        let time = |row: &SelectTrainingSet| {
+            parse_sql_time(row.performed_at.as_deref().unwrap_or(&row.recorded_at))
+        };
+        let Some(at) = rows.iter().filter_map(time).min() else {
+            continue;
+        };
+        let (version, easier) = if rows[0].workout_session_id.is_some() {
+            planned(&group, &exercise)
+        } else {
+            (history::Version::Full, false)
+        };
+        log.entry(exercise).or_default().push(Exposure {
+            at,
+            sets: done_sets(&rows),
+            easier,
+            version,
+        });
+    }
+    log
+}
+
+/// A left and a right set are one, with the weaker side's numbers.
+fn done_sets(rows: &[SelectTrainingSet]) -> Vec<DoneSet> {
+    let done = |row: &SelectTrainingSet| DoneSet {
+        reps: row.reps.or(row.duration_sec).unwrap_or(0),
+        load: row
+            .load_tenths_lb
+            .map(|load| match row.load_mode.as_deref() {
+                Some("assisted") => -i32::from(load),
+                _ => i32::from(load),
+            }),
+        rpe_tenths: row.rpe_tenths,
+    };
+    let mut sets: Vec<DoneSet> = Vec::new();
+    let mut alone: BTreeMap<&str, VecDeque<usize>> = BTreeMap::new();
+    for row in rows {
+        let Some(side) = row.side.as_deref() else {
+            sets.push(done(row));
+            continue;
+        };
+        let other = if side == "left" { "right" } else { "left" };
+        match alone.get_mut(other).and_then(VecDeque::pop_front) {
+            Some(at) => {
+                let (one, two) = (sets[at], done(row));
+                sets[at] = DoneSet {
+                    reps: one.reps.min(two.reps),
+                    load: one.load.min(two.load).or(one.load).or(two.load),
+                    rpe_tenths: one.rpe_tenths.max(two.rpe_tenths),
+                };
+            }
+            None => {
+                alone.entry(side).or_default().push_back(sets.len());
+                sets.push(done(row));
+            }
+        }
+    }
+    sets
 }
 
 #[derive(Serialize)]

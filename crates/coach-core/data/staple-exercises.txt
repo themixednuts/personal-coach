@@ -29,6 +29,7 @@ hinge | barbell-deadlift | Conventional deadlift: the reference loaded hinge.
 hinge | stiff-legged-dumbbell-deadlift | Dumbbell hinge; the beginner-level loaded option.
 hinge | barbell-hip-thrust | Glute-dominant loaded hip extension.
 hinge | pull-through | Cable hinge with low spinal load.
+hinge | kettlebell-one-legged-deadlift | One-bell hinge on one leg, so a light bell stays hard; adds reps and load.
 hinge | one-arm-kettlebell-swings | Kettlebell hinge where no barbell or cable is available.
 hinge | hyperextensions-back-extensions | Back-extension bench hinge.
 hinge | band-good-morning | Band-resisted hinge for band-only places.
@@ -49,6 +50,8 @@ horizontalPush | barbell-incline-bench-press-medium-grip | Incline barbell press
 horizontalPush | machine-bench-press | Machine press: fixed path, easy to load.
 horizontalPush | cable-chest-press | Cable press for cable-only setups.
 horizontalPush | pushups | Push-up: the unloaded horizontal press.
+horizontalPush | one-arm-kettlebell-floor-press | One-bell press on the floor; needs no bench.
+horizontalPush | extended-range-one-arm-kettlebell-floor-press | One-bell floor press for beginners.
 horizontalPush | decline-push-up | Harder push-up (feet raised) once push-ups are easy.
 horizontalPush | incline-push-up | Easier push-up (hands raised) for beginners.
 
@@ -57,7 +60,8 @@ verticalPush | dumbbell-shoulder-press | Dumbbell overhead press.
 verticalPush | seated-dumbbell-press | Seated dumbbell press; the beginner-level option.
 verticalPush | barbell-shoulder-press | Seated barbell overhead press.
 verticalPush | machine-shoulder-military-press | Machine overhead press.
-verticalPush | two-arm-kettlebell-military-press | Kettlebell overhead press.
+verticalPush | one-arm-kettlebell-para-press | One-bell overhead press.
+verticalPush | two-arm-kettlebell-military-press | Overhead press with a pair of kettlebells.
 verticalPush | shoulder-press-with-bands | Band-resisted overhead press for band-only places.
 verticalPush | handstand-push-ups | Unloaded overhead press for advanced lifters.
 
@@ -67,7 +71,8 @@ horizontalPull | one-arm-dumbbell-row | Supported dumbbell row; spares the lower
 horizontalPull | dumbbell-incline-row | Chest-supported dumbbell row.
 horizontalPull | t-bar-row-with-handle | T-bar row.
 horizontalPull | bent-over-two-dumbbell-row | Two-dumbbell bent-over row.
-horizontalPull | two-arm-kettlebell-row | Kettlebell row.
+horizontalPull | one-arm-kettlebell-row | One-bell row.
+horizontalPull | two-arm-kettlebell-row | Row with a pair of kettlebells.
 horizontalPull | inverted-row | Unloaded row under a bar or table.
 
 verticalPull | wide-grip-lat-pulldown | Lat pulldown: load can be set below body weight.
@@ -95,6 +100,7 @@ accessory | lying-dumbbell-tricep-extension | Lying elbow extension with dumbbel
 accessory | seated-triceps-press | Overhead dumbbell elbow extension.
 accessory | dips-triceps-version | Parallel-bar dip.
 accessory | close-grip-barbell-bench-press | Close-grip press for the triceps.
+accessory | kettlebell-overhead-triceps-extension | Overhead elbow extension with one bell.
 accessory | tricep-dumbbell-kickback | Light dumbbell elbow extension.
 accessory | push-ups-close-triceps-position | Close-grip push-up: unloaded elbow extension.
 accessory | barbell-curl | Barbell elbow flexion.
@@ -118,8 +124,8 @@ accessory | standing-calf-raises | Machine standing calf raise.
 accessory | seated-calf-raise | Machine seated calf raise.
 accessory | standing-dumbbell-calf-raise | Dumbbell calf raise.
 accessory | calf-raises-with-bands | Band calf raise.
-accessory | single-leg-glute-bridge | Unloaded single-leg hip extension; the bodyweight glute accessory.
 accessory | lying-leg-curls | Machine knee flexion.
+accessory | single-leg-glute-bridge | Unloaded single-leg hip extension; the bodyweight glute accessory.
 accessory | seated-leg-curl | Seated machine knee flexion.
 accessory | ball-leg-curl | Stability-ball knee flexion.
 accessory | leg-extensions | Machine knee extension.

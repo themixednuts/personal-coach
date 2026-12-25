@@ -88,13 +88,28 @@
   "startedAt": "2031-03-12T16:50:02.000Z",
   "version": 3,
   "workout": {
+    "changes": [],
     "dayType": "fullBody",
+    "easier": null,
+    "estimatedMinutes": 40,
     "exercises": [
       {
+        "aim": {
+          "amounts": [
+            6,
+            6,
+            6
+          ],
+          "loadLb": 182.5,
+          "step": null
+        },
+        "basis": "Last time 182.5 lb × 5, 5. Add a rep where you can.",
         "exerciseId": "barbell-squat",
+        "lighterLoadNote": null,
         "mechanic": "compound",
         "name": "Barbell Squat",
         "pattern": "squat",
+        "perSide": false,
         "prescription": {
           "high": 6,
           "kind": "reps",
@@ -106,15 +121,20 @@
         ],
         "restSec": 180,
         "sets": 3,
-        "superset": 1
+        "superset": 1,
+        "version": "full"
       },
       {
+        "aim": null,
+        "basis": "New here: stop while your form still holds, and log it.",
         "exerciseId": "plank",
+        "lighterLoadNote": null,
         "mechanic": "isolation",
         "name": "Plank",
         "pattern": "core",
+        "perSide": false,
         "prescription": {
-          "high": 10,
+          "high": 30,
           "kind": "seconds",
           "low": 10
         },
@@ -124,13 +144,18 @@
         ],
         "restSec": 45,
         "sets": 2,
-        "superset": 1
+        "superset": 1,
+        "version": "full"
       },
       {
+        "aim": null,
+        "basis": "New here: start light and log it. The plan builds on what you lift.",
         "exerciseId": "dumbbell-bench-press",
+        "lighterLoadNote": null,
         "mechanic": "compound",
         "name": "Dumbbell Bench Press",
         "pattern": "horizontalPush",
+        "perSide": false,
         "prescription": {
           "high": 6,
           "kind": "reps",
@@ -141,30 +166,19 @@
           "chest"
         ],
         "restSec": 180,
-        "sets": 3
+        "sets": 3,
+        "superset": null,
+        "version": "full"
       },
       {
-        "exerciseId": "bent-over-barbell-row",
-        "mechanic": "compound",
-        "name": "Bent Over Barbell Row",
-        "pattern": "horizontalPull",
-        "prescription": {
-          "high": 6,
-          "kind": "reps",
-          "low": 3
-        },
-        "prescriptionRule": "primary",
-        "primaryAreas": [
-          "upper-back"
-        ],
-        "restSec": 180,
-        "sets": 3
-      },
-      {
+        "aim": null,
+        "basis": "New here: start light and log it. The plan builds on what you lift.",
         "exerciseId": "romanian-deadlift",
+        "lighterLoadNote": null,
         "mechanic": "compound",
         "name": "Romanian Deadlift",
         "pattern": "hinge",
+        "perSide": false,
         "prescription": {
           "high": 6,
           "kind": "reps",
@@ -175,14 +189,19 @@
           "hamstring"
         ],
         "restSec": 180,
-        "sets": 3
+        "sets": 2,
+        "superset": null,
+        "version": "full"
       },
       {
-        "exerciseId": "standing-military-press",
-        "lighterLoadNote": "Use a lighter load you can control (shoulder).",
+        "aim": null,
+        "basis": "New here: start light and log it. The plan builds on what you lift.",
+        "exerciseId": "bent-over-barbell-row",
+        "lighterLoadNote": null,
         "mechanic": "compound",
-        "name": "Standing Military Press",
-        "pattern": "verticalPush",
+        "name": "Bent Over Barbell Row",
+        "pattern": "horizontalPull",
+        "perSide": false,
         "prescription": {
           "high": 6,
           "kind": "reps",
@@ -190,12 +209,61 @@
         },
         "prescriptionRule": "primary",
         "primaryAreas": [
-          "front-deltoids"
+          "upper-back"
         ],
         "restSec": 180,
-        "sets": 3
+        "sets": 3,
+        "superset": null,
+        "version": "full"
+      },
+      {
+        "aim": null,
+        "basis": "New here: start light and log it. The plan builds on what you lift.",
+        "exerciseId": "lying-dumbbell-tricep-extension",
+        "lighterLoadNote": null,
+        "mechanic": "isolation",
+        "name": "Lying Dumbbell Tricep Extension",
+        "pattern": "accessory",
+        "perSide": false,
+        "prescription": {
+          "high": 12,
+          "kind": "reps",
+          "low": 8
+        },
+        "prescriptionRule": "assistance",
+        "primaryAreas": [
+          "triceps"
+        ],
+        "restSec": 60,
+        "sets": 2,
+        "superset": null,
+        "version": "full"
+      },
+      {
+        "aim": null,
+        "basis": "New here: start light and log it. The plan builds on what you lift.",
+        "exerciseId": "barbell-ab-rollout",
+        "lighterLoadNote": null,
+        "mechanic": "compound",
+        "name": "Barbell Ab Rollout",
+        "pattern": "core",
+        "perSide": false,
+        "prescription": {
+          "high": 12,
+          "kind": "reps",
+          "low": 8
+        },
+        "prescriptionRule": "assistance",
+        "primaryAreas": [
+          "abs"
+        ],
+        "restSec": 60,
+        "sets": 3,
+        "superset": null,
+        "version": "full"
       }
     ],
+    "gaps": [],
     "includeWarmup": true,
     "locationId": "gym",
     "locationName": "Example Gym",
@@ -277,13 +345,14 @@
         {
           "candidates": 280,
           "dayType": "fullBody",
-          "lastTrained": "2031-03-12T11:30:03Z",
+          "lastTrained": "2031-03-12T11:30:02Z",
           "setsInWindow": 3
         }
       ],
       "evidence": [
         "https://pmc.ncbi.nlm.nih.gov/articles/PMC12965823/",
-        "https://bjsm.bmj.com/content/57/18/1211",
+        "https://pubmed.ncbi.nlm.nih.gov/41343037/",
+        "https://pubmed.ncbi.nlm.nih.gov/39903375/",
         "https://pubmed.ncbi.nlm.nih.gov/19204579/",
         "https://pubmed.ncbi.nlm.nih.gov/22292516/",
         "https://pmc.ncbi.nlm.nih.gov/articles/PMC7927075/",
@@ -344,6 +413,7 @@
           }
         ],
         "daysPerWeek": 3,
+        "daysUsed": 3,
         "experience": "intermediate",
         "experienceUsed": "intermediate",
         "goal": "strength",
@@ -354,15 +424,11 @@
       },
       "policy": "training-context",
       "restSource": "goal",
-      "split": "fullBody",
-      "volume": {
-        "compoundSets": 3,
-        "exercises": 5,
-        "fromMinutes": 45,
-        "otherSets": 3
-      }
+      "split": "fullBody"
     },
-    "title": "Full body · Example Gym"
+    "suggestion": null,
+    "title": "Full body · Example Gym",
+    "variant": 0
   },
   "zone": "America/Chicago"
 }

@@ -56,13 +56,20 @@
   },
   "version": 2,
   "workout": {
+    "changes": [],
     "dayType": "legs",
+    "easier": null,
+    "estimatedMinutes": 22,
     "exercises": [
       {
+        "aim": null,
+        "basis": "New here: start light and log it. The plan builds on what you lift.",
         "exerciseId": "barbell-squat",
+        "lighterLoadNote": null,
         "mechanic": "compound",
         "name": "Barbell Squat",
         "pattern": "squat",
+        "perSide": false,
         "prescription": {
           "high": 6,
           "kind": "reps",
@@ -73,13 +80,19 @@
           "quadriceps"
         ],
         "restSec": 180,
-        "sets": 3
+        "sets": 3,
+        "superset": null,
+        "version": "full"
       },
       {
+        "aim": null,
+        "basis": "New here: start light and log it. The plan builds on what you lift.",
         "exerciseId": "romanian-deadlift",
+        "lighterLoadNote": null,
         "mechanic": "compound",
         "name": "Romanian Deadlift",
         "pattern": "hinge",
+        "perSide": false,
         "prescription": {
           "high": 6,
           "kind": "reps",
@@ -90,47 +103,19 @@
           "hamstring"
         ],
         "restSec": 180,
-        "sets": 3
+        "sets": 2,
+        "superset": null,
+        "version": "full"
       },
       {
-        "exerciseId": "dumbbell-lunges",
-        "mechanic": "compound",
-        "name": "Dumbbell Lunges",
-        "pattern": "lunge",
-        "prescription": {
-          "high": 6,
-          "kind": "reps",
-          "low": 3
-        },
-        "prescriptionRule": "primary",
-        "primaryAreas": [
-          "quadriceps"
-        ],
-        "restSec": 180,
-        "sets": 3
-      },
-      {
-        "exerciseId": "standing-dumbbell-calf-raise",
-        "mechanic": "isolation",
-        "name": "Standing Dumbbell Calf Raise",
-        "pattern": "accessory",
-        "prescription": {
-          "high": 12,
-          "kind": "reps",
-          "low": 8
-        },
-        "prescriptionRule": "assistance",
-        "primaryAreas": [
-          "calves"
-        ],
-        "restSec": 60,
-        "sets": 3
-      },
-      {
+        "aim": null,
+        "basis": "New here: start light and log it. The plan builds on what you lift.",
         "exerciseId": "barbell-ab-rollout",
+        "lighterLoadNote": null,
         "mechanic": "compound",
         "name": "Barbell Ab Rollout",
         "pattern": "core",
+        "perSide": false,
         "prescription": {
           "high": 12,
           "kind": "reps",
@@ -141,9 +126,12 @@
           "abs"
         ],
         "restSec": 60,
-        "sets": 3
+        "sets": 3,
+        "superset": null,
+        "version": "full"
       }
     ],
+    "gaps": [],
     "includeWarmup": true,
     "locationId": "gym",
     "locationName": "Example Gym",
@@ -231,7 +219,8 @@
       ],
       "evidence": [
         "https://pmc.ncbi.nlm.nih.gov/articles/PMC12965823/",
-        "https://bjsm.bmj.com/content/57/18/1211",
+        "https://pubmed.ncbi.nlm.nih.gov/41343037/",
+        "https://pubmed.ncbi.nlm.nih.gov/39903375/",
         "https://pubmed.ncbi.nlm.nih.gov/19204579/",
         "https://pubmed.ncbi.nlm.nih.gov/22292516/",
         "https://pmc.ncbi.nlm.nih.gov/articles/PMC7927075/",
@@ -292,6 +281,7 @@
           }
         ],
         "daysPerWeek": 3,
+        "daysUsed": 3,
         "experience": "intermediate",
         "experienceUsed": "intermediate",
         "goal": "strength",
@@ -302,15 +292,11 @@
       },
       "policy": "training-context",
       "restSource": "goal",
-      "split": "fullBody",
-      "volume": {
-        "compoundSets": 3,
-        "exercises": 5,
-        "fromMinutes": 45,
-        "otherSets": 3
-      }
+      "split": "fullBody"
     },
-    "title": "Legs · Example Gym"
+    "suggestion": null,
+    "title": "Legs · Example Gym",
+    "variant": 0
   },
   "zone": "America/Chicago"
 }

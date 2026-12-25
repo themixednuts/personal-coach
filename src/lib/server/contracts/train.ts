@@ -135,7 +135,44 @@ export const PlannedExercise = Schema.Struct({
 	}),
 	prescriptionRule: Schema.Literals(['primary', 'assistance', 'unloaded', 'isometric']),
 	restSec: Schema.Number,
-	lighterLoadNote: Schema.optionalKey(Schema.String)
+	lighterLoadNote: text,
+	/** Exercises with the same number are done back to back, resting after the last. */
+	superset: num,
+	/** The reps are for each side. */
+	perSide: Schema.Boolean,
+	/** `lowering`: only the lowering part. `slow`: three seconds down. */
+	version: Schema.Literals(['full', 'lowering', 'slow']),
+	/** What to do in each set; null until something was logged. */
+	aim: Schema.NullOr(
+		Schema.Struct({
+			/** Below zero when a band or a machine helps. */
+			loadLb: num,
+			/** One weight up or down from `loadLb`, when nobody said what that weight is. */
+			step: Schema.NullOr(Schema.Literals(['up', 'down'])),
+			amounts: Schema.Array(Schema.Number)
+		})
+	),
+	/** Why this target, in a sentence with its numbers. */
+	basis: Schema.String
+});
+
+/** Something the plan does differently because of what was logged. */
+export const PlanChange = Schema.Struct({
+	key: Schema.String,
+	kind: Schema.Literals([
+		'heavier',
+		'lighter',
+		'harder',
+		'swap',
+		'easierWeek',
+		'afterBreak',
+		'fewerDays',
+		'gear'
+	]),
+	exerciseId: text,
+	text: Schema.String,
+	/** The owner said no, so the plan is as it was. */
+	refused: Schema.Boolean
 });
 
 /** `GET /v1/fitness/plan/today`: the generated workout and why. */
@@ -146,13 +183,26 @@ export const Workout = Schema.Struct({
 	locationName: Schema.String,
 	minutes: Schema.Number,
 	includeWarmup: Schema.Boolean,
+	/** What the session should take, warm-up included. */
+	estimatedMinutes: Schema.Number,
+	/** Which of the day type's sessions this is, from 0. */
+	variant: Schema.Number,
+	easier: Schema.NullOr(Schema.Literals(['today', 'week'])),
 	exercises: Schema.Array(PlannedExercise),
+	changes: Schema.Array(PlanChange),
+	/** Something to consider. Nothing changes unless the owner takes it. */
+	suggestion: text,
+	/** Muscles nothing at this place trains directly. */
+	gaps: Schema.Array(Schema.Struct({ area: Schema.String, helpedBy: text })),
 	rationale: Schema.Struct({
 		policy: Schema.String,
 		evidence: Schema.Array(Schema.String),
 		inputs: Schema.Struct({
 			goal: Goal,
 			experienceUsed: Experience,
+			daysPerWeek: num,
+			/** Fewer than planned when fewer were trained lately. */
+			daysUsed: Schema.Number,
 			windowDays: Schema.Number,
 			locationSource: Schema.String,
 			minutesSource: Schema.String,
@@ -293,14 +343,14 @@ export const Session = Schema.Struct({
 	/** The time zone it was started in, when that is known. */
 	zone: Schema.optionalKey(Schema.String),
 	workout: Schema.Struct({
-		...Workout.fields,
-		exercises: Schema.Array(
-			Schema.Struct({
-				...PlannedExercise.fields,
-				/** Exercises with the same number are done back to back, resting after the last. */
-				superset: Schema.optionalKey(Schema.Number)
-			})
-		)
+		title: Workout.fields.title,
+		dayType: DayType,
+		locationId: Schema.String,
+		locationName: Schema.String,
+		minutes: Schema.Number,
+		includeWarmup: Schema.Boolean,
+		exercises: Workout.fields.exercises,
+		changes: Workout.fields.changes
 	}),
 	/** Sets logged against this session, grouped by exercise in the workout's order. */
 	logged: Schema.Array(
