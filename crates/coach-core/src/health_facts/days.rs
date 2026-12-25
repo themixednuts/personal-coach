@@ -1,0 +1,842 @@
+//! How a day's facts come out of what Apple Health recorded.
+//!
+//! **One device at a time.** An iPhone and a Watch both count the same steps, and Apple Health has
+//! both. So at any moment only one source counts. The one with the most heart rate readings that
+//! day goes first, because it was worn; then the one that recorded more. Another source only fills
+//! the time the first one has nothing for, and a sample that lies half in such a gap counts half.
+//!
+//! **Days** are the owner's, from midnight to midnight, so one can have 23 or 25 hours. A sample
+//! across midnight is divided between both. Apple Health doesn't say in which time zone something
+//! was measured, so days on a trip are still those at home.
+//!
+//! **Sleep** belongs to the day it ends on. What one source recorded with less than an hour in
+//! between is one sleep, with the time awake in it. Where two sources recorded the same sleep, one
+//! of them tells all of it: the one with stages, unless the other has more than twice as much.
+//! The night is the longest sleep that either reached into midnight to 6:00 or took three hours,
+//! for whoever works nights. The rest are naps. Lying in bed isn't sleep, so a phone that only
+//! knows that says nothing here.
+
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, HashMap},
+};
+
+use jiff::{Timestamp, civil::Date, tz::TimeZone};
+
+use super::{HealthDay, HeartRate, Night, Stages, Usual, UsualRange};
+
+/// Whole days before today that `Usual` is from.
+pub const USUAL_DAYS: usize = 28;
+/// Days with a measure before anything is said to be usual.
+pub const ENOUGH_DAYS: usize = 14;
+
+const HOUR: i64 = 60 * 60;
+/// Samples of one device this close together leave no gap for another device to fill.
+const NO_GAP: i64 = 60;
+/// Time without any record that ends a sleep.
+const SLEEP_ENDS: i64 = HOUR;
+const LONG_SLEEP: i64 = 3 * HOUR;
+/// A heart rate reading counts once for each stretch this long, or a workout, with a reading
+/// every few seconds, would be most of the day's average.
+const BEAT_STRETCH: i64 = 5 * 60;
+
+/// A number for who recorded something, or `None` when Apple Health didn't say.
+pub type Source = Option<i64>;
+
+/// One recorded number. Times are whole seconds since 1970.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sample {
+    pub start: i64,
+    /// `None`: it is of one moment.
+    pub end: Option<i64>,
+    pub thousandths: i64,
+    pub source: Source,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Stage {
+    Awake,
+    /// Asleep, from a device that doesn't tell stages apart.
+    Asleep,
+    Core,
+    Rem,
+    Deep,
+}
+
+impl Stage {
+    /// By the app's word. `None`: it says nothing about being asleep.
+    pub fn from_word(word: &str) -> Option<Self> {
+        match word {
+            "awake" => Some(Self::Awake),
+            "asleep" => Some(Self::Asleep),
+            "core" => Some(Self::Core),
+            "rem" => Some(Self::Rem),
+            "deep" => Some(Self::Deep),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stretch {
+    pub start: i64,
+    pub end: i64,
+    pub stage: Stage,
+    pub source: Source,
+}
+
+/// What was recorded in the days asked for and the day before them, in any order.
+#[derive(Clone, Debug, Default)]
+pub struct Recorded {
+    pub heart_rate: Vec<Sample>,
+    pub resting_heart_rate: Vec<Sample>,
+    pub hrv: Vec<Sample>,
+    pub steps: Vec<Sample>,
+    pub active_energy: Vec<Sample>,
+    pub exercise: Vec<Sample>,
+    pub sleep: Vec<Stretch>,
+}
+
+/// When the newest sample of what is recorded all day long started, of any day.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Newest {
+    pub heart_rate: Option<i64>,
+    pub steps: Option<i64>,
+    pub active_energy: Option<i64>,
+}
+
+struct Bounds {
+    day: Date,
+    start: i64,
+    six: i64,
+    end: i64,
+}
+
+impl Bounds {
+    fn of(day: Date, zone: &TimeZone) -> Option<Self> {
+        let second = |at: jiff::civil::DateTime| {
+            let at = at.to_zoned_datetime(zone.clone()).ok()?;
+            Some(at.timestamp().as_second())
+        };
+        Some(Self {
+            day,
+            start: second(day.at(0, 0, 0, 0))?,
+            six: second(day.at(6, 0, 0, 0))?,
+            end: second(day.tomorrow().ok()?.at(0, 0, 0, 0))?,
+        })
+    }
+}
+
+/// The facts of each day from `first` to `last`.
+pub fn work_out(
+    (first, last): (Date, Date),
+    zone: &TimeZone,
+    now: Timestamp,
+    recorded: &Recorded,
+    newest: Newest,
+) -> Vec<HealthDay> {
+    let bounds: Vec<Bounds> = first
+        .series(jiff::Span::new().days(1))
+        .take_while(|day| *day <= last)
+        .filter_map(|day| Bounds::of(day, zone))
+        .collect();
+    let now = now.as_second();
+    let beats = by_middle(&recorded.heart_rate, &bounds);
+    let resting = by_middle(&recorded.resting_heart_rate, &bounds);
+    let hrv = by_middle(&recorded.hrv, &bounds);
+    let steps = divided(&recorded.steps, &bounds);
+    let energy = divided(&recorded.active_energy, &bounds);
+    let exercise = divided(&recorded.exercise, &bounds);
+    let sleeps = sleeps(&recorded.sleep);
+    bounds
+        .iter()
+        .enumerate()
+        .map(|(at, bounds)| {
+            let worn = Worn::on(&beats[at]);
+            let ended_before = |newest: Option<i64>| newest.is_none_or(|at| at < bounds.end);
+            let partial = now < bounds.end
+                || [newest.heart_rate, newest.steps, newest.active_energy]
+                    .into_iter()
+                    .all(ended_before)
+                || (!beats[at].is_empty() && ended_before(newest.heart_rate))
+                || (!steps[at].is_empty() && ended_before(newest.steps))
+                || (!energy[at].is_empty() && ended_before(newest.active_energy));
+            HealthDay {
+                day: bounds.day,
+                partial,
+                sleep: night(&sleeps, bounds, now),
+                resting_bpm: worn.of(&resting[at]).and_then(|mine| {
+                    // Apple Health works it out again as the day goes on.
+                    let last = mine.max_by_key(|one| (one.end.unwrap_or(one.start), one.start))?;
+                    whole(last.thousandths)
+                }),
+                hrv_ms: worn
+                    .of(&hrv[at])
+                    .and_then(|mine| average(mine.map(|one| one.thousandths)))
+                    .and_then(whole),
+                steps: worn.total(&steps[at]).and_then(whole),
+                active_kcal: worn.total(&energy[at]).and_then(whole),
+                exercise_min: worn.total(&exercise[at]).and_then(whole),
+                heart_rate: heart_rate(&beats[at]),
+            }
+        })
+        .collect()
+}
+
+/// What is usual, from days like those before today.
+pub fn usual(days: &[HealthDay]) -> Usual {
+    let range = |measure: fn(&HealthDay) -> Option<u32>| {
+        let whole_days = days.iter().filter(|day| !day.partial);
+        let mut values: Vec<u32> = whole_days.filter_map(measure).collect();
+        if values.len() < ENOUGH_DAYS {
+            return None;
+        }
+        values.sort_unstable();
+        Some(UsualRange {
+            low: quarter(&values, 1)?,
+            middle: quarter(&values, 2)?,
+            high: quarter(&values, 3)?,
+            days: u32::try_from(values.len()).ok()?,
+        })
+    };
+    Usual {
+        asleep_min: range(|day| day.sleep.as_ref().map(|night| night.asleep_min)),
+        resting_bpm: range(|day| day.resting_bpm),
+        hrv_ms: range(|day| day.hrv_ms),
+        steps: range(|day| day.steps),
+        active_kcal: range(|day| day.active_kcal),
+        exercise_min: range(|day| day.exercise_min),
+    }
+}
+
+/// The value `quarters` quarters of the way through sorted values.
+fn quarter(sorted: &[u32], quarters: usize) -> Option<u32> {
+    let place = quarters * (sorted.len() - 1);
+    let below = u64::from(sorted[place / 4]);
+    let above = u64::from(sorted[place.div_ceil(4)]);
+    let part = (place % 4) as u64;
+    u32::try_from((below * (4 - part) + above * part + 2) / 4).ok()
+}
+
+// ---- Numbers ----
+
+fn whole(thousandths: i64) -> Option<u32> {
+    u32::try_from((thousandths + 500) / 1000).ok()
+}
+
+fn average(values: impl Iterator<Item = i64>) -> Option<i64> {
+    let (sum, count) = values.fold((0, 0), |(sum, count), value| (sum + value, count + 1));
+    (count > 0).then(|| (sum + count / 2) / count)
+}
+
+/// The day a moment is in.
+fn day_of(second: i64, bounds: &[Bounds]) -> Option<usize> {
+    let after = bounds.partition_point(|day| day.start <= second);
+    let at = after.checked_sub(1)?;
+    (second < bounds[at].end).then_some(at)
+}
+
+/// Each sample on the day its middle is in. One that stands for a day may start a little before it.
+fn by_middle(samples: &[Sample], bounds: &[Bounds]) -> Vec<Vec<Sample>> {
+    let mut days = vec![Vec::new(); bounds.len()];
+    for sample in samples {
+        let middle = sample.start + sample.end.map_or(0, |end| (end - sample.start) / 2);
+        if let Some(at) = day_of(middle, bounds) {
+            days[at].push(*sample);
+        }
+    }
+    days
+}
+
+/// Each sample on its day, or divided between the days it lies in by the time in each.
+fn divided(samples: &[Sample], bounds: &[Bounds]) -> Vec<Vec<Sample>> {
+    let mut days = vec![Vec::new(); bounds.len()];
+    for sample in samples {
+        let Some(end) = sample.end else {
+            if let Some(at) = day_of(sample.start, bounds) {
+                days[at].push(*sample);
+            }
+            continue;
+        };
+        let first = bounds.partition_point(|day| day.end <= sample.start);
+        for (at, day) in bounds.iter().enumerate().skip(first) {
+            if day.start >= end {
+                break;
+            }
+            let (from, to) = (sample.start.max(day.start), end.min(day.end));
+            days[at].push(Sample {
+                start: from,
+                end: Some(to),
+                thousandths: sample.thousandths * (to - from) / (end - sample.start),
+                source: sample.source,
+            });
+        }
+    }
+    days
+}
+
+/// How many heart rate readings each source has on a day: the most means it was worn.
+struct Worn(HashMap<Source, usize>);
+
+impl Worn {
+    fn on(beats: &[Sample]) -> Self {
+        let mut count = HashMap::new();
+        for beat in beats {
+            *count.entry(beat.source).or_default() += 1;
+        }
+        Self(count)
+    }
+
+    /// The sources of these samples, the one to go by first.
+    fn order(&self, samples: &[Sample]) -> Vec<Source> {
+        let mut totals: BTreeMap<Source, i64> = BTreeMap::new();
+        for sample in samples {
+            *totals.entry(sample.source).or_default() += sample.thousandths;
+        }
+        let mut order: Vec<(Source, i64)> = totals.into_iter().collect();
+        order.sort_by_key(|(source, total)| Reverse((self.0.get(source).copied(), *total)));
+        order.into_iter().map(|(source, _)| source).collect()
+    }
+
+    /// The samples of the source to go by.
+    fn of(&self, samples: &[Sample]) -> Option<impl Iterator<Item = Sample>> {
+        let source = *self.order(samples).first()?;
+        Some(
+            samples
+                .iter()
+                .copied()
+                .filter(move |one| one.source == source),
+        )
+    }
+
+    /// The sum of a day, each moment from one source.
+    fn total(&self, samples: &[Sample]) -> Option<i64> {
+        let mut sum = 0;
+        let mut taken: Vec<(i64, i64)> = Vec::new();
+        for source in self.order(samples) {
+            let mut spans = Vec::new();
+            for one in samples.iter().filter(|one| one.source == source) {
+                let end = one.end.unwrap_or(one.start);
+                sum += if end > one.start {
+                    one.thousandths * free(&taken, one.start, end) / (end - one.start)
+                } else if is_taken(&taken, one.start) {
+                    0
+                } else {
+                    one.thousandths
+                };
+                spans.push((one.start, end));
+            }
+            taken = joined(taken, joined(spans, Vec::new(), NO_GAP), 0);
+        }
+        (!samples.is_empty()).then_some(sum)
+    }
+}
+
+/// Both lists as one, in order. Spans with no more than `gap` in between become one.
+fn joined(mut spans: Vec<(i64, i64)>, more: Vec<(i64, i64)>, gap: i64) -> Vec<(i64, i64)> {
+    spans.extend(more);
+    spans.sort_unstable();
+    let mut all: Vec<(i64, i64)> = Vec::with_capacity(spans.len());
+    for (start, end) in spans {
+        match all.last_mut() {
+            Some(last) if start - last.1 <= gap => last.1 = last.1.max(end),
+            _ => all.push((start, end)),
+        }
+    }
+    all
+}
+
+/// How many seconds of a span are in none of `taken`.
+fn free(taken: &[(i64, i64)], start: i64, end: i64) -> i64 {
+    let first = taken.partition_point(|span| span.1 <= start);
+    let shared: i64 = taken[first..]
+        .iter()
+        .take_while(|span| span.0 < end)
+        .map(|span| span.1.min(end) - span.0.max(start))
+        .sum();
+    end - start - shared
+}
+
+fn is_taken(taken: &[(i64, i64)], at: i64) -> bool {
+    let first = taken.partition_point(|span| span.1 < at);
+    taken.get(first).is_some_and(|span| span.0 <= at)
+}
+
+fn heart_rate(beats: &[Sample]) -> Option<HeartRate> {
+    let mut stretches: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+    for beat in beats {
+        let stretch = beat.start.div_euclid(BEAT_STRETCH);
+        stretches.entry(stretch).or_default().push(beat.thousandths);
+    }
+    let values = || beats.iter().map(|beat| beat.thousandths);
+    let of_stretches = stretches
+        .into_values()
+        .filter_map(|values| average(values.into_iter()));
+    Some(HeartRate {
+        lowest: whole(values().min()?)?,
+        average: whole(average(of_stretches)?)?,
+        highest: whole(values().max()?)?,
+    })
+}
+
+// ---- Sleep ----
+
+/// One sleep as one source recorded it, from falling asleep to waking up. In seconds.
+#[derive(Clone, Copy, Debug)]
+struct Sleep {
+    fell_asleep: i64,
+    woke: i64,
+    asleep: i64,
+    awake: i64,
+    core: i64,
+    rem: i64,
+    deep: i64,
+}
+
+impl Sleep {
+    /// `stretches` in order.
+    fn of(stretches: &[Stretch]) -> Option<Self> {
+        let mut edges: Vec<i64> = stretches
+            .iter()
+            .flat_map(|one| [one.start, one.end])
+            .collect();
+        edges.sort_unstable();
+        edges.dedup();
+        // Where a source says two things of the same moment, it counts once.
+        let parts: Vec<(i64, i64, Stage)> = edges
+            .windows(2)
+            .filter_map(|edge| {
+                let (from, to) = (edge[0], edge[1]);
+                let there = stretches
+                    .iter()
+                    .filter(|one| one.start <= from && one.end >= to);
+                Some((from, to, there.map(|one| one.stage).max()?))
+            })
+            .collect();
+        let is_sleep = |part: &&(i64, i64, Stage)| part.2 != Stage::Awake;
+        let fell_asleep = parts.iter().find(is_sleep)?.0;
+        let woke = parts.iter().rev().find(is_sleep)?.1;
+        let time = |stage: Stage| -> i64 {
+            parts
+                .iter()
+                .filter(|part| part.2 == stage && part.0 >= fell_asleep && part.1 <= woke)
+                .map(|part| part.1 - part.0)
+                .sum()
+        };
+        let (core, rem, deep) = (time(Stage::Core), time(Stage::Rem), time(Stage::Deep));
+        Some(Self {
+            fell_asleep,
+            woke,
+            asleep: core + rem + deep + time(Stage::Asleep),
+            awake: time(Stage::Awake),
+            core,
+            rem,
+            deep,
+        })
+    }
+
+    fn has_stages(&self) -> bool {
+        self.asleep == self.core + self.rem + self.deep
+    }
+
+    fn weight(&self) -> i64 {
+        self.asleep * if self.has_stages() { 2 } else { 1 }
+    }
+}
+
+/// Every sleep once, by the source that tells most about it.
+fn sleeps(stretches: &[Stretch]) -> Vec<Sleep> {
+    let mut sources: BTreeMap<Source, Vec<Stretch>> = BTreeMap::new();
+    for stretch in stretches.iter().filter(|one| one.end > one.start) {
+        sources.entry(stretch.source).or_default().push(*stretch);
+    }
+    let mut found = Vec::new();
+    for mut mine in sources.into_values() {
+        mine.sort_unstable_by_key(|one| (one.start, one.end));
+        let mut until = i64::MIN;
+        let apart = mine.chunk_by(|before, next| {
+            until = until.max(before.end);
+            next.start - until < SLEEP_ENDS
+        });
+        found.extend(apart.filter_map(Sleep::of));
+    }
+    found.sort_by_key(|sleep| Reverse(sleep.weight()));
+    let mut once: Vec<Sleep> = Vec::new();
+    for sleep in found {
+        let is_new =
+            |other: &Sleep| sleep.woke <= other.fell_asleep || other.woke <= sleep.fell_asleep;
+        if once.iter().all(is_new) {
+            once.push(sleep);
+        }
+    }
+    once
+}
+
+/// The night that ended on this day. One that ended less than an hour ago may go on, so it isn't
+/// told yet.
+fn night(sleeps: &[Sleep], day: &Bounds, now: i64) -> Option<Night> {
+    let ended_here = || {
+        sleeps.iter().filter(|sleep| {
+            sleep.woke > day.start && sleep.woke <= day.end && sleep.woke + SLEEP_ENDS <= now
+        })
+    };
+    let night = ended_here()
+        .filter(|sleep| sleep.fell_asleep < day.six || sleep.asleep >= LONG_SLEEP)
+        .max_by_key(|sleep| (sleep.asleep, sleep.woke))?;
+    let all: i64 = ended_here().map(|sleep| sleep.asleep).sum();
+    let minutes = |seconds: i64| u32::try_from((seconds + 30) / 60).unwrap_or(0);
+    Some(Night {
+        fell_asleep_at: Timestamp::from_second(night.fell_asleep).ok()?,
+        woke_at: Timestamp::from_second(night.woke).ok()?,
+        asleep_min: minutes(night.asleep),
+        stages: night.has_stages().then(|| Stages {
+            core_min: minutes(night.core),
+            deep_min: minutes(night.deep),
+            rem_min: minutes(night.rem),
+            awake_min: minutes(night.awake),
+        }),
+        nap_min: minutes(all - night.asleep),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WATCH: Source = Some(1);
+    const PHONE: Source = Some(2);
+
+    fn zone() -> TimeZone {
+        TimeZone::get("America/Chicago").unwrap()
+    }
+
+    fn day(text: &str) -> Date {
+        text.parse().unwrap()
+    }
+
+    /// Local time, "2026-12-20 07:30".
+    fn at(text: &str) -> i64 {
+        let local: jiff::civil::DateTime = text.parse().unwrap();
+        local
+            .to_zoned_datetime(zone())
+            .unwrap()
+            .timestamp()
+            .as_second()
+    }
+
+    fn sample(start: &str, minutes: i64, value: i64, source: Source) -> Sample {
+        let start = at(start);
+        Sample {
+            start,
+            end: (minutes > 0).then_some(start + minutes * 60),
+            thousandths: value * 1000,
+            source,
+        }
+    }
+
+    fn slept(start: &str, end: &str, stage: Stage, source: Source) -> Stretch {
+        Stretch {
+            start: at(start),
+            end: at(end),
+            stage,
+            source,
+        }
+    }
+
+    /// Everything has arrived, and it is years later.
+    fn facts(first: &str, last: &str, recorded: &Recorded) -> Vec<HealthDay> {
+        let later = Some(at("2030-01-01 00:00"));
+        let newest = Newest {
+            heart_rate: later,
+            steps: later,
+            active_energy: later,
+        };
+        let now = Timestamp::from_second(at("2030-01-01 00:00")).unwrap();
+        work_out((day(first), day(last)), &zone(), now, recorded, newest)
+    }
+
+    fn one(recorded: &Recorded) -> HealthDay {
+        facts("2026-12-20", "2026-12-20", recorded).remove(0)
+    }
+
+    #[test]
+    fn a_day_without_records_is_there_and_empty() {
+        let days = facts("2026-12-19", "2026-12-21", &Recorded::default());
+        assert_eq!(days.len(), 3);
+        for day in days {
+            let nothing = (day.sleep, day.resting_bpm, day.hrv_ms, day.heart_rate);
+            assert_eq!(nothing, (None, None, None, None));
+            let none = (day.steps, day.active_kcal, day.exercise_min, day.partial);
+            assert_eq!(none, (None, None, None, false));
+        }
+    }
+
+    #[test]
+    fn steps_that_a_watch_and_a_phone_both_counted_count_once() {
+        let mut recorded = Recorded {
+            heart_rate: vec![sample("2026-12-20 10:00", 0, 90, WATCH)],
+            steps: vec![
+                sample("2026-12-20 10:00", 10, 900, WATCH),
+                // The same walk, counted a little differently.
+                sample("2026-12-20 10:00", 10, 1000, PHONE),
+                // Half of it while the Watch has nothing.
+                sample("2026-12-20 10:05", 10, 600, PHONE),
+                // Without the Watch.
+                sample("2026-12-20 18:00", 20, 2000, PHONE),
+                sample("2026-12-20 10:05", 0, 7, PHONE),
+                sample("2026-12-20 12:00", 0, 5, PHONE),
+            ],
+            ..Recorded::default()
+        };
+        assert_eq!(one(&recorded).steps, Some(900 + 300 + 2000 + 5));
+        // The order they arrived in changes nothing.
+        recorded.steps.reverse();
+        assert_eq!(one(&recorded).steps, Some(900 + 300 + 2000 + 5));
+        // Nobody wore anything: the phone counted more, so it goes first.
+        recorded.heart_rate.clear();
+        assert_eq!(one(&recorded).steps, Some(1000 + 600 + 2000 + 7 + 5));
+    }
+
+    #[test]
+    fn a_short_pause_of_the_watch_is_not_a_gap_for_the_phone() {
+        let recorded = Recorded {
+            heart_rate: vec![sample("2026-12-20 10:00", 0, 90, WATCH)],
+            active_energy: vec![
+                sample("2026-12-20 10:00", 4, 30, WATCH),
+                sample("2026-12-20 10:05", 5, 40, WATCH),
+                sample("2026-12-20 10:00", 10, 100, PHONE),
+            ],
+            ..Recorded::default()
+        };
+        assert_eq!(one(&recorded).active_kcal, Some(70));
+    }
+
+    #[test]
+    fn a_sample_across_midnight_is_divided() {
+        let recorded = Recorded {
+            steps: vec![sample("2026-12-20 23:50", 30, 300, WATCH)],
+            ..Recorded::default()
+        };
+        let days = facts("2026-12-19", "2026-12-21", &recorded);
+        let steps: Vec<_> = days.iter().map(|day| day.steps).collect();
+        assert_eq!(steps, [None, Some(100), Some(200)]);
+        // And when only the second day is asked for.
+        let days = facts("2026-12-21", "2026-12-21", &recorded);
+        assert_eq!(days[0].steps, Some(200));
+    }
+
+    #[test]
+    fn days_are_as_long_as_the_clocks_make_them() {
+        let hourly = |first: &str, hours: i64| Recorded {
+            exercise: (0..hours)
+                .map(|hour| Sample {
+                    start: at(first) + hour * HOUR,
+                    end: Some(at(first) + hour * HOUR + 60),
+                    thousandths: 1000,
+                    source: WATCH,
+                })
+                .collect(),
+            ..Recorded::default()
+        };
+        // Clocks go forward on March 8 and back on November 1.
+        let spring = facts("2026-03-07", "2026-03-09", &hourly("2026-03-07 00:00", 72));
+        let minutes: Vec<_> = spring.iter().map(|day| day.exercise_min).collect();
+        assert_eq!(minutes, [Some(24), Some(23), Some(24)]);
+        let fall = facts("2026-10-31", "2026-11-02", &hourly("2026-10-31 00:00", 72));
+        let minutes: Vec<_> = fall.iter().map(|day| day.exercise_min).collect();
+        assert_eq!(minutes, [Some(24), Some(25), Some(23)]);
+        // The night the clocks go back is an hour longer than it looks.
+        let recorded = Recorded {
+            sleep: vec![slept(
+                "2026-10-31 23:00",
+                "2026-11-01 07:00",
+                Stage::Core,
+                WATCH,
+            )],
+            ..Recorded::default()
+        };
+        let day = facts("2026-11-01", "2026-11-01", &recorded).remove(0);
+        assert_eq!(day.sleep.unwrap().asleep_min, 9 * 60);
+    }
+
+    #[test]
+    fn a_night_belongs_to_the_morning_and_has_its_stages() {
+        let recorded = Recorded {
+            sleep: vec![
+                // The Watch, with time awake at both ends and in the middle.
+                slept("2026-12-19 22:50", "2026-12-19 23:00", Stage::Awake, WATCH),
+                slept("2026-12-19 23:00", "2026-12-20 02:00", Stage::Core, WATCH),
+                slept("2026-12-20 02:00", "2026-12-20 03:00", Stage::Deep, WATCH),
+                slept("2026-12-20 03:00", "2026-12-20 03:20", Stage::Awake, WATCH),
+                slept("2026-12-20 03:20", "2026-12-20 04:50", Stage::Rem, WATCH),
+                slept("2026-12-20 05:30", "2026-12-20 06:30", Stage::Core, WATCH),
+                slept("2026-12-20 06:30", "2026-12-20 06:40", Stage::Awake, WATCH),
+                // An app that takes all the time in bed for sleep.
+                slept("2026-12-19 22:30", "2026-12-20 07:00", Stage::Asleep, PHONE),
+                // A nap both have.
+                slept("2026-12-20 14:00", "2026-12-20 14:40", Stage::Core, WATCH),
+                slept("2026-12-20 14:05", "2026-12-20 14:45", Stage::Asleep, PHONE),
+            ],
+            ..Recorded::default()
+        };
+        let days = facts("2026-12-19", "2026-12-21", &recorded);
+        assert_eq!((&days[0].sleep, &days[2].sleep), (&None, &None));
+        let night = days[1].sleep.clone().unwrap();
+        assert_eq!(night.fell_asleep_at.as_second(), at("2026-12-19 23:00"));
+        assert_eq!(night.woke_at.as_second(), at("2026-12-20 06:30"));
+        assert_eq!((night.asleep_min, night.nap_min), (390, 40));
+        let stages = Stages {
+            core_min: 240,
+            deep_min: 60,
+            rem_min: 90,
+            awake_min: 20,
+        };
+        assert_eq!(night.stages, Some(stages));
+    }
+
+    #[test]
+    fn a_watch_worn_for_an_hour_does_not_hide_the_night() {
+        let recorded = Recorded {
+            sleep: vec![
+                slept("2026-12-19 23:00", "2026-12-20 00:00", Stage::Core, WATCH),
+                slept("2026-12-19 23:00", "2026-12-20 07:00", Stage::Asleep, PHONE),
+            ],
+            ..Recorded::default()
+        };
+        let night = one(&recorded).sleep.unwrap();
+        assert_eq!((night.asleep_min, night.stages), (480, None));
+    }
+
+    #[test]
+    fn a_nap_is_not_a_night_and_a_day_worker_still_has_one() {
+        let nap = |from: &str, to: &str| {
+            one(&Recorded {
+                sleep: vec![slept(from, to, Stage::Asleep, WATCH)],
+                ..Recorded::default()
+            })
+            .sleep
+            .map(|night| night.asleep_min)
+        };
+        assert_eq!(nap("2026-12-20 15:00", "2026-12-20 16:00"), None);
+        assert_eq!(nap("2026-12-20 09:00", "2026-12-20 15:00"), Some(360));
+        // A short night is a night.
+        assert_eq!(nap("2026-12-20 04:00", "2026-12-20 06:00"), Some(120));
+    }
+
+    #[test]
+    fn a_night_that_may_go_on_is_not_told_yet() {
+        let recorded = Recorded {
+            sleep: vec![slept(
+                "2026-12-19 23:00",
+                "2026-12-20 06:00",
+                Stage::Core,
+                WATCH,
+            )],
+            ..Recorded::default()
+        };
+        let night_at = |now: &str| {
+            let now = Timestamp::from_second(at(now)).unwrap();
+            let days = (day("2026-12-20"), day("2026-12-20"));
+            let mut found = work_out(days, &zone(), now, &recorded, Newest::default());
+            found.remove(0).sleep
+        };
+        assert_eq!(night_at("2026-12-20 06:30"), None);
+        assert_eq!(night_at("2026-12-20 07:00").unwrap().asleep_min, 420);
+    }
+
+    #[test]
+    fn a_workout_is_not_most_of_the_average_heart_rate() {
+        let mut beats: Vec<Sample> = (0..12)
+            .map(|hour| sample(&format!("2026-12-20 {:02}:00", hour + 6), 0, 60, WATCH))
+            .collect();
+        // Every five seconds for five minutes.
+        beats.extend((0..60).map(|n| Sample {
+            start: at("2026-12-20 19:00") + n * 5,
+            ..sample("2026-12-20 19:00", 0, 150, WATCH)
+        }));
+        let facts = one(&Recorded {
+            heart_rate: beats,
+            ..Recorded::default()
+        });
+        let expected = HeartRate {
+            lowest: 60,
+            average: 67,
+            highest: 150,
+        };
+        assert_eq!(facts.heart_rate, Some(expected));
+    }
+
+    #[test]
+    fn resting_heart_rate_is_the_latest_and_variability_the_average_of_what_was_worn() {
+        let facts = one(&Recorded {
+            heart_rate: vec![sample("2026-12-20 10:00", 0, 90, WATCH)],
+            resting_heart_rate: vec![
+                sample("2026-12-20 00:00", 23 * 60, 54, WATCH),
+                sample("2026-12-20 00:00", 12 * 60, 57, WATCH),
+                sample("2026-12-20 00:00", 24 * 60, 61, PHONE),
+            ],
+            hrv: vec![
+                sample("2026-12-20 02:00", 1, 40, WATCH),
+                sample("2026-12-20 05:00", 1, 51, WATCH),
+                sample("2026-12-20 05:00", 1, 90, PHONE),
+            ],
+            ..Recorded::default()
+        });
+        assert_eq!((facts.resting_bpm, facts.hrv_ms), (Some(54), Some(46)));
+    }
+
+    #[test]
+    fn a_day_is_partial_until_something_later_has_arrived() {
+        let recorded = Recorded {
+            heart_rate: vec![sample("2026-12-19 10:00", 0, 90, WATCH)],
+            steps: vec![
+                sample("2026-12-18 10:00", 5, 90, WATCH),
+                sample("2026-12-19 10:00", 5, 90, WATCH),
+            ],
+            ..Recorded::default()
+        };
+        let partial = |heart_rate: &str, steps: &str| -> Vec<bool> {
+            let newest = Newest {
+                heart_rate: Some(at(heart_rate)),
+                steps: Some(at(steps)),
+                active_energy: None,
+            };
+            let now = Timestamp::from_second(at("2026-12-20 12:00")).unwrap();
+            let days = (day("2026-12-18"), day("2026-12-20"));
+            work_out(days, &zone(), now, &recorded, newest)
+                .iter()
+                .map(|day| day.partial)
+                .collect()
+        };
+        let whole = partial("2026-12-20 08:00", "2026-12-20 08:00");
+        assert_eq!(whole, [false, false, true]);
+        // Heart rate went on, but the phone hasn't sent yesterday's other steps.
+        let behind = partial("2026-12-20 08:00", "2026-12-19 10:00");
+        assert_eq!(behind, [false, true, true]);
+        // Nothing at all since the 19th.
+        let stopped = partial("2026-12-19 10:00", "2026-12-19 10:00");
+        assert_eq!(stopped, [false, true, true]);
+    }
+
+    #[test]
+    fn usual_needs_two_weeks_and_leaves_partial_days_out() {
+        let mut days = facts("2026-12-01", "2026-12-14", &Recorded::default());
+        for (steps, day) in (1..).zip(&mut days) {
+            day.steps = Some(steps * 1000);
+        }
+        let steps = UsualRange {
+            low: 4250,
+            middle: 7500,
+            high: 10_750,
+            days: 14,
+        };
+        let expected = Usual {
+            steps: Some(steps),
+            ..Usual::default()
+        };
+        assert_eq!(usual(&days), expected);
+        days[3].partial = true;
+        assert_eq!(usual(&days), Usual::default());
+        assert_eq!(usual(&[]), Usual::default());
+    }
+}

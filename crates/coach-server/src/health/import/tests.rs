@@ -1016,3 +1016,122 @@ fn what_was_dropped_before_is_asked_for_until_it_comes_again() {
         assert_eq!(send_again().await, false);
     });
 }
+
+#[test]
+fn what_arrives_becomes_the_facts_of_each_day() {
+    on_a_big_stack(|| async {
+        let zone = jiff::tz::TimeZone::get("America/Chicago").unwrap();
+        let now = "2026-12-20T18:00:00Z".parse().unwrap();
+        crate::clock::held::set(Some((now, zone)));
+        let world = world("app-facts").await;
+        let key = world.header().await;
+        let facts = async |days: usize| {
+            let (status, facts) = world
+                .owner("GET", &format!("/v1/health/facts?days={days}"), None)
+                .await;
+            assert_eq!(status, 200, "{facts}");
+            facts
+        };
+        let empty = facts(3).await;
+        let days: Vec<_> = empty["days"].as_array().unwrap().iter().collect();
+        assert_eq!(days.len(), 3);
+        assert_eq!(days[2]["day"], "2026-12-20");
+        assert!(
+            days.iter()
+                .all(|day| day["steps"].is_null() && day["sleep"].is_null())
+        );
+        assert!(empty["usual"]["steps"].is_null());
+
+        let beat = |n: usize, at: &str, qty: u32| json!({ "id": uuid(n), "date": at, "qty": qty, "source": "Watch" });
+        world
+            .page(
+                &key,
+                &app_metric(
+                    "heart_rate",
+                    "count/min",
+                    vec![
+                        beat(1, "2026-12-19T16:00:00Z", 60),
+                        beat(2, "2026-12-20T16:00:00Z", 80),
+                    ],
+                ),
+            )
+            .await;
+        // Two devices on the same walk, at 23:00 of the 18th where the owner lives.
+        let steps = |n: usize, at: &str, end: &str, qty: u32, source: &str| json!({ "id": uuid(n), "date": at, "end": end, "qty": qty, "source": source });
+        world
+            .page(
+                &key,
+                &app_metric(
+                    "step_count",
+                    "count",
+                    vec![
+                        steps(
+                            3,
+                            "2026-12-19T05:00:00Z",
+                            "2026-12-19T05:10:00Z",
+                            900,
+                            "Watch",
+                        ),
+                        steps(
+                            4,
+                            "2026-12-19T05:00:00Z",
+                            "2026-12-19T05:10:00Z",
+                            1000,
+                            "iPhone",
+                        ),
+                        steps(
+                            5,
+                            "2026-12-19T15:00:00Z",
+                            "2026-12-19T15:10:00Z",
+                            700,
+                            "Watch",
+                        ),
+                        steps(
+                            6,
+                            "2026-12-19T15:05:00Z",
+                            "2026-12-19T15:15:00Z",
+                            600,
+                            "iPhone",
+                        ),
+                        steps(
+                            7,
+                            "2026-12-20T15:00:00Z",
+                            "2026-12-20T15:10:00Z",
+                            50,
+                            "Watch",
+                        ),
+                    ],
+                ),
+            )
+            .await;
+        let mut night = page();
+        night["sleep"] = json!([
+            { "id": uuid(8), "start": "2026-12-20T05:00:00Z", "end": "2026-12-20T12:00:00Z", "stage": "core", "source": "Watch" },
+            { "id": uuid(9), "start": "2026-12-20T04:30:00Z", "end": "2026-12-20T13:00:00Z", "stage": "inBed", "source": "iPhone" },
+        ]);
+        world.page(&key, &night).await;
+        let found = facts(3).await;
+        let row = |day: usize| {
+            let day = &found["days"][day];
+            (day["steps"].clone(), day["partial"].clone())
+        };
+        // Nobody wore the Watch on the 18th, as far as is known: the phone counted more.
+        assert_eq!(row(0), (json!(1000), json!(false)));
+        assert_eq!(row(1), (json!(700 + 300), json!(false)));
+        assert_eq!(row(2), (json!(50), json!(true)));
+        assert_eq!(found["days"][2]["sleep"]["asleepMin"], 420);
+        assert_eq!(
+            found["days"][1]["heartRate"],
+            json!({ "lowest": 60, "average": 60, "highest": 60 })
+        );
+
+        // What Apple Health deletes is gone from the day too.
+        world.page(&key, &gone("step_count", &[&uuid(6)])).await;
+        assert_eq!(facts(3).await["days"][1]["steps"], 700);
+        for days in ["0", "401", "many"] {
+            let path = format!("/v1/health/facts?days={days}");
+            assert!(world.owner("GET", &path, None).await.0 >= 400);
+        }
+        crate::clock::held::set(None);
+    });
+}

@@ -7,6 +7,8 @@
 use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 
+pub mod days;
+
 /// The latest days, and what is usual for this owner.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,15 +25,18 @@ pub struct HealthFacts {
 pub struct HealthDay {
     pub day: Date,
     /// Its totals can still grow: it is today, or the phone hasn't sent all of it yet. Don't
-    /// compare them with `Usual`.
+    /// compare them with `Usual`. Its night is over, so that can be compared.
     pub partial: bool,
-    /// The night that ended on this day.
+    /// The night that ended on this day. `None` also when only a nap was recorded.
     pub sleep: Option<Night>,
+    /// As Apple Health works it out, the latest of the day.
     pub resting_bpm: Option<u32>,
     /// Heart rate variability (SDNN), the average of the day.
     pub hrv_ms: Option<u32>,
+    /// Counted once where an iPhone and a Watch both recorded them, like the next two.
     pub steps: Option<u32>,
     pub active_kcal: Option<u32>,
+    /// Apple Health records nothing on a day without exercise, so that is `None` too.
     pub exercise_min: Option<u32>,
     pub heart_rate: Option<HeartRate>,
 }
@@ -62,6 +67,7 @@ pub struct Stages {
 #[serde(rename_all = "camelCase")]
 pub struct HeartRate {
     pub lowest: u32,
+    /// Over the day, so a workout with a reading every few seconds doesn't outweigh the rest.
     pub average: u32,
     pub highest: u32,
 }
