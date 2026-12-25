@@ -522,6 +522,7 @@ async fn collect() -> Fixtures {
 async fn unset(world: &World) {
     for (name, path) in [
         ("goals-unset.json", "/v1/goals"),
+        ("setup-unset.json", "/v1/setup"),
         ("body-weight-none.json", "/v1/body/weight"),
         ("health-status-unlinked.json", "/v1/health/status"),
         ("preferences-unset.json", "/v1/preferences"),
@@ -865,6 +866,14 @@ async fn training(world: &World) {
     world
         .keep("fitness-plan.json", 200, "/v1/fitness/plan")
         .await;
+    world
+        .send(
+            "POST",
+            "/v1/setup/marks",
+            json!({ "marks": { "cuisines": "dismissed", "foodTargets": "skipped" } }),
+        )
+        .await;
+    world.keep("setup.json", 200, "/v1/setup").await;
 
     // A finished workout this morning, and one in progress at noon.
     at("2031-03-12T06:30:00");

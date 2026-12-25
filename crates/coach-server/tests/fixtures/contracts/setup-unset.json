@@ -1,0 +1,81 @@
+{
+  "questions": [
+    {
+      "gear": null,
+      "id": "place",
+      "place": null,
+      "state": "open",
+      "topic": "place"
+    },
+    {
+      "gear": null,
+      "id": "goal",
+      "place": null,
+      "state": "open",
+      "topic": "goal"
+    },
+    {
+      "gear": null,
+      "id": "loseFat",
+      "place": null,
+      "state": "open",
+      "topic": "loseFat"
+    },
+    {
+      "gear": null,
+      "id": "days",
+      "place": null,
+      "state": "open",
+      "topic": "days"
+    },
+    {
+      "gear": null,
+      "id": "length",
+      "place": null,
+      "state": "open",
+      "topic": "length"
+    },
+    {
+      "gear": null,
+      "id": "experience",
+      "place": null,
+      "state": "open",
+      "topic": "experience"
+    },
+    {
+      "gear": null,
+      "id": "pushUps",
+      "place": null,
+      "state": "open",
+      "topic": "pushUps"
+    },
+    {
+      "gear": null,
+      "id": "limits",
+      "place": null,
+      "state": "open",
+      "topic": "limits"
+    },
+    {
+      "gear": null,
+      "id": "avoidFoods",
+      "place": null,
+      "state": "open",
+      "topic": "avoidFoods"
+    },
+    {
+      "gear": null,
+      "id": "cuisines",
+      "place": null,
+      "state": "open",
+      "topic": "cuisines"
+    },
+    {
+      "gear": null,
+      "id": "foodTargets",
+      "place": null,
+      "state": "open",
+      "topic": "foodTargets"
+    }
+  ]
+}

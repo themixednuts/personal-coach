@@ -594,6 +594,16 @@ pub struct AppPreferences {
     pub voice: VoicePrefs,
 }
 
+/// What the plan and the goals can't say about a setup question (`coach_core::setup`).
+#[SQLiteTable]
+pub struct SetupMark {
+    #[column(primary, check = "length(question) BETWEEN 1 AND 80")]
+    pub question: String,
+    #[column(check = "mark IN ('answered', 'skipped', 'dismissed')")]
+    pub mark: String,
+    pub marked_at: String,
+}
+
 // ---- Ingredients, USDA FoodData Central and prices paid ----
 
 /// The coach's ingredient vocabulary, shared by recipe lines and price observations: one row
@@ -1588,6 +1598,7 @@ pub struct Schema {
     pub career_log: CareerLog,
     pub career_log_lead: CareerLogLead,
     pub app_preferences: AppPreferences,
+    pub setup_mark: SetupMark,
     pub canonical_ingredient: CanonicalIngredient,
     pub fdc_food: FdcFood,
     pub fdc_food_description: FdcFoodDescription,

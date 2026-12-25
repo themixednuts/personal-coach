@@ -30,6 +30,7 @@ mod prices;
 mod recipes;
 mod schedule;
 mod schema;
+mod setup;
 mod shopping;
 mod storage;
 mod sync;
@@ -172,6 +173,7 @@ async fn router(
         )
         .nest("/v1/ingredients", ingredients::routes(db.clone()))
         .nest("/v1/devices", devices::routes(db.clone(), &access))
+        .nest("/v1/setup", setup::routes(db.clone()))
         .nest("/v1/goals", goals::routes(db));
     // Outermost, so it covers every route, including ones added later.
     Ok(routes.layer(from_fn_with_state(access, auth::authenticate)))

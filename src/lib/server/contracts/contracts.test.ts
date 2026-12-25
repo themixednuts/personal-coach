@@ -21,6 +21,7 @@ import {
 import { HealthFacts, HealthNotes, HealthReceived, HealthWorkouts } from './health.js';
 import { MediaList } from './media.js';
 import { Cook, CookRecipe, Dishes, RecipeDetail, SuggestPage } from './recipes.js';
+import { Setup } from './setup.js';
 import { Agenda, Week } from './today.js';
 import {
 	ActiveSession,
@@ -49,6 +50,7 @@ const contracts: [Schema.Codec<unknown, unknown>, ...string[]][] = [
 	[Week, 'schedule-week.json'],
 	[Diary, 'nutrition-diary.json'],
 	[Goal, 'goals.json', 'goals-unset.json'],
+	[Setup, 'setup.json', 'setup-unset.json'],
 	[Weights, 'body-weight.json', 'body-weight-none.json'],
 	[HealthStatus, 'health-status.json', 'health-status-unlinked.json'],
 	[HealthReceived, 'health-received.json'],

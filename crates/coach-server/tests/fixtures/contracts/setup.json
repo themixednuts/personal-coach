@@ -1,0 +1,144 @@
+{
+  "questions": [
+    {
+      "gear": null,
+      "id": "place",
+      "place": null,
+      "state": "answered",
+      "topic": "place"
+    },
+    {
+      "gear": null,
+      "id": "gear@gym",
+      "place": "gym",
+      "state": "answered",
+      "topic": "gear"
+    },
+    {
+      "gear": null,
+      "id": "gear@home",
+      "place": "home",
+      "state": "answered",
+      "topic": "gear"
+    },
+    {
+      "gear": null,
+      "id": "gear@park",
+      "place": "park",
+      "state": "open",
+      "topic": "gear"
+    },
+    {
+      "gear": "dumbbells",
+      "id": "dumbbells@gym",
+      "place": "gym",
+      "state": "answered",
+      "topic": "sizes"
+    },
+    {
+      "gear": "barbell",
+      "id": "barbell@gym",
+      "place": "gym",
+      "state": "answered",
+      "topic": "sizes"
+    },
+    {
+      "gear": "kettlebell",
+      "id": "kettlebell@home",
+      "place": "home",
+      "state": "answered",
+      "topic": "sizes"
+    },
+    {
+      "gear": "dumbbells",
+      "id": "dumbbells@home",
+      "place": "home",
+      "state": "answered",
+      "topic": "sizes"
+    },
+    {
+      "gear": "bands",
+      "id": "bands@home",
+      "place": "home",
+      "state": "answered",
+      "topic": "sizes"
+    },
+    {
+      "gear": "weightedVest",
+      "id": "weightedVest@home",
+      "place": "home",
+      "state": "answered",
+      "topic": "sizes"
+    },
+    {
+      "gear": null,
+      "id": "goal",
+      "place": null,
+      "state": "answered",
+      "topic": "goal"
+    },
+    {
+      "gear": null,
+      "id": "loseFat",
+      "place": null,
+      "state": "answered",
+      "topic": "loseFat"
+    },
+    {
+      "gear": null,
+      "id": "days",
+      "place": null,
+      "state": "answered",
+      "topic": "days"
+    },
+    {
+      "gear": null,
+      "id": "length",
+      "place": null,
+      "state": "answered",
+      "topic": "length"
+    },
+    {
+      "gear": null,
+      "id": "experience",
+      "place": null,
+      "state": "answered",
+      "topic": "experience"
+    },
+    {
+      "gear": null,
+      "id": "pushUps",
+      "place": null,
+      "state": "answered",
+      "topic": "pushUps"
+    },
+    {
+      "gear": null,
+      "id": "limits",
+      "place": null,
+      "state": "answered",
+      "topic": "limits"
+    },
+    {
+      "gear": null,
+      "id": "avoidFoods",
+      "place": null,
+      "state": "answered",
+      "topic": "avoidFoods"
+    },
+    {
+      "gear": null,
+      "id": "cuisines",
+      "place": null,
+      "state": "answered",
+      "topic": "cuisines"
+    },
+    {
+      "gear": null,
+      "id": "foodTargets",
+      "place": null,
+      "state": "answered",
+      "topic": "foodTargets"
+    }
+  ]
+}

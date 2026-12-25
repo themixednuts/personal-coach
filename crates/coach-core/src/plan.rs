@@ -323,9 +323,8 @@ impl TrainingPlan {
                 "Choose a rest from 10 to 600 seconds, or use the goal's default.",
             );
         }
-        if self.locations.is_empty() {
-            fail("locations".into(), "Add at least one place you train.");
-        } else if self.locations.len() > MAX_LOCATIONS {
+        // Answers are saved as they come, so the first may be there before a place is.
+        if self.locations.len() > MAX_LOCATIONS {
             fail("locations".into(), "Keep to 12 places or fewer.");
         }
         let defaults = self.locations.iter().filter(|l| l.is_default).count();
@@ -783,7 +782,7 @@ mod tests {
     fn locations_need_one_default_and_unique_clean_ids_and_names() {
         let mut none = valid();
         none.locations.clear();
-        assert_eq!(fields(&none), ["locations"]);
+        assert!(fields(&none).is_empty());
 
         let mut two_defaults = valid();
         two_defaults.locations.push(Location {
