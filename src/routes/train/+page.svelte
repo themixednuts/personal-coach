@@ -39,9 +39,13 @@
 	const focusText = $derived(chosen.focus ? dayTypeLabel[chosen.focus as keyof typeof dayTypeLabel] : 'Auto');
 	const gear = $derived((currentPlace?.equipment ?? []).map((id) => placeEquipmentLabel[id] ?? id));
 	const gearHref = $derived(currentPlace ? `/train/plan/places/${encodeURIComponent(currentPlace.id)}?from=fitness` : '/train/plan/places');
-	/** The other moves of a superset, to do back to back. */
-	const partners = (one: NonNullable<typeof workout>['exercises'][number]) =>
-		(workout?.exercises ?? []).filter((other) => one.superset !== null && other !== one && other.superset === one.superset).map((other) => other.name);
+	/** The moves after this one in its superset, to do back to back. Said once, on the first. */
+	const partners = (index: number) => {
+		const all = workout?.exercises ?? [];
+		const { superset } = all[index];
+		if (superset === null || all.findIndex((one) => one.superset === superset) !== index) return [];
+		return all.filter((one, i) => i > index && one.superset === superset).map((one) => one.name);
+	};
 	/** Trained in the last days, the most first. */
 	const trained = $derived([...(workout?.rationale.areaSets ?? [])].filter((a) => a.sets > 0).sort((a, b) => b.sets - a.sets));
 	const totalSets = $derived(workout?.exercises.reduce((n, e) => n + e.sets, 0) ?? 0);
@@ -68,6 +72,7 @@
 			noBodyMapArea: 'no muscle map',
 			equipment: 'equipment not here',
 			excludedByYou: 'excluded by you',
+			tooHeavy: 'too heavy here for now',
 			specialSetup: 'need a partner or a special setup',
 			limitation: `${region ? regionLabel[region as keyof typeof regionLabel] : 'limitation'} limitation`,
 			experience: 'experience level'
@@ -108,7 +113,7 @@
 					data-sveltekit-replacestate><MapPin size={16} aria-hidden="true" />{location.name}</a
 				>
 			{/each}
-			{#if currentPlace}<a class="pc-chip is-soft" href={gearHref} aria-label="Edit {currentPlace.name} gear">Edit gear</a>{/if}
+			{#if currentPlace}<a class="pc-chip is-soft" href={gearHref} aria-label="Edit gear at {currentPlace.name}">Edit gear</a>{/if}
 		</nav>
 
 		{#if data.ask}<AskCard {...data.ask} />{/if}
@@ -200,7 +205,7 @@
 						{@const detail = data.exercises[index]}
 						{@const needs = detail?.equipment.map((x) => equipmentLabel[x] ?? x).join(', ') || 'Bodyweight'}
 						{@const load = loadAim(exercise, detail?.equipment ?? [], data.plan.units)}
-						{@const others = partners(exercise)}
+						{@const others = partners(index)}
 						<li>
 							<a class="pc-row" href="/train/exercises/{exercise.exerciseId}?from=fitness">
 								<span class="pc-thumb">

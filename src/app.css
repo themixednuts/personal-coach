@@ -1689,7 +1689,10 @@ textarea.pc-input {
 	display: flex;
 	align-items: center;
 	gap: var(--space-3);
-	width: 168px;
+	/* As wide as its muscle's name. */
+	width: max-content;
+	min-width: 168px;
+	max-width: 240px;
 	padding: var(--space-3);
 	border-radius: var(--radius-lg);
 	background: var(--surface);

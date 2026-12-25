@@ -161,8 +161,10 @@
 					continue;
 				}
 				const same = before[rows.indexOf(row)] ?? latest;
+				// Last time was another way of doing it, or never: the first number has to be real.
+				const first = !!e.planned.basis;
 				Object.assign(row, {
-					reps: String((before[rows.indexOf(row)] && typed(before[rows.indexOf(row)]!).reps) || ''),
+					reps: first ? '' : String((before[rows.indexOf(row)] && typed(before[rows.indexOf(row)]!).reps) || ''),
 					load: (same && typed(same).load) || (latest && latest.loadMode === same?.loadMode ? typed(latest).load : ''),
 					mode: same?.loadMode ?? null
 				});
@@ -781,6 +783,8 @@
 			}
 			await closeSheet();
 			if (fields.op[0] === 'swap' && pickedId === fields.from[0]) pickedId = fields.to[0];
+			// Done another way now, so what stood in its sets doesn't fit any more.
+			if (fields.op[0] === 'lowering') delete drafts[fields.exerciseId[0]];
 			await refreshQuietly('coach:workout');
 		} finally {
 			editing = false;

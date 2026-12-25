@@ -2,7 +2,7 @@
 	import { ChevronRight } from '@lucide/svelte';
 	import { monthDay } from '#lib/dates.js';
 	import type { TrainProgress } from '#lib/server/plan.js';
-	import { bestText, directionText } from './progress.js';
+	import { bestText, directionText, fromTo } from './progress.js';
 	import { fromLb, type LoadUnit } from './units.js';
 
 	/** Whether the owner gets closer to what they want, from logged sets and weigh-ins only. */
@@ -29,7 +29,7 @@
 				<span class="pc-row__title">{one.name}</span>
 				<span class="pc-row__sub">{directionText(one, progress)}</span>
 			</span>
-			<span class="pc-row__trail pc-num">{one.direction === 'tooEarly' ? bestText(one.now, one.hold, unit) : `${bestText(one.first, one.hold, unit)} → ${bestText(one.now, one.hold, unit)}`}</span>
+			<span class="pc-row__trail pc-num trend">{one.direction === 'tooEarly' ? bestText(one.now, one.hold, unit) : fromTo(one, unit)}</span>
 			<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
 		</a>
 	</li>
@@ -90,6 +90,12 @@
 <style>
 	.pc-bar {
 		margin-top: var(--space-2);
+	}
+	/* Two lines on a phone, so the name keeps its room. */
+	.trend {
+		max-width: 35%;
+		text-align: end;
+		text-wrap: balance;
 	}
 	.below {
 		margin-top: var(--space-3);
