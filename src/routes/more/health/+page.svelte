@@ -106,9 +106,10 @@
 				<ol class="again">
 					<li>In Actually Free Health Data, tap <b>Destinations</b>, then <b>Webhook</b>.</li>
 					<li>To go back further, change <b>Send history from</b> to an earlier day.</li>
-					<li>Tap <b>Send everything again</b>, then <b>Send again</b>. Keep the app open until it's done.</li>
+					<li>Tap <b>Send everything again</b>, then <b>Send again</b>. Keep the app open and the iPhone unlocked.</li>
+					<li>When it stops, open <b>Sync</b> and tap <b>Sync now</b>. A long history comes in parts, so repeat this until it says “Up to date” or sends only a few records.</li>
 				</ol>
-				<p class="pc-callout">Nothing shows twice. This message goes away when the older data is here.</p>
+				<p class="pc-callout">Nothing shows twice. This message goes away once older data of each kind starts to arrive.</p>
 			</div>
 		</section>
 	{/if}
@@ -384,6 +385,7 @@
 	}
 	.again {
 		display: grid;
+		list-style: decimal;
 		gap: var(--space-2);
 		padding-left: var(--space-5);
 		font-size: 15px;
