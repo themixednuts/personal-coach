@@ -9,7 +9,6 @@ use coach_core::nutrition::{FoodEntry, RemovedFood};
 use coach_core::sync::{EntityType, SINGLETON_ID};
 use drizzle::{
     core::{
-        desc,
         expr::{Nullability, and, eq},
         types::DataType,
     },
@@ -217,6 +216,7 @@ impl CoachDb {
     }
 
     /// A day's entries with their IDs, newest first.
+    #[cfg(test)]
     pub async fn food_entries(
         &self,
         day: String,
@@ -226,7 +226,7 @@ impl CoachDb {
                 .select(())
                 .from(s.food_log)
                 .r#where(eq(s.food_log.day, day))
-                .order_by(desc(s.food_log.id))
+                .order_by(drizzle::core::desc(s.food_log.id))
                 .all()?;
             Ok(entries
                 .into_iter()

@@ -27,15 +27,17 @@ use coach_core::{
     units::Quantity,
 };
 use drizzle::core::{
-    asc, desc,
+    asc,
     expr::{eq, is_null},
 };
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use super::{Recipes, Reply, invalid, nutrition, store::image_url, unavailable};
+use crate::awake::Awake;
 use crate::storage::{
-    DbResult, Schema, SelectDish, SelectFoodLog, SelectPersonalGoal, SelectRecipe,
-    SelectRecipeIngredient, SelectRecipeSource, Tx,
+    DbResult, Schema, SelectDish, SelectPersonalGoal, SelectRecipe, SelectRecipeIngredient,
+    SelectRecipeSource, Tx,
 };
 
 const DEFAULT_LIMIT: usize = 6;
@@ -89,7 +91,7 @@ pub(super) struct SuggestionView {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SuggestPage {
-    day: String,
+    day: Date,
     /// Null when `meal=any`.
     meal: Option<Meal>,
     courses: Vec<&'static str>,
@@ -134,7 +136,7 @@ struct Loaded {
     avoid: Avoided,
 }
 
-fn load(tx: &Tx<'_>, s: Schema, day: &str) -> DbResult<Loaded> {
+fn load(tx: &Tx<'_>, s: Schema, day: Date) -> DbResult<Loaded> {
     let recipes: Vec<SelectRecipe> = tx
         .select(())
         .from(s.recipe)
@@ -222,13 +224,7 @@ fn load(tx: &Tx<'_>, s: Schema, day: &str) -> DbResult<Loaded> {
         .r#where(eq(s.personal_goal.id, 1))
         .get()?;
     let goal = goal.map(|row| row.payload).unwrap_or_default();
-    let entries: Vec<SelectFoodLog> = tx
-        .select(())
-        .from(s.food_log)
-        .r#where(eq(s.food_log.day, day))
-        .order_by(desc(s.food_log.id))
-        .all()?;
-    let entries: Vec<_> = entries.into_iter().map(|entry| entry.payload).collect();
+    let entries = crate::nutrition::toward_targets(tx, s, day)?;
     let [kcal, protein, ..] = totals(&entries, &goal);
 
     let pantry_staples = crate::preferences::current_pantry_staples(tx, s)?;
@@ -256,7 +252,14 @@ pub(super) async fn suggest_dishes(
 ) -> Result<Json<SuggestPage>, Reply> {
     let now = crate::clock::now().to_zoned_datetime(crate::clock::zone());
     let meal = match text(query.meal.as_ref()) {
-        None => Some(Meal::at_hour(now.hour())),
+        None => {
+            let today = now.date();
+            let hour = (recipes.db)
+                .read(move |tx, s| Ok(Awake::load(tx, s, today, today)?.meal_hour()))
+                .await
+                .map_err(unavailable)?;
+            Some(Meal::at_hour(hour))
+        }
         Some("any") => None,
         Some(meal) => Some(
             Meal::parse(meal)
@@ -264,9 +267,10 @@ pub(super) async fn suggest_dishes(
         ),
     };
     let day = match text(query.day.as_ref()) {
-        None => now.date().to_string(),
-        Some(day) if day.len() == 10 && day.parse::<jiff::civil::Date>().is_ok() => day.to_owned(),
-        Some(_) => return Err(invalid("Choose a valid day (YYYY-MM-DD).")),
+        None => now.date(),
+        Some(day) => (day.parse().ok())
+            .filter(|_| day.len() == 10)
+            .ok_or_else(|| invalid("Choose a valid day (YYYY-MM-DD)."))?,
     };
     let cuisine = text(query.cuisine.as_ref()).map(str::to_owned);
     if let Some(cuisine) = &cuisine
@@ -295,10 +299,9 @@ pub(super) async fn suggest_dishes(
         .ok_or_else(|| invalid("Enter an offset of 0 or more."))?
         .unwrap_or(0);
 
-    let load_day = day.clone();
     let loaded = recipes
         .db
-        .read(move |tx, s| load(tx, s, &load_day))
+        .read(move |tx, s| load(tx, s, day))
         .await
         .map_err(unavailable)?;
     let request = Request {

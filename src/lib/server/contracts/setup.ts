@@ -15,7 +15,8 @@ export const topics = [
 	'limits',
 	'avoidFoods',
 	'cuisines',
-	'foodTargets'
+	'foodTargets',
+	'sleep'
 ] as const;
 
 export const Question = Schema.Struct({

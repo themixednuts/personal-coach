@@ -516,8 +516,42 @@ async fn collect() -> Fixtures {
             "/v1/schedule/week?start=2031-03-10",
         )
         .await;
+    after_midnight(&world).await;
     apple_health(&world).await;
     std::mem::take(&mut *world.fixtures.lock().unwrap())
+}
+
+/// The same evening at 1:20, before the owner sleeps, with something due at 9:00.
+async fn after_midnight(world: &World) {
+    let hours = json!({ "asleep": "03:30", "awake": "11:30" });
+    world.send("PUT", "/v1/usual-sleep", hours).await;
+    world.keep("usual-sleep.json", 200, "/v1/usual-sleep").await;
+    world
+        .send(
+            "POST",
+            "/v1/career",
+            json!({
+                "requestId": request_id(901), "company": "Pretend Pots", "role": "Potter",
+                "nextStep": { "text": "Call the studio", "dueOn": "2031-03-13", "time": "09:00" }
+            }),
+        )
+        .await;
+    at("2031-03-13T01:20:00");
+    let diary = "/v1/nutrition/diary/2031-03-13";
+    let snack = json!({
+        "requestId": request_id(902), "name": "Sample toast", "portion": "2 slices",
+        "source": "estimate", "calories": "180", "proteinG": "", "carbsG": "", "fatG": ""
+    });
+    world.send("POST", diary, snack).await;
+    for (name, path) in [
+        ("nutrition-diary-night.json", diary),
+        ("schedule-day-night.json", "/v1/schedule/day"),
+        ("career-summary-night.json", "/v1/career/summary"),
+    ] {
+        world.keep(name, 200, path).await;
+    }
+    world.send("DELETE", "/v1/usual-sleep", Value::Null).await;
+    at("2031-03-12T12:40:00");
 }
 
 /// Answers before the owner has entered anything.
@@ -525,6 +559,7 @@ async fn unset(world: &World) {
     for (name, path) in [
         ("goals-unset.json", "/v1/goals"),
         ("setup-unset.json", "/v1/setup"),
+        ("usual-sleep-unset.json", "/v1/usual-sleep"),
         ("body-weight-none.json", "/v1/body/weight"),
         ("health-status-unlinked.json", "/v1/health/status"),
         ("preferences-unset.json", "/v1/preferences"),

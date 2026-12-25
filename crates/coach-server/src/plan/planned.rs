@@ -9,6 +9,10 @@
 //! - the workout moved: one on a day without one planned, within three days, is that workout;
 //! - the owner checked it off, or said that it didn't happen (`skip`);
 //! - the owner never had that day, over the date line.
+//!
+//! An evening goes on until the owner sleeps (`awake`). A workout after midnight is the evening's
+//! planned one when nothing else was: it is shown when it was done, and leaves the new day's
+//! plan open. Until then the evening's workout is still open, not missing.
 
 use std::collections::BTreeSet;
 
@@ -25,9 +29,11 @@ use drizzle::core::{
 use jiff::{
     SignedDuration, Timestamp, ToSpan,
     civil::{Date, DateTime},
+    tz::TimeZone,
 };
 
 use super::{Arc, PlanState, field, read_plan, sessions, sets, unavailable};
+use crate::awake::Awake;
 use crate::clock;
 use crate::health::workouts::is_strength;
 use crate::places::Places;
@@ -126,52 +132,105 @@ pub(super) enum Became {
     Unlogged,
 }
 
-/// What became of the workout planned for `day`. `None` when none was planned, and when there is
-/// nothing left to say about it: it moved, or didn't happen.
-pub(super) fn became(tx: &Tx<'_>, s: Schema, day: Date, today: Date) -> DbResult<Option<Became>> {
+/// What the schedule says of a day's workouts, each with its block's id: the one of the evening
+/// before, when that was done after midnight, and the one planned for the day.
+pub(super) fn became(
+    tx: &Tx<'_>,
+    s: Schema,
+    day: Date,
+    today: Date,
+) -> DbResult<Vec<(String, Became)>> {
     let days = Days::load(tx, s, day, today)?;
-    if !days.planned(day) {
-        return Ok(None);
-    }
-    let (finished, active): (Vec<_>, Vec<_>) = (days.sessions.iter())
-        .filter(|(on, _)| *on == day)
-        .map(|(_, row)| row)
-        .partition(|row| row.finished_at.is_some());
-    let logged = |rows: &[&SelectWorkoutSession]| -> DbResult<usize> {
-        rows.iter().try_fold(0, |sum, row| {
-            Ok(sum + sets::working(&sessions::session_sets(tx, s, &row.id)?))
+    let late = days.done(tx, s, |workout| {
+        workout.on == day && workout.evening.is_some()
+    })?;
+    let own = days.of_plan(tx, s, day)?;
+    let late = late.map(|became| (format!("{day}:late-workout"), became));
+    Ok((late.into_iter())
+        .chain(own.map(|became| (block_id(day), became)))
+        .collect())
+}
+
+/// Workouts of a day that were the planned ones of the evening before, by id.
+pub(super) fn of_the_evening_before(
+    tx: &Tx<'_>,
+    s: Schema,
+    day: Date,
+) -> DbResult<BTreeSet<String>> {
+    let days = Days::load(tx, s, day, clock::today())?;
+    Ok((days.sessions.into_iter())
+        .filter(|workout| workout.on == day && workout.evening.is_some())
+        .map(|workout| workout.row.id)
+        .collect())
+}
+
+impl Days {
+    /// What became of the workout planned for `day`. `None` when none was planned, and when there
+    /// is nothing left to say about it: it moved, or didn't happen.
+    fn of_plan(&self, tx: &Tx<'_>, s: Schema, day: Date) -> DbResult<Option<Became>> {
+        if !self.planned(day) {
+            return Ok(None);
+        }
+        let done = self.done(tx, s, |workout| {
+            workout.on == day && workout.evening.is_none()
+        })?;
+        if done.is_some() {
+            return Ok(done);
+        }
+        if self.in_the_night_after(day) {
+            return Ok(None);
+        }
+        Ok(if self.is_open(day) {
+            Some(Became::Ahead)
+        } else if self.settled.contains(&day) {
+            // Checked off by hand: the schedule shows it as done.
+            self.checked.contains(&day).then_some(Became::Unlogged)
+        } else {
+            self.unlogged().contains(&day).then_some(Became::Unlogged)
         })
-    };
-    if let Some(first) = finished.first() {
-        let ended = first.finished_at.as_deref().unwrap_or_default();
-        let at = (first.logged_at.is_none())
-            .then(|| span(&first.started_at, ended, first.context.zone.as_deref()))
-            .flatten();
-        return Ok(Some(Became::Done(Done {
-            title: first.title.clone(),
-            at,
-            sets: Some(logged(&finished)?),
-        })));
     }
-    if !active.is_empty() {
-        let sets = logged(&active)?;
-        return Ok(Some(Became::Active { sets }));
+
+    /// The workouts asked for, as one. `None` when there is none.
+    fn done(
+        &self,
+        tx: &Tx<'_>,
+        s: Schema,
+        which: impl Fn(&On) -> bool,
+    ) -> DbResult<Option<Became>> {
+        let (finished, active): (Vec<_>, Vec<_>) = (self.sessions.iter())
+            .filter(|workout| which(&workout.when()))
+            .map(|workout| &workout.row)
+            .partition(|row| row.finished_at.is_some());
+        let logged = |rows: &[&SelectWorkoutSession]| -> DbResult<usize> {
+            rows.iter().try_fold(0, |sum, row| {
+                Ok(sum + sets::working(&sessions::session_sets(tx, s, &row.id)?))
+            })
+        };
+        if let Some(first) = finished.first() {
+            let ended = first.finished_at.as_deref().unwrap_or_default();
+            let at = (first.logged_at.is_none())
+                .then(|| span(&first.started_at, ended, first.context.zone.as_deref()))
+                .flatten();
+            return Ok(Some(Became::Done(Done {
+                title: first.title.clone(),
+                at,
+                sets: Some(logged(&finished)?),
+            })));
+        }
+        if !active.is_empty() {
+            let sets = logged(&active)?;
+            return Ok(Some(Became::Active { sets }));
+        }
+        let measured = self.measured.iter().find(|workout| which(&workout.when()));
+        Ok(measured.map(|workout| {
+            let row = &workout.row;
+            Became::Done(Done {
+                title: row.activity.clone(),
+                at: span(&row.started_at, &row.ended_at, Some(&workout.zone)),
+                sets: None,
+            })
+        }))
     }
-    if let Some((_, row, zone)) = days.measured.iter().find(|(on, ..)| *on == day) {
-        return Ok(Some(Became::Done(Done {
-            title: row.activity.clone(),
-            at: span(&row.started_at, &row.ended_at, Some(zone)),
-            sets: None,
-        })));
-    }
-    Ok(if day >= today {
-        Some(Became::Ahead)
-    } else if days.settled.contains(&day) {
-        // Checked off by hand: the schedule shows it as done.
-        days.checked.contains(&day).then_some(Became::Unlogged)
-    } else {
-        days.unlogged().contains(&day).then_some(Became::Unlogged)
-    })
 }
 
 fn span(from: &str, to: &str, zone: Option<&str>) -> Option<(DateTime, i64)> {
@@ -190,13 +249,47 @@ struct Days {
     history: Vec<SelectPlannedDays>,
     current: BTreeSet<Weekday>,
     places: Places,
-    /// By the day they belong to, earliest first.
-    sessions: Vec<(Date, SelectWorkoutSession)>,
-    /// Strength workouts that only Apple Health has, and the zone each was in.
-    measured: Vec<(Date, SelectHealthWorkout, String)>,
+    /// Earliest first.
+    sessions: Vec<Workout<SelectWorkoutSession>>,
+    /// Strength workouts that only Apple Health has.
+    measured: Vec<Workout<SelectHealthWorkout>>,
+    /// The day that isn't over for the owner yet, after midnight.
+    evening: Option<Date>,
     checked: BTreeSet<Date>,
     /// Checked off, or it didn't happen.
     settled: BTreeSet<Date>,
+}
+
+/// The day a workout was done on, and the evening before when it was that one's planned workout.
+#[derive(Clone, Copy)]
+struct On {
+    on: Date,
+    evening: Option<Date>,
+}
+
+struct Workout<T> {
+    on: Date,
+    evening: Option<Date>,
+    zone: String,
+    row: T,
+}
+
+impl<T> Workout<T> {
+    fn new(on: Date, zone: &TimeZone, row: T) -> Self {
+        Self {
+            on,
+            evening: None,
+            zone: clock::name_of(zone),
+            row,
+        }
+    }
+
+    fn when(&self) -> On {
+        On {
+            on: self.on,
+            evening: self.evening,
+        }
+    }
 }
 
 impl Days {
@@ -206,7 +299,7 @@ impl Days {
         let last = first.saturating_add(20.days());
         let places = Places::load(tx, s)?;
         let edge = |day: Date, add: SignedDuration| {
-            let at = day.to_zoned_datetime(jiff::tz::TimeZone::UTC);
+            let at = day.to_zoned_datetime(TimeZone::UTC);
             at.map_or_else(|_| String::new(), |at| time_text(at.timestamp() + add))
         };
         let from = edge(first, -APART);
@@ -223,11 +316,13 @@ impl Days {
             ))
             .order_by((asc(table.started_at), asc(table.id)))
             .all()?;
-        let sessions: Vec<_> = rows
+        let sessions: Vec<Workout<SelectWorkoutSession>> = rows
             .into_iter()
             .filter_map(|row| {
-                let at = row.started_at.parse().ok()?;
-                Some((clock::day_of(at, row.context.zone.as_deref()), row))
+                let at: Timestamp = row.started_at.parse().ok()?;
+                let zone = clock::zone_of(row.context.zone.as_deref());
+                let on = at.to_zoned_datetime(zone.clone()).date();
+                Some(Workout::new(on, &zone, row))
             })
             .collect();
 
@@ -251,12 +346,12 @@ impl Days {
                 let zone = places.at(at);
                 let on = at.to_zoned_datetime(zone.clone()).date();
                 // The watch's copy of one logged in Train says nothing new, also over midnight.
-                let copy = sessions.iter().any(|(_, session)| {
+                let copy = sessions.iter().any(|Workout { row: session, .. }| {
                     session.logged_at.is_none()
                         && session.started_at < row.ended_at
                         && (session.finished_at.as_ref()).is_none_or(|end| *end > row.started_at)
                 });
-                (!copy).then(|| (on, row, clock::name_of(&zone)))
+                (!copy).then(|| Workout::new(on, &zone, row))
             })
             .collect();
 
@@ -285,7 +380,8 @@ impl Days {
             ))
             .all()?;
         let skipped = skips.into_iter().filter_map(|row| row.day.parse().ok());
-        Ok(Self {
+        let awake = Awake::load(tx, s, first, last)?;
+        let mut days = Self {
             first,
             last,
             today,
@@ -294,9 +390,54 @@ impl Days {
             places,
             sessions,
             measured,
+            evening: awake.evening().filter(|day| *day < today),
             settled: checked.iter().copied().chain(skipped).collect(),
             checked,
-        })
+        };
+        days.find_evenings(&awake);
+        Ok(days)
+    }
+
+    /// Finds the workouts after midnight that were the evening's.
+    fn find_evenings(&mut self, awake: &Awake) {
+        let evening = |days: &Self, started: &str, zone: &str| {
+            let at: Timestamp = started.parse().ok()?;
+            let day = awake.evening_of(at, &clock::zone_of(Some(zone)))?;
+            let open = days.planned(day) && !days.trained(day) && !days.settled.contains(&day);
+            open.then_some(day)
+        };
+        let sessions: Vec<_> = (self.sessions.iter())
+            // The time of one logged on a later day isn't known.
+            .map(|one| {
+                (one.row.logged_at.is_none())
+                    .then(|| evening(self, &one.row.started_at, &one.zone))
+                    .flatten()
+            })
+            .collect();
+        let measured: Vec<_> = (self.measured.iter())
+            .map(|one| evening(self, &one.row.started_at, &one.zone))
+            .collect();
+        for (one, evening) in self.sessions.iter_mut().zip(sessions) {
+            one.evening = evening;
+        }
+        for (one, evening) in self.measured.iter_mut().zip(measured) {
+            one.evening = evening;
+        }
+    }
+
+    /// Whether the owner can still do that day's workout on that day.
+    fn is_open(&self, day: Date) -> bool {
+        day >= self.today || self.evening == Some(day)
+    }
+
+    fn workouts(&self) -> impl Iterator<Item = On> {
+        let sessions = self.sessions.iter().map(Workout::when);
+        sessions.chain(self.measured.iter().map(Workout::when))
+    }
+
+    /// Whether the workout planned for a day was done after midnight.
+    fn in_the_night_after(&self, day: Date) -> bool {
+        self.workouts().any(|workout| workout.evening == Some(day))
     }
 
     fn planned(&self, day: Date) -> bool {
@@ -309,8 +450,7 @@ impl Days {
     }
 
     fn trained(&self, day: Date) -> bool {
-        self.sessions.iter().any(|(on, _)| *on == day)
-            || self.measured.iter().any(|(on, ..)| *on == day)
+        (self.workouts()).any(|workout| workout.on == day && workout.evening.is_none())
     }
 
     /// The planned days gone by that nothing was logged for. Each workout on a day that had none
@@ -323,9 +463,10 @@ impl Days {
         };
         let mut open: Vec<Date> = all()
             .filter(|&day| {
-                day < self.today
+                !self.is_open(day)
                     && self.planned(day)
                     && !self.trained(day)
+                    && !self.in_the_night_after(day)
                     && !self.settled.contains(&day)
             })
             .collect();

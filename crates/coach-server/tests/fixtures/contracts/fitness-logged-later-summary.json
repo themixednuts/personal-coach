@@ -7,6 +7,7 @@
       "finishedAt": "2031-03-11T12:00:00.000-05:00",
       "id": "00000000-0000-4000-8000-000000000001",
       "loggedAt": "2031-03-12T12:10:03.000Z",
+      "ofEveningBefore": false,
       "sets": 0,
       "startedAt": "2031-03-11T12:00:00.000-05:00",
       "title": "Full body · Example Gym"

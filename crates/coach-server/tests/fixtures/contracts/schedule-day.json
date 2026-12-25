@@ -1,4 +1,5 @@
 {
+  "beforeBed": [],
   "blocks": [
     {
       "action": {
@@ -81,8 +82,8 @@
     }
   ],
   "clock": "12:40",
+  "evening": null,
   "failedSources": [],
-  "greeting": "Good afternoon",
   "hasCurrent": true,
   "nextActionId": "cooking-preview:2031-03-12:dinner",
   "nextActionWhen": "in 6 h 20 min",

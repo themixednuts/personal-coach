@@ -30,11 +30,13 @@ pub enum Topic {
     AvoidFoods,
     Cuisines,
     FoodTargets,
+    /// When the owner usually sleeps. Only asked when Apple Health has no sleep to learn it from.
+    Sleep,
 }
 
 impl Topic {
     /// All but `Gear` and `Sizes`, which are about one place.
-    const SINGLE: [(Self, &'static str); 12] = [
+    const SINGLE: [(Self, &'static str); 13] = [
         (Self::Place, "place"),
         (Self::Goal, "goal"),
         (Self::LoseFat, "loseFat"),
@@ -47,6 +49,7 @@ impl Topic {
         (Self::AvoidFoods, "avoidFoods"),
         (Self::Cuisines, "cuisines"),
         (Self::FoodTargets, "foodTargets"),
+        (Self::Sleep, "sleep"),
     ];
 }
 
@@ -113,10 +116,12 @@ fn sizes_known(place: &Location, gear: ExerciseEquipment) -> bool {
 }
 
 /// Every question that applies to this owner, in the order they are asked. One that doesn't, like
-/// pull-ups without a bar, isn't there.
+/// pull-ups without a bar, isn't there. `sleep`: whether the owner said when they sleep, or `None`
+/// when Apple Health tells.
 pub fn questions(
     plan: &TrainingPlan,
     goal: &Goal,
+    sleep: Option<bool>,
     marks: &BTreeMap<String, Mark>,
 ) -> Vec<Question> {
     let state = |id: &str, known: bool| match marks.get(id) {
@@ -147,6 +152,10 @@ pub fn questions(
             Topic::AvoidFoods => !goal.avoid_foods.is_empty(),
             Topic::Cuisines => !goal.cuisine_preferences.is_empty(),
             Topic::FoodTargets => goal.calories.is_some() || goal.protein_g.is_some(),
+            Topic::Sleep => match sleep {
+                Some(said) => said,
+                None => continue,
+            },
         };
         all.push(Question {
             id: id.to_owned(),
@@ -218,7 +227,7 @@ mod tests {
             .iter()
             .map(|(id, mark)| ((*id).to_owned(), *mark))
             .collect();
-        questions(plan, &Goal::default(), &marks)
+        questions(plan, &Goal::default(), None, &marks)
             .into_iter()
             .map(|question| (question.id, question.state))
             .collect()

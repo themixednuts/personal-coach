@@ -1293,6 +1293,8 @@ struct FinishedSession {
     /// When it was logged, for one logged on a later day: its times then only say which day.
     #[serde(skip_serializing_if = "Option::is_none")]
     logged_at: Option<String>,
+    /// The workout planned for the evening before, done after midnight. This day's is still open.
+    of_evening_before: bool,
     /// Working sets.
     sets: usize,
 }
@@ -1363,6 +1365,7 @@ async fn day_summary(State(db): State<CoachDb>, Query(query): Query<SummaryQuery
             let performed = || coalesce(sets.performed_at, sets.recorded_at);
             let (start, end) = (sql_time(day.start - APART), sql_time(day.end + APART));
             let started = started_on(tx, s, &day)?;
+            let before = super::planned::of_the_evening_before(tx, s, date)?;
             let mut logged: Vec<SelectTrainingSet> = tx
                 .select(())
                 .from(sets)
@@ -1391,6 +1394,7 @@ async fn day_summary(State(db): State<CoachDb>, Query(query): Query<SummaryQuery
                     started_at: clock::placed(&row.started_at, zone),
                     finished_at: clock::placed(&row.finished_at.unwrap_or_default(), zone),
                     logged_at: row.logged_at,
+                    of_evening_before: before.contains(&row.id),
                     id: row.id,
                     title: row.title,
                 });

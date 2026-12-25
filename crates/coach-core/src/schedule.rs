@@ -149,7 +149,6 @@ pub struct AgendaBlock {
 #[serde(rename_all = "camelCase")]
 pub struct Agenda {
     pub clock: String,
-    pub greeting: &'static str,
     pub blocks: Vec<AgendaBlock>,
     pub next_action_id: Option<String>,
     pub next_action_when: Option<String>,
@@ -346,11 +345,6 @@ pub fn project(
     failed_sources.sort_unstable();
     Agenda {
         clock: format!("{:02}:{:02}", view_time.hour(), view_time.minute()),
-        greeting: match view_time.hour() {
-            0..12 => "Good morning",
-            12..18 => "Good afternoon",
-            _ => "Good evening",
-        },
         blocks: rows.into_iter().map(|row| row.block).collect(),
         next_action_id,
         next_action_when,
@@ -385,6 +379,30 @@ pub fn expected(agenda: &Agenda) -> Vec<&AgendaBlock> {
             .then_with(|| a.id.cmp(&b.id))
     });
     out.into_iter().map(|(_, block)| block).collect()
+}
+
+/// What is still open from the day before, for an owner who hasn't slept since. Times get their
+/// weekday, as they aren't today's.
+pub fn still_open(day: &ScheduleDay, agenda: Agenda) -> Vec<AgendaBlock> {
+    let open = |block: &AgendaBlock| {
+        !block.done && matches!(block.state, BlockState::Due | BlockState::Now)
+    };
+    agenda
+        .blocks
+        .into_iter()
+        .filter(open)
+        .map(|block| {
+            let timed = block
+                .start
+                .starts_with(|first: char| first.is_ascii_digit());
+            let start = if timed {
+                format!("{} {}", day.date.strftime("%a"), block.start)
+            } else {
+                day.date.strftime("%A").to_string()
+            };
+            AgendaBlock { start, ..block }
+        })
+        .collect()
 }
 
 fn local_clock(at: Timestamp, zone: &TimeZone) -> String {

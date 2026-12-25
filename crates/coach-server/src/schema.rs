@@ -170,6 +170,22 @@ pub struct ZoneChange {
     pub since: Option<String>,
 }
 
+/// When the owner said they usually sleep (`awake`), local time. Both null: the app doesn't go by
+/// their sleep at all. No row: Apple Health says it, if anything does.
+#[SQLiteTable(
+    check(name = "usual_sleep_singleton", expr = "id = 1"),
+    check(name = "usual_sleep_both", expr = "(asleep IS NULL) = (awake IS NULL)")
+)]
+pub struct UsualSleep {
+    #[column(primary)]
+    pub id: i64,
+    #[column(check = "asleep GLOB '[0-2][0-9]:[0-5][0-9]'")]
+    pub asleep: Option<String>,
+    #[column(check = "awake GLOB '[0-2][0-9]:[0-5][0-9]'")]
+    pub awake: Option<String>,
+    pub said_at: String,
+}
+
 // ---- Goals and food diary ----
 
 #[SQLiteTable(check(name = "personal_goal_singleton", expr = "id = 1"))]
@@ -1663,6 +1679,7 @@ pub struct Schema {
     pub planned_days: PlannedDays,
     pub workout_skip: WorkoutSkip,
     pub zone_change: ZoneChange,
+    pub usual_sleep: UsualSleep,
     pub personal_goal: PersonalGoal,
     pub food_log: FoodLog,
     pub food_log_diary: FoodLogDiary,

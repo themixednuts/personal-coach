@@ -65,6 +65,7 @@ test("a workout done further east shows on its own day, also when that day hasn'
 		title: 'Upper',
 		startedAt: `${second}T07:30:00.000+09:00`,
 		finishedAt: `${second}T08:10:00.000+09:00`,
+		ofEveningBefore: false,
 		sets: 12
 	};
 	const coach = async (input: RequestInfo | URL, init?: RequestInit) => {

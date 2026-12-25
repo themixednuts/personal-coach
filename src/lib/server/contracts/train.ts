@@ -464,6 +464,8 @@ export const DaySummary = Schema.Struct({
 			startedAt: Schema.String,
 			finishedAt: Schema.String,
 			loggedAt,
+			/** The one planned for the evening before, done after midnight. */
+			ofEveningBefore: Schema.Boolean,
 			sets: Schema.Number
 		})
 	)

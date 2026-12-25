@@ -1,0 +1,106 @@
+{
+  "beforeBed": [
+    {
+      "action": {
+        "href": "/career?lead=00000000-0000-4000-8000-000000000001",
+        "label": "Open Pretend Pots"
+      },
+      "area": "career",
+      "at": "2031-03-13T09:00:00.000-05:00",
+      "id": "career:00000000-0000-4000-8000-000000000001",
+      "title": "Pretend Pots: Call the studio"
+    }
+  ],
+  "blocks": [
+    {
+      "action": {
+        "href": "/career?lead=00000000-0000-4000-8000-000000000001",
+        "label": "Open Pretend Pots"
+      },
+      "area": "career",
+      "done": false,
+      "id": "career:00000000-0000-4000-8000-000000000001",
+      "kind": "block",
+      "minutes": null,
+      "reason": "Potter · Sourced",
+      "sample": false,
+      "source": "career",
+      "start": "09:00",
+      "state": "next",
+      "title": "Pretend Pots: Call the studio"
+    },
+    {
+      "action": null,
+      "area": "nutrition",
+      "done": false,
+      "id": "nutrition-preview:2031-03-13:lunch",
+      "kind": "block",
+      "minutes": 30,
+      "reason": "4 items logged",
+      "sample": true,
+      "source": "nutrition-preview",
+      "start": "12:30",
+      "state": "later",
+      "title": "Lunch: leftover lentil bowl"
+    },
+    {
+      "action": {
+        "href": "/#dinner",
+        "label": "Decide dinner so prep starts by 18:45"
+      },
+      "area": "cooking",
+      "done": false,
+      "id": "cooking-preview:2031-03-13:dinner",
+      "kind": "block",
+      "minutes": 45,
+      "reason": "5 items in pantry",
+      "sample": true,
+      "source": "cooking-preview",
+      "start": "19:00",
+      "state": "later",
+      "title": "Dinner"
+    },
+    {
+      "action": null,
+      "area": "finance",
+      "done": false,
+      "id": "finance-preview:2031-03-13:groceries",
+      "kind": "block",
+      "minutes": 10,
+      "reason": null,
+      "sample": true,
+      "source": "finance-preview",
+      "start": "21:30",
+      "state": "later",
+      "title": "Grocery spend check-in"
+    }
+  ],
+  "clock": "01:20",
+  "evening": {
+    "blocks": [
+      {
+        "action": {
+          "href": "/career?lead=moss",
+          "label": "Open Moss & Co"
+        },
+        "area": "career",
+        "done": false,
+        "id": "career:moss",
+        "kind": "block",
+        "minutes": null,
+        "reason": "Robotics integration trainee · Sourced",
+        "sample": true,
+        "source": "career",
+        "start": "Wednesday",
+        "state": "due",
+        "title": "Moss & Co: Check travel requirements and ask what simulation tools the team uses"
+      }
+    ],
+    "day": "2031-03-12"
+  },
+  "failedSources": [],
+  "hasCurrent": false,
+  "nextActionId": "career:00000000-0000-4000-8000-000000000001",
+  "nextActionWhen": "in 7 h 40 min",
+  "remaining": 4
+}

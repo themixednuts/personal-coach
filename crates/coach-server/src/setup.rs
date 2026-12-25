@@ -53,7 +53,7 @@ fn current(tx: &Tx<'_>, s: Schema) -> DbResult<Setup> {
         .map(|row| Ok((row.question, serde_json::from_value(row.mark.into())?)))
         .collect::<DbResult<BTreeMap<String, Mark>>>()?;
     Ok(Setup {
-        questions: setup::questions(&plan, &goal, &marks),
+        questions: setup::questions(&plan, &goal, crate::awake::said(tx, s)?, &marks),
     })
 }
 

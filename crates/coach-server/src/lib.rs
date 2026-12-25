@@ -6,6 +6,7 @@ use std::{env, error::Error, path::PathBuf, sync::Arc};
 use axum::{Router, middleware::from_fn_with_state};
 
 mod auth;
+mod awake;
 mod body;
 mod career;
 mod clock;
@@ -178,6 +179,7 @@ async fn router(
         .nest("/v1/devices", devices::routes(db.clone(), &access))
         .nest("/v1/setup", setup::routes(db.clone()))
         .nest("/v1/time-zone", places::routes(db.clone()))
+        .nest("/v1/usual-sleep", awake::routes(db.clone()))
         .nest("/v1/goals", goals::routes(db.clone()));
     // Outermost, so they cover every route, including ones added later.
     Ok(routes

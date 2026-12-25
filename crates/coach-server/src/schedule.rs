@@ -7,7 +7,8 @@ use axum::{
     routing::{get, put},
 };
 use coach_core::schedule::{
-    Agenda, AgendaBlock, ScheduleDay, ScheduleItem, ScheduleSource, project,
+    Agenda, AgendaBlock, AppAction, ScheduleDay, ScheduleItem, ScheduleSource, ScheduleTime,
+    project, still_open,
 };
 use coach_core::sync::EntityType;
 use drizzle::core::expr::eq;
@@ -15,6 +16,7 @@ use futures_util::future::join_all;
 use jiff::{Timestamp, ToSpan, civil::Date};
 use serde::{Deserialize, Serialize};
 
+use crate::awake::Awake;
 use crate::career::{self, Step, StepBlock};
 use crate::clock;
 use crate::storage::{
@@ -133,12 +135,14 @@ async fn load_done_blocks(db: Option<&CoachDb>) -> HashSet<String> {
     }
 }
 
-async fn project_day(
+type Items = Vec<(&'static str, ScheduleItem)>;
+
+/// A day's items, and the sources that didn't answer.
+async fn read_day(
     sources: &ScheduleSources,
     day: &ScheduleDay,
-    now: Timestamp,
     done_ids: &HashSet<String>,
-) -> Agenda {
+) -> (Items, Vec<&'static str>) {
     let reads = sources.sources.iter().map(|source| async {
         let read = tokio::time::timeout(Duration::from_secs(2), (source.read)(day)).await;
         (source.id, read)
@@ -158,13 +162,115 @@ async fn project_day(
             _ => failed.push(id),
         }
     }
+    (items, failed)
+}
+
+async fn project_day(
+    sources: &ScheduleSources,
+    day: &ScheduleDay,
+    now: Timestamp,
+    done_ids: &HashSet<String>,
+) -> Agenda {
+    let (items, failed) = read_day(sources, day, done_ids).await;
     project(day, now, items, failed)
+}
+
+/// Today, with what the owner's sleep adds to it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TodaysAgenda {
+    #[serde(flatten)]
+    agenda: Agenda,
+    evening: Option<Evening>,
+    before_bed: Vec<BeforeBed>,
+}
+
+/// After midnight, before the owner sleeps: the day before, and what is still open from it.
+#[derive(Serialize)]
+pub(crate) struct Evening {
+    pub day: Date,
+    pub blocks: Vec<AgendaBlock>,
+}
+
+/// Due at a time the owner is usually asleep, so it has to be thought of before that.
+#[derive(Serialize)]
+struct BeforeBed {
+    id: String,
+    title: String,
+    area: String,
+    at: String,
+    action: Option<AppAction>,
+}
+
+async fn awake_now(sources: &ScheduleSources) -> Option<Awake> {
+    let today = clock::today();
+    let read = (sources.db.as_ref()?).read(move |tx, s| Awake::load(tx, s, today, today));
+    match read.await {
+        Ok(awake) => Some(awake),
+        Err(error) => {
+            eprintln!("Sleep unavailable for the schedule: {error}");
+            None
+        }
+    }
+}
+
+async fn evening(
+    sources: &ScheduleSources,
+    awake: &Awake,
+    today: &Agenda,
+    now: Timestamp,
+    done_ids: &HashSet<String>,
+) -> Option<Evening> {
+    let day = ScheduleDay::new(awake.evening()?, clock::zone()).ok()?;
+    let agenda = project_day(sources, &day, now, done_ids).await;
+    let mut blocks = still_open(&day, agenda);
+    blocks.retain(|block| today.blocks.iter().all(|one| one.id != block.id));
+    Some(Evening {
+        day: day.date,
+        blocks,
+    })
+}
+
+async fn before_bed(
+    sources: &ScheduleSources,
+    awake: &Awake,
+    now: Timestamp,
+    done_ids: &HashSet<String>,
+) -> Vec<BeforeBed> {
+    let zone = clock::zone();
+    let Some(sleep) = awake.next_sleep() else {
+        return Vec::new();
+    };
+    let on = |at: Timestamp| at.to_zoned_datetime(zone.clone()).date();
+    let mut dates = vec![on(sleep.fell_asleep), on(sleep.woke)];
+    dates.dedup();
+    let mut found = Vec::new();
+    for date in dates {
+        let Ok(day) = ScheduleDay::new(date, zone.clone()) else {
+            continue;
+        };
+        let (items, _) = read_day(sources, &day, done_ids).await;
+        found.extend(items.into_iter().filter_map(|(source, item)| {
+            let ScheduleTime::Due { at } = item.time else {
+                return None;
+            };
+            let asleep = sleep.fell_asleep <= at && at < sleep.woke && at > now;
+            (asleep && !item.done).then(|| BeforeBed {
+                id: format!("{source}:{}", item.id),
+                title: item.title,
+                area: item.workspace,
+                at: clock::written(at, zone.clone()),
+                action: item.action,
+            })
+        }));
+    }
+    found
 }
 
 async fn agenda(
     State(sources): State<Arc<ScheduleSources>>,
     Query(query): Query<AgendaQuery>,
-) -> Result<(HeaderMap, Json<Agenda>), StatusCode> {
+) -> Result<(HeaderMap, Json<TodaysAgenda>), StatusCode> {
     let now = clock::now();
     let zone = clock::zone();
     let date = query
@@ -172,9 +278,26 @@ async fn agenda(
         .unwrap_or_else(|| now.to_zoned_datetime(zone.clone()).date());
     let day = ScheduleDay::new(date, zone).map_err(|_| StatusCode::BAD_REQUEST)?;
     let done_ids = load_done_blocks(sources.db.as_ref()).await;
+    let agenda = project_day(&sources, &day, now, &done_ids).await;
+    let awake = if day.date == clock::today() {
+        awake_now(&sources).await
+    } else {
+        None
+    };
+    let (evening, before_bed) = match &awake {
+        Some(awake) => (
+            evening(&sources, awake, &agenda, now, &done_ids).await,
+            before_bed(&sources, awake, now, &done_ids).await,
+        ),
+        None => (None, Vec::new()),
+    };
     Ok((
         no_store(),
-        Json(project_day(&sources, &day, now, &done_ids).await),
+        Json(TodaysAgenda {
+            agenda,
+            evening,
+            before_bed,
+        }),
     ))
 }
 
@@ -430,7 +553,7 @@ mod tests {
     async fn an_unavailable_device_does_not_remove_the_workspaces_schedule() {
         let mut sources = preview_sources();
         sources.add(CalendarSource(WriteOnlyCalendar));
-        let (_, Json(agenda)) = super::agenda(
+        let (_, Json(TodaysAgenda { agenda, .. })) = super::agenda(
             State(Arc::new(sources)),
             Query(AgendaQuery {
                 day: Some(jiff::civil::date(2026, 12, 2)),
@@ -465,9 +588,10 @@ mod tests {
             )))
         };
 
-        let (_, Json(agenda)) = super::agenda(state(), Query(AgendaQuery { day: Some(seeded) }))
-            .await
-            .unwrap();
+        let (_, Json(TodaysAgenda { agenda, .. })) =
+            super::agenda(state(), Query(AgendaQuery { day: Some(seeded) }))
+                .await
+                .unwrap();
         let career: Vec<_> = agenda
             .blocks
             .iter()
@@ -551,9 +675,10 @@ mod tests {
         ));
         let steps = async || -> Vec<(String, String, bool)> {
             let query = AgendaQuery { day: None };
-            let (_, Json(agenda)) = super::agenda(State(state.clone()), Query(query))
-                .await
-                .unwrap();
+            let (_, Json(TodaysAgenda { agenda, .. })) =
+                super::agenda(State(state.clone()), Query(query))
+                    .await
+                    .unwrap();
             let blocks = agenda.blocks.into_iter();
             blocks
                 .filter(|block| block.title.starts_with("Northwind"))
@@ -710,10 +835,14 @@ mod tests {
             db.clone(),
             crate::money::Money::offline(db.clone()),
         ));
-        let (_, Json(initial)) =
-            super::agenda(State(state.clone()), Query(AgendaQuery { day: Some(day) }))
-                .await
-                .unwrap();
+        let (
+            _,
+            Json(TodaysAgenda {
+                agenda: initial, ..
+            }),
+        ) = super::agenda(State(state.clone()), Query(AgendaQuery { day: Some(day) }))
+            .await
+            .unwrap();
 
         let by_id =
             |agenda: &Agenda, id: &str| agenda.blocks.iter().find(|block| block.id == id).cloned();
@@ -816,10 +945,14 @@ mod tests {
         .await
         .unwrap();
 
-        let (_, Json(updated)) =
-            super::agenda(State(state.clone()), Query(AgendaQuery { day: Some(day) }))
-                .await
-                .unwrap();
+        let (
+            _,
+            Json(TodaysAgenda {
+                agenda: updated, ..
+            }),
+        ) = super::agenda(State(state.clone()), Query(AgendaQuery { day: Some(day) }))
+            .await
+            .unwrap();
         assert!(
             by_id(&updated, "cooking-preview:2026-12-03:dinner")
                 .unwrap()
@@ -864,10 +997,15 @@ mod tests {
         .unwrap();
         assert_eq!(status_again, StatusCode::NO_CONTENT);
 
-        let (_, Json(after_clear)) =
-            super::agenda(State(state.clone()), Query(AgendaQuery { day: Some(day) }))
-                .await
-                .unwrap();
+        let (
+            _,
+            Json(TodaysAgenda {
+                agenda: after_clear,
+                ..
+            }),
+        ) = super::agenda(State(state.clone()), Query(AgendaQuery { day: Some(day) }))
+            .await
+            .unwrap();
         assert!(
             !by_id(&after_clear, "cooking-preview:2026-12-03:dinner")
                 .unwrap()

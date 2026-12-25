@@ -76,6 +76,13 @@
       "place": null,
       "state": "open",
       "topic": "foodTargets"
+    },
+    {
+      "gear": null,
+      "id": "sleep",
+      "place": null,
+      "state": "open",
+      "topic": "sleep"
     }
   ]
 }

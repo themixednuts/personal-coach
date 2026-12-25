@@ -1,6 +1,7 @@
 //! Workspace domain types and ports. No web or persistence dependencies.
 
 pub mod actions;
+pub mod awake;
 pub mod barcode;
 pub mod body;
 pub mod calendar;

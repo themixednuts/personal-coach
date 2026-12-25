@@ -327,7 +327,6 @@ const samples: Record<
 
 const agenda = {
 	clock: '09:15',
-	greeting: 'Good morning',
 	blocks: [
 		{
 			id: 'fitness:2026-12-10:workout',
@@ -348,7 +347,9 @@ const agenda = {
 	nextActionWhen: 'now',
 	remaining: 1,
 	hasCurrent: false,
-	failedSources: []
+	failedSources: [],
+	evening: null,
+	beforeBed: []
 };
 
 const lead = { id: 'northwind', version: 4 };

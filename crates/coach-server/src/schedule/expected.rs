@@ -26,7 +26,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{ScheduleSources, load_done_blocks, no_store, project_day};
+use super::{ScheduleSources, awake_now, evening, load_done_blocks, no_store, project_day};
 use crate::storage::{CoachDb, SelectCareerLead, SelectWorkoutSession};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -184,8 +184,16 @@ pub async fn load(sources: &ScheduleSources, now: Timestamp) -> Result<ExpectedP
         Some(db) => active_session(db).await,
         None => None,
     };
+    // Just after midnight, also what is still open from the evening.
+    let evening = match awake_now(sources).await {
+        Some(awake) if now == crate::clock::now() => {
+            evening(sources, &awake, &agenda, now, &done_ids).await
+        }
+        _ => None,
+    };
+    let still_open = evening.map(|evening| evening.blocks).unwrap_or_default();
     let mut items = Vec::new();
-    for block in expected(&agenda) {
+    for block in expected(&agenda).into_iter().chain(&still_open) {
         let known = match sources.db.as_ref() {
             Some(db) => known_for(db, block, session.as_ref().map(|s| s.id.as_str())).await,
             None => Known {

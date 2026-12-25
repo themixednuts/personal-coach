@@ -25,16 +25,27 @@ export const Block = Schema.Struct({
 });
 export type Block = typeof Block.Type;
 
-/** `GET /v1/schedule/day`: Today's line. */
+/** `GET /v1/schedule/day`: Today's line. `evening` and `beforeBed` go by when the owner sleeps. */
 export const Agenda = Schema.Struct({
 	clock: Schema.String,
-	greeting: Schema.String,
 	blocks: Schema.Array(Block),
 	nextActionId: Schema.NullOr(Schema.String),
 	nextActionWhen: Schema.NullOr(Schema.String),
 	remaining: Schema.Number,
 	hasCurrent: Schema.Boolean,
-	failedSources: Schema.Array(Schema.String)
+	failedSources: Schema.Array(Schema.String),
+	/** After midnight, before the owner slept: the day before, and what is still open from it. */
+	evening: Schema.NullOr(Schema.Struct({ day: Schema.String, blocks: Schema.Array(Block) })),
+	/** Due at a time the owner is usually asleep. */
+	beforeBed: Schema.Array(
+		Schema.Struct({
+			id: Schema.String,
+			title: Schema.String,
+			area: Schema.String,
+			at: Schema.String,
+			action: Schema.NullOr(Schema.Struct({ label: Schema.String, href: Schema.String }))
+		})
+	)
 });
 export type Agenda = typeof Agenda.Type;
 

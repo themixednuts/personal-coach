@@ -3,14 +3,11 @@ use coach_core::schedule::{
     AppAction, ItemKind, ScheduleDay, ScheduleItem, ScheduleSource, local_block,
 };
 use coach_core::suggest::grouped;
-use drizzle::core::{
-    desc,
-    expr::{alias, count, eq, gt, is_null, or},
-};
+use drizzle::core::expr::{alias, count, eq, gt, is_null, or};
 
 use super::ScheduleSources;
 use crate::money::Money;
-use crate::storage::{CoachDb, SelectFoodLog, SelectPersonalGoal, StorageError};
+use crate::storage::{CoachDb, SelectPersonalGoal, StorageError};
 
 struct SampleBlock {
     id: &'static str,
@@ -97,14 +94,7 @@ impl ScheduleSource for DbPreviewSchedule {
             .db
             .read(move |tx, s| match kind {
                 PreviewKind::Nutrition => {
-                    let day_key = date.to_string();
-                    let entries: Vec<SelectFoodLog> = tx
-                        .select(())
-                        .from(s.food_log)
-                        .r#where(eq(s.food_log.day, day_key))
-                        .order_by(desc(s.food_log.id))
-                        .all()?;
-                    let entries: Vec<_> = entries.into_iter().map(|row| row.payload).collect();
+                    let entries = crate::nutrition::toward_targets(tx, s, date)?;
                     let goal = tx
                         .select(())
                         .from(s.personal_goal)

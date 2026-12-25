@@ -1,6 +1,8 @@
 {
   "entries": [
     {
+      "afterMidnight": false,
+      "at": null,
       "calories": null,
       "carbsG": null,
       "fatG": null,
@@ -11,6 +13,8 @@
       "source": "estimate"
     },
     {
+      "afterMidnight": false,
+      "at": null,
       "calories": 310,
       "carbsG": 54,
       "fatG": 6,
@@ -54,5 +58,6 @@
       "target": null,
       "unit": "g"
     }
-  ]
+  ],
+  "whileUp": null
 }

@@ -27,23 +27,41 @@ export const RemovedFood = Schema.Struct({
 });
 export type RemovedFood = typeof RemovedFood.Type;
 
+const Nutrient = Schema.Struct({
+	label: Schema.NonEmptyString,
+	unit: Schema.NonEmptyString,
+	target: num,
+	known: num,
+	missing: Schema.Number,
+	remaining: num
+});
+
 /** `GET /v1/nutrition/diary/{day}`. Unknown amounts are null, never zero. */
 export const Diary = Schema.Struct({
 	entries: Schema.Array(
 		Schema.Struct({
 			/** What logged it: a form's or an action's id, or `cook:<id>` for a cooked meal. */
 			requestId: Schema.NonEmptyString,
+			/** When it was logged; null when only its day is known. */
+			at: Schema.NullOr(Schema.String),
+			/** After midnight, and before the owner slept. */
+			afterMidnight: Schema.Boolean,
 			...FoodEntry.fields
 		})
 	),
-	nutrients: Schema.Array(
+	/** Of the calendar day. */
+	nutrients: Schema.Array(Nutrient),
+	/**
+	 * What was eaten from getting up to going to sleep, when that isn't what the calendar day has.
+	 * The targets are for this then. `day` is the day it began on.
+	 */
+	whileUp: Schema.NullOr(
 		Schema.Struct({
-			label: Schema.NonEmptyString,
-			unit: Schema.NonEmptyString,
-			target: num,
-			known: num,
-			missing: Schema.Number,
-			remaining: num
+			day: Schema.String,
+			/** Null when it is only known from the usual hours. */
+			wokeAt: Schema.NullOr(Schema.String),
+			nutrients: Schema.Array(Nutrient),
+			afterMidnight: Schema.Struct({ foods: Schema.Number, calories: Nutrient })
 		})
 	)
 });

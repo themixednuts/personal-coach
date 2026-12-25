@@ -1,0 +1,99 @@
+{
+  "entries": [
+    {
+      "afterMidnight": true,
+      "at": "2031-03-13T01:20:01.000-05:00",
+      "calories": 180,
+      "carbsG": null,
+      "fatG": null,
+      "name": "Sample toast",
+      "portion": "2 slices",
+      "proteinG": null,
+      "requestId": "00000000-0000-4000-8000-000000000001",
+      "source": "estimate"
+    }
+  ],
+  "nutrients": [
+    {
+      "known": 180,
+      "label": "Calories",
+      "missing": 0,
+      "remaining": 2120,
+      "target": 2300,
+      "unit": "kcal"
+    },
+    {
+      "known": null,
+      "label": "Protein",
+      "missing": 1,
+      "remaining": null,
+      "target": 150,
+      "unit": "g"
+    },
+    {
+      "known": null,
+      "label": "Carbohydrates",
+      "missing": 1,
+      "remaining": null,
+      "target": null,
+      "unit": "g"
+    },
+    {
+      "known": null,
+      "label": "Fat",
+      "missing": 1,
+      "remaining": null,
+      "target": null,
+      "unit": "g"
+    }
+  ],
+  "whileUp": {
+    "afterMidnight": {
+      "calories": {
+        "known": 180,
+        "label": "Calories",
+        "missing": 0,
+        "remaining": null,
+        "target": null,
+        "unit": "kcal"
+      },
+      "foods": 1
+    },
+    "day": "2031-03-12",
+    "nutrients": [
+      {
+        "known": 1109,
+        "label": "Calories",
+        "missing": 1,
+        "remaining": null,
+        "target": 2300,
+        "unit": "kcal"
+      },
+      {
+        "known": 27,
+        "label": "Protein",
+        "missing": 2,
+        "remaining": null,
+        "target": 150,
+        "unit": "g"
+      },
+      {
+        "known": 54,
+        "label": "Carbohydrates",
+        "missing": 3,
+        "remaining": null,
+        "target": null,
+        "unit": "g"
+      },
+      {
+        "known": 6,
+        "label": "Fat",
+        "missing": 2,
+        "remaining": null,
+        "target": null,
+        "unit": "g"
+      }
+    ],
+    "wokeAt": null
+  }
+}

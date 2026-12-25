@@ -22,6 +22,7 @@ import { HealthFacts, HealthNotes, HealthReceived, HealthWorkouts } from './heal
 import { MediaList } from './media.js';
 import { Cook, CookRecipe, Dishes, RecipeDetail, SuggestPage } from './recipes.js';
 import { Setup } from './setup.js';
+import { UsualSleep } from './sleep.js';
 import { Agenda, Week } from './today.js';
 import {
 	ActiveSession,
@@ -47,11 +48,12 @@ const fixtures = Object.fromEntries(
 
 /** The contract that reads each endpoint, and the files recorded from it. */
 const contracts: [Schema.Codec<unknown, unknown>, ...string[]][] = [
-	[Agenda, 'schedule-day.json'],
+	[Agenda, 'schedule-day.json', 'schedule-day-night.json'],
 	[Week, 'schedule-week.json'],
-	[Diary, 'nutrition-diary.json'],
+	[Diary, 'nutrition-diary.json', 'nutrition-diary-night.json'],
 	[Goal, 'goals.json', 'goals-unset.json'],
 	[Setup, 'setup.json', 'setup-unset.json'],
+	[UsualSleep, 'usual-sleep.json', 'usual-sleep-unset.json'],
 	[Weights, 'body-weight.json', 'body-weight-none.json'],
 	[HealthStatus, 'health-status.json', 'health-status-unlinked.json'],
 	[HealthReceived, 'health-received.json'],
@@ -64,7 +66,7 @@ const contracts: [Schema.Codec<unknown, unknown>, ...string[]][] = [
 	[CookRecipe, 'cooking-recipe.json', 'cooking-recipe-sparse.json'],
 	[Cook, 'cooking-cook.json'],
 	[MediaList, 'media.json'],
-	[CareerSummary, 'career-summary.json'],
+	[CareerSummary, 'career-summary.json', 'career-summary-night.json'],
 	[Lead, 'career-lead.json', 'career-lead-sparse.json'],
 	[Pantry, 'pantry.json'],
 	[PantryHistory, 'pantry-history.json'],

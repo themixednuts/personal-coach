@@ -25,6 +25,7 @@ use drizzle::sqlite::prelude::SQLiteUpdateValue;
 use jiff::{SignedDuration, ToSpan, civil::Date, tz::TimeZone};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::awake::Awake;
 use crate::clock;
 use crate::foods::{clean_text, today, valid_request_id};
 use crate::storage::{
@@ -495,6 +496,9 @@ struct SummaryQuery {
 #[serde(rename_all = "camelCase")]
 struct Summary {
     today: Date,
+    /// The day before, while the owner is still up after midnight. What was due then is still open
+    /// and not overdue.
+    evening: Option<Date>,
     /// Whether any active lead is sample data.
     sample: bool,
     counts: Counts,
@@ -537,7 +541,7 @@ fn days_between(from: Date, to: Date) -> Option<i32> {
     from.until(to).ok().map(|span| span.get_days())
 }
 
-fn summarize(today: Date, leads: Vec<Lead>) -> Summary {
+fn summarize(today: Date, evening: Option<Date>, leads: Vec<Lead>) -> Summary {
     let mut counts = Counts::default();
     let mut sample = false;
     let mut stages: Vec<StageGroup> = Stage::ALL
@@ -565,7 +569,9 @@ fn summarize(today: Date, leads: Vec<Lead>) -> Summary {
                 .filter(|item| item.strength == Strength::Gap)
                 .count();
             if let Some(days) = due_in_days {
-                counts.overdue += usize::from(days < 0);
+                let still_open = evening.is_some()
+                    && lead.fields.next_step.as_ref().map(|next| next.due_on) == evening;
+                counts.overdue += usize::from(days < 0 && !still_open);
                 counts.due_today += usize::from(days == 0);
                 counts.due_within_7_days += usize::from(days <= 7);
             }
@@ -579,6 +585,7 @@ fn summarize(today: Date, leads: Vec<Lead>) -> Summary {
     }
     Summary {
         today,
+        evening,
         sample,
         counts,
         stages,
@@ -590,11 +597,17 @@ async fn summary(
     Query(query): Query<SummaryQuery>,
 ) -> Result<Json<Summary>, Reply> {
     let today = query.today.unwrap_or_else(today);
-    let leads = db
-        .read(|tx, s| load_leads(tx, s, false))
+    let (evening, leads) = db
+        .read(move |tx, s| {
+            let awake = Awake::load(tx, s, today, today)?;
+            let evening = awake
+                .evening()
+                .filter(|day| day.tomorrow().ok() == Some(today));
+            Ok((evening, load_leads(tx, s, false)?))
+        })
         .await
         .map_err(unavailable)?;
-    Ok(Json(summarize(today, leads)))
+    Ok(Json(summarize(today, evening, leads)))
 }
 
 // ---- Add ----

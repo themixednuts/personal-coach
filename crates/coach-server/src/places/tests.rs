@@ -127,12 +127,12 @@ impl Trip {
         answer
     }
 
-    async fn arrive(&self, zone: &str) {
+    pub async fn arrive(&self, zone: &str) {
         self.send(zone, "PUT", "/v1/time-zone", json!({ "zone": zone }))
             .await;
     }
 
-    async fn eat(&self, zone: &str, day: &str, name: &str) -> String {
+    pub async fn eat(&self, zone: &str, day: &str, name: &str) -> String {
         let id = Uuid::new_v4();
         let path = format!("/v1/nutrition/diary/{day}");
         self.send(zone, "POST", &path, food(id, name)).await;
@@ -150,6 +150,27 @@ impl Trip {
     /// Today for a device in `zone`.
     async fn today(&self, zone: &str) -> Value {
         self.get(zone, "/v1/schedule/week").await["today"].clone()
+    }
+
+    /// A night as a watch records it: one stretch asleep.
+    pub async fn slept(&self, from: &str, to: &str, zone: &str) {
+        let second = |local: &str| {
+            let time: jiff::civil::DateTime = local.parse().unwrap();
+            let at = time.to_zoned_datetime(TimeZone::get(zone).unwrap());
+            at.unwrap().timestamp().as_second()
+        };
+        let (from, to) = (second(from), second(to));
+        self.db
+            .write_fixture(move |tx, s| {
+                let id = Uuid::new_v4().as_bytes().to_vec();
+                tx.insert(s.health_sleep)
+                    .values([crate::storage::InsertHealthSleep::new(
+                        from, id, to, "asleep",
+                    )])
+                    .execute()
+            })
+            .await
+            .unwrap();
     }
 
     pub async fn measured(&self, activity: &'static str, from: &str, to: &str) {

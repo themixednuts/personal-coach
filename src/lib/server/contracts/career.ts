@@ -40,6 +40,8 @@ export const Lead = Schema.Struct({
 /** `GET /v1/career/summary?today=`: leads by stage, with what's due. */
 export const CareerSummary = Schema.Struct({
 	today: Schema.String,
+	/** The day before, while the owner is still up after midnight: what was due then isn't overdue. */
+	evening: text,
 	sample: Schema.Boolean,
 	counts: Schema.Struct({
 		active: Schema.Number,

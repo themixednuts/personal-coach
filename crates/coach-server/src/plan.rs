@@ -286,14 +286,14 @@ fn save_plan(tx: &Tx<'_>, s: Schema, doc: PlanVersion) -> DbResult<Saved> {
 }
 
 /// SQLite's `CURRENT_TIMESTAMP` format, in UTC, so stored times compare as text.
-fn sql_time(value: Timestamp) -> String {
+pub(crate) fn sql_time(value: Timestamp) -> String {
     value
         .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .strftime("%F %T")
         .to_string()
 }
 
-fn parse_sql_time(value: &str) -> Option<Timestamp> {
+pub(crate) fn parse_sql_time(value: &str) -> Option<Timestamp> {
     iso_time(value).parse().ok()
 }
 
@@ -354,9 +354,6 @@ impl ScheduleSource for PlannedSessions {
             .0
             .read(move |tx, s| Ok((read_plan(tx, s)?, planned::became(tx, s, date, today)?)))
             .await?;
-        let Some(became) = became else {
-            return Ok(Vec::new());
-        };
         let minutes = doc
             .plan
             .session_minutes
@@ -370,46 +367,51 @@ impl ScheduleSource for PlannedSessions {
             sets => format!("{word} · {}", sets_phrase(sets)),
         };
         let open = ScheduleTime::DueOn { date };
-        let (title, time, done, reason) = match became {
-            Became::Done(done) => {
-                let time = done.at.map_or(open, |(at, minutes)| ScheduleTime::Did {
-                    at,
-                    minutes: Some(minutes),
-                });
-                let reason = match done.sets {
-                    Some(sets) => progress("Finished", sets),
-                    None => "Apple Health".to_owned(),
-                };
-                (done.title, time, true, reason)
+        let item = |(id, became): (String, Became)| {
+            let (title, time, done, reason) = match became {
+                Became::Done(done) => {
+                    let time = done.at.map_or(open, |(at, minutes)| ScheduleTime::Did {
+                        at,
+                        minutes: Some(minutes),
+                    });
+                    let reason = match done.sets {
+                        Some(sets) => progress("Finished", sets),
+                        None => "Apple Health".to_owned(),
+                    };
+                    (done.title, time, true, reason)
+                }
+                Became::Active { sets } => {
+                    (planned.clone(), open, false, progress("In progress", sets))
+                }
+                Became::Ahead => {
+                    let goal = goal_label(doc.plan.goal);
+                    let reason = match doc.plan.focus {
+                        Some(focus) => format!("{goal} · {}", focus_label(focus)),
+                        None => goal.to_owned(),
+                    };
+                    (planned.clone(), open, false, reason)
+                }
+                // The plan may be another one by now, so only that there was a workout is certain.
+                Became::Unlogged => (
+                    "Workout".to_owned(),
+                    ScheduleTime::Unlogged { date },
+                    false,
+                    String::new(),
+                ),
+            };
+            ScheduleItem {
+                id,
+                workspace: "fitness".to_owned(),
+                title,
+                reason: Some(reason).filter(|reason| !reason.is_empty()),
+                time,
+                kind: ItemKind::Block,
+                sample: false,
+                done,
+                action: AppAction::new("Open today's workout", "/fitness"),
             }
-            Became::Active { sets } => (planned, open, false, progress("In progress", sets)),
-            Became::Ahead => {
-                let goal = goal_label(doc.plan.goal);
-                let reason = match doc.plan.focus {
-                    Some(focus) => format!("{goal} · {}", focus_label(focus)),
-                    None => goal.to_owned(),
-                };
-                (planned, open, false, reason)
-            }
-            // The plan may be another one by now, so only that there was a workout is certain.
-            Became::Unlogged => (
-                "Workout".to_owned(),
-                ScheduleTime::Unlogged { date },
-                false,
-                String::new(),
-            ),
         };
-        Ok(vec![ScheduleItem {
-            id: planned::block_id(date),
-            workspace: "fitness".to_owned(),
-            title,
-            reason: Some(reason).filter(|reason| !reason.is_empty()),
-            time,
-            kind: ItemKind::Block,
-            sample: false,
-            done,
-            action: AppAction::new("Open today's workout", "/fitness"),
-        }])
+        Ok(became.into_iter().map(item).collect())
     }
 }
 #[cfg(test)]
