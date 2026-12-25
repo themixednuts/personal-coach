@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
+use super::SessionContext;
 use super::progress::Exposure;
 use crate::exercises::{Exercise, ExerciseEquipment, MuscleArea};
 use crate::plan::DayType;
@@ -37,7 +38,7 @@ pub enum Easier {
 }
 
 /// A finished workout.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PastSession {
     pub at: Timestamp,
     pub day_type: DayType,
@@ -45,6 +46,8 @@ pub struct PastSession {
     pub variant: u8,
     pub easier: Option<Easier>,
     pub exercises: Vec<String>,
+    /// What it was planned with, when that was kept.
+    pub context: Option<SessionContext>,
 }
 
 /// What the owner said about a change, by its key.
@@ -112,6 +115,25 @@ impl History {
 
     pub fn of(&self, id: &str) -> &[Exposure] {
         self.exercises.get(id).map_or(&[], Vec::as_slice)
+    }
+
+    /// The log an exercise goes on from at a place: another place has other weights. Everything
+    /// when it wasn't done here lately, or when it takes no weights.
+    pub fn here(&self, exercise: &Exercise, place: Option<&str>) -> Vec<Exposure> {
+        let all = self.of(&exercise.id);
+        let own_weight = super::is_unloaded(exercise)
+            || exercise.equipment.contains(&ExerciseEquipment::PullUpBar);
+        if place.is_none() || own_weight {
+            return all.to_vec();
+        }
+        let here = all
+            .iter()
+            .filter(|one| one.place.is_none() || one.place.as_deref() == place);
+        let here: Vec<Exposure> = here.cloned().collect();
+        match here.last() {
+            Some(last) if self.days_since(last.at) < HABIT_DAYS => here,
+            _ => all.to_vec(),
+        }
     }
 
     pub fn ids(&self) -> impl Iterator<Item = &str> {

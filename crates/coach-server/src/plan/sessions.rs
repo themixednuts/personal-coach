@@ -37,12 +37,12 @@ use axum::{
 };
 use coach_core::exercises::{self, Exercise, ExerciseEquipment, ExerciseQuery};
 use coach_core::fitness::{LibrarySet, SetEffort, SetKind, working_sets};
+use coach_core::goals::Goal;
 use coach_core::plan::DayType;
 use coach_core::schedule::ScheduleDay;
 use coach_core::sync::EntityType;
 use coach_core::training::{
-    self, GeneratedWorkout, MovementPattern, PlannedExercise, Prescription, SessionContext, Today,
-    Unavailable, aim,
+    self, GeneratedWorkout, PlannedExercise, Prescription, SessionContext, Today, Unavailable, aim,
     history::{Easier, History, PastSession, Version},
     signals::{LegCardio, ShortSleep, Signals},
 };
@@ -55,7 +55,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::sets::{LoggedSet, exposures, work_sets, working};
+use super::sets::{LoggedSet, PlannedSets, exposures, work_sets, working};
 use super::{
     PlanState, answers, field, message, parse_body, parse_sql_time, read_plan, reply, sql_time,
     unavailable,
@@ -64,8 +64,9 @@ use crate::clock;
 use crate::exercises::Row;
 use crate::health;
 use crate::storage::{
-    CoachDb, DbResult, InsertWorkoutSession, Schema, SelectTrainingSet, SelectWorkoutSession, Tx,
-    UpdateTrainingSet, UpdateWorkoutSession, now, set_nullable, time_text, vanished,
+    CoachDb, DbResult, InsertWorkoutSession, Schema, SelectPersonalGoal, SelectTrainingSet,
+    SelectWorkoutSession, Tx, UpdateTrainingSet, UpdateWorkoutSession, now, set_nullable,
+    time_text, vanished,
 };
 use crate::sync::touch;
 
@@ -154,6 +155,7 @@ pub(super) fn plan_today(
         location: asked.location,
         minutes: asked.minutes,
         focus: asked.focus,
+        lose_fat: read_goal(tx, s)?.lose_fat == Some(true),
         signals: signals(tx, s)?,
     };
     Ok(training::generate(
@@ -162,6 +164,16 @@ pub(super) fn plan_today(
         &history,
         &today,
     ))
+}
+
+/// What the owner wants to weigh and eat, beside the plan's own goal.
+pub(super) fn read_goal(tx: &Tx<'_>, s: Schema) -> DbResult<Goal> {
+    let row: Option<SelectPersonalGoal> = tx
+        .select(())
+        .from(s.personal_goal)
+        .r#where(eq(s.personal_goal.id, 1))
+        .get()?;
+    Ok(row.map(|row| row.payload).unwrap_or_default())
 }
 
 /// What the owner chose for this once.
@@ -233,13 +245,21 @@ pub(super) fn training_history(tx: &Tx<'_>, s: Schema, state: &PlanState) -> DbR
                     .map(|one| one.exercise_id)
                     .filter(|id| done.contains(id.as_str()))
                     .collect(),
+                context: Some(row.context.clone()),
             });
         }
     }
+    let places: HashMap<&str, &String> = rows
+        .iter()
+        .filter_map(|row| Some((row.id.as_str(), row.context.place.as_ref()?)))
+        .collect();
     let log = exposures(sets, |session, exercise| {
         let key = (session.to_owned(), exercise.to_owned());
-        let version = versions.get(&key).copied().unwrap_or_default();
-        (version, easier.contains(session))
+        PlannedSets {
+            version: versions.get(&key).copied().unwrap_or_default(),
+            easier: easier.contains(session),
+            place: places.get(session).map(|place| (*place).clone()),
+        }
     });
     Ok(History::new(
         &state.library,
@@ -746,7 +766,7 @@ enum Op {
     Superset { exercise_ids: Vec<String> },
     #[serde(rename_all = "camelCase")]
     Separate { exercise_id: String },
-    /// Only the lowering part of a pull-up, or whole ones again.
+    /// Only the lowering part of a pull-up or a push-up, or whole ones again.
     #[serde(rename_all = "camelCase")]
     Lowering { exercise_id: String, on: bool },
 }
@@ -873,11 +893,11 @@ impl PlanState {
             Op::Lowering { exercise_id, on } => {
                 let at = position(&exercises, "exerciseId", &exercise_id)?;
                 let one = &mut exercises[at];
-                let on_a_bar = self.exercise(&exercise_id).is_some_and(|exercise| {
-                    exercise.equipment.contains(&ExerciseEquipment::PullUpBar)
-                });
-                if one.pattern != MovementPattern::VerticalPull || !on_a_bar {
-                    return Err(field("exerciseId", "Only pull-ups can be done that way."));
+                if training::movement(&exercise_id).is_none() {
+                    return Err(field(
+                        "exerciseId",
+                        "Only pull-ups and push-ups can be done that way.",
+                    ));
                 }
                 if on {
                     aim::only_lower(one);

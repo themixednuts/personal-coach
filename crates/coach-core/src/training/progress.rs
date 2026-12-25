@@ -40,6 +40,8 @@ pub struct Exposure {
     /// Planned lighter on purpose, so it says nothing about progress.
     pub easier: bool,
     pub version: Version,
+    /// The id of the place it was done at, when that is known.
+    pub place: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +61,8 @@ pub enum Weights {
     Exact(Vec<i32>),
     /// Any multiple of a step, such as plates on a bar.
     Step(i32),
+    /// Exactly these on top of the body, lightest first, such as a vest. Nothing is one too.
+    Added(Vec<i32>),
     /// A machine or a rack of dumbbells: there is a next one, but nobody said how heavy.
     Stack,
     /// Nobody said which there are, and maybe there is only one.
@@ -67,10 +71,16 @@ pub enum Weights {
     None,
 }
 
+/// What someone lifts of themselves when it isn't known, for telling how much harder a vest makes
+/// a movement. On the light side, so the vest seems the bigger jump.
+const BODY_TENTHS_LB: i32 = 1_300;
+
 impl Weights {
     fn above(&self, load: i32) -> Option<i32> {
         match self {
-            Self::Exact(all) => all.iter().copied().find(|weight| *weight > load),
+            Self::Exact(all) | Self::Added(all) => {
+                all.iter().copied().find(|weight| *weight > load)
+            }
             Self::Step(step) => Some(load + step),
             Self::Stack | Self::Unknown | Self::None => None,
         }
@@ -79,6 +89,14 @@ impl Weights {
     fn below(&self, load: i32) -> Option<i32> {
         match self {
             Self::Exact(all) => all.iter().rev().copied().find(|weight| *weight < load),
+            Self::Added(_) if load <= 0 => None,
+            Self::Added(all) => Some(
+                all.iter()
+                    .rev()
+                    .copied()
+                    .find(|weight| *weight < load)
+                    .unwrap_or(0),
+            ),
             Self::Step(step) => Some(load - step).filter(|weight| *weight > 0),
             Self::Stack | Self::Unknown | Self::None => None,
         }
@@ -89,9 +107,32 @@ impl Weights {
     /// The heaviest one no heavier than `load`.
     pub fn at_most(&self, load: i32) -> Option<i32> {
         match self {
-            Self::Exact(all) => all.iter().rev().copied().find(|weight| *weight <= load),
+            Self::Exact(all) | Self::Added(all) => {
+                all.iter().rev().copied().find(|weight| *weight <= load)
+            }
             Self::Step(step) => Some(load / step * step).filter(|weight| *weight > 0),
             Self::Stack | Self::Unknown | Self::None => None,
+        }
+    }
+
+    /// What to lift for a load that isn't here: the next lighter one, else the lightest. `None`
+    /// when it is here, or when nobody said what is.
+    pub fn instead_of(&self, load: i32) -> Option<i32> {
+        let Self::Exact(all) = self else {
+            return None;
+        };
+        // Kilograms round to a tenth of a pound either way.
+        if load <= 0 || all.iter().any(|weight| weight.abs_diff(load) <= 1) {
+            return None;
+        }
+        self.at_most(load).or(all.first().copied())
+    }
+
+    fn body(&self) -> i32 {
+        if matches!(self, Self::Added(_)) {
+            BODY_TENTHS_LB
+        } else {
+            0
         }
     }
 }
@@ -125,7 +166,7 @@ pub struct Target {
 
 /// Reps that a set of `reps` at `load` suggests at `other`, by the textbook relation
 /// 1RM = load × (1 + reps / 30). Only for choosing between two weights, never shown.
-fn reps_at(load: i32, reps: u16, other: i32) -> u16 {
+pub(super) fn reps_at(load: i32, reps: u16, other: i32) -> u16 {
     if load <= 0 || other <= 0 {
         return 0;
     }
@@ -165,6 +206,10 @@ pub fn next_target(log: &[Exposure], range: RepRange, sets: usize, weights: &Wei
             reps: Vec::new(),
             next: None,
         };
+    };
+    let load = match weights {
+        Weights::Added(_) => load.or(Some(0)),
+        _ => load,
     };
     // A machine's weights are known once they were lifted, as after a jump that was too big.
     let next = load.and_then(|from| weights.above(from).or(lifted_above(log, from)));
@@ -219,7 +264,8 @@ pub fn next_target(log: &[Exposure], range: RepRange, sets: usize, weights: &Wei
         if let Some(from) = load
             && let Some(heavier) = next
         {
-            let expected = reps_at(from, fewest, heavier);
+            let body = weights.body();
+            let expected = reps_at(from + body, fewest, heavier + body);
             if expected >= range.low || fewest >= range.most {
                 return Target {
                     change: Move::Heavier { from },
@@ -277,9 +323,9 @@ fn fill(reps: impl Iterator<Item = u16>, sets: usize) -> Vec<u16> {
     reps
 }
 
-/// Whether the last `STALL_SESSIONS` sessions brought nothing better than the ones before: no
-/// heavier load, and no more reps at the same one.
-pub fn stalled(log: &[Exposure]) -> bool {
+/// Whether the last `sessions` brought nothing better than the ones before: no heavier load, and no
+/// more reps at the same one.
+pub fn stalled(log: &[Exposure], sessions: usize) -> bool {
     let best: Vec<(i32, u16)> = log
         .iter()
         .filter(|exposure| !exposure.easier && !exposure.sets.is_empty())
@@ -288,7 +334,7 @@ pub fn stalled(log: &[Exposure]) -> bool {
             (load.unwrap_or(0), sets.iter().map(|set| set.reps).sum())
         })
         .collect();
-    let Some(split) = best.len().checked_sub(STALL_SESSIONS).filter(|at| *at > 0) else {
+    let Some(split) = best.len().checked_sub(sessions).filter(|at| *at > 0) else {
         return false;
     };
     let (before, recent) = best.split_at(split);
@@ -319,6 +365,7 @@ mod tests {
                 .collect(),
             easier: false,
             version: Version::Full,
+            place: None,
         }
     }
 
@@ -416,11 +463,60 @@ mod tests {
     fn a_stall_needs_four_sessions_without_a_better_one() {
         let same = |n| day(n, Some(950), &[9, 8, 8]);
         let mut log: Vec<_> = (0..4).map(same).collect();
-        assert!(!stalled(&log));
+        assert!(!stalled(&log, STALL_SESSIONS));
         log.push(same(4));
-        assert!(stalled(&log));
+        assert!(stalled(&log, STALL_SESSIONS));
+        assert!(!stalled(&log, 2 * STALL_SESSIONS));
         log.push(day(5, Some(950), &[9, 9, 8]));
-        assert!(!stalled(&log));
+        assert!(!stalled(&log, STALL_SESSIONS));
+    }
+
+    #[test]
+    fn a_vest_comes_after_the_top_of_the_range_and_a_heavy_one_later() {
+        let at = |reps: u16, vest: i32| {
+            let log = [day(0, None, &[reps; 3])];
+            next_target(&log, GROWTH, 3, &Weights::Added(vec![vest]))
+        };
+        assert_eq!(
+            (at(8, 200).change, at(8, 200).load),
+            (Move::MoreReps, Some(0))
+        );
+        assert_eq!(at(12, 200).change, Move::Heavier { from: 0 });
+        assert_eq!(at(12, 200).load, Some(200));
+        assert_eq!(
+            at(12, 400).change,
+            Move::MoreReps,
+            "40 lb is too big a jump"
+        );
+        assert_eq!(at(20, 400).load, Some(400));
+    }
+
+    #[test]
+    fn a_load_that_is_not_here_gives_the_nearest_one_that_is() {
+        let here = Weights::Exact(vec![200, 300]);
+        assert_eq!(here.instead_of(450), Some(300));
+        assert_eq!(here.instead_of(100), Some(200));
+        assert_eq!(here.instead_of(300), None);
+        assert_eq!(Weights::Stack.instead_of(450), None);
+    }
+
+    /// Any two weights more than a fifth apart: the setup screen says those come after more reps.
+    #[test]
+    fn a_jump_over_a_fifth_is_never_made_at_the_top_of_the_range() {
+        for (low, high) in [(3, 6), (6, 12), (8, 15), (12, 20)] {
+            let range = RepRange {
+                low,
+                high,
+                most: 30,
+                step: 1,
+            };
+            for from in (50..=1000).step_by(50) {
+                let to = from * 6 / 5 + 1;
+                let log = [day(0, Some(from), &[high; 3])];
+                let next = next_target(&log, range, 3, &Weights::Exact(vec![from, to]));
+                assert_eq!(next.change, Move::MoreReps, "{from} to {to}, {low}-{high}");
+            }
+        }
     }
 
     /// Whatever was logged, the next load is one the place has, and one step away at most.

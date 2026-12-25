@@ -572,11 +572,19 @@ pub(super) fn work_sets(tx: &Tx<'_>, s: Schema) -> DbResult<Vec<SelectTrainingSe
         .all()
 }
 
+/// How an exercise of a workout was planned, and where it was done.
+#[derive(Default)]
+pub(super) struct PlannedSets {
+    pub version: history::Version,
+    pub easier: bool,
+    pub place: Option<String>,
+}
+
 /// Working sets by exercise, workout by workout. Sets logged outside a workout belong together
 /// by day. `planned` says how an exercise of a workout was planned.
 pub(super) fn exposures(
     rows: Vec<SelectTrainingSet>,
-    planned: impl Fn(&str, &str) -> (history::Version, bool),
+    planned: impl Fn(&str, &str) -> PlannedSets,
 ) -> BTreeMap<String, Vec<Exposure>> {
     let mut groups: BTreeMap<(String, String), Vec<SelectTrainingSet>> = BTreeMap::new();
     for row in rows {
@@ -594,16 +602,17 @@ pub(super) fn exposures(
         let Some(at) = rows.iter().filter_map(time).min() else {
             continue;
         };
-        let (version, easier) = if rows[0].workout_session_id.is_some() {
+        let how = if rows[0].workout_session_id.is_some() {
             planned(&group, &exercise)
         } else {
-            (history::Version::Full, false)
+            PlannedSets::default()
         };
         log.entry(exercise).or_default().push(Exposure {
             at,
             sets: done_sets(&rows),
-            easier,
-            version,
+            easier: how.easier,
+            version: how.version,
+            place: how.place,
         });
     }
     log

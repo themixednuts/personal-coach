@@ -773,7 +773,12 @@ mod tests {
         let exercises = workout["exercises"].as_array().unwrap();
         assert_eq!(exercises.len(), 6);
         for exercise in exercises {
+            let eased = !exercise["lighterLoadNote"].is_null();
             let expected = match exercise["prescriptionRule"].as_str().unwrap() {
+                // The plan goes easy on the knee.
+                "primary" | "assistance" if eased => {
+                    json!({ "kind": "reps", "low": 12, "high": 20 })
+                }
                 // Body mass only (the preferred push-ups): ACSM's endurance range.
                 "unloaded" => json!({ "kind": "reps", "low": 10, "high": 15 }),
                 _ => json!({ "kind": "reps", "low": 6, "high": 12 }),
@@ -1620,8 +1625,11 @@ mod tests {
         let id = session["id"].as_str().unwrap();
         let path = format!("/v1/fitness/plan/sessions/{id}");
         let edit = |version: u64, exercise: &str, on: bool| json!({ "version": version, "op": "lowering", "exerciseId": exercise, "on": on });
-        let (status, _) = send(addr, "PATCH", &path, Some(&edit(1, "pushups", true))).await;
-        assert_eq!(status, 422, "a push-up isn't lowered from a bar");
+        let ids = exercise_ids(&session);
+        let mut others = ids.iter().filter(|id| training::movement(id).is_none());
+        let other = others.next().unwrap();
+        let (status, _) = send(addr, "PATCH", &path, Some(&edit(1, other, true))).await;
+        assert_eq!(status, 422, "{other} has no lowering version");
         let (status, lowered) = send(addr, "PATCH", &path, Some(&edit(1, "pullups", true))).await;
         assert_eq!(status, 200, "{lowered}");
         let pull_up = |workout: &Value| {

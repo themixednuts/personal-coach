@@ -13,7 +13,7 @@ use super::{
     MovementPattern, SessionContext, UNILATERAL_PHRASES, classify_pattern, is_unloaded,
     name_has_word, staple_ranks, staples,
 };
-use crate::exercises::{Exercise, Force, Level, Mechanic, MediaKind, fold};
+use crate::exercises::{Exercise, ExerciseEquipment, Force, Level, Mechanic, MediaKind, fold};
 use crate::plan::Experience;
 
 pub(super) struct Candidate<'a> {
@@ -210,6 +210,30 @@ impl<'c, 'a> Picker<'c, 'a> {
         Some(self.moved_on(slot, chosen, used))
     }
 
+    fn find(&self, id: &str, used: &HashSet<&str>) -> Option<&'c Candidate<'a>> {
+        let mut all = self.candidates.iter().copied();
+        all.find(|c| c.exercise.id == id && !used.contains(id))
+    }
+
+    /// The version of a push-up or a pull-up that fits what the owner said they can do, until
+    /// something was logged since.
+    fn as_said(&self, chosen: &'c Candidate<'a>, used: &HashSet<&str>) -> &'c Candidate<'a> {
+        let id = chosen.exercise.id.as_str();
+        // Any version is a way back to the whole one, as after a new answer.
+        let whole = aim::ladder(id).and_then(|rungs| {
+            ["pushups", "pullups"]
+                .into_iter()
+                .find(|whole| rungs.contains(whole))
+        });
+        let Some(said) = self.context.said(id, self.history) else {
+            return chosen;
+        };
+        let version = said.version().and_then(|version| self.find(version, used));
+        version
+            .or_else(|| self.find(whole?, used))
+            .unwrap_or(chosen)
+    }
+
     /// Changes an exercise that has nothing left to add or stopped improving, unless the owner
     /// said no.
     fn moved_on(
@@ -218,28 +242,31 @@ impl<'c, 'a> Picker<'c, 'a> {
         chosen: &'c Candidate<'a>,
         used: &HashSet<&str>,
     ) -> Pick<'c, 'a> {
+        let chosen = self.as_said(chosen, used);
         let exercise = chosen.exercise;
         let stay = |change| Pick {
             candidate: chosen,
             slow: false,
             change,
         };
-        let outgrown = aim::is_outgrown(exercise, self.context, self.history);
-        if !outgrown && !aim::is_stalled(self.history, &exercise.id) {
+        let rung = aim::harder(&exercise.id)
+            .iter()
+            .find_map(|rung| self.find(rung, used));
+        let harder = rung.map(|rung| rung.exercise);
+        let outgrown = aim::is_outgrown(exercise, self.context, self.history, harder);
+        // What the owner aims for stays: a stall brings it more sets, not another exercise.
+        let stays = self.context.target(&exercise.id).is_some();
+        if !outgrown && (stays || !aim::is_stalled(self.history, exercise, self.context)) {
             return stay(None);
         }
         let (better, why, kind) = if outgrown {
-            let rung = aim::harder(&exercise.id).iter().find_map(|rung| {
-                self.candidates
-                    .iter()
-                    .copied()
-                    .find(|c| c.exercise.id == *rung && !used.contains(rung))
-            });
-            let why = "there is nothing left to add to it";
+            let why = "every set got all the reps worth doing".to_owned();
             (rung, why, ChangeKind::Harder)
         } else {
             let other = self.instead(slot, chosen, used, true);
-            (other, "it hasn't improved in 4 sessions", ChangeKind::Swap)
+            let sessions = self.context.patience();
+            let why = format!("it hasn't improved in {sessions} sessions");
+            (other, why, ChangeKind::Swap)
         };
         let change = |key: String, kind, id: &str, text: String| {
             Change::new(self.history, key, kind, Some(id), text)
@@ -279,7 +306,8 @@ impl<'c, 'a> Picker<'c, 'a> {
                 ..stay(Some(slower))
             };
         }
-        let gear = outgrown && !is_unloaded(exercise);
+        let bands = exercise.equipment.contains(&ExerciseEquipment::Bands);
+        let gear = outgrown && !is_unloaded(exercise) && !bands;
         stay(gear.then(|| {
             change(
                 format!("gear:{}", exercise.id),

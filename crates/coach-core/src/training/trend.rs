@@ -64,7 +64,7 @@ fn shown((load, amount): (i32, u16)) -> Best {
 }
 
 /// Neither the goal nor the experience decides this.
-fn is_hold(exercise: &Exercise) -> bool {
+pub(super) fn is_hold(exercise: &Exercise) -> bool {
     let pattern = classify_pattern(exercise);
     let (dose, ..) = prescribe(
         exercise,
@@ -148,6 +148,7 @@ mod tests {
             ],
             easier: false,
             version: Version::Full,
+            place: None,
         });
         let log = [("barbell-squat".to_owned(), log.collect())];
         let history = History::new(&library, now(), log, Vec::new(), BTreeMap::new());

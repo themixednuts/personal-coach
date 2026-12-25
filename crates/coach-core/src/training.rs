@@ -5,8 +5,8 @@
 //!
 //! 1. **Place**: the requested location id, else the plan's default.
 //! 2. **Candidates**: library entries in `WORKING_CATEGORIES` with a body-map area, whose
-//!    equipment is all at the place (a second kettlebell is never assumed), not excluded by the
-//!    owner, not loading an active `avoidLoading` limitation (`LIMITATION_RULES`), not needing a
+//!    equipment is all at the place (with the pair it needs, `gear`), not excluded by the owner,
+//!    not loading an active `avoidLoading` limitation (`LIMITATION_RULES`), not needing a
 //!    partner or specialty setup, and at or below the experience tier.
 //! 3. **Split**: `split_for` the days a week, or the days really trained when those are fewer.
 //! 4. **Day type**: today's focus, else the plan's, else the one trained longest ago. So a
@@ -18,7 +18,7 @@
 //! 8. **Targets**: `aim` works out load and reps from the log (`progress`). Nothing logged means
 //!    no number.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
 
 use jiff::Timestamp;
@@ -28,26 +28,30 @@ use crate::exercises::{
     Category, Exercise, ExerciseEquipment, Force, Level, Mechanic, MuscleArea, fold,
 };
 use crate::plan::{
-    DayType, ExercisePref, Experience, Limitation, LimitationRegion, PlanGoal, SESSION_MINUTES,
-    Severity, SplitMode, TrainingPlan, Units,
+    Ability, AbilityMove, DayType, ExercisePref, Experience, GearSizes, Limitation,
+    LimitationRegion, Location, PlanGoal, SESSION_MINUTES, Severity, SplitMode, Target,
+    TrainingPlan, Units,
 };
 
+mod ability;
 pub mod aim;
 pub mod budget;
-pub mod facts;
+pub mod gear;
 pub mod generate;
 pub mod history;
 mod pick;
 pub mod progress;
+mod setup;
 pub mod signals;
 pub mod slots;
+pub mod targets;
 pub mod trend;
 pub mod volume;
 
+pub use ability::movement;
 pub use generate::generate;
 
 use aim::{Aim, Change};
-use facts::Facts;
 use history::{Easier, History, Version};
 use signals::Signals;
 use slots::Slot;
@@ -221,6 +225,11 @@ fn endurance_reps(experience: Experience) -> (u8, u8) {
         .find(|(tier, _, _)| *tier == experience)
         .map_or((10, 15), |(_, low, high)| (low, high))
 }
+
+/// Reps for a loaded exercise that has to go easy on a body part. Lighter weights build muscle as
+/// well when the sets are hard (`REPETITION_CONTINUUM`); that they are kinder to a sore joint is
+/// coaching practice.
+pub const LIGHTER_REPS: (u8, u8) = (12, 20);
 
 /// Holds start at the 10 s of `ISOMETRIC_CORE_TRAINING`. Building up to 30 s is coaching
 /// practice.
@@ -644,23 +653,6 @@ pub fn needs_partner_or_special_setup(exercise: &Exercise) -> bool {
         && exercise.equipment.contains(&ExerciseEquipment::Bands))
 }
 
-/// Name phrases of kettlebell exercises done with a pair. Two of the same weight are never
-/// assumed.
-const TWO_KETTLEBELL_PHRASES: &[&str] = &[
-    "two arm",
-    "double",
-    "two kettlebells",
-    "alternating",
-    "seesaw",
-    "thruster",
-];
-
-pub fn needs_two_kettlebells(exercise: &Exercise) -> bool {
-    let name = fold(&exercise.name);
-    exercise.equipment.contains(&ExerciseEquipment::Kettlebell)
-        && (name_has_word(&name, TWO_KETTLEBELL_PHRASES) || name.contains("two kettlebells"))
-}
-
 /// Done one side at a time, so its reps are for each side.
 pub fn is_one_sided(exercise: &Exercise) -> bool {
     const ONE_SIDE: &[&str] = &[
@@ -930,20 +922,76 @@ pub struct SessionContext {
     /// travelling. Workouts from before this was kept have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone: Option<String>,
-    /// What the owner said about the place's weights and their own strength.
-    #[serde(default)]
-    pub facts: Facts,
     #[serde(default)]
     pub units: Units,
+    /// The place's id. Workouts from before this and the rest was kept have none.
+    #[serde(default)]
+    pub place: Option<String>,
+    /// What the owner said isn't at the place.
+    #[serde(default)]
+    pub without: BTreeSet<ExerciseEquipment>,
+    /// What the place's gear weighs.
+    #[serde(default)]
+    pub sizes: GearSizes,
+    #[serde(default)]
+    pub ability: BTreeMap<AbilityMove, Ability>,
+    #[serde(default)]
+    pub targets: Vec<Target>,
+    #[serde(default)]
+    pub lose_fat: bool,
+    /// As in the plan, whatever was chosen for one day.
+    #[serde(default)]
+    pub days_a_week: Option<u8>,
+    #[serde(default)]
+    pub usual_minutes: Option<u16>,
 }
 
 impl SessionContext {
+    pub fn new(plan: &TrainingPlan, location: &Location, lose_fat: bool) -> Self {
+        let limitations = plan.limitations.iter();
+        Self {
+            goal: plan.goal,
+            experience: plan.experience.unwrap_or(Experience::Beginner),
+            default_rest_sec: plan.default_rest_sec,
+            limitations: limitations.filter(|one| one.active).cloned().collect(),
+            equipment: location.equipment.clone(),
+            zone: None,
+            units: plan.units,
+            place: Some(location.id.clone()),
+            without: location.without.clone(),
+            sizes: location.sizes.clone(),
+            ability: plan.ability.clone(),
+            targets: plan.targets.clone(),
+            lose_fat,
+            days_a_week: plan.days_per_week,
+            usual_minutes: plan.session_minutes,
+        }
+    }
+
+    /// Sessions without a better one before an exercise counts as stalled.
+    fn patience(&self) -> usize {
+        if self.lose_fat {
+            2 * progress::STALL_SESSIONS
+        } else {
+            progress::STALL_SESSIONS
+        }
+    }
+
     /// Every piece of equipment the exercise needs is at the place.
     pub fn has_equipment(&self, exercise: &Exercise) -> bool {
-        exercise
-            .equipment
-            .iter()
-            .all(|item| *item == ExerciseEquipment::BodyOnly || self.equipment.contains(item))
+        exercise.equipment.iter().all(|item| match item {
+            ExerciseEquipment::BodyOnly => true,
+            ExerciseEquipment::Bench if gear::a_chair_will_do(exercise) => {
+                self.equipment.contains(item)
+                    || self.equipment.contains(&ExerciseEquipment::SturdyChair)
+            }
+            item => self.equipment.contains(item),
+        })
+    }
+
+    /// What the owner aims for on an exercise.
+    pub fn target(&self, id: &str) -> Option<&Target> {
+        self.targets.iter().find(|target| target.exercise_id == id)
     }
 
     fn lighter_regions(&self, exercise: &Exercise) -> Vec<LimitationRegion> {
@@ -980,6 +1028,19 @@ impl SessionContext {
             self.default_rest_sec,
         );
         let lighter = self.lighter_regions(exercise);
+        let has_weight = matches!(
+            prescription_rule,
+            PrescriptionRule::Primary | PrescriptionRule::Assistance
+        ) && !exercise.equipment.contains(&ExerciseEquipment::PullUpBar);
+        let prescription = match prescription {
+            Prescription::Reps { low, high } if has_weight && !lighter.is_empty() => {
+                Prescription::Reps {
+                    low: low.max(LIGHTER_REPS.0),
+                    high: high.max(LIGHTER_REPS.1),
+                }
+            }
+            other => other,
+        };
         PlannedExercise {
             exercise_id: exercise.id.clone(),
             name: exercise.name.clone(),
@@ -992,9 +1053,14 @@ impl SessionContext {
             rest_sec,
             lighter_load_note: (!lighter.is_empty()).then(|| {
                 let regions: Vec<_> = lighter.into_iter().map(region_label).collect();
+                let how = if has_weight {
+                    "lighter, for more reps"
+                } else {
+                    "stop well short of your most"
+                };
                 format!(
-                    "Use a lighter load you can control ({}).",
-                    regions.join(", ")
+                    "Easy on your {}: {how}. Swap it if it hurts.",
+                    regions.join(" and ")
                 )
             }),
             superset: None,
@@ -1014,6 +1080,8 @@ pub struct Today<'a> {
     pub location: Option<&'a str>,
     pub minutes: Option<u16>,
     pub focus: Option<DayType>,
+    /// The owner wants to lose fat beside the plan's goal.
+    pub lose_fat: bool,
     pub signals: Signals,
 }
 
@@ -1181,7 +1249,6 @@ mod tests {
     use super::*;
     use crate::exercises::TechniqueVideo;
     use crate::exercises::{ExerciseMedia, ExerciseSource, ImageMedia};
-    use crate::plan::{Location, Severity};
     use ExerciseEquipment as Eq;
     use MuscleArea as A;
 
@@ -1467,6 +1534,7 @@ mod tests {
                 sets: vec![set; *sets],
                 easier: false,
                 version: Version::Full,
+                place: None,
             };
             ((*id).to_owned(), vec![done])
         });
@@ -1671,7 +1739,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             press.lighter_load_note.as_deref(),
-            Some("Use a lighter load you can control (shoulder).")
+            Some("Easy on your shoulder: lighter, for more reps. Swap it if it hurts.")
         );
         assert!(
             workout
@@ -2066,6 +2134,7 @@ mod tests {
                 ],
                 easier: false,
                 version: Version::Full,
+                place: None,
             };
             let sessions = days.iter().map(|day| PastSession {
                 at: at(day),
@@ -2073,6 +2142,7 @@ mod tests {
                 variant: 0,
                 easier: None,
                 exercises: vec!["barbell-squat".into()],
+                context: None,
             });
             let log = days.iter().map(done).collect();
             History::new(
@@ -2087,6 +2157,7 @@ mod tests {
                         variant: 2,
                         easier: None,
                         exercises: Vec::new(),
+                        context: None,
                     }])
                     .collect(),
                 BTreeMap::new(),

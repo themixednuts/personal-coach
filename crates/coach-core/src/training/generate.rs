@@ -8,7 +8,6 @@ use super::aim::{Change, ChangeKind};
 use super::history::{Easier, HABIT_DAYS, History, Version};
 use super::pick::{Candidate, Picker};
 use super::*;
-use crate::plan::Location;
 
 /// Exercises in a session at most, by its length. Fewer done well beat many done once; what
 /// fits is up to `budget`.
@@ -145,34 +144,82 @@ fn days_used(plan: &TrainingPlan, history: &History) -> (u8, Option<Change>) {
 }
 
 /// One note for everything today that a heavier weight would help, named by the heaviest one
-/// there is, so it comes back only when that changes.
+/// there is, so it comes back only when that changes. Another for what a vest would help.
 fn heavier_gear(
     outgrown: &[PlannedExercise],
     index: &HashMap<&str, &Exercise>,
     context: &SessionContext,
     history: &History,
-) -> Option<Change> {
-    let heaviest = |one: &PlannedExercise| {
+) -> Vec<Change> {
+    let needs = |one: &&PlannedExercise, item| {
+        let exercise = index.get(one.exercise_id.as_str());
+        exercise.is_some_and(|exercise| exercise.equipment.contains(&item))
+    };
+    let names = |all: &[&PlannedExercise]| {
+        list(&all.iter().map(|one| one.name.as_str()).collect::<Vec<_>>())
+    };
+    let (on_a_bar, loaded): (Vec<_>, Vec<_>) = outgrown
+        .iter()
+        .partition(|one| needs(one, ExerciseEquipment::PullUpBar));
+    let mut notes = Vec::new();
+    let heaviest = |one: &&PlannedExercise| {
         let sets = history.of(&one.exercise_id).last()?.sets.iter();
         sets.filter_map(|set| set.load).max()
     };
-    let load = outgrown.iter().filter_map(heaviest).max()?;
-    let bells = outgrown.iter().all(|one| {
-        let exercise = index.get(one.exercise_id.as_str());
-        exercise.is_some_and(|exercise| exercise.equipment.contains(&ExerciseEquipment::Kettlebell))
-    });
-    let key = format!(
-        "gear:{}:{load}",
-        if bells { "kettlebell" } else { "weight" }
-    );
-    let names: Vec<&str> = outgrown.iter().map(|one| one.name.as_str()).collect();
+    if let Some(load) = loaded.iter().filter_map(heaviest).max() {
+        let bells = loaded
+            .iter()
+            .all(|one| needs(one, ExerciseEquipment::Kettlebell));
+        let what = if bells { "kettlebell" } else { "weight" };
+        notes.push((
+            format!("gear:{what}:{load}"),
+            format!(
+                "A {what} over {} would help now: {} can't get much harder without one.",
+                aim::load_text(load, context.units),
+                names(&loaded)
+            ),
+        ));
+    }
+    if !on_a_bar.is_empty() && !context.equipment.contains(&ExerciseEquipment::WeightedVest) {
+        let text = format!(
+            "A weighted vest would help now: {} can't get much harder without one. If you have one, add it to your gear.",
+            names(&on_a_bar)
+        );
+        notes.push(("gear:vest".to_owned(), text));
+    }
+    let notes = notes
+        .into_iter()
+        .map(|(key, text)| Change::new(history, key, ChangeKind::Gear, None, text));
+    notes.filter(|note| !note.answered).collect()
+}
+
+/// Asks about a chair where nobody did and push-ups need one, once.
+fn chair(
+    exercises: &[PlannedExercise],
+    context: &SessionContext,
+    history: &History,
+) -> Option<Change> {
+    let said = context.chair_to_ask_about(history)?;
+    exercises
+        .iter()
+        .find(|one| ability::movement(&one.exercise_id) == Some(AbilityMove::PushUps))?;
+    let how = if said.version() == Some("incline-push-up") {
+        "Hands raised on one make push-ups light enough for full sets"
+    } else {
+        "Feet raised on one make push-ups hard again"
+    };
+    let place = context.place.as_deref().unwrap_or_default();
     let text = format!(
-        "A {} over {} would help now: {} can't get much harder without one.",
-        if bells { "kettlebell" } else { "weight" },
-        aim::load_text(load, context.units),
-        list(&names)
+        "Is there a sturdy chair or a bench here? {how}. If there is, add it to your gear."
     );
-    Some(Change::new(history, key, ChangeKind::Gear, None, text)).filter(|note| !note.answered)
+    let note = Change::new(
+        history,
+        format!("gear:chair:{place}"),
+        ChangeKind::Gear,
+        None,
+        text,
+    );
+    (!note.answered).then_some(note)
 }
 
 /// "a, b and c".
@@ -304,30 +351,6 @@ fn gaps(candidates: &[Candidate]) -> Vec<Gap> {
         .collect()
 }
 
-/// What the plan says about the place's weights.
-fn facts(location: &Location) -> Facts {
-    let tenths = |unit: Units, weight: f64| (unit.to_lb(weight) * 10.0).round() as i32;
-    let sizes = &location.sizes;
-    let mut dumbbells: Vec<i32> = sizes
-        .dumbbells
-        .iter()
-        .map(|piece| tenths(piece.unit, piece.weight))
-        .collect();
-    if let Some(range) = &sizes.dumbbell_range {
-        let steps = ((range.max - range.min) / range.step)
-            .floor()
-            .clamp(0.0, 500.0) as i32;
-        dumbbells
-            .extend((0..=steps).map(|n| tenths(range.unit, range.min + f64::from(n) * range.step)));
-    }
-    dumbbells.sort_unstable();
-    dumbbells.dedup();
-    Facts {
-        dumbbells,
-        ..Facts::default()
-    }
-}
-
 pub fn generate(
     plan: &TrainingPlan,
     library: &[Exercise],
@@ -379,23 +402,9 @@ fn session(
         (None, Some(minutes)) => (minutes, Source::Plan),
         (None, None) => (DEFAULT_SESSION_MINUTES, Source::Default),
     };
-    let experience = plan.experience.unwrap_or(Experience::Beginner);
-    let active: Vec<Limitation> = plan
-        .limitations
-        .iter()
-        .filter(|limitation| limitation.active)
-        .cloned()
-        .collect();
-    let context = SessionContext {
-        goal: plan.goal,
-        experience,
-        default_rest_sec: plan.default_rest_sec,
-        limitations: active.clone(),
-        equipment: location.equipment.clone(),
-        zone: None,
-        facts: facts(location),
-        units: plan.units,
-    };
+    let context = SessionContext::new(plan, location, today.lose_fat);
+    let experience = context.experience;
+    let active = &context.limitations;
 
     let mut excluded: BTreeMap<(ExclusionReason, Option<LimitationRegion>), usize> =
         BTreeMap::new();
@@ -412,9 +421,7 @@ fn session(
         } else if exercise.primary_areas.is_empty() {
             Some((ExclusionReason::NoBodyMapArea, None))
         } else if !context.has_equipment(exercise)
-            || (!preferred
-                && needs_two_kettlebells(exercise)
-                && !context.facts.has_kettlebell_pair())
+            || (!preferred && !gear::has_pair(exercise, &context.sizes))
         {
             Some((ExclusionReason::Equipment, None))
         } else if preference == Some(&ExercisePref::Exclude) {
@@ -430,7 +437,11 @@ fn session(
         };
         match reason {
             Some(key) => *excluded.entry(key).or_default() += 1,
-            None => candidates.push(Candidate::new(exercise, preferred, history)),
+            None => {
+                // A target comes first for its movement, like what the owner prefers.
+                let wanted = preferred || context.target(&exercise.id).is_some();
+                candidates.push(Candidate::new(exercise, wanted, history));
+            }
         }
     }
     // Library order never affects ties.
@@ -521,7 +532,7 @@ fn session(
             let stalled = logged.iter().any(|exercise| {
                 exercise.primary_areas.contains(&area)
                     && history.sets_within(&exercise.id, HABIT_DAYS) > 0
-                    && aim::is_stalled(history, &exercise.id)
+                    && aim::is_stalled(history, exercise, &context)
             });
             let with = kinds.iter().filter(|day| day.areas().contains(&area));
             let sessions = u32::try_from(a_week(with.count())).unwrap_or(1);
@@ -604,10 +615,8 @@ fn session(
         0
     };
     let seconds = budget::seconds(&options, &session) + warm_up;
-    let mut changes: Vec<Change> = [less, fewer_days, back, easier_week]
-        .into_iter()
-        .flatten()
-        .collect();
+    let mut changes = setup::changes(&context, history, library);
+    changes.extend([less, fewer_days, back, easier_week].into_iter().flatten());
     let mut exercises = Vec::new();
     let mut outgrown = Vec::new();
     for fitted in &session {
@@ -631,6 +640,7 @@ fn session(
         exercises.push(one);
     }
     changes.extend(heavier_gear(&outgrown, index, &context, history));
+    changes.extend(chair(&exercises, &context, history));
 
     let area_sets = ALL_AREAS
         .iter()
@@ -670,7 +680,7 @@ fn session(
                 location_source,
                 minutes_source,
                 window_days: WINDOW_DAYS,
-                active_limitations: active,
+                active_limitations: context.limitations.clone(),
             },
             split,
             day_type_source,

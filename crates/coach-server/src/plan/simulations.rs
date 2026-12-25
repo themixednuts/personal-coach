@@ -6,8 +6,9 @@ use std::sync::Mutex;
 
 use coach_core::exercises::{Exercise, ExerciseEquipment as Eq, MuscleArea as Area};
 use coach_core::plan::{
-    ExercisePref, Experience, GearSizes, Limitation, LimitationRegion, Location, LocationPreset,
-    PlanGoal, Severity, TrainingPlan, Units, WeightRange,
+    Ability, AbilityMove, ExercisePref, Experience, GearSizes, Limitation, LimitationRegion,
+    Location, LocationPreset, Measure, Piece, PlanGoal, Severity, Target, TrainingPlan, Units,
+    WeightRange,
 };
 use coach_core::training::aim::{ChangeKind, Step};
 use coach_core::training::history::{Decision, Easier, History, PastSession, Version};
@@ -52,8 +53,42 @@ fn place(id: &str, equipment: &[Eq]) -> Location {
                 adjustable: false,
                 count: Some(2),
             }),
+            // One of each, as they are sold.
+            kettlebells: if equipment.contains(&Eq::Kettlebell) {
+                [35.0, 53.0].map(|weight| one_piece(weight, 1)).into()
+            } else {
+                Vec::new()
+            },
             ..GearSizes::default()
         },
+    }
+}
+
+fn one_piece(weight: f64, count: u8) -> Piece {
+    Piece {
+        weight,
+        unit: Units::Lb,
+        count: Some(count),
+    }
+}
+
+/// The weights a simulated place has, in tenths of a pound. Empty when nobody said.
+fn weights_at(plan: &TrainingPlan, place: &str, exercise: &Exercise) -> Vec<i32> {
+    let sizes = &plan.location(place).unwrap().sizes;
+    let tenths = |weight: f64| (weight * 10.0).round() as i32;
+    if exercise.equipment.contains(&Eq::Kettlebell) {
+        sizes
+            .kettlebells
+            .iter()
+            .map(|one| tenths(one.weight))
+            .collect()
+    } else if exercise.equipment.contains(&Eq::Dumbbells) {
+        let range = sizes.dumbbell_range.iter();
+        let racked = range.flat_map(|_| (1..=20).map(|n| n * 50));
+        let fixed = sizes.dumbbells.iter().map(|one| tenths(one.weight));
+        racked.chain(fixed).collect()
+    } else {
+        Vec::new()
     }
 }
 
@@ -139,9 +174,32 @@ struct Lifter {
     /// The most for one rep, in tenths of a pound, or the most reps or seconds without a load.
     can: HashMap<String, f64>,
     level: Experience,
+    body: Body,
 }
 
-const BELLS: [i32; 3] = [350, 440, 530];
+/// What an invented lifter really can do and wants, whatever they told the plan.
+#[derive(Debug, Clone, Copy, Default)]
+struct Body {
+    pull_ups: Option<f64>,
+    push_ups: Option<f64>,
+    lose_fat: bool,
+}
+
+impl Body {
+    /// Reps in a row of a movement and of its easier and harder versions.
+    fn of(self, id: &str) -> Option<f64> {
+        let whole = match training::movement(id)? {
+            AbilityMove::PullUps => self.pull_ups?,
+            AbilityMove::PushUps => self.push_ups?,
+        };
+        Some(match id {
+            "incline-push-up" => whole * 1.5 + 8.0,
+            "decline-push-up" => whole * 0.6,
+            "band-assisted-pull-up" => whole * 1.5 + 6.0,
+            _ => whole,
+        })
+    }
+}
 
 impl Lifter {
     fn loaded(exercise: &Exercise) -> bool {
@@ -167,10 +225,12 @@ impl Lifter {
         } else {
             14.0
         };
-        self.can.entry(exercise.id.clone()).or_insert(base * scale)
+        let first = self.body.of(&exercise.id).unwrap_or(base * scale);
+        self.can.entry(exercise.id.clone()).or_insert(first)
     }
 
     /// Does what was planned as well as it can.
+    #[expect(clippy::too_many_arguments, reason = "one invented workout")]
     fn perform(
         &mut self,
         exercise: &Exercise,
@@ -179,6 +239,8 @@ impl Lifter {
         story: Story,
         week: i64,
         at: Timestamp,
+        plan: &TrainingPlan,
+        place: &str,
     ) -> Exposure {
         let hold = matches!(planned.prescription, Prescription::Seconds { .. });
         let (low, high) = match planned.prescription {
@@ -201,7 +263,16 @@ impl Lifter {
         let loaded = Self::loaded(exercise);
         let can = self.can(exercise, hold);
         *can *= growth;
+        if training::movement(&exercise.id).is_some() && *can < 5.0 {
+            // The first few whole ones come from practice.
+            *can += 0.12;
+        }
         let can = *can * form;
+        // Someone who can't do one picks "Only lower", whatever was planned.
+        let version = match planned.version {
+            Version::Full if !loaded && !hold && can < 1.0 => Version::Lowering,
+            version => version,
+        };
         let load = loaded.then(|| {
             let last = last.and_then(|last| last.sets[0].load);
             let aim = planned.aim.as_ref();
@@ -217,13 +288,19 @@ impl Lifter {
                 }
                 (None, Some(load)) => load,
                 // Starting light.
-                (None, None) if exercise.equipment.contains(&Eq::Kettlebell) => BELLS[0],
-                (None, None) => ((can * 0.6 / 50.0).round() as i32 * 50).max(50),
+                (None, None) if exercise.equipment.contains(&Eq::Kettlebell) => 350,
+                (None, None) => {
+                    let light = ((can * 0.6 / 50.0).round() as i32 * 50).max(50);
+                    let here = weights_at(plan, place, exercise);
+                    let fits = here.iter().copied().filter(|load| *load <= light).max();
+                    fits.or(here.iter().copied().min()).unwrap_or(light)
+                }
             }
         });
         let most = match load {
             Some(load) => 30.0 * (can / f64::from(load) - 1.0),
-            None if planned.version == Version::Slow => can / 2.0,
+            None if version == Version::Slow => can / 2.0,
+            None if version == Version::Lowering => 3.0 + can * 2.0,
             None => can,
         };
         let sets = (0..planned.sets).map(|nth| {
@@ -251,7 +328,8 @@ impl Lifter {
             at,
             sets: sets.collect(),
             easier: false,
-            version: planned.version,
+            version,
+            place: Some(place.to_owned()),
         }
     }
 }
@@ -261,7 +339,17 @@ fn start() -> Timestamp {
 }
 
 fn simulate(
+    plan: TrainingPlan,
+    story: Story,
+    weeks: i64,
+    decisions: &BTreeMap<String, Decision>,
+) -> Run {
+    simulate_body(plan, Body::default(), story, weeks, decisions)
+}
+
+fn simulate_body(
     mut plan: TrainingPlan,
+    body: Body,
     story: Story,
     weeks: i64,
     decisions: &BTreeMap<String, Decision>,
@@ -270,9 +358,10 @@ fn simulate(
     let index: HashMap<&str, &Exercise> = library.iter().map(|e| (e.id.as_str(), e)).collect();
     let mut lifter = Lifter {
         can: HashMap::new(),
-        level: plan.experience.unwrap(),
+        level: plan.experience.unwrap_or(Experience::Beginner),
+        body,
     };
-    let days = i64::from(plan.days_per_week.unwrap());
+    let days = i64::from(plan.days_per_week.unwrap_or(3));
     let mut run = Run {
         sessions: Vec::new(),
         log: BTreeMap::new(),
@@ -301,13 +390,23 @@ fn simulate(
             let history = History::new(library, at, log, past.clone(), decisions.clone());
             let today = Today {
                 location: (story == Story::NewPlace && week >= 9).then_some("other"),
+                lose_fat: body.lose_fat,
                 ..Today::default()
             };
             let workout = training::generate(&plan, library, &history, &today).unwrap();
             for planned in &workout.exercises {
                 let exercise = index[planned.exercise_id.as_str()];
                 let log = run.log.entry(exercise.id.clone()).or_default();
-                let mut done = lifter.perform(exercise, planned, log.last(), story, week, at);
+                let mut done = lifter.perform(
+                    exercise,
+                    planned,
+                    log.last(),
+                    story,
+                    week,
+                    at,
+                    &plan,
+                    &workout.location_id,
+                );
                 done.easier = workout.easier.is_some();
                 log.push(done);
             }
@@ -321,6 +420,7 @@ fn simulate(
                     .iter()
                     .map(|e| e.exercise_id.clone())
                     .collect(),
+                context: Some(workout.context.clone()),
             });
             run.sessions.push((week, workout));
         }
@@ -400,7 +500,7 @@ fn check(label: &str, plan: &TrainingPlan, run: &Run) {
             assert!(seen.insert(&planned.exercise_id), "{label}: twice");
             assert!(one.context.has_equipment(exercise), "{label}: no gear");
             assert!(
-                !training::needs_two_kettlebells(exercise),
+                !training::gear::needs_two_kettlebells(exercise),
                 "{label}: {} needs a pair",
                 exercise.id
             );
@@ -413,6 +513,15 @@ fn check(label: &str, plan: &TrainingPlan, run: &Run) {
             assert!(!planned.basis.is_empty(), "{label}: no reason");
             if let Some(aim) = &planned.aim {
                 assert_eq!(aim.amounts.len(), usize::from(planned.sets), "{label}");
+                if let Some(load) = aim.load_lb.filter(|_| aim.step.is_none()) {
+                    let here = weights_at(plan, &one.location_id, exercise);
+                    let load = (load * 10.0).round() as i32;
+                    assert!(
+                        here.is_empty() || here.contains(&load),
+                        "{label}: {} has no {load}",
+                        exercise.id
+                    );
+                }
                 assert!(
                     aim.amounts.iter().all(|n| (1..=40).contains(n)),
                     "{label}: {} {:?}",
@@ -422,19 +531,18 @@ fn check(label: &str, plan: &TrainingPlan, run: &Run) {
             }
         }
     }
-    // No load goes up by more than a step the gear has, or a fifth.
+    // No load goes up by more than a fifth, or to the next weight there is.
     for (id, log) in &run.log {
-        let loads: Vec<i32> = log
-            .iter()
-            .filter_map(|done| done.sets.first()?.load)
-            .collect();
-        for pair in loads.windows(2) {
-            let step = if index[id.as_str()].equipment.contains(&Eq::Kettlebell) {
-                180
-            } else {
-                100.max(pair[0] / 5)
+        for pair in log.windows(2) {
+            let load = |done: &Exposure| done.sets.first().and_then(|set| set.load);
+            let (Some(from), Some(to)) = (load(&pair[0]), load(&pair[1])) else {
+                continue;
             };
-            assert!(pair[1] - pair[0] <= step, "{label}: {id} {pair:?}");
+            let place = pair[1].place.as_deref().unwrap();
+            let here = weights_at(plan, place, index[id.as_str()]);
+            let next = here.into_iter().filter(|load| *load > from).min();
+            let most = (from + 100.max(from / 5)).max(next.unwrap_or(0));
+            assert!(to <= most, "{label}: {id} from {from} to {to}");
         }
     }
     for area in BIG {
@@ -475,6 +583,217 @@ fn kettlebell_plan() -> TrainingPlan {
         20,
         &places()[1].1,
     )
+}
+
+/// The kettlebell plan of someone who said how many pull-ups they do, and does that many.
+fn with_pull_ups(reps: u16) -> (TrainingPlan, Body) {
+    let mut plan = kettlebell_plan();
+    let said = Ability {
+        reps: Some(reps),
+        answered_on: Some("2027-01-03".parse().unwrap()),
+    };
+    plan.ability.insert(AbilityMove::PullUps, said);
+    let body = Body {
+        pull_ups: Some(reps.into()),
+        ..Body::default()
+    };
+    (plan, body)
+}
+
+fn pull_ups(run: &Run) -> Vec<&PlannedExercise> {
+    let all = run.planned();
+    all.filter(|one| training::movement(&one.exercise_id) == Some(AbilityMove::PullUps))
+        .collect()
+}
+
+#[test]
+fn pull_ups_start_from_what_the_owner_can_do() {
+    let run = |reps| {
+        let (plan, body) = with_pull_ups(reps);
+        let run = simulate_body(plan.clone(), body, Story::Progress, 16, &BTreeMap::new());
+        check(&format!("{reps} pull-ups"), &plan, &run);
+        run
+    };
+    let none = run(0);
+    let first = pull_ups(&none)[0];
+    assert_eq!(first.version, Version::Lowering);
+    assert!(
+        first.basis.contains("You said no pull-ups yet"),
+        "{}",
+        first.basis
+    );
+    let whole = pull_ups(&none)
+        .iter()
+        .any(|one| one.version == Version::Full);
+    assert!(whole, "never tries a whole one");
+
+    let five = run(5);
+    let first = pull_ups(&five)[0];
+    assert_eq!(first.version, Version::Full);
+    assert_eq!(first.aim.as_ref().unwrap().amounts[0], 3);
+
+    let many = run(15);
+    let first = pull_ups(&many)[0];
+    assert_eq!(first.aim.as_ref().unwrap().amounts[0], 10);
+    let harder = pull_ups(&many)
+        .iter()
+        .any(|one| one.version == Version::Slow);
+    assert!(harder, "15 pull-ups never get harder");
+    // Once the slow ones are easy as well, only added weight helps.
+    let (plan, body) = with_pull_ups(20);
+    let easy = simulate_body(plan, body, Story::TooEasy, 16, &BTreeMap::new());
+    let vest = easy.sessions.iter().flat_map(|(_, one)| &one.changes);
+    let mut vest = vest.filter(|change| change.key == "gear:vest");
+    assert!(
+        vest.next()
+            .is_some_and(|one| one.text.contains("weighted vest"))
+    );
+}
+
+/// Gear without weights, and nothing else answered.
+fn unknown_plan() -> TrainingPlan {
+    let mut plan = TrainingPlan {
+        locations: vec![place("main", &places()[1].1)],
+        ..TrainingPlan::default()
+    };
+    plan.locations[0].sizes = GearSizes::default();
+    plan
+}
+
+#[test]
+fn with_nothing_known_no_number_is_made_up_and_the_log_teaches_it() {
+    let plan = unknown_plan();
+    for pull_ups in [0.0, 5.0, 15.0] {
+        let body = Body {
+            pull_ups: Some(pull_ups),
+            ..Body::default()
+        };
+        let run = simulate_body(plan.clone(), body, Story::Progress, 16, &BTreeMap::new());
+        check("nothing known", &plan, &run);
+        let (_, first) = &run.sessions[0];
+        assert!(first.exercises.iter().all(|one| one.aim.is_none()));
+        assert!(
+            run.sessions[6]
+                .1
+                .exercises
+                .iter()
+                .any(|one| one.aim.is_some())
+        );
+    }
+}
+
+/// "No two alike, so moves that need a pair stay out."
+#[test]
+fn single_dumbbells_leave_out_what_needs_a_pair() {
+    let mut plan = plan(
+        PlanGoal::MuscleGrowth,
+        Experience::Intermediate,
+        3,
+        45,
+        &[Eq::Dumbbells, Eq::Bench],
+    );
+    plan.locations[0].sizes = GearSizes {
+        dumbbells: vec![one_piece(25.0, 1), one_piece(40.0, 1)],
+        ..GearSizes::default()
+    };
+    let pairs = |plan: &TrainingPlan| {
+        let run = simulate(plan.clone(), Story::Progress, 8, &BTreeMap::new());
+        check("dumbbells", plan, &run);
+        let all = run.planned().filter(|one| {
+            let exercise = library().iter().find(|e| e.id == one.exercise_id);
+            training::gear::needs_two_dumbbells(exercise.unwrap())
+        });
+        all.count()
+    };
+    assert_eq!(pairs(&plan), 0);
+    plan.locations[0].sizes.dumbbells[0].count = Some(2);
+    assert!(pairs(&plan) > 0);
+}
+
+/// "Your plan leaves these out or keeps them light."
+#[test]
+fn going_lighter_means_lighter_weights_for_more_reps() {
+    let gear = places()[4].1.clone();
+    let mut plan = plan(PlanGoal::Strength, Experience::Intermediate, 3, 60, &gear);
+    let before = simulate(plan.clone(), Story::Progress, 6, &BTreeMap::new());
+    plan.limitations = vec![Limitation {
+        region: LimitationRegion::Knee,
+        severity: Severity::Modify,
+        active: true,
+        note: Some("only on stairs".into()),
+    }];
+    let run = simulate(plan.clone(), Story::Progress, 6, &BTreeMap::new());
+    check("easy on the knee", &plan, &run);
+    let heaviest = |run: &Run| {
+        let log = run.log.get("barbell-squat").into_iter().flatten();
+        log.flat_map(|one| &one.sets)
+            .filter_map(|set| set.load)
+            .max()
+    };
+    assert!(heaviest(&run) <= heaviest(&before));
+    let eased = run.planned().filter(|one| one.lighter_load_note.is_some());
+    let mut some = false;
+    for one in eased {
+        some = true;
+        if let Prescription::Reps { low, .. } = one.prescription {
+            assert!(low >= 10, "{}: from {low}", one.name);
+        }
+    }
+    assert!(some);
+}
+
+/// "While you lose fat, holding your strength counts as progress."
+#[test]
+fn holding_on_while_losing_fat_is_no_stall() {
+    let gear = places()[4].1.clone();
+    let plan = plan(PlanGoal::Strength, Experience::Intermediate, 3, 45, &gear);
+    let swaps = |lose_fat| {
+        let body = Body {
+            lose_fat,
+            ..Body::default()
+        };
+        let run = simulate_body(plan.clone(), body, Story::Stall, 16, &BTreeMap::new());
+        run.changes(ChangeKind::Swap)
+    };
+    let (losing, usual) = (swaps(true), swaps(false));
+    assert!(losing < usual, "{losing} swaps, {usual} without losing fat");
+}
+
+#[test]
+fn a_changed_answer_is_explained_once() {
+    let gear = places()[4].1.clone();
+    let plan = plan(PlanGoal::MuscleGrowth, Experience::Beginner, 3, 45, &gear);
+    let run = simulate(plan, Story::NewGoal, 10, &BTreeMap::new());
+    let said: Vec<(i64, &str)> = run
+        .sessions
+        .iter()
+        .flat_map(|(week, one)| one.changes.iter().map(move |change| (*week, change)))
+        .filter(|(_, change)| change.kind == ChangeKind::Setup)
+        .map(|(week, change)| (week, change.text.as_str()))
+        .collect();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0].0, 9);
+    assert!(said[0].1.contains("Your goal is strength now: 3 to 6 reps"));
+}
+
+#[test]
+fn a_target_is_in_the_plan_and_worked_towards() {
+    let mut plan = kettlebell_plan();
+    plan.targets = vec![Target {
+        exercise_id: "pushups".into(),
+        measure: Some(Measure::Reps { reps: 35 }),
+        by: None,
+    }];
+    let run = simulate(plan.clone(), Story::TooEasy, 16, &BTreeMap::new());
+    check("target", &plan, &run);
+    let most = run.log["pushups"].iter().flat_map(|one| &one.sets);
+    let most = most.map(|set| set.reps).max().unwrap();
+    assert!(run.log["pushups"].len() >= 16 && most >= 20, "{most}");
+    assert!(
+        !run.log["pushups"]
+            .iter()
+            .any(|one| one.version == Version::Slow)
+    );
 }
 
 #[test]
@@ -761,6 +1080,29 @@ fn line(one: &GeneratedWorkout) {
 #[ignore = "prints a report"]
 fn report() {
     let none = BTreeMap::new();
+    for reps in [Some(0), Some(5), Some(15), None] {
+        let (plan, body) = reps.map_or_else(
+            || {
+                let body = Body {
+                    pull_ups: Some(3.0),
+                    ..Body::default()
+                };
+                (unknown_plan(), body)
+            },
+            with_pull_ups,
+        );
+        println!("== 35 and 53 lb, a bar and a mat, 3 x 20 min, pull-ups {reps:?}");
+        let run = simulate_body(plan, body, Story::Progress, 16, &none);
+        for at in [0, 1, 2, 22, 23, 45, 46, 47] {
+            println!(" session {} (week {})", at + 1, run.sessions[at].0);
+            line(&run.sessions[at].1);
+        }
+        let sets: Vec<_> = training::ALL_AREAS
+            .into_iter()
+            .map(|area| format!("{area:?} {:.1}", run.weekly(area)))
+            .collect();
+        println!("  weekly sets: {}", sets.join(", "));
+    }
     for (name, plan, story, shown) in [
         (
             "kettlebell, 3 x 20 min",

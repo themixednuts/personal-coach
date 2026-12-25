@@ -261,6 +261,7 @@ pub fn equipment(value: Option<&str>, name: &str) -> Result<BTreeSet<ExerciseEqu
         Some("medicine ball") => MedicineBall,
         Some("exercise ball") => ExerciseBall,
         Some("foam roll") => FoamRoll,
+        Some("other") if has_word(name, &["band assisted"]) => Bands,
         Some("other") => Other,
         Some(unknown) => return Err(format!("unknown equipment {unknown:?}")),
     };
