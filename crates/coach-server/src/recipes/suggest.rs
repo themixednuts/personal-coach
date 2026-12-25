@@ -15,13 +15,14 @@ use axum::{
     extract::{Query, State},
 };
 use coach_core::{
+    diet::Avoided,
     goals::CUISINES,
     ingredient_line::IngredientUsage,
     nutrition::totals,
     recipe_identity::fold_text,
     suggest::{
         Breakdown, Candidate, Line, Meal, PackagePrice, Pantry, PerServing, Remaining, Request,
-        compact_key, suggest,
+        compact_key, left_out, suggest,
     },
     units::Quantity,
 };
@@ -94,6 +95,8 @@ pub(super) struct SuggestPage {
     courses: Vec<&'static str>,
     remaining: RemainingView,
     cuisine_preferences: Vec<String>,
+    /// Dishes that match but name a food the owner avoids.
+    left_out: usize,
     total: usize,
     limit: usize,
     offset: usize,
@@ -128,6 +131,7 @@ struct Loaded {
     remaining: Remaining,
     preferences: Vec<String>,
     pantry_staples: Vec<String>,
+    avoid: Avoided,
 }
 
 fn load(tx: &Tx<'_>, s: Schema, day: &str) -> DbResult<Loaded> {
@@ -240,6 +244,7 @@ fn load(tx: &Tx<'_>, s: Schema, day: &str) -> DbResult<Loaded> {
             kcal: kcal.remaining,
             protein_g: protein.remaining,
         },
+        avoid: Avoided::new(&goal.avoid_foods),
         preferences: goal.cuisine_preferences,
         pantry_staples,
     })
@@ -306,7 +311,9 @@ pub(super) async fn suggest_dishes(
         remaining: loaded.remaining,
         preferences: &loaded.preferences,
         pantry_staples: &loaded.pantry_staples,
+        avoid: Some(&loaded.avoid),
     };
+    let left_out = left_out(&loaded.candidates, &request);
     let ranked = suggest(&loaded.candidates, &loaded.pantry, &loaded.prices, &request);
     let total = ranked.len();
     let items = ranked
@@ -350,6 +357,7 @@ pub(super) async fn suggest_dishes(
             protein_g: loaded.remaining.protein_g,
         },
         cuisine_preferences: loaded.preferences,
+        left_out,
         total,
         limit,
         offset,

@@ -58,7 +58,9 @@ export const Goal = Schema.Struct({
 		calories: num,
 		proteinG: num,
 		fatG: num,
-		cuisinePreferences: Schema.Array(Schema.String)
+		cuisinePreferences: Schema.Array(Schema.String),
+		/** Never suggested: ids from `#lib/foods-avoided.js` and foods in the owner's words. */
+		avoidFoods: Schema.Array(Schema.String)
 	})
 });
 export type Goal = typeof Goal.Type;

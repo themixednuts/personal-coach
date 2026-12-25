@@ -129,6 +129,8 @@ export const SuggestPage = Schema.Struct({
 	day: Schema.String,
 	/** Null when any meal was asked for. */
 	meal: Schema.NullOr(Schema.Literals(meals)),
+	/** Dishes that match but name a food the owner avoids. */
+	leftOut: Schema.Number,
 	total: Schema.Number,
 	limit: Schema.Number,
 	offset: Schema.Number,
@@ -161,6 +163,8 @@ export const Dishes = Schema.Struct({ items: Schema.Array(Dish) });
 
 /** `GET /v1/recipes/{id}`. */
 export const RecipeDetail = Schema.Struct({
+	/** The foods the owner avoids that its lines name. Empty is no promise that there are none. */
+	avoided: Schema.Array(Schema.String),
 	id: Schema.String,
 	builtIn: Schema.Boolean,
 	name: Schema.String,

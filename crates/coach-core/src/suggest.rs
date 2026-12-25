@@ -20,6 +20,7 @@ use std::{
 use serde::Serialize;
 
 use crate::{
+    diet::Avoided,
     ingredient_line::IngredientUsage,
     kitchen::{self, COUNT_UNIT, Stock, norm_unit},
     recipe_identity::{ingredient_name_key, without_descriptors},
@@ -293,6 +294,8 @@ pub struct Request<'a> {
     /// items. Matching lines go into `breakdown.not_counted` with `NotCountedReason::Staple`
     /// and never count as `have`, `need`, or `missing`.
     pub pantry_staples: &'a [String],
+    /// Recipes that name one of these are left out.
+    pub avoid: Option<&'a Avoided>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -480,7 +483,7 @@ pub fn suggest<'c>(
     let staples = Staples::new(request.pantry_staples);
     let mut ranked: Vec<(&Candidate, Breakdown, Vec<&'c str>)> = candidates
         .iter()
-        .filter(|candidate| passes_filters(candidate, request))
+        .filter(|candidate| passes_filters(candidate, request) && !avoided(candidate, request))
         .map(|candidate| {
             (
                 candidate,
@@ -509,6 +512,25 @@ pub fn suggest<'c>(
             uses,
         })
         .collect()
+}
+
+fn avoided(candidate: &Candidate, request: &Request<'_>) -> bool {
+    let lines = candidate.lines.iter().map(|line| line.line.as_str());
+    request
+        .avoid
+        .is_some_and(|avoid| !avoid.found_in(lines).is_empty())
+}
+
+/// How many dishes would match but have no recipe without a food the owner avoids.
+pub fn left_out(candidates: &[Candidate], request: &Request<'_>) -> usize {
+    if request.avoid.is_none_or(Avoided::is_empty) {
+        return 0;
+    }
+    let mut dishes: HashMap<&str, bool> = HashMap::new();
+    for candidate in candidates.iter().filter(|c| passes_filters(c, request)) {
+        *dishes.entry(&candidate.dish_id).or_insert(true) &= avoided(candidate, request);
+    }
+    dishes.into_values().filter(|all| *all).count()
 }
 
 /// Which of the foods a recipe needs. An optional sprinkle of one doesn't use it up.
@@ -1637,6 +1659,7 @@ mod tests {
             &[],
             &Request {
                 pantry_staples: &staples,
+                avoid: None,
                 ..Request::default()
             },
         );
@@ -1738,6 +1761,7 @@ mod tests {
             &[],
             &Request {
                 pantry_staples: &staples,
+                avoid: None,
                 ..Request::default()
             },
         );
@@ -1758,6 +1782,7 @@ mod tests {
             &Request {
                 cook_now: true,
                 pantry_staples: &staples,
+                avoid: None,
                 ..Request::default()
             },
         );

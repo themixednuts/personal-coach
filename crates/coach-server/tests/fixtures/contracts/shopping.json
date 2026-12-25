@@ -1,6 +1,6 @@
 [
   {
-    "createdAt": "2031-03-10T13:00:28.000Z",
+    "createdAt": "2031-03-10T13:00:29.000Z",
     "foodKey": "inventedpepper",
     "id": "00000000-0000-4000-8000-000000000001",
     "itemId": null,
@@ -14,7 +14,7 @@
     "version": 1
   },
   {
-    "createdAt": "2031-03-10T13:00:29.000Z",
+    "createdAt": "2031-03-10T13:00:30.000Z",
     "foodKey": "pretendoil",
     "id": "00000000-0000-4000-8000-000000000002",
     "itemId": "00000000-0000-4000-8000-000000000003",
@@ -23,7 +23,7 @@
     "reason": "manual",
     "recipeId": null,
     "recipeName": null,
-    "tickedAt": "2031-03-10T13:00:30.000Z",
+    "tickedAt": "2031-03-10T13:00:31.000Z",
     "unit": "bottle",
     "version": 2
   }

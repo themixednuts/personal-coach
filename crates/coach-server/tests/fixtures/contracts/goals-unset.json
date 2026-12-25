@@ -1,6 +1,7 @@
 {
   "carbsG": null,
   "goal": {
+    "avoidFoods": [],
     "calories": null,
     "cuisinePreferences": [],
     "exercise": "",

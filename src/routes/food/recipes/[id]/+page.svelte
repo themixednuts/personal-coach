@@ -5,6 +5,7 @@
 	import { macroFitText, nutritionGap, recipeFacts, variationName } from '#lib/recipes.js';
 	import { capital } from '#lib/text.js';
 	import { once } from '#lib/ui/action.js';
+	import { foodName } from '#lib/foods-avoided.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import { useWebMcp } from '#lib/webmcp/use.svelte.js';
@@ -96,6 +97,9 @@
 				{#each recipeFacts(recipe) as fact (fact)}<span class="pc-pill">{fact}</span>{/each}
 			</div>
 
+			{#if recipe.avoided.length}
+				<p class="pc-callout" role="note">Has {recipe.avoided.map((food) => foodName(food).toLowerCase()).join(', ')}, which you leave out.</p>
+			{/if}
 			{#if recipe.variations.length > 1}
 				<nav class="pc-chips is-scroll variations" aria-label="Variations of {recipe.dishName}">
 					{#each recipe.variations as v (v.id)}

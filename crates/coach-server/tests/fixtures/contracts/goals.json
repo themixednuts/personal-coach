@@ -1,6 +1,10 @@
 {
   "carbsG": null,
   "goal": {
+    "avoidFoods": [
+      "peanuts",
+      "Okra"
+    ],
     "calories": 2300,
     "cuisinePreferences": [
       "thai"

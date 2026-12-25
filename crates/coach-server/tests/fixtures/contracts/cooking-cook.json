@@ -1,6 +1,6 @@
 {
   "abandonedAt": null,
-  "finishedAt": "2031-03-10T13:00:44.000Z",
+  "finishedAt": "2031-03-10T13:00:45.000Z",
   "id": "00000000-0000-4000-8000-000000000001",
   "inDiary": true,
   "leftoversUsed": false,
@@ -115,7 +115,7 @@
   },
   "recipeId": "00000000-0000-4000-8000-000000000005",
   "recipeName": "Example Bean Bowl",
-  "startedAt": "2031-03-10T13:00:44.000Z",
+  "startedAt": "2031-03-10T13:00:45.000Z",
   "taken": [
     {
       "amount": 340.0,

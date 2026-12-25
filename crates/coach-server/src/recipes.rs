@@ -22,6 +22,7 @@ use axum::{
     routing::{get, post},
 };
 use coach_core::{
+    diet::Avoided,
     goals::CUISINES,
     ingredient_line::{self, Ingredient},
     recipe::{map_course, map_cuisine},
@@ -34,8 +35,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::foods::{clean_text, valid_request_id};
 use crate::storage::{
-    CoachDb, InsertRecipe, InsertRecipeSource, StorageError, UpdateRecipe, now, nullable,
-    set_nullable, vanished,
+    CoachDb, InsertRecipe, InsertRecipeSource, SelectPersonalGoal, StorageError, UpdateRecipe, now,
+    nullable, set_nullable, vanished,
 };
 use crate::sync::touch;
 use fetch::{
@@ -265,13 +266,34 @@ async fn list(
 }
 
 /// Removed variations are still returned, with `deletedAt` set, so they can be restored.
+#[derive(Serialize)]
+struct Detail {
+    #[serde(flatten)]
+    recipe: RecipeRecord,
+    /// The foods the owner avoids that its lines name. Empty is not a promise that there are none.
+    avoided: Vec<String>,
+}
+
 async fn detail(
     State(recipes): State<Recipes>,
     Path(id): Path<String>,
-) -> Result<Json<RecipeRecord>, Reply> {
+) -> Result<Json<Detail>, Reply> {
     recipes
         .db
-        .read(move |tx, s| hydrate_recipe(tx, s, &id, None))
+        .read(move |tx, s| {
+            let Some(recipe) = hydrate_recipe(tx, s, &id, None)? else {
+                return Ok(None);
+            };
+            let goal: Option<SelectPersonalGoal> = tx
+                .select(())
+                .from(s.personal_goal)
+                .r#where(eq(s.personal_goal.id, 1))
+                .get()?;
+            let foods = goal.map(|row| row.payload.avoid_foods).unwrap_or_default();
+            let lines = recipe.ingredients.iter().map(|line| line.line.as_str());
+            let avoided = Avoided::new(&foods).found_in(lines);
+            Ok(Some(Detail { recipe, avoided }))
+        })
         .await
         .map_err(unavailable)?
         .map(Json)

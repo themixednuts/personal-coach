@@ -553,7 +553,7 @@ async fn food(world: &World) {
             "/v1/goals",
             json!({
                 "version": 0, "loseFat": true, "weightLb": "171.5", "weightBy": "2031-09-01", "heightIn": "", "exercise": "Pretend lifting",
-                "calories": "2300", "proteinG": "150", "fatG": "", "cuisinePreferences": ["thai"]
+                "calories": "2300", "proteinG": "150", "fatG": "", "cuisinePreferences": ["thai"], "avoidFoods": ["peanuts", "Okra"]
             }),
         )
         .await;

@@ -38,6 +38,9 @@ pub struct Goal {
     pub fat_g: Option<u16>,
     /// Ids from `CUISINES`, in the owner's order, without repeats.
     pub cuisine_preferences: Vec<String>,
+    /// Never suggested: `diet` groups and foods in the owner's words.
+    #[serde(default)]
+    pub avoid_foods: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -56,6 +59,8 @@ pub struct GoalInput {
     pub fat_g: String,
     #[serde(default)]
     pub cuisine_preferences: Vec<String>,
+    #[serde(default)]
+    pub avoid_foods: Vec<String>,
 }
 
 impl GoalInput {
@@ -86,6 +91,7 @@ impl GoalInput {
             fat_g: optional_number(&self.fat_g, positive_whole)
                 .ok_or("Enter a positive whole number for fat.")?,
             cuisine_preferences: cuisine_preferences(&self.cuisine_preferences)?,
+            avoid_foods: crate::diet::avoided_foods(&self.avoid_foods)?,
         };
         if goal.weight_lb.is_none() {
             goal.weight_by = None;
@@ -156,6 +162,7 @@ mod tests {
             protein_g: String::new(),
             fat_g: String::new(),
             cuisine_preferences: cuisines.iter().map(|id| (*id).to_owned()).collect(),
+            avoid_foods: Vec::new(),
         }
     }
 

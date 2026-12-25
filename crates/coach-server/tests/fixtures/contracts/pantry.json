@@ -1,6 +1,6 @@
 [
   {
-    "addedAt": "2031-03-10T13:00:17.000Z",
+    "addedAt": "2031-03-10T13:00:18.000Z",
     "approximate": false,
     "cookId": null,
     "deletedAt": null,
@@ -24,13 +24,13 @@
     },
     "productId": "00000000-0000-4000-8000-000000000003",
     "quantity": 400.0,
-    "seenAt": "2031-03-10T13:00:17.000Z",
+    "seenAt": "2031-03-10T13:00:18.000Z",
     "unit": "g",
-    "updatedAt": "2031-03-10T13:00:17.000Z",
+    "updatedAt": "2031-03-10T13:00:18.000Z",
     "version": 1
   },
   {
-    "addedAt": "2031-03-10T13:00:21.000Z",
+    "addedAt": "2031-03-10T13:00:22.000Z",
     "approximate": false,
     "cookId": null,
     "deletedAt": null,
@@ -54,13 +54,13 @@
     },
     "productId": null,
     "quantity": 0.0,
-    "seenAt": "2031-03-10T13:00:21.000Z",
+    "seenAt": "2031-03-10T13:00:22.000Z",
     "unit": "each",
-    "updatedAt": "2031-03-10T13:00:22.000Z",
+    "updatedAt": "2031-03-10T13:00:23.000Z",
     "version": 2
   },
   {
-    "addedAt": "2031-03-10T13:00:18.000Z",
+    "addedAt": "2031-03-10T13:00:19.000Z",
     "approximate": false,
     "cookId": null,
     "deletedAt": null,
@@ -76,13 +76,13 @@
     "price": null,
     "productId": null,
     "quantity": 1.5,
-    "seenAt": "2031-03-10T13:00:18.000Z",
+    "seenAt": "2031-03-10T13:00:19.000Z",
     "unit": "cup",
-    "updatedAt": "2031-03-10T13:00:18.000Z",
+    "updatedAt": "2031-03-10T13:00:19.000Z",
     "version": 1
   },
   {
-    "addedAt": "2031-03-10T13:00:23.000Z",
+    "addedAt": "2031-03-10T13:00:24.000Z",
     "approximate": true,
     "cookId": null,
     "deletedAt": null,
@@ -101,13 +101,13 @@
     "price": null,
     "productId": null,
     "quantity": 2.0,
-    "seenAt": "2031-03-10T13:00:24.000Z",
+    "seenAt": "2031-03-10T13:00:25.000Z",
     "unit": "bag",
-    "updatedAt": "2031-03-10T13:00:24.000Z",
+    "updatedAt": "2031-03-10T13:00:25.000Z",
     "version": 2
   },
   {
-    "addedAt": "2031-03-10T13:00:19.000Z",
+    "addedAt": "2031-03-10T13:00:20.000Z",
     "approximate": false,
     "cookId": null,
     "deletedAt": null,
@@ -123,7 +123,7 @@
     "price": {
       "amount": 1.0,
       "cents": 700,
-      "deletedAt": "2031-03-10T13:00:20.000Z",
+      "deletedAt": "2031-03-10T13:00:21.000Z",
       "id": "00000000-0000-4000-8000-000000000009",
       "ingredientId": "pretendoil",
       "observedOn": "2031-03-10",
@@ -131,9 +131,9 @@
     },
     "productId": null,
     "quantity": 0.5,
-    "seenAt": "2031-03-10T13:00:19.000Z",
+    "seenAt": "2031-03-10T13:00:20.000Z",
     "unit": "tbsp",
-    "updatedAt": "2031-03-10T13:00:19.000Z",
+    "updatedAt": "2031-03-10T13:00:20.000Z",
     "version": 1
   }
 ]

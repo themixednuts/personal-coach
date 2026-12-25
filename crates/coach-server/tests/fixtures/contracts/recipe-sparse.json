@@ -1,11 +1,12 @@
 {
   "area": null,
+  "avoided": [],
   "builtIn": false,
   "category": null,
   "contentFingerprint": "4879afd4020efa4e490cf345a97ff40904d7b13ab5e747f199457c7a00a5a0cf",
   "cookMinutes": null,
   "course": null,
-  "createdAt": "2031-03-10T13:00:33.000Z",
+  "createdAt": "2031-03-10T13:00:34.000Z",
   "cuisine": null,
   "declaredNutrition": null,
   "deletedAt": null,
@@ -94,7 +95,7 @@
   "sources": [
     {
       "canonicalUrl": "https://recipes.example.com/mystery-stew",
-      "createdAt": "2031-03-10T13:00:33.000Z",
+      "createdAt": "2031-03-10T13:00:34.000Z",
       "id": "00000000-0000-4000-8000-000000000003",
       "sourceId": "import",
       "sourceKey": "e8d5aa98ae5f6f109a273806bb0dff7c3c99b6fac8b32eca1f6fa7e90ed06aac",
@@ -111,12 +112,12 @@
   ],
   "tags": [],
   "totalMinutes": null,
-  "updatedAt": "2031-03-10T13:00:33.000Z",
+  "updatedAt": "2031-03-10T13:00:34.000Z",
   "variationLabel": "recipes.example.com",
   "variations": [
     {
       "builtIn": false,
-      "createdAt": "2031-03-10T13:00:33.000Z",
+      "createdAt": "2031-03-10T13:00:34.000Z",
       "derivedFromRecipeId": null,
       "id": "00000000-0000-4000-8000-000000000002",
       "name": "Example Mystery Stew",

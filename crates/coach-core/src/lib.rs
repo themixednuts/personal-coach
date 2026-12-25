@@ -7,6 +7,7 @@ pub mod calendar;
 pub mod cook_command;
 pub mod cooking;
 pub mod devices;
+pub mod diet;
 pub mod exercises;
 pub mod fdc;
 pub mod fitness;
