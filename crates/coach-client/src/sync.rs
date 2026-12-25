@@ -9,7 +9,7 @@ use std::{
 };
 
 use coach_core::sync::{ChangePage, RESYNC_REQUIRED};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     ClientError, CoachClient, Header, HttpRequest, HttpResponse, Method, MutationState, Server,
@@ -112,7 +112,27 @@ impl CoachClient {
         })
     }
 
+    /// Tells the server where the owner is when the phone is in another time zone than last time.
+    async fn tell_zone(&self, server: &Server) -> Result<(), Stop> {
+        let Some(zone) = self.time_zone() else {
+            return Ok(());
+        };
+        if self.store.state()?.told_zone.as_ref() == Some(&zone) {
+            return Ok(());
+        }
+        let body = json!({ "zone": zone });
+        let answer = self
+            .request(server, Method::Put, "/v1/time-zone", Some(body), None)
+            .await?;
+        // One it doesn't know is not asked again.
+        if matches!(answer.status, 200..=299 | 400 | 422) {
+            self.store.told_zone(zone)?;
+        }
+        Ok(())
+    }
+
     async fn run(&self, server: &Server, progress: &mut Progress) -> Result<(), Stop> {
+        self.tell_zone(server).await?;
         loop {
             while let Some(next) = next_to_send(&self.store.pending()?, &progress.failed) {
                 self.push(server, &next, progress).await?;
@@ -131,8 +151,20 @@ impl CoachClient {
         method: Method,
         path: &str,
         body: Option<Value>,
+        waited: Option<&Pending>,
     ) -> Result<HttpResponse, Stop> {
         let mut headers = json_headers();
+        // A write that waited belongs to the moment and the place it was made.
+        let (zone, made_at) = match waited {
+            Some(write) => (write.zone.clone(), Some(write.created_at.clone())),
+            None => (self.time_zone(), None),
+        };
+        for (name, value) in [("x-coach-zone", zone), ("x-coach-made-at", made_at)] {
+            headers.extend(value.map(|value| Header {
+                name: name.to_owned(),
+                value,
+            }));
+        }
         headers.push(Header {
             name: "authorization".to_owned(),
             value: format!("Bearer {}", server.token),
@@ -166,7 +198,13 @@ impl CoachClient {
     ) -> Result<(), Stop> {
         self.store.note_attempt(write.seq)?;
         let answer = self
-            .request(server, write.method, &write.path, write.wire_body())
+            .request(
+                server,
+                write.method,
+                &write.path,
+                write.wire_body(),
+                Some(write),
+            )
             .await?;
         let state = match answer.status {
             200..=299 => MutationState::Sent,
@@ -200,7 +238,7 @@ impl CoachClient {
                 path.push_str("&since=");
                 path.push_str(&since);
             }
-            let answer = self.request(server, Method::Get, &path, None).await?;
+            let answer = self.request(server, Method::Get, &path, None, None).await?;
             match answer.status {
                 200 => {}
                 410 if !started_over

@@ -225,6 +225,7 @@ pub struct CoachClient {
     store: Store,
     transport: Arc<dyn HttpTransport>,
     server: Mutex<Option<Server>>,
+    zone: Mutex<Option<String>>,
     syncing: AtomicBool,
 }
 
@@ -241,6 +242,7 @@ impl CoachClient {
             store: Store::open(Path::new(&path))?,
             transport,
             server: Mutex::new(None),
+            zone: Mutex::new(None),
             syncing: AtomicBool::new(false),
         }))
     }
@@ -319,6 +321,21 @@ impl CoachClient {
             .clone()
     }
 
+    // ---- Time zone ----
+
+    /// The phone's time zone (IANA). Call it at launch and when the phone's changes: writes keep
+    /// the one they were made in, and the next sync tells the server where the owner is.
+    pub fn set_time_zone(&self, zone: String) {
+        *self.zone.lock().unwrap_or_else(PoisonError::into_inner) = Some(zone);
+    }
+
+    fn time_zone(&self) -> Option<String> {
+        self.zone
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     // ---- Mirror ----
 
     pub fn records(&self, entity: EntityType) -> Result<Vec<Record>, ClientError> {
@@ -387,6 +404,7 @@ impl CoachClient {
                 &mutation.path,
                 body,
                 base_version,
+                self.time_zone(),
             )?
             .map(|pending| pending.view())
             .ok_or(ClientError::RequestIdReused)

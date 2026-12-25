@@ -47,7 +47,10 @@ pub struct PendingMutation {
     pub attempts: u32,
     /// The server's own words for a conflict or a refusal.
     pub message: Option<String>,
+    /// Sent along (`X-Coach-Made-At`), so a write that waited counts from when it was made.
     pub created_at: String,
+    /// The time zone the phone was in then. Null when the app hadn't said.
+    pub zone: Option<String>,
 }
 
 /// Where this device is in the server's change feed.
@@ -63,6 +66,8 @@ pub struct SyncState {
     pub generation: i64,
     /// When a pull last reached the end of the feed.
     pub synced_at: Option<String>,
+    /// The time zone the server last heard this phone is in.
+    pub told_zone: Option<String>,
 }
 
 #[derive(SQLiteSchema)]

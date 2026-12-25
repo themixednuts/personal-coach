@@ -47,6 +47,7 @@ pub struct Pending {
     pub attempts: u32,
     pub message: Option<String>,
     pub created_at: String,
+    pub zone: Option<String>,
     pub target: Target,
 }
 
@@ -66,6 +67,7 @@ impl Pending {
             attempts: row.attempts,
             message: row.message,
             created_at: row.created_at,
+            zone: row.zone,
         })
     }
 
@@ -237,8 +239,19 @@ impl Store {
                     UpdateSyncState::default()
                         .with_since(SQLiteUpdateValue::Null)
                         .with_synced_at(SQLiteUpdateValue::Null)
+                        .with_told_zone(SQLiteUpdateValue::Null)
                         .with_generation(state.generation + 1),
                 )
+                .r#where(eq(s.sync_state.id, 1))
+                .execute()?;
+            Ok(())
+        })
+    }
+
+    pub fn told_zone(&self, zone: String) -> Result<(), ClientError> {
+        self.write(|tx, s| {
+            tx.update(s.sync_state)
+                .set(UpdateSyncState::default().with_told_zone(zone))
                 .r#where(eq(s.sync_state.id, 1))
                 .execute()?;
             Ok(())
@@ -256,6 +269,7 @@ impl Store {
         path: &str,
         body: Value,
         base_version: Option<u32>,
+        zone: Option<String>,
     ) -> Result<Option<Pending>, ClientError> {
         self.write(|tx, s| {
             if let Some(row) = by_request(tx, s, request_id)? {
@@ -273,7 +287,8 @@ impl Store {
                     body,
                     now(),
                 )
-                .with_base_version(base_version.map_or(SQLiteInsertValue::Null, Into::into))])
+                .with_base_version(base_version.map_or(SQLiteInsertValue::Null, Into::into))
+                .with_zone(zone.map_or(SQLiteInsertValue::Null, Into::into))])
                 .execute()?;
             let row = by_request(tx, s, request_id)?.ok_or_else(|| corrupt("the new write"))?;
             Pending::from_row(row).map(Some)

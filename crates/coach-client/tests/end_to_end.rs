@@ -415,6 +415,39 @@ fn offline_writes_wait_and_land_once_connected() {
     });
 }
 
+#[test]
+fn a_write_that_waited_belongs_to_when_and_where_it_was_made() {
+    on_big_stack(|| async {
+        let world = world("zones").await;
+        world.phone.set_time_zone("America/Chicago".to_owned());
+        world.network.offline(true);
+        world.queue(
+            Method::Post,
+            "/v1/body/weight",
+            Some(json!({ "weightLb": 181.2 })),
+        );
+        let made = world.phone.mutations().unwrap()[0].created_at.clone();
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        // The phone lands in Tokyo before it is online again.
+        world.phone.set_time_zone("Asia/Tokyo".to_owned());
+        world.network.offline(false);
+        world.sync(SyncOutcome::UpToDate).await;
+
+        let weights = world.web_ok(Method::Get, "/v1/body/weight", None).await;
+        let at = weights["entries"][0]["measuredAt"].as_str().unwrap();
+        assert!(at.ends_with("-06:00") || at.ends_with("-05:00"), "{at}");
+        assert_eq!(
+            at.parse::<jiff::Timestamp>().unwrap(),
+            made.parse::<jiff::Timestamp>().unwrap()
+        );
+        let zone = world.web_ok(Method::Get, "/v1/time-zone", None).await;
+        assert_eq!(zone["zone"], "Asia/Tokyo");
+        // Said once, until the phone moves again.
+        world.sync(SyncOutcome::UpToDate).await;
+        assert_eq!(world.network.sent("/v1/time-zone").len(), 1);
+    });
+}
+
 /// The owner's RPE reaches the server and comes back on the set and its workout. A set without
 /// one stays without one.
 #[test]
