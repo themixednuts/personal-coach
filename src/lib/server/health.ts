@@ -1,5 +1,6 @@
 /** Apple Health data an iPhone sent to coach-server, and the owner's notes for a doctor. */
 import { Effect } from 'effect';
+import { isoDay, plusDays } from '#lib/dates.js';
 import type {
 	HealthFacts,
 	HealthMail,
@@ -19,16 +20,32 @@ export const readReceived = get('/v1/health/received', HealthReceived).pipe(
 	Effect.map((mail): HealthMail => mail)
 );
 
-/** What Apple Health measured and what was logged in Train, from `from` until `to`. */
-export const readAllWorkouts = (from: Date, to: Date) =>
-	get(`/v1/health/workouts?from=${from.toISOString()}&to=${to.toISOString()}`, HealthWorkouts).pipe(
-		Effect.map(
-			(all): { workouts: readonly HealthWorkout[]; sessions: readonly LoggedSession[] } => all
-		)
+type Dated<T> = T & { date: string };
+
+/**
+ * What Apple Health measured and what was logged in Train on the days `first` to `last`, each on
+ * the day it began where it was done.
+ */
+export const readAllWorkouts = (first: string, last: string) =>
+	// A day begins up to a day earlier or later elsewhere.
+	get(
+		`/v1/health/workouts?from=${plusDays(first, -1)}T00:00:00Z&to=${plusDays(last, 2)}T00:00:00Z`,
+		HealthWorkouts
+	).pipe(
+		Effect.map((all) => {
+			const onDays = <T extends { readonly startedAt: string }>(rows: readonly T[]): Dated<T>[] =>
+				rows
+					.map((row) => ({ ...row, date: isoDay(row.startedAt) }))
+					.filter(({ date }) => first <= date && date <= last);
+			return {
+				workouts: onDays<HealthWorkout>(all.workouts),
+				sessions: onDays<LoggedSession>(all.sessions)
+			};
+		})
 	);
 
-export const readHealthWorkouts = (from: Date, to: Date) =>
-	Effect.map(readAllWorkouts(from, to), ({ workouts }) => workouts);
+export const readHealthWorkouts = (first: string, last: string) =>
+	Effect.map(readAllWorkouts(first, last), ({ workouts }) => workouts);
 
 /** The facts of each day: the latest `days`, or those from one day to another. */
 export const readFacts = (which: { days: number } | { from: string; to: string }) =>

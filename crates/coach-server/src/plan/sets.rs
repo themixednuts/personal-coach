@@ -237,12 +237,14 @@ fn record_set(
         });
     }
     let mut performed_at = set.performed_at;
+    let mut zone = None;
     if let Some(id) = &session {
-        let ended = match sessions::check_set(tx, s, id, set)? {
-            Ok(ended) => ended,
+        let done = match sessions::check_set(tx, s, id, set)? {
+            Ok(done) => done,
             Err(response) => return Ok(Recorded::Refused(response)),
         };
-        performed_at = performed_at.or(ended);
+        performed_at = performed_at.or(done.at);
+        zone = done.zone;
         if let Some(expected) = logged_before {
             let logged: Vec<SelectTrainingSet> = sessions::session_sets(tx, s, id)?
                 .into_iter()
@@ -268,6 +270,8 @@ fn record_set(
             .with_load_mode(nullable(result.load_mode.map(LoadMode::as_str)))
             .with_rpe_tenths(nullable(result.rpe_tenths))
             .with_performed_at(nullable(performed_at.map(sql_time)))
+            .with_recorded_at(sql_time(clock::now()))
+            .with_zone(zone.unwrap_or_else(clock::zone_name))
             .with_workout_session_id(nullable(session.as_deref()))])
         .execute()?;
     changed(tx, s, &request_id, session.as_deref())?;
@@ -483,7 +487,10 @@ impl From<SelectTrainingSet> for LoggedSet {
             load_lb: row.load_tenths_lb.map(|load| f64::from(load) / 10.0),
             load_kg: row.load_kg_hundredths.map(|load| f64::from(load) / 100.0),
             rpe: row.rpe_tenths.map(|rpe| f64::from(rpe) / 10.0),
-            performed_at: iso_time(row.performed_at.as_deref().unwrap_or(&row.recorded_at)),
+            performed_at: clock::placed(
+                &iso_time(row.performed_at.as_deref().unwrap_or(&row.recorded_at)),
+                row.zone.as_deref(),
+            ),
             workout_session_id: row.workout_session_id,
             version: row.version,
             id: row.request_id,

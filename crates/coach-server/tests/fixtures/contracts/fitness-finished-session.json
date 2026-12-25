@@ -1,5 +1,5 @@
 {
-  "finishedAt": "2031-03-12T12:10:01.000Z",
+  "finishedAt": "2031-03-12T07:10:01.000-05:00",
   "id": "00000000-0000-4000-8000-000000000001",
   "logged": [
     {
@@ -13,7 +13,7 @@
           "loadKg": null,
           "loadLb": 182.5,
           "loadMode": null,
-          "performedAt": "2031-03-12T11:30:02Z",
+          "performedAt": "2031-03-12T06:30:02.000-05:00",
           "reps": 5,
           "rpe": 8.0,
           "side": null,
@@ -27,7 +27,7 @@
           "loadKg": null,
           "loadLb": null,
           "loadMode": null,
-          "performedAt": "2031-03-12T11:30:03Z",
+          "performedAt": "2031-03-12T06:30:03.000-05:00",
           "reps": 5,
           "rpe": null,
           "side": null,
@@ -37,7 +37,7 @@
       ]
     }
   ],
-  "startedAt": "2031-03-12T11:30:01.000Z",
+  "startedAt": "2031-03-12T06:30:01.000-05:00",
   "summary": {
     "durationSec": 0,
     "exercises": [
@@ -297,6 +297,5 @@
     },
     "title": "Legs · Example Gym",
     "variant": 0
-  },
-  "zone": "America/Chicago"
+  }
 }

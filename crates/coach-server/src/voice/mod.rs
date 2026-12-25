@@ -500,7 +500,6 @@ struct TranscribeQuery {
     parse: Option<String>,
     exercise_id: Option<String>,
     choice: Option<String>,
-    zone: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -697,7 +696,6 @@ async fn transcribe(
             text: text.clone(),
             exercise_id: query.exercise_id,
             choice: query.choice,
-            zone: query.zone,
         };
         match parse_request(&voice.coach, request).await {
             Ok(outcome) => (Some(outcome), None),

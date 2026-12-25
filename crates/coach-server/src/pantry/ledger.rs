@@ -11,6 +11,7 @@ use drizzle::core::{asc, expr::eq};
 use serde::Serialize;
 
 use super::{find_row, item_brand, leftovers};
+use crate::clock;
 use crate::ingredients;
 use crate::prices;
 use crate::storage::{
@@ -134,7 +135,8 @@ pub fn record(
         .with_basis(nullable(line.basis))
         .with_cook_id(nullable(line.cook_id))
         .with_undoes(nullable(line.undoes))
-        .with_created_at(now());
+        .with_created_at(now())
+        .with_zone(clock::zone_name());
     match before {
         Some(before) => tx
             .insert(s.pantry_event)
@@ -388,7 +390,7 @@ pub fn history(tx: &Tx<'_>, s: Schema, item_id: &str) -> DbResult<Option<Vec<Eve
             undoes: line.undoes,
             undone: entries.iter().any(|e| e.seq == line.seq && e.undone),
             can_undo: kitchen::undo(&entries, line.seq, &current).is_ok(),
-            created_at: line.created_at.clone(),
+            created_at: clock::placed(&line.created_at, line.zone.as_deref()),
         });
     }
     out.reverse();

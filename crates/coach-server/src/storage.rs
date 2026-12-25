@@ -115,14 +115,11 @@ impl CoachDb {
         work: impl FnOnce(&Tx<'_>, Schema) -> DbResult<T> + Send + 'static,
     ) -> Result<T, StorageError> {
         let mut db = self.db.clone().lock_owned().await;
-        #[cfg(test)]
-        let held = crate::clock::held::get();
-        Ok(spawn_blocking(move || {
-            #[cfg(test)]
-            crate::clock::held::set(held);
-            db.transaction(mode, |tx| work(tx, *tx.schema()))
-        })
-        .await??)
+        let clock = crate::clock::carry();
+        Ok(
+            spawn_blocking(move || clock.run(|| db.transaction(mode, |tx| work(tx, *tx.schema()))))
+                .await??,
+        )
     }
 
     /// Runs `work` in a deferred transaction, for reads.
@@ -239,7 +236,8 @@ impl CoachDb {
         .await
     }
 
-    /// Logs once per `request_id`; a retry with the same day and entry succeeds.
+    /// Logs once per `request_id`; a retry with the same entry succeeds. It stays in the day it
+    /// was logged in, also when a new one has begun since.
     pub async fn log_food(
         &self,
         request_id: String,
@@ -251,7 +249,9 @@ impl CoachDb {
             let payload = serde_json::to_value(&entry)?;
             let inserted = tx
                 .insert(food)
-                .values([InsertFoodLog::new(&request_id, &day, entry)])
+                .values([InsertFoodLog::new(&request_id, &day, entry)
+                    .with_logged_at(now())
+                    .with_zone(crate::clock::zone_name())])
                 .on_conflict_do_nothing()
                 .execute()?;
             if inserted == 1 {
@@ -264,7 +264,7 @@ impl CoachDb {
                 .r#where(eq(food.request_id, request_id))
                 .get()?;
             Ok(receipt.is_some_and(|receipt| {
-                receipt.day == day && serde_json::to_value(&receipt.payload).ok() == Some(payload)
+                serde_json::to_value(&receipt.payload).ok() == Some(payload)
             }))
         })
         .await
@@ -290,6 +290,8 @@ impl CoachDb {
             Ok(Some(RemovedFood {
                 position: row.id,
                 entry: row.payload,
+                logged_at: row.logged_at,
+                zone: row.zone,
             }))
         })
         .await
@@ -301,9 +303,14 @@ impl CoachDb {
         &self,
         request_id: String,
         day: String,
-        position: i64,
-        entry: FoodEntry,
+        removed: RemovedFood,
     ) -> Result<bool, StorageError> {
+        let RemovedFood {
+            position,
+            entry,
+            logged_at,
+            zone,
+        } = removed;
         self.write(move |tx, s| {
             let food = s.food_log;
             let there: Option<SelectFoodLog> = tx
@@ -314,7 +321,9 @@ impl CoachDb {
             if let Some(row) = there {
                 return Ok(row.day == day && row.payload == entry);
             }
-            let row = InsertFoodLog::new(&request_id, &day, entry);
+            let row = InsertFoodLog::new(&request_id, &day, entry)
+                .with_logged_at(nullable(logged_at))
+                .with_zone(nullable(zone));
             let taken: Option<SelectFoodLog> = tx
                 .select(())
                 .from(food)

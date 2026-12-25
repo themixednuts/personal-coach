@@ -101,7 +101,7 @@ export function allWorkouts(
 			maxBpm: workout.maxBpm,
 			from: workout.sourceName ?? 'Apple Health'
 		}))
-	].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+	].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
 }
 
 /** "Running", 12 times, 6 h in all. The most frequent first. */

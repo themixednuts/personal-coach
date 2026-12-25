@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
-import { clockIn, clockTime, dayLabel, isCalendarDay, plusDays } from './dates.js';
+import {
+	clockIn,
+	clockTime,
+	dayLabel,
+	isCalendarDay,
+	isoDay,
+	plusDays,
+	zoneFrom
+} from './dates.js';
 
 describe('calendar days', () => {
 	it.each([
@@ -31,7 +39,33 @@ describe('a time kept where it happened', () => {
 		expect(dayLabel(clockIn(at, 'America/Los_Angeles'))).toBe('Tue, Dec 1');
 		expect(clockTime(clockIn(at, 'Europe/Berlin'))).toBe('07:30');
 	});
-	it('is an ordinary moment without a known place', () => expect(clockIn(at, undefined)).toBe(at));
+	it('is shown as it was recorded, wherever the reader is', () => {
+		try {
+			for (const zone of ['Pacific/Kiritimati', 'Pacific/Pago_Pago']) {
+				zoneFrom(() => zone);
+				const recorded = '2026-12-01T22:30:00.000-08:00';
+				expect([isoDay(recorded), dayLabel(recorded), clockTime(recorded)]).toEqual([
+					'2026-12-01',
+					'Tue, Dec 1',
+					'22:30'
+				]);
+				expect(isoDay('2026-12-01T00:10:00.000+00:00')).toBe('2026-12-01');
+			}
+		} finally {
+			zoneFrom(() => undefined);
+		}
+	});
+	it('an ordinary moment follows the zone as it changes', () => {
+		let zone = 'America/Chicago';
+		zoneFrom(() => zone);
+		try {
+			expect([isoDay(at), clockTime(at)]).toEqual(['2026-12-02', '00:30']);
+			zone = 'America/Los_Angeles';
+			expect([isoDay(at), clockTime(at)]).toEqual(['2026-12-01', '22:30']);
+		} finally {
+			zoneFrom(() => undefined);
+		}
+	});
 });
 
 describe('in a browser far from home', () => {

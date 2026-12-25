@@ -3,7 +3,8 @@
  *
  * - Built on effect's `HttpClient`; the boundary runs it with the request's abort signal
  *   (interrupting the fiber aborts the fetch).
- * - Sends `Accept: application/json`, `X-Request-Id` and, when configured, the internal token.
+ * - Sends `Accept: application/json`, `X-Request-Id`, the time zone of the device that asks
+ *   (`X-Coach-Zone`) and, when configured, the internal token.
  * - Retries only safe calls (GET/HEAD, or a write whose body carries a `requestId`) on network
  *   errors and 502/503/504, with jittered exponential backoff; never 4xx. One hard timeout
  *   covers all attempts.
@@ -13,7 +14,7 @@
  */
 import { Context, Effect, Layer, Option, Redacted, Schedule, Schema, Stream } from 'effect';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
-import { CoachConfig } from './config.js';
+import { CallZone, CoachConfig } from './config.js';
 import {
 	CoachConflictError,
 	CoachDecodeError,
@@ -145,11 +146,13 @@ function toError(method: Method, path: string, status: number, raw: string): Coa
 export const make = Effect.gen(function* () {
 	const config = yield* CoachConfig;
 	const client = yield* HttpClient.HttpClient;
+	const zone = yield* CallZone;
 
 	const request = (method: Method, path: string) => {
 		let built = HttpClientRequest.make(method)(new URL(path, config.apiUrl).href).pipe(
 			HttpClientRequest.setHeader('x-request-id', crypto.randomUUID())
 		);
+		if (zone) built = HttpClientRequest.setHeader(built, 'x-coach-zone', zone);
 		if (Option.isSome(config.internalToken))
 			built = HttpClientRequest.setHeader(
 				built,

@@ -22,8 +22,8 @@ test('a run over midnight is on the evening it began', async () => {
 	const run = {
 		id: 'run',
 		activity: 'Running',
-		startedAt: new Date(`${first}T23:40`).toISOString(),
-		endedAt: new Date(`${second}T00:10`).toISOString(),
+		startedAt: `${first}T23:40:00.000-06:00`,
+		endedAt: `${second}T00:10:00.000-06:00`,
 		activeKcal: null,
 		avgBpm: null,
 		maxBpm: null,
@@ -63,9 +63,8 @@ test("a workout done further east shows on its own day, also when that day hasn'
 	const done = {
 		id: 'tokyo',
 		title: 'Upper',
-		startedAt: `${first}T22:30:00.000Z`,
-		finishedAt: `${first}T23:10:00.000Z`,
-		zone: 'Asia/Tokyo',
+		startedAt: `${second}T07:30:00.000+09:00`,
+		finishedAt: `${second}T08:10:00.000+09:00`,
 		sets: 12
 	};
 	const coach = async (input: RequestInfo | URL, init?: RequestInit) => {

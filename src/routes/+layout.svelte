@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import '../app.css';
 	import dmSansLatin from '@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2?url';
 	import { enhance } from '$app/forms';
@@ -12,6 +13,7 @@
 	import { connection, reachable, refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import Toaster from '#lib/ui/Toaster.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
+	import { followDevice } from '#lib/ui/zone.svelte.js';
 	import { globalToolNames, useWebMcp } from '#lib/webmcp/use.svelte.js';
 	import { lensFor, subTabs, tabById } from '#lib/workspaces.js';
 	import type { LayoutProps } from './$types.js';
@@ -112,28 +114,39 @@
 	}
 
 	// Keep Today and the tab statuses current: every minute, when the app returns, and soon after a
-	// refresh that got no answer. On a new day everything reloads, since every screen has a "today".
+	// refresh that got no answer. On a new day everything reloads, since every screen has a "today",
+	// and so it does when the device is in another time zone.
 	$effect(() => {
 		let timer: ReturnType<typeof setTimeout>;
 		let running = false;
+		let elsewhere = false;
 		const refresh = async () => {
 			// After an update this page's code is too old for what the server sends. The next link loads it anew.
 			if (document.visibilityState !== 'visible' || running || updated.current) return;
 			running = true;
 			clearTimeout(timer);
+			look();
 			const day = data.clock.date;
-			const answered = await refreshQuietly('coach:agenda');
-			if (answered && day && data.clock.date && data.clock.date !== day) await refreshQuietly('all');
+			const answered = await refreshQuietly(elsewhere ? 'all' : 'coach:agenda');
+			if (answered && !elsewhere && day && data.clock.date && data.clock.date !== day) await refreshQuietly('all');
+			if (answered) elsewhere = false;
 			running = false;
 			timer = setTimeout(refresh, answered ? 60_000 : 10_000);
 		};
-		timer = setTimeout(refresh, 60_000);
+		const look = () => {
+			if (untrack(followDevice)) elsewhere = true;
+		};
+		look();
+		timer = setTimeout(refresh, elsewhere ? 0 : 60_000);
 		const lost = () => void reachable();
+		// What is saved gets the time zone the device is in now, not the one the page began in.
+		document.addEventListener('submit', look, true);
 		document.addEventListener('visibilitychange', refresh);
 		addEventListener('online', refresh);
 		addEventListener('offline', lost);
 		return () => {
 			clearTimeout(timer);
+			document.removeEventListener('submit', look, true);
 			document.removeEventListener('visibilitychange', refresh);
 			removeEventListener('online', refresh);
 			removeEventListener('offline', lost);

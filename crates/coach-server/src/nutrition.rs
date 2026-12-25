@@ -6,6 +6,7 @@ use axum::{
 };
 use coach_core::nutrition::{FoodEntry, FoodInput, Nutrient, RemovedFood, totals};
 use drizzle::core::expr::eq;
+use jiff::{Timestamp, tz::TimeZone};
 use serde::Serialize;
 use time::{Date, macros::format_description};
 
@@ -119,14 +120,14 @@ async fn restore_food(
     if removed.position < 1 || request_id.trim().is_empty() || request_id.len() > 100 {
         return Err((StatusCode::UNPROCESSABLE_ENTITY, "Reload and try again."));
     }
-    let entry = removed
-        .entry
-        .checked()
-        .map_err(|message| (StatusCode::UNPROCESSABLE_ENTITY, message))?;
-    match db
-        .restore_food(request_id, day, removed.position, entry)
-        .await
-    {
+    let removed = RemovedFood {
+        entry: (removed.entry.checked())
+            .map_err(|message| (StatusCode::UNPROCESSABLE_ENTITY, message))?,
+        logged_at: (removed.logged_at).filter(|at| at.parse::<Timestamp>().is_ok()),
+        zone: removed.zone.filter(|zone| TimeZone::get(zone).is_ok()),
+        ..removed
+    };
+    match db.restore_food(request_id, day, removed).await {
         Ok(true) => Ok(StatusCode::NO_CONTENT),
         Ok(false) => Err((
             StatusCode::CONFLICT,

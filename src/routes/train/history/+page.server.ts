@@ -1,5 +1,5 @@
 import { Effect, Schema } from 'effect';
-import { isoDay } from '#lib/dates.js';
+import { plusDays } from '#lib/dates.js';
 import { whenAvailable } from '#lib/server/effect/errors.js';
 import { decodeRequest } from '#lib/server/effect/form.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
@@ -8,6 +8,7 @@ import {
 	removeHealthWorkout,
 	restoreHealthWorkout
 } from '#lib/server/health.js';
+import { today } from '#lib/server/nutrition.js';
 import { activeSession, daySummary, readPlan, readSession } from '#lib/server/plan.js';
 import type { Actions, PageServerLoad } from './$types.js';
 
@@ -20,12 +21,9 @@ const days = 14;
  */
 export const load: PageServerLoad = async (event) => {
 	event.depends('coach:history');
-	const now = new Date();
-	const first = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days + 1);
 	// From tomorrow: a workout done further east can be on a day that hasn't begun here.
-	const dates = Array.from({ length: days + 1 }, (_, i) =>
-		isoDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1 - i))
-	);
+	const next = plusDays(today(), 1);
+	const dates = Array.from({ length: days + 1 }, (_, i) => plusDays(next, -i));
 	const [summaries, active, health] = await runLoad(
 		event,
 		Effect.all(
@@ -35,7 +33,7 @@ export const load: PageServerLoad = async (event) => {
 					{ concurrency: 'unbounded' }
 				),
 				whenAvailable(activeSession),
-				whenAvailable(readHealthWorkouts(first, new Date(now.getTime() + 60_000)))
+				whenAvailable(readHealthWorkouts(plusDays(next, -days), next))
 			],
 			{ concurrency: 'unbounded' }
 		)
@@ -66,7 +64,6 @@ export const load: PageServerLoad = async (event) => {
 						title: open.workout.title,
 						startedAt: open.startedAt,
 						finishedAt: open.finishedAt,
-						zone: open.zone,
 						sets: open.summary.sets,
 						reps: open.summary.reps,
 						volumeLb: open.summary.volumeLb,
@@ -77,7 +74,7 @@ export const load: PageServerLoad = async (event) => {
 		// Days whose read failed stay unknown rather than looking like rest days.
 		missing: summaries.slice(1).filter((s) => !s).length,
 		/** Null when they didn't load. */
-		health: health?.map((workout) => ({ ...workout, date: isoDay(workout.startedAt) })) ?? null,
+		health,
 		history: dates
 			.map((date, i) => ({
 				date,

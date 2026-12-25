@@ -23,7 +23,15 @@ export const Lead = Schema.Struct({
 			guideUrl: text
 		})
 	),
-	nextStep: Schema.NullOr(Schema.Struct({ text: Schema.String, dueOn: Schema.String, time: text })),
+	nextStep: Schema.NullOr(
+		Schema.Struct({
+			text: Schema.String,
+			dueOn: Schema.String,
+			time: text,
+			/** "14:00 Chicago time", when it was written by another clock than this one. */
+			written: Schema.optionalKey(Schema.String)
+		})
+	),
 	log: Schema.Array(Schema.Struct({ at: Schema.String, text: Schema.String })),
 	sample: Schema.Boolean,
 	version: Schema.Number

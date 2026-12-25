@@ -21,6 +21,11 @@ export class CoachConfig extends Context.Service<CoachConfig, CoachConfigShape>(
 	'personal-coach/CoachConfig'
 ) {}
 
+/** The time zone the call is made in, sent as `X-Coach-Zone`. Without one it is the owner's last. */
+export const CallZone = Context.Reference<string | undefined>('personal-coach/CallZone', {
+	defaultValue: () => undefined
+});
+
 const config = Config.all({
 	apiUrl: Config.URL('COACH_API_URL').pipe(Config.map((url) => url.origin)),
 	internalToken: Config.option(Config.Redacted('COACH_INTERNAL_TOKEN')),

@@ -364,10 +364,16 @@ impl World {
 
     /// A write that has to work.
     async fn send(&self, method: &str, path: &str, body: Value) -> Value {
+        self.send_from(ZONE, method, path, body).await
+    }
+
+    /// The same from a device in `zone`.
+    async fn send_from(&self, zone: &str, method: &str, path: &str, body: Value) -> Value {
         let request = Request::builder()
             .method(method)
             .uri(path)
             .header(header::HOST, "127.0.0.1")
+            .header(crate::places::ZONE_HEADER, zone)
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(body.to_string()))
             .unwrap();
@@ -501,17 +507,13 @@ async fn collect() -> Fixtures {
         )
         .await;
     world
-        .keep(
-            "schedule-day.json",
-            200,
-            &format!("/v1/schedule/day?zone={ZONE}"),
-        )
+        .keep("schedule-day.json", 200, "/v1/schedule/day")
         .await;
     world
         .keep(
             "schedule-week.json",
             200,
-            &format!("/v1/schedule/week?zone={ZONE}&start=2031-03-10"),
+            "/v1/schedule/week?start=2031-03-10",
         )
         .await;
     apple_health(&world).await;
@@ -1011,7 +1013,7 @@ async fn training(world: &World) {
         ),
         (
             "fitness-summary.json",
-            format!("/v1/fitness/summary?date={TODAY}&zone={ZONE}"),
+            format!("/v1/fitness/summary?date={TODAY}"),
         ),
         (
             "fitness-exercises.json",
@@ -1223,8 +1225,10 @@ async fn apple_health(world: &World) {
 }
 
 async fn career(world: &World) {
+    // 14:30 in Lisbon is 09:30 in Chicago.
     let lead = world
-        .send(
+        .send_from(
+            "Europe/Lisbon",
             "POST",
             "/v1/career",
             json!({
@@ -1238,7 +1242,7 @@ async fn career(world: &World) {
                     },
                     { "need": "Weather", "strength": "gap" }
                 ],
-                "nextStep": { "text": "Fly a kite", "dueOn": "2031-03-10", "time": "09:30" }
+                "nextStep": { "text": "Fly a kite", "dueOn": "2031-03-10", "time": "14:30" }
             }),
         )
         .await;

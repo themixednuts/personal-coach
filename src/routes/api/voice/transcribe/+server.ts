@@ -37,14 +37,12 @@ export const POST: RequestHandler = (event) => {
 		return answer(413, { ok: false, code: 'invalidAudio', message: fallback[413] });
 	const body = request.body;
 	const exerciseId = url.searchParams.get('exerciseId') ?? undefined;
-	const zone = url.searchParams.get('zone') ?? undefined;
 	const cook = url.searchParams.get('for') === 'cook';
 	return runEndpoint(
 		event,
 		Effect.gen(function* () {
 			const response = yield* transcribe(body, {
 				...(exerciseId ? { exerciseId } : {}),
-				...(zone ? { zone } : {}),
 				cook
 			});
 			const reply: unknown = yield* Effect.promise(() => response.json().catch(() => null));

@@ -4,12 +4,11 @@
   "exercises": 2,
   "finishedSessions": [
     {
-      "finishedAt": "2031-03-12T12:10:01.000Z",
+      "finishedAt": "2031-03-12T07:10:01.000-05:00",
       "id": "00000000-0000-4000-8000-000000000002",
       "sets": 2,
-      "startedAt": "2031-03-12T11:30:01.000Z",
-      "title": "Legs · Example Gym",
-      "zone": "America/Chicago"
+      "startedAt": "2031-03-12T06:30:01.000-05:00",
+      "title": "Legs · Example Gym"
     }
   ],
   "setsLogged": 6

@@ -38,9 +38,15 @@ pub struct FoodEntry {
 
 /// What a removal took out of the diary; sent back unchanged, it puts the entry where it was.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RemovedFood {
     pub position: i64,
     pub entry: FoodEntry,
+    /// When it was logged, and in which time zone, when that is known.
+    #[serde(default)]
+    pub logged_at: Option<String>,
+    #[serde(default)]
+    pub zone: Option<String>,
 }
 
 impl FoodEntry {

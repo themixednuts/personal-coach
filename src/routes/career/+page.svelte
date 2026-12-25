@@ -321,6 +321,7 @@
 					</div>
 					{#if lead.nextStep}
 						<p class="next-text">{lead.nextStep.text}</p>
+						{#if lead.nextStep.written}<p class="pc-section-note">{lead.nextStep.written}</p>{/if}
 						<div class="next-actions">
 							<form method="POST" action="?/done" use:enhance={finishStep(dueStep(lead), setBusy)}>
 								<input type="hidden" name="id" value={lead.id} />

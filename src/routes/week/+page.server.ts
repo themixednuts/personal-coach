@@ -12,13 +12,9 @@ import type { PageServerLoad } from './$types.js';
 
 /** Weights and Apple Health workouts of the days gone by, read once for the whole week. */
 const readMeasured = (first: string, last: string) =>
-	Effect.all(
-		[
-			whenAvailable(readWeights()),
-			whenAvailable(readHealthWorkouts(new Date(`${first}T00:00`), new Date(`${last}T23:59:59`)))
-		],
-		{ concurrency: 'unbounded' }
-	);
+	Effect.all([whenAvailable(readWeights()), whenAvailable(readHealthWorkouts(first, last))], {
+		concurrency: 'unbounded'
+	});
 
 /** What a day gone by has on record: its finished workouts and its food diary. */
 const readDay = (date: string) =>
@@ -77,7 +73,7 @@ export const load: PageServerLoad = async (event) => {
 					day && weights && health
 						? {
 								...day,
-								health: health.filter((w) => isoDay(w.startedAt) === date),
+								health: health.filter((w) => w.date === date),
 								weightLb:
 									weights.entries.find((e) => isoDay(e.measuredAt) === date)?.weightLb ?? null
 							}

@@ -77,9 +77,9 @@ const foodOf = (item: PantryItem) =>
 
 function inOrder(a: PantryItem, b: PantryItem) {
 	const rank = (item: PantryItem) =>
-		[item.openedOn ? 0 : 1, item.expiresOn ?? '9999', item.addedAt] as const;
+		[item.openedOn ? 0 : 1, item.expiresOn ?? '9999', Date.parse(item.addedAt)] as const;
 	const [x, y] = [rank(a), rank(b)];
-	return Number(x[0]) - Number(y[0]) || x[1].localeCompare(y[1]) || x[2].localeCompare(y[2]);
+	return Number(x[0]) - Number(y[0]) || x[1].localeCompare(y[1]) || x[2] - y[2];
 }
 
 /** What there is, by food. Nothing that ran out. */

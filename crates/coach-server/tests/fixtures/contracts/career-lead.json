@@ -26,14 +26,15 @@
   "location": "Nowhere",
   "log": [
     {
-      "at": "2031-03-12T16:50:35.000Z",
+      "at": "2031-03-12T11:50:35.000-05:00",
       "text": "Bought string"
     }
   ],
   "nextStep": {
     "dueOn": "2031-03-10",
     "text": "Fly a kite",
-    "time": "09:30"
+    "time": "09:30",
+    "written": "14:30 Lisbon time"
   },
   "role": "Kite tester",
   "sample": false,

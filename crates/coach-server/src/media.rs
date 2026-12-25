@@ -29,6 +29,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
+use crate::clock;
 use crate::storage::{
     CoachDb, DbResult, InsertProgressMedia, Schema, SelectProgressMedia, StorageError, Tx,
     UpdateProgressMedia, now, nullable, set_nullable, vanished,
@@ -235,7 +236,7 @@ impl From<SelectProgressMedia> for Item {
             mime: row.mime,
             taken_on: row.taken_on,
             label: row.label,
-            created_at: row.created_at,
+            created_at: clock::placed(&row.created_at, row.zone.as_deref()),
             deleted_at: row.deleted_at,
         }
     }
@@ -703,7 +704,8 @@ async fn upload(State(media): State<Media>, request: Request) -> Result<Response
                 )
                 .with_taken_on(nullable(taken_on))
                 .with_label(nullable(label))
-                .with_duration_ms(nullable(duration_ms.map(i64::from)))])
+                .with_duration_ms(nullable(duration_ms.map(i64::from)))
+                .with_zone(clock::zone_name())])
                 .execute()?;
             let item = find(tx, s, &id)?.ok_or_else(|| vanished("the new upload"))?;
             Ok(Stored::Created(item))

@@ -105,11 +105,10 @@ export const prepareModel = (id: string, language: string) =>
  */
 export const transcribe = (
 	body: ReadableStream<Uint8Array>,
-	query: { exerciseId?: string; zone?: string; cook?: boolean } = {}
+	query: { exerciseId?: string; cook?: boolean } = {}
 ) => {
 	const params = new URLSearchParams({ parse: query.cook ? 'cook' : 'true' });
 	if (query.exerciseId) params.set('exerciseId', query.exerciseId);
-	if (query.zone) params.set('zone', query.zone);
 	return stream('POST', `/v1/voice/transcribe?${params}`, {
 		headers: new Headers({ 'content-type': 'audio/wav' }),
 		body

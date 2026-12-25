@@ -819,6 +819,7 @@ mod tests {
 
     #[tokio::test]
     async fn sets_log_against_library_exercises_and_feed_history() {
+        let _held = crate::clock::held::at("2026-12-02T09:00", "America/Chicago");
         let (addr, root) = serve("sets").await;
         let first = json!({
             "requestId": Uuid::new_v4(),
@@ -920,7 +921,7 @@ mod tests {
             json!([{
                 "id": first["requestId"], "version": 1, "kind": "work", "side": null,
                 "reps": 8, "durationSec": null, "loadLb": 50.5, "loadKg": null, "loadMode": null,
-                "rpe": 8.5, "performedAt": "2026-12-01T23:30:00Z", "workoutSessionId": null
+                "rpe": 8.5, "performedAt": "2026-12-01T17:30:00.000-06:00", "workoutSessionId": null
             }])
         );
         let (_, squats) = send(
@@ -999,7 +1000,13 @@ mod tests {
         let id = session["id"].as_str().unwrap().to_owned();
         assert_eq!(session["version"], 1);
         assert_eq!(session["finishedAt"], Value::Null);
-        assert!(session["startedAt"].as_str().unwrap().ends_with('Z'));
+        assert!(
+            session["startedAt"]
+                .as_str()
+                .unwrap()
+                .parse::<Timestamp>()
+                .is_ok()
+        );
         assert_eq!(session["workout"]["title"], "Upper body · Gym");
         assert_eq!(session["workout"]["exercises"].as_array().unwrap().len(), 5);
         assert_eq!(
@@ -1239,10 +1246,8 @@ mod tests {
             ),
             (Some("2000-01-01"), Some(0), Some(0))
         );
-        for bad in ["date=yesterday", "zone=Mars/Base"] {
-            let (status, _) = send(addr, "GET", &format!("/v1/fitness/summary?{bad}"), None).await;
-            assert_eq!(status, 422, "{bad}");
-        }
+        let (status, _) = send(addr, "GET", "/v1/fitness/summary?date=yesterday", None).await;
+        assert_eq!(status, 422);
 
         // A session with no sets can be discarded.
         let next = json!({ "requestId": Uuid::new_v4() });
@@ -1820,6 +1825,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_workout_left_open_ends_at_its_last_set() {
+        let _held = crate::clock::held::at("2026-12-02T09:00", "UTC");
         let (addr, root) = serve("left-open").await;
         let (path, exercises) = start_workout(addr).await;
         let session = path.rsplit('/').next().unwrap().to_owned();
@@ -1843,10 +1849,10 @@ mod tests {
         .await
         .unwrap();
         let (_, finished) = send(addr, "POST", &format!("{path}/finish"), None).await;
-        assert_eq!(finished["finishedAt"], "2026-12-02T00:25:10.000Z");
+        assert_eq!(finished["finishedAt"], "2026-12-02T00:25:10.000+00:00");
         // It counts on the evening it started, with the set after midnight.
         for (day, sets, workouts) in [("2026-12-01", 1, 1), ("2026-12-02", 0, 0)] {
-            let path = format!("/v1/fitness/summary?date={day}&zone=UTC");
+            let path = format!("/v1/fitness/summary?date={day}");
             let (_, summary) = send(addr, "GET", &path, None).await;
             assert_eq!(summary["setsLogged"], sets, "{day}");
             assert_eq!(
@@ -1854,59 +1860,6 @@ mod tests {
                 workouts
             );
         }
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[tokio::test]
-    async fn a_workout_stays_on_its_day_after_travelling() {
-        let (addr, root) = serve("travel").await;
-        let (path, _) = start_workout(addr).await;
-        let session = path.rsplit('/').next().unwrap().to_owned();
-        send(addr, "POST", &format!("{path}/finish"), None).await;
-        let db = CoachDb::open(&root.join("coach.sqlite3")).unwrap();
-        // 22:30 on December 1 in Los Angeles is 07:30 the next morning in Berlin.
-        let set = async |zone: Option<&'static str>| {
-            let session = session.clone();
-            db.write(move |tx, s| {
-                use crate::storage::{SelectWorkoutSession, UpdateWorkoutSession};
-                let sessions = s.workout_session;
-                let row: SelectWorkoutSession = tx
-                    .select(())
-                    .from(sessions)
-                    .r#where(eq(sessions.id, &session))
-                    .get()?
-                    .unwrap();
-                let mut context = row.context;
-                context.zone = zone.map(str::to_owned);
-                tx.update(sessions)
-                    .set(
-                        UpdateWorkoutSession::default()
-                            .with_context(context)
-                            .with_started_at("2026-12-02T06:30:00.000Z")
-                            .with_finished_at("2026-12-02T07:15:00.000Z"),
-                    )
-                    .r#where(eq(sessions.id, &session))
-                    .execute()?;
-                touch(tx, s, EntityType::WorkoutSession, &session)?;
-                Ok(())
-            })
-            .await
-            .unwrap();
-        };
-        let on = async |day: &str, zone: &str| {
-            let path = format!("/v1/fitness/summary?date={day}&zone={zone}");
-            let (_, summary) = send(addr, "GET", &path, None).await;
-            summary["finishedSessions"].as_array().unwrap().len()
-        };
-        set(Some("America/Los_Angeles")).await;
-        for zone in ["America/Los_Angeles", "Europe/Berlin", "Pacific/Kiritimati"] {
-            assert_eq!(on("2026-12-01", zone).await, 1, "{zone}");
-            assert_eq!(on("2026-12-02", zone).await, 0, "{zone}");
-        }
-        // One from before its zone was kept shows on the day it is where the owner is now.
-        set(None).await;
-        assert_eq!(on("2026-12-01", "America/Los_Angeles").await, 1);
-        assert_eq!(on("2026-12-02", "Europe/Berlin").await, 1);
         let _ = std::fs::remove_dir_all(root);
     }
 

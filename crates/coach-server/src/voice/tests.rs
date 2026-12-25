@@ -207,7 +207,6 @@ async fn post_wav(voice: &Voice, wav: Vec<u8>, parse: bool) -> (StatusCode, Valu
         parse: parse.then(|| "true".to_owned()),
         exercise_id: None,
         choice: None,
-        zone: None,
     };
     read(
         transcribe(
@@ -286,7 +285,6 @@ async fn transcribe_returns_text_and_the_same_proposals_as_typing() {
         parse: None,
         exercise_id: None,
         choice: None,
-        zone: None,
     };
     let response = transcribe(
         State(voice.clone()),
@@ -323,7 +321,6 @@ async fn cook_mode_hears_its_commands_and_no_other_talk() {
             parse: Some("cook".to_owned()),
             exercise_id: None,
             choice: None,
-            zone: None,
         };
         let wav = Bytes::from(wav::generate(0.7, 16_000, 1, 16, 440.0));
         let (status, out) =

@@ -38,9 +38,6 @@ export const load: PageServerLoad = async (event) => {
 	const now = new Date();
 	const today = isoDay(now);
 	const { from, to, problem } = period(event.url, today);
-	// Midnight to midnight where the coach is, like every day here.
-	const start = new Date(`${from}T00:00`);
-	const end = new Date(`${plusDays(to, 1)}T00:00`);
 	const [facts, mail, weights, workouts, notes] = await runLoad(
 		event,
 		Effect.all(
@@ -48,7 +45,7 @@ export const load: PageServerLoad = async (event) => {
 				readFacts({ from, to }),
 				whenAvailable(readReceived),
 				whenAvailable(readAllWeights),
-				whenAvailable(readAllWorkouts(start, end)),
+				whenAvailable(readAllWorkouts(from, to)),
 				whenAvailable(readNotes)
 			],
 			{ concurrency: 'unbounded' }

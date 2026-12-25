@@ -18,7 +18,13 @@ const FoodEntry = Schema.Struct({
  * `DELETE /v1/nutrition/diary/{day}/{requestId}`: what it took out (null when already gone).
  * `PUT` the same body there to put the entry back in its place.
  */
-export const RemovedFood = Schema.Struct({ position: Schema.Number, entry: FoodEntry });
+export const RemovedFood = Schema.Struct({
+	position: Schema.Number,
+	entry: FoodEntry,
+	/** When it was logged, and in which time zone. */
+	loggedAt: Schema.NullOr(Schema.String),
+	zone: Schema.NullOr(Schema.String)
+});
 export type RemovedFood = typeof RemovedFood.Type;
 
 /** `GET /v1/nutrition/diary/{day}`. Unknown amounts are null, never zero. */

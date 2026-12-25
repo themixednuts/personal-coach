@@ -41,6 +41,7 @@ use drizzle::core::{
 };
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::clock;
 use crate::foods::{Foods, Product, Resolved, clean_text, today, valid_request_id};
 use crate::ingredients;
 use crate::prices::{self, NewPrice, Origin, PriceInput};
@@ -197,7 +198,9 @@ fn to_item(
     marks: Marks,
 ) -> Item {
     let brand = product.and_then(|product| product.payload.brand.as_deref());
+    let zone = row.zone.as_deref();
     Item {
+        added_at: clock::placed(&row.added_at, zone),
         price: price.map(ItemPrice::from),
         food_key: match_key(&row.name, brand).map(|key| compact_key(&key)),
         product_id: row.product_id.or(product.map(|product| product.id.clone())),
@@ -209,7 +212,7 @@ fn to_item(
             .zip(row.each_unit)
             .map(|(amount, unit)| Each { amount, unit }),
         location: Location::parse(&row.location).unwrap_or(Location::Pantry),
-        seen_at: marks.seen_at.unwrap_or_else(|| row.added_at.clone()),
+        seen_at: (marks.seen_at).unwrap_or_else(|| clock::placed(&row.added_at, zone)),
         last_event: marks.last_event,
         id: row.id,
         gtin: row.gtin,
@@ -218,7 +221,6 @@ fn to_item(
         expires_on: row.expires_on,
         opened_on: row.opened_on,
         cook_id: row.cook_id,
-        added_at: row.added_at,
         updated_at: row.updated_at,
         deleted_at: row.deleted_at,
         version: row.version,
@@ -244,11 +246,11 @@ fn marks(tx: &Tx<'_>, s: Schema, id: Option<&str>) -> DbResult<HashMap<String, M
         .r#where(of())
         .group_by(events.item_id)
         .all()?;
-    let seen: Vec<(String, Option<String>)> = tx
-        .select((events.item_id, alias(max(events.created_at), "seen")))
+    let seen: Vec<(String, String, Option<String>)> = tx
+        .select((events.item_id, events.created_at, events.zone))
         .from(events)
         .r#where((in_array(events.kind, looked), of()))
-        .group_by(events.item_id)
+        .order_by(asc(events.created_at))
         .all()?;
     let mut marks: HashMap<String, Marks> = last
         .into_iter()
@@ -263,8 +265,8 @@ fn marks(tx: &Tx<'_>, s: Schema, id: Option<&str>) -> DbResult<HashMap<String, M
             )
         })
         .collect();
-    for (id, seen_at) in seen {
-        marks.entry(id).or_default().seen_at = seen_at;
+    for (id, at, zone) in seen {
+        marks.entry(id).or_default().seen_at = Some(clock::placed(&at, zone.as_deref()));
     }
     Ok(marks)
 }
@@ -941,6 +943,7 @@ pub fn insert(tx: &Tx<'_>, s: Schema, mut new: NewBatch<'_>) -> DbResult<String>
         ))
         .with_each_unit(nullable(batch.each.as_ref().map(|(_, unit)| unit.as_str())))
         .with_added_at(&at)
+        .with_zone(clock::zone_name())
         .with_updated_at(&at)])
         .execute()?;
     let line = format!("add:{id}");

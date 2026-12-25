@@ -1,6 +1,6 @@
 [
   {
-    "addedAt": "2031-03-10T13:00:18.000Z",
+    "addedAt": "2031-03-10T08:00:18.000-05:00",
     "approximate": false,
     "cookId": null,
     "deletedAt": null,
@@ -24,13 +24,13 @@
     },
     "productId": "00000000-0000-4000-8000-000000000003",
     "quantity": 400.0,
-    "seenAt": "2031-03-10T13:00:18.000Z",
+    "seenAt": "2031-03-10T08:00:18.000-05:00",
     "unit": "g",
     "updatedAt": "2031-03-10T13:00:18.000Z",
     "version": 1
   },
   {
-    "addedAt": "2031-03-10T13:00:22.000Z",
+    "addedAt": "2031-03-10T08:00:22.000-05:00",
     "approximate": false,
     "cookId": null,
     "deletedAt": null,
@@ -54,13 +54,13 @@
     },
     "productId": null,
     "quantity": 0.0,
-    "seenAt": "2031-03-10T13:00:22.000Z",
+    "seenAt": "2031-03-10T08:00:22.000-05:00",
     "unit": "each",
     "updatedAt": "2031-03-10T13:00:23.000Z",
     "version": 2
   },
   {
-    "addedAt": "2031-03-10T13:00:19.000Z",
+    "addedAt": "2031-03-10T08:00:19.000-05:00",
     "approximate": false,
     "cookId": null,
     "deletedAt": null,
@@ -76,13 +76,13 @@
     "price": null,
     "productId": null,
     "quantity": 1.5,
-    "seenAt": "2031-03-10T13:00:19.000Z",
+    "seenAt": "2031-03-10T08:00:19.000-05:00",
     "unit": "cup",
     "updatedAt": "2031-03-10T13:00:19.000Z",
     "version": 1
   },
   {
-    "addedAt": "2031-03-10T13:00:24.000Z",
+    "addedAt": "2031-03-10T08:00:24.000-05:00",
     "approximate": true,
     "cookId": null,
     "deletedAt": null,
@@ -101,13 +101,13 @@
     "price": null,
     "productId": null,
     "quantity": 2.0,
-    "seenAt": "2031-03-10T13:00:25.000Z",
+    "seenAt": "2031-03-10T08:00:25.000-05:00",
     "unit": "bag",
     "updatedAt": "2031-03-10T13:00:25.000Z",
     "version": 2
   },
   {
-    "addedAt": "2031-03-10T13:00:20.000Z",
+    "addedAt": "2031-03-10T08:00:20.000-05:00",
     "approximate": false,
     "cookId": null,
     "deletedAt": null,
@@ -131,7 +131,7 @@
     },
     "productId": null,
     "quantity": 0.5,
-    "seenAt": "2031-03-10T13:00:20.000Z",
+    "seenAt": "2031-03-10T08:00:20.000-05:00",
     "unit": "tbsp",
     "updatedAt": "2031-03-10T13:00:20.000Z",
     "version": 1

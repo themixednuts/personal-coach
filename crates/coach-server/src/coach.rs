@@ -25,7 +25,6 @@ use coach_core::{
     units::Quantity,
 };
 use drizzle::core::expr::eq;
-use jiff::tz::TimeZone;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -150,8 +149,6 @@ pub(crate) struct ParseRequest {
     /// An id the owner picked from an earlier outcome's `choices`.
     #[serde(default)]
     pub(crate) choice: Option<String>,
-    #[serde(default)]
-    pub(crate) zone: Option<String>,
 }
 
 async fn parse_text(
@@ -170,16 +167,12 @@ pub(crate) async fn parse_request(
     if text.is_empty() || text.chars().count() > MAX_TEXT {
         return Err(invalid("Say or type up to 500 characters."));
     }
-    let zone = match input.zone.as_deref() {
-        Some(name) => TimeZone::get(name).map_err(|_| invalid("Unknown time zone."))?,
-        None => crate::clock::zone(),
-    };
     if let Some(id) = &input.exercise_id
         && !coach.exercises.iter().any(|e| &e.id == id)
     {
         return Err(invalid("Unknown exercise."));
     }
-    let page = expected::load(&coach.schedule, crate::clock::now(), zone)
+    let page = expected::load(&coach.schedule, crate::clock::now())
         .await
         .map_err(|_| invalid("Couldn't read today's schedule."))?;
     let blocks = expected::block_refs(&page);

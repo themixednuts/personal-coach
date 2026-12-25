@@ -7,7 +7,7 @@
  */
 import type { RequestEvent } from '@sveltejs/kit';
 import { Duration, Effect } from 'effect';
-import { plusDays } from '#lib/dates.js';
+import { dayName, plusDays } from '#lib/dates.js';
 import { workoutTimes } from '#lib/fitness/when.js';
 import { billsText, billsThrough, type BillsNow } from '#lib/money/bills.js';
 import { gateKey, gateWord } from '#lib/money/labels.js';
@@ -26,14 +26,11 @@ import { daySummary, readPlan, type DaySummary } from './plan.js';
 /** A tab's live status (desktop sidebar meta) and its phone badge, both from real reads. */
 export type RailStatus = { text: string; hot?: boolean; badge?: number };
 
-const weekday = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-const dayLabel = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
-
 /** Next preferred training day after today, e.g. "Sat"; null when the plan names none. */
-function nextTrainingDay(preferred: readonly string[], now: Date) {
+function nextTrainingDay(preferred: readonly string[], day: string) {
 	for (let ahead = 1; ahead <= 7; ahead++) {
-		const id = weekday[(now.getDay() + ahead) % 7];
-		if (preferred.includes(id)) return dayLabel(id);
+		const name = dayName(plusDays(day, ahead)).slice(0, 3);
+		if (preferred.includes(name.toLowerCase())) return name;
 	}
 	return null;
 }
@@ -261,7 +258,6 @@ const soon = <A, R>(read: Effect.Effect<A, CoachError, R>) =>
 
 export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) {
 	const day = today();
-	const now = new Date();
 	// Each source is optional (its pill goes quiet); a contract mismatch fails the shell.
 	const [agenda, diary, weights, plan, fitness, career, expected, money] = await runLoad(
 		event,
@@ -290,7 +286,7 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 		};
 	else {
 		const block = blockFor(agenda, ['fitness']);
-		const next = plan ? nextTrainingDay(plan.preferredDays, now) : null;
+		const next = plan ? nextTrainingDay(plan.preferredDays, day) : null;
 		if (block) status.train = { text: /^\d/.test(block.start) ? block.start : 'today' };
 		else if (next) status.train = { text: next };
 	}
@@ -347,11 +343,7 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 		overdueSteps: career?.counts.overdue ?? 0,
 		sample: !!agenda?.blocks.some((b) => b.sample),
 		clock: {
-			date: new Intl.DateTimeFormat('en-US', {
-				weekday: 'long',
-				month: 'short',
-				day: 'numeric'
-			}).format(now),
+			date: dayName(day),
 			time: agenda?.clock ?? null
 		}
 	};

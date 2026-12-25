@@ -16,8 +16,11 @@ use serde::{Deserialize, Serialize};
 
 use super::ledger::{self, Line};
 use super::{Item, Reply, find, find_row, invalid, not_found, unavailable, valid_date};
+use crate::clock;
 use crate::foods::{Foods, today, valid_request_id};
-use crate::storage::{DbResult, InsertFoodLog, Schema, SelectCook, SelectFoodLog, Tx, vanished};
+use crate::storage::{
+    DbResult, InsertFoodLog, Schema, SelectCook, SelectFoodLog, Tx, now, vanished,
+};
 use crate::sync::touch;
 
 /// The unit leftovers are kept in.
@@ -170,7 +173,9 @@ pub async fn eat(
             if let Some(serving) = cook.and_then(|cook| cook.serving) {
                 let entry = servings_of(&serving, input.servings.as_f64());
                 tx.insert(s.food_log)
-                    .values([InsertFoodLog::new(&meal, &day, entry)])
+                    .values([InsertFoodLog::new(&meal, &day, entry)
+                        .with_logged_at(now())
+                        .with_zone(clock::zone_name())])
                     .execute()?;
                 touch(tx, s, EntityType::FoodLog, &meal)?;
             }

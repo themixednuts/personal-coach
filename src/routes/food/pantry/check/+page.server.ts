@@ -11,7 +11,9 @@ export const load: PageServerLoad = async (event) => {
 	const items = await runLoad(
 		event,
 		Effect.map(listPantry, (all) =>
-			all.toSorted((a, b) => a.seenAt.localeCompare(b.seenAt) || a.name.localeCompare(b.name))
+			all.toSorted(
+				(a, b) => Date.parse(a.seenAt) - Date.parse(b.seenAt) || a.name.localeCompare(b.name)
+			)
 		)
 	);
 	const place =

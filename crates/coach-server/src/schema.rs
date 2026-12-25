@@ -118,6 +118,9 @@ pub struct TrainingSet {
     pub version: u32,
     pub updated_at: Option<String>,
     pub deleted_at: Option<String>,
+    /// The time zone it was logged in (IANA), so its day never moves. Null in rows from before zones
+    /// were kept: those were made at home (`places`).
+    pub zone: Option<String>,
 }
 
 #[SQLiteIndex(name = "training_set_exercise")]
@@ -125,6 +128,20 @@ pub struct TrainingSetExercise(TrainingSet::exercise_id, TrainingSet::id);
 
 #[SQLiteIndex(name = "training_set_session")]
 pub struct TrainingSetSession(TrainingSet::workout_session_id, TrainingSet::id);
+
+// ---- Where the owner is ----
+
+/// Each time the owner's time zone changed (`places`). It only grows, so the zone of a moment
+/// gone by never changes.
+#[SQLiteTable]
+pub struct ZoneChange {
+    #[column(primary, autoincrement)]
+    pub seq: i64,
+    #[column(check = "length(zone) BETWEEN 1 AND 64")]
+    pub zone: String,
+    /// Null for the first: home, and all the time before.
+    pub since: Option<String>,
+}
 
 // ---- Goals and food diary ----
 
@@ -143,9 +160,15 @@ pub struct FoodLog {
     pub id: i64,
     #[column(unique)]
     pub request_id: String,
+    /// The day of the diary it is in, as it was where it was logged.
     pub day: String,
     #[column(json)]
     pub payload: FoodEntry,
+    /// Null in rows from before it was kept.
+    pub logged_at: Option<String>,
+    /// The time zone it was logged in (IANA), so its day never moves. Null in rows from before zones
+    /// were kept: those were made at home (`places`).
+    pub zone: Option<String>,
 }
 
 #[SQLiteIndex(name = "food_log_diary")]
@@ -325,6 +348,9 @@ pub struct ProgressMedia {
     #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
     pub created_at: String,
     pub deleted_at: Option<String>,
+    /// The time zone it was added in (IANA), so its day never moves. Null in rows from before zones
+    /// were kept: those were made at home (`places`).
+    pub zone: Option<String>,
 }
 
 #[SQLiteIndex(name = "progress_media_list")]
@@ -415,6 +441,9 @@ pub struct PantryItem {
     /// Leftovers: the cook they came from.
     #[column(references = Cook::id)]
     pub cook_id: Option<String>,
+    /// The time zone it was added in (IANA), so its day never moves. Null in rows from before zones
+    /// were kept: those were made at home (`places`).
+    pub zone: Option<String>,
 }
 
 #[SQLiteIndex(name = "pantry_item_list")]
@@ -468,6 +497,9 @@ pub struct PantryEvent {
     pub undoes: Option<i64>,
     #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
     pub created_at: String,
+    /// The time zone it was made in (IANA), so its day never moves. Null in rows from before zones
+    /// were kept: those were made at home (`places`).
+    pub zone: Option<String>,
 }
 
 #[SQLiteIndex(name = "pantry_event_item")]
@@ -566,6 +598,9 @@ pub struct CareerLead {
     pub next_due_on: Option<String>,
     #[column(check = "next_time GLOB '[0-2][0-9]:[0-5][0-9]'")]
     pub next_time: Option<String>,
+    /// The time zone `next_time` was written in: a call at 14:00 in Chicago is at 20:00 in Lisbon.
+    /// Null without a time, and in rows from before zones were kept, which were written at home.
+    pub next_zone: Option<String>,
     #[column(default = false)]
     pub sample: bool,
     #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
@@ -592,6 +627,9 @@ pub struct CareerLog {
     pub at: String,
     #[column(check = "length(text) BETWEEN 1 AND 1000")]
     pub text: String,
+    /// The time zone it was logged in (IANA), so its day never moves. Null in rows from before zones
+    /// were kept: those were made at home (`places`).
+    pub zone: Option<String>,
 }
 
 #[SQLiteIndex(name = "career_log_lead")]
@@ -1248,6 +1286,9 @@ pub struct BodyWeight {
     pub deleted_at: Option<String>,
     #[column(default = 1, check = "version >= 1")]
     pub version: u32,
+    /// The time zone it was logged in (IANA), so its day never moves. Null in rows from before
+    /// zones were kept, and from Apple Health, which doesn't say: `places` knows where that was.
+    pub zone: Option<String>,
 }
 
 #[SQLiteIndex(name = "body_weight_measured")]
@@ -1498,6 +1539,9 @@ pub struct Cook {
     pub serving: Option<FoodEntry>,
     #[column(default = 1, check = "version >= 1")]
     pub version: u32,
+    /// The time zone it was started in (IANA), so its day never moves. Null in rows from before zones
+    /// were kept: those were made at home (`places`).
+    pub zone: Option<String>,
 }
 
 /// At most one cook of a recipe is under way.
@@ -1589,6 +1633,7 @@ pub struct Schema {
     pub training_set: TrainingSet,
     pub training_set_exercise: TrainingSetExercise,
     pub training_set_session: TrainingSetSession,
+    pub zone_change: ZoneChange,
     pub personal_goal: PersonalGoal,
     pub food_log: FoodLog,
     pub food_log_diary: FoodLogDiary,

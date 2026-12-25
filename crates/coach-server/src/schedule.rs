@@ -12,7 +12,7 @@ use coach_core::schedule::{
 use coach_core::sync::EntityType;
 use drizzle::core::expr::eq;
 use futures_util::future::join_all;
-use jiff::{Timestamp, ToSpan, civil::Date, tz::TimeZone};
+use jiff::{Timestamp, ToSpan, civil::Date};
 use serde::{Deserialize, Serialize};
 
 use crate::career::{self, Step, StepBlock};
@@ -91,15 +91,7 @@ pub fn sources(db: CoachDb, money: crate::money::Money) -> ScheduleSources {
 
 #[derive(Deserialize)]
 struct AgendaQuery {
-    zone: Option<String>,
     day: Option<Date>,
-}
-
-fn zone(name: Option<String>) -> Result<TimeZone, StatusCode> {
-    match name {
-        Some(zone) => TimeZone::get(&zone).map_err(|_| StatusCode::BAD_REQUEST),
-        None => Ok(clock::zone()),
-    }
 }
 
 fn no_store() -> HeaderMap {
@@ -174,7 +166,7 @@ async fn agenda(
     Query(query): Query<AgendaQuery>,
 ) -> Result<(HeaderMap, Json<Agenda>), StatusCode> {
     let now = clock::now();
-    let zone = zone(query.zone)?;
+    let zone = clock::zone();
     let date = query
         .day
         .unwrap_or_else(|| now.to_zoned_datetime(zone.clone()).date());
@@ -188,7 +180,6 @@ async fn agenda(
 
 #[derive(Deserialize)]
 struct WeekQuery {
-    zone: Option<String>,
     /// First day shown; defaults to this week's Monday.
     start: Option<Date>,
 }
@@ -218,7 +209,7 @@ async fn week(
     Query(query): Query<WeekQuery>,
 ) -> Result<(HeaderMap, Json<Week>), StatusCode> {
     let now = clock::now();
-    let zone = zone(query.zone)?;
+    let zone = clock::zone();
     let today = now.to_zoned_datetime(zone.clone()).date();
     let start = match query.start {
         Some(start) => start,
@@ -427,7 +418,8 @@ mod tests {
 
     #[tokio::test]
     async fn write_only_calendar_is_not_read() {
-        let day = ScheduleDay::new(jiff::civil::date(2026, 12, 2), TimeZone::UTC).unwrap();
+        let day =
+            ScheduleDay::new(jiff::civil::date(2026, 12, 2), jiff::tz::TimeZone::UTC).unwrap();
         assert!(matches!(
             CalendarSource(WriteOnlyCalendar).read(&day).await,
             Err(NativeReadError::Access(NativeAccess::WriteOnly))
@@ -441,7 +433,6 @@ mod tests {
         let (_, Json(agenda)) = super::agenda(
             State(Arc::new(sources)),
             Query(AgendaQuery {
-                zone: Some("UTC".to_owned()),
                 day: Some(jiff::civil::date(2026, 12, 2)),
             }),
         )
@@ -463,6 +454,7 @@ mod tests {
 
     #[tokio::test]
     async fn career_next_steps_show_on_their_day_and_in_the_week() {
+        let _held = clock::held::at("2026-12-02T08:00", "UTC");
         let (db, path) = crate::foods::tests::temp_db("schedule-career");
         let seeded = jiff::civil::date(2026, 12, 2);
         assert_eq!(crate::career::seed_samples(&db, seeded).await.unwrap(), 5);
@@ -473,15 +465,9 @@ mod tests {
             )))
         };
 
-        let (_, Json(agenda)) = super::agenda(
-            state(),
-            Query(AgendaQuery {
-                zone: Some("UTC".to_owned()),
-                day: Some(seeded),
-            }),
-        )
-        .await
-        .unwrap();
+        let (_, Json(agenda)) = super::agenda(state(), Query(AgendaQuery { day: Some(seeded) }))
+            .await
+            .unwrap();
         let career: Vec<_> = agenda
             .blocks
             .iter()
@@ -510,7 +496,6 @@ mod tests {
         let (_, Json(week)) = super::week(
             state(),
             Query(WeekQuery {
-                zone: Some("UTC".to_owned()),
                 start: Some(jiff::civil::date(2026, 11, 30)),
             }),
         )
@@ -565,10 +550,7 @@ mod tests {
             crate::money::Money::offline(db.clone()),
         ));
         let steps = async || -> Vec<(String, String, bool)> {
-            let query = AgendaQuery {
-                zone: None,
-                day: None,
-            };
+            let query = AgendaQuery { day: None };
             let (_, Json(agenda)) = super::agenda(State(state.clone()), Query(query))
                 .await
                 .unwrap();
@@ -603,6 +585,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_plan_puts_a_workout_on_each_preferred_day() {
+        let _held = clock::held::at("2026-11-30T08:00", "UTC");
         let (db, path) = crate::foods::tests::temp_db("schedule-fitness");
         let state = || {
             State(Arc::new(sources(
@@ -620,7 +603,6 @@ mod tests {
         };
         let query = || {
             Query(WeekQuery {
-                zone: Some("UTC".to_owned()),
                 start: Some(jiff::civil::date(2026, 11, 30)),
             })
         };
@@ -663,6 +645,7 @@ mod tests {
 
     #[tokio::test]
     async fn schedule_emits_factual_reasons_automatic_done_and_explicit_checkoffs() {
+        let _held = clock::held::at("2026-12-03T08:00", "UTC");
         let (db, path) = crate::foods::tests::temp_db("schedule-reasons-done");
         let day = jiff::civil::date(2026, 12, 3); // Thursday
         assert_eq!(crate::career::seed_samples(&db, day).await.unwrap(), 5);
@@ -727,15 +710,10 @@ mod tests {
             db.clone(),
             crate::money::Money::offline(db.clone()),
         ));
-        let (_, Json(initial)) = super::agenda(
-            State(state.clone()),
-            Query(AgendaQuery {
-                zone: Some("UTC".to_owned()),
-                day: Some(day),
-            }),
-        )
-        .await
-        .unwrap();
+        let (_, Json(initial)) =
+            super::agenda(State(state.clone()), Query(AgendaQuery { day: Some(day) }))
+                .await
+                .unwrap();
 
         let by_id =
             |agenda: &Agenda, id: &str| agenda.blocks.iter().find(|block| block.id == id).cloned();
@@ -838,15 +816,10 @@ mod tests {
         .await
         .unwrap();
 
-        let (_, Json(updated)) = super::agenda(
-            State(state.clone()),
-            Query(AgendaQuery {
-                zone: Some("UTC".to_owned()),
-                day: Some(day),
-            }),
-        )
-        .await
-        .unwrap();
+        let (_, Json(updated)) =
+            super::agenda(State(state.clone()), Query(AgendaQuery { day: Some(day) }))
+                .await
+                .unwrap();
         assert!(
             by_id(&updated, "cooking-preview:2026-12-03:dinner")
                 .unwrap()
@@ -891,15 +864,10 @@ mod tests {
         .unwrap();
         assert_eq!(status_again, StatusCode::NO_CONTENT);
 
-        let (_, Json(after_clear)) = super::agenda(
-            State(state.clone()),
-            Query(AgendaQuery {
-                zone: Some("UTC".to_owned()),
-                day: Some(day),
-            }),
-        )
-        .await
-        .unwrap();
+        let (_, Json(after_clear)) =
+            super::agenda(State(state.clone()), Query(AgendaQuery { day: Some(day) }))
+                .await
+                .unwrap();
         assert!(
             !by_id(&after_clear, "cooking-preview:2026-12-03:dinner")
                 .unwrap()

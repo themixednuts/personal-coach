@@ -41,7 +41,7 @@
 	const charts = $derived(recorded.filter((row) => ['resting_heart_rate', 'sleep_analysis', 'step_count'].includes(row.measure.kind) && row.days > 1));
 
 	const lb = (n: number) => `${n.toFixed(1)} lb`;
-	const weights = $derived([...(data.weights ?? [])].sort((a, b) => a.at.localeCompare(b.at)));
+	const weights = $derived([...(data.weights ?? [])].sort((a, b) => Date.parse(a.at) - Date.parse(b.at)));
 	const weighed = $derived(weights.map((w) => w.lb));
 	const scales = $derived([...new Set(weights.map((w) => w.from ?? 'typed into Personal Coach'))].join(', '));
 

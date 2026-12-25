@@ -22,11 +22,11 @@ use coach_core::{
     schedule::{AgendaBlock, BlockState, ScheduleDay, expected},
 };
 use drizzle::core::expr::{eq, is_null};
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{ScheduleSources, load_done_blocks, no_store, project_day, zone};
+use super::{ScheduleSources, load_done_blocks, no_store, project_day};
 use crate::storage::{CoachDb, SelectCareerLead, SelectWorkoutSession};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -173,12 +173,9 @@ async fn active_session(db: &CoachDb) -> Option<SelectWorkoutSession> {
     db.read(crate::plan::active_session).await.ok().flatten()
 }
 
-/// The expected items for the day containing `now`, in `zone`.
-pub async fn load(
-    sources: &ScheduleSources,
-    now: Timestamp,
-    zone: TimeZone,
-) -> Result<ExpectedPage, StatusCode> {
+/// The expected items for the day containing `now`.
+pub async fn load(sources: &ScheduleSources, now: Timestamp) -> Result<ExpectedPage, StatusCode> {
+    let zone = crate::clock::zone();
     let date = now.to_zoned_datetime(zone.clone()).date();
     let day = ScheduleDay::new(date, zone.clone()).map_err(|_| StatusCode::BAD_REQUEST)?;
     let done_ids = load_done_blocks(sources.db.as_ref()).await;
@@ -248,7 +245,6 @@ pub fn block_refs(page: &ExpectedPage) -> Vec<BlockRef> {
 #[derive(Deserialize)]
 pub(super) struct ExpectedQuery {
     around: Option<String>,
-    zone: Option<String>,
 }
 
 /// `around`: `now` (default) or an RFC 3339 time.
@@ -264,8 +260,7 @@ pub(super) async fn expected_items(
     Query(query): Query<ExpectedQuery>,
 ) -> Result<(HeaderMap, Json<ExpectedPage>), StatusCode> {
     let now = around(query.around.as_deref())?;
-    let zone = zone(query.zone)?;
-    Ok((no_store(), Json(load(&sources, now, zone).await?)))
+    Ok((no_store(), Json(load(&sources, now).await?)))
 }
 
 #[cfg(test)]
@@ -280,6 +275,7 @@ mod tests {
 
     #[tokio::test]
     async fn expected_items_offer_known_actions_and_point_unknown_details_to_a_screen() {
+        let _held = crate::clock::held::at("2026-12-10T13:00", "UTC");
         let (db, path) = temp_db("schedule-expected");
         db.write_fixture(|tx, s| {
             tx.insert(s.career_lead)
@@ -303,7 +299,7 @@ mod tests {
         let sources =
             crate::schedule::sources(db.clone(), crate::money::Money::offline(db.clone()));
         let now: Timestamp = "2026-12-10T13:00:00Z".parse().unwrap();
-        let page = load(&sources, now, TimeZone::UTC).await.unwrap();
+        let page = load(&sources, now).await.unwrap();
         assert_eq!(
             (page.around.as_str(), page.day.as_str()),
             ("13:00", "2026-12-10")
@@ -363,7 +359,7 @@ mod tests {
         })
         .await
         .unwrap();
-        let page = load(&sources, now, TimeZone::UTC).await.unwrap();
+        let page = load(&sources, now).await.unwrap();
         assert!(page.items.iter().all(|i| !i.block_id.ends_with(":lunch")));
         let refs = block_refs(&page);
         assert_eq!(refs.len(), page.items.len());

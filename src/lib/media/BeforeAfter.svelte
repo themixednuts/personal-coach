@@ -51,7 +51,7 @@
 
 	const dayOf = (photo: MediaItem) => photo.takenOn ?? photo.createdAt.slice(0, 10);
 	const ordered = $derived(
-		[...photos].sort((a, b) => dayOf(a).localeCompare(dayOf(b)) || a.createdAt.localeCompare(b.createdAt))
+		[...photos].sort((a, b) => dayOf(a).localeCompare(dayOf(b)) || Date.parse(a.createdAt) - Date.parse(b.createdAt))
 	);
 	// Without a choice, compare the earliest photo with the latest one.
 	const shown = $derived(

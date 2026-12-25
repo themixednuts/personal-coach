@@ -35,7 +35,7 @@
           "location": "Lab and customer sites",
           "log": [
             {
-              "at": "2031-03-09T17:00:00.000Z",
+              "at": "2031-03-09T12:00:00.000-05:00",
               "text": "Saved from Dana’s LinkedIn post"
             }
           ],
@@ -111,11 +111,11 @@
           "location": "Remote (US)",
           "log": [
             {
-              "at": "2031-03-04T18:00:00.000Z",
+              "at": "2031-03-04T12:00:00.000-06:00",
               "text": "Applied with software-trainee-resume.pdf"
             },
             {
-              "at": "2031-03-08T18:00:00.000Z",
+              "at": "2031-03-08T12:00:00.000-06:00",
               "text": "Asked to send a repository link"
             }
           ],
@@ -153,7 +153,7 @@
           "location": "On site",
           "log": [
             {
-              "at": "2031-03-06T18:00:00.000Z",
+              "at": "2031-03-06T12:00:00.000-06:00",
               "text": "Applied on careers page"
             }
           ],
@@ -210,11 +210,11 @@
           "location": "On site",
           "log": [
             {
-              "at": "2031-03-01T18:00:00.000Z",
+              "at": "2031-03-01T12:00:00.000-06:00",
               "text": "Applied with controls-trainee-resume.pdf"
             },
             {
-              "at": "2031-03-07T18:00:00.000Z",
+              "at": "2031-03-07T12:00:00.000-06:00",
               "text": "Scheduled a screening call"
             }
           ],
@@ -265,14 +265,15 @@
           "location": "Nowhere",
           "log": [
             {
-              "at": "2031-03-12T16:50:35.000Z",
+              "at": "2031-03-12T11:50:35.000-05:00",
               "text": "Bought string"
             }
           ],
           "nextStep": {
             "dueOn": "2031-03-10",
             "text": "Fly a kite",
-            "time": "09:30"
+            "time": "09:30",
+            "written": "14:30 Lisbon time"
           },
           "role": "Kite tester",
           "sample": false,
@@ -309,11 +310,11 @@
           "location": "Lab based",
           "log": [
             {
-              "at": "2031-02-24T18:00:00.000Z",
+              "at": "2031-02-24T12:00:00.000-06:00",
               "text": "Shared firmware-technician-resume.pdf"
             },
             {
-              "at": "2031-03-05T18:00:00.000Z",
+              "at": "2031-03-05T12:00:00.000-06:00",
               "text": "Asked for a fault-recovery walkthrough"
             }
           ],

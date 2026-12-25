@@ -12,7 +12,6 @@
 			title: string;
 			startedAt: string;
 			finishedAt: string;
-			zone?: string | undefined;
 			sets: number;
 			reps: number;
 			volumeLb: number | null;

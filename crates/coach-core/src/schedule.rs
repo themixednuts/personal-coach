@@ -1,6 +1,10 @@
 use std::{collections::HashSet, fmt::Display, future::Future};
 
-use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
+use jiff::{
+    SignedDuration, Timestamp,
+    civil::{Date, DateTime},
+    tz::TimeZone,
+};
 use serde::Serialize;
 
 #[derive(Clone)]
@@ -54,10 +58,26 @@ pub struct ScheduleItem {
 
 #[derive(Clone, Copy)]
 pub enum ScheduleTime {
-    Timed { start: Timestamp, end: Timestamp },
-    AllDay { start: Date, end_exclusive: Date },
-    Due { at: Timestamp },
-    DueOn { date: Date },
+    Timed {
+        start: Timestamp,
+        end: Timestamp,
+    },
+    AllDay {
+        start: Date,
+        end_exclusive: Date,
+    },
+    Due {
+        at: Timestamp,
+    },
+    DueOn {
+        date: Date,
+    },
+    /// Done, by the clock of the place it was done. It stays on that day wherever the owner is
+    /// now, so it may be outside the day as this time zone has it.
+    Did {
+        at: DateTime,
+        minutes: Option<i64>,
+    },
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -212,12 +232,22 @@ pub fn project(
                     },
                     ProjectedTiming::DueOn { date },
                 ),
+                ScheduleTime::Did { at, minutes } if at.date() == day.date => {
+                    let shown = at.to_zoned_datetime(day.zone.clone()).ok()?.timestamp();
+                    (
+                        shown,
+                        true,
+                        minutes,
+                        BlockState::Past,
+                        ProjectedTiming::DueAt { at: shown },
+                    )
+                }
                 _ => return None,
             };
-            let label = if timed {
-                local_clock(start, &day.zone)
-            } else {
-                "All day".to_owned()
+            let label = match item.time {
+                ScheduleTime::Did { at, .. } => at.strftime("%H:%M").to_string(),
+                _ if timed => local_clock(start, &day.zone),
+                _ => "All day".to_owned(),
             };
             let block = AgendaBlock {
                 id: format!("{source}:{}", item.id),
@@ -269,9 +299,8 @@ pub fn project(
     // 3. Overdue due-at-time block (at <= now, no end/duration)
     // 4. All-day / due-on-date block
     // Ties within a tier follow the block order (earliest start, then id).
-    let actionable = |row: &&ProjectedRow| {
-        !row.block.done && row.block.state != BlockState::Past && row.block.action.is_some()
-    };
+    let over = |block: &AgendaBlock| block.done || block.state == BlockState::Past;
+    let actionable = |row: &&ProjectedRow| !over(&row.block) && row.block.action.is_some();
     let next = rows
         .iter()
         .find(|row| actionable(row) && row.block.state == BlockState::Now)
@@ -289,10 +318,7 @@ pub fn project(
         .or_else(|| rows.iter().find(|row| actionable(row) && !row.timed));
     let next_action_id = next.map(|row| row.block.id.clone());
     let next_action_when = next.map(|row| action_when(day, now, row.timing));
-    let remaining = rows
-        .iter()
-        .filter(|row| row.block.state != BlockState::Past && !row.block.done)
-        .count();
+    let remaining = rows.iter().filter(|row| !over(&row.block)).count();
     failed_sources.sort_unstable();
     Agenda {
         clock: format!("{:02}:{:02}", view_time.hour(), view_time.minute()),

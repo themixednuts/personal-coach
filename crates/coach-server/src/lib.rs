@@ -24,6 +24,7 @@ mod media;
 mod money;
 mod nutrition;
 mod pantry;
+mod places;
 mod plan;
 mod preferences;
 mod prices;
@@ -114,6 +115,7 @@ async fn router(
     let access = auth::Access::new(db.clone(), internal_token.as_deref());
     let schedule = Arc::new(schedule::sources(db.clone(), money.clone()));
     let parser = coach::Coach::new(db.clone(), coach_exercises, schedule.clone());
+    places::remember_home(&db)?;
     career::seed_samples(&db, foods::today()).await?;
     let foods = foods::Foods::new(db.clone(), foods);
     let recipe_images = media_dir.join("recipe-images");
@@ -174,7 +176,10 @@ async fn router(
         .nest("/v1/ingredients", ingredients::routes(db.clone()))
         .nest("/v1/devices", devices::routes(db.clone(), &access))
         .nest("/v1/setup", setup::routes(db.clone()))
-        .nest("/v1/goals", goals::routes(db));
-    // Outermost, so it covers every route, including ones added later.
-    Ok(routes.layer(from_fn_with_state(access, auth::authenticate)))
+        .nest("/v1/time-zone", places::routes(db.clone()))
+        .nest("/v1/goals", goals::routes(db.clone()));
+    // Outermost, so they cover every route, including ones added later.
+    Ok(routes
+        .layer(from_fn_with_state(places::Told::new(db), places::told))
+        .layer(from_fn_with_state(access, auth::authenticate)))
 }

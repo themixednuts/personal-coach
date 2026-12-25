@@ -114,7 +114,7 @@ impl From<SelectCook> for OpenCook {
             step: row.step,
             timers: row.timers,
             scale: Quantity::from_milli(row.scale_milli.into()).unwrap_or(Quantity::ONE),
-            started_at: row.started_at,
+            started_at: clock::placed(&row.started_at, row.zone.as_deref()),
             version: row.version,
         }
     }
@@ -245,15 +245,16 @@ fn view(tx: &Tx<'_>, s: Schema, row: SelectCook) -> DbResult<CookView> {
         .from(s.food_log)
         .r#where(eq(s.food_log.request_id, meal_id(&row.id)))
         .get()?;
+    let placed = |at: &str| clock::placed(at, row.zone.as_deref());
     Ok(CookView {
+        started_at: placed(&row.started_at),
+        finished_at: row.finished_at.as_deref().map(placed),
         leftovers_used: leftovers_used(tx, s, &row.id)?,
         in_diary: meal.is_some(),
         taken,
         receipt: receipt(&row),
         recipe_name: recipe.map_or_else(String::new, |recipe| recipe.name),
         recipe_id: row.recipe_id,
-        started_at: row.started_at,
-        finished_at: row.finished_at,
         abandoned_at: row.abandoned_at,
         undone_at: row.undone_at,
         id: row.id,
@@ -308,7 +309,8 @@ pub async fn start(
             tx.insert(s.cook)
                 .values([InsertCook::new(&input.request_id, &recipe_id, Vec::new())
                     .with_started_at(&at)
-                    .with_updated_at(&at)])
+                    .with_updated_at(&at)
+                    .with_zone(clock::zone_name())])
                 .execute()?;
             let open = open(tx, s, &recipe_id)?.ok_or_else(|| vanished("the new cook"))?;
             Ok(Ok(open))
@@ -533,7 +535,9 @@ pub async fn complete(
             }
             if !again && let Some(last) = just_cooked(tx, s, &recipe.id, &day)? {
                 return Ok(Completed::Already {
-                    finished_at: last.finished_at.unwrap_or_default(),
+                    finished_at: last
+                        .finished_at
+                        .map_or_else(String::new, |at| clock::placed(&at, last.zone.as_deref())),
                     day: last.day.unwrap_or_default(),
                     id: last.id,
                 });
@@ -546,7 +550,8 @@ pub async fn complete(
                     .values([InsertCook::new(&cook_id, &recipe.id, Vec::new())
                         .with_started_at(&at)
                         .with_updated_at(&at)
-                        .with_abandoned_at(&at)])
+                        .with_abandoned_at(&at)
+                        .with_zone(clock::zone_name())])
                     .execute()?;
             }
 
@@ -556,7 +561,9 @@ pub async fn complete(
                     Ok(entry) => {
                         let meal = meal_id(&cook_id);
                         tx.insert(s.food_log)
-                            .values([InsertFoodLog::new(&meal, &day, entry.clone())])
+                            .values([InsertFoodLog::new(&meal, &day, entry.clone())
+                                .with_logged_at(now())
+                                .with_zone(clock::zone_name())])
                             .execute()?;
                         touch(tx, s, EntityType::FoodLog, &meal)?;
                         (true, Some(entry), None)

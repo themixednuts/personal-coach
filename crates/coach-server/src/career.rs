@@ -18,13 +18,14 @@ use coach_core::schedule::{
 use coach_core::sync::EntityType;
 use drizzle::core::{
     asc,
-    expr::{alias, count, eq, gte, is_null, lt, neq},
+    expr::{alias, count, eq, gte, in_array, is_null, lt, neq},
 };
 use drizzle::error::DrizzleError;
 use drizzle::sqlite::prelude::SQLiteUpdateValue;
-use jiff::{ToSpan, civil::Date};
+use jiff::{SignedDuration, ToSpan, civil::Date, tz::TimeZone};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::clock;
 use crate::foods::{clean_text, today, valid_request_id};
 use crate::storage::{
     CoachDb, DbResult, InsertCareerLead, InsertCareerLog, Schema, SelectCareerLead,
@@ -150,9 +151,65 @@ pub struct Evidence {
 struct NextStep {
     text: String,
     due_on: Date,
-    /// Local time, `HH:MM`.
+    /// `HH:MM`. A step with a time is a moment, so its day and time are read and written by the
+    /// clock of the device that asks.
     #[serde(default)]
     time: Option<String>,
+    /// "14:00 Chicago time", when it was written by another clock than the one that asks.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    written: Option<String>,
+}
+
+impl NextStep {
+    /// Whether it is due when `other` is.
+    fn same_time(&self, other: &Self) -> bool {
+        (self.due_on, &self.time) == (other.due_on, &other.time)
+    }
+
+    /// The zone to keep with its time.
+    fn zone(&self) -> Option<String> {
+        self.time.as_ref().map(|_| clock::zone_name())
+    }
+}
+
+/// When a stored step is due, by the clock of `reader`.
+struct Due {
+    on: Date,
+    at: Option<jiff::Timestamp>,
+    written: Option<String>,
+}
+
+impl Due {
+    fn of(row: &SelectCareerLead, reader: &TimeZone) -> DbResult<Option<Self>> {
+        let Some(due_on) = &row.next_due_on else {
+            return Ok(None);
+        };
+        let unreadable = |error: jiff::Error| {
+            DrizzleError::Other(format!("stored next step date: {error}").into())
+        };
+        let on: Date = due_on.parse().map_err(unreadable)?;
+        let Some(time) = &row.next_time else {
+            return Ok(Some(Self {
+                on,
+                at: None,
+                written: None,
+            }));
+        };
+        let zone = clock::zone_of(row.next_zone.as_deref());
+        let time: jiff::civil::Time = time.parse().map_err(unreadable)?;
+        let at = (on.to_datetime(time).to_zoned_datetime(zone.clone())).map_err(unreadable)?;
+        let here = at.with_time_zone(reader.clone());
+        let elsewhere = here.datetime() != at.datetime();
+        Ok(Some(Self {
+            on: here.date(),
+            at: Some(at.timestamp()),
+            written: elsewhere.then(|| {
+                let name = clock::name_of(&zone);
+                let place = name.rsplit('/').next().unwrap_or(&name).replace('_', " ");
+                format!("{} {place} time", at.strftime("%H:%M"))
+            }),
+        }))
+    }
 }
 
 /// Everything the owner edits on a lead.
@@ -177,6 +234,15 @@ struct LogEntry {
     text: String,
 }
 
+impl From<SelectCareerLog> for LogEntry {
+    fn from(row: SelectCareerLog) -> Self {
+        Self {
+            at: clock::placed(&row.at, row.zone.as_deref()),
+            text: row.text,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Lead {
@@ -193,13 +259,13 @@ struct Lead {
 }
 
 fn to_lead(row: SelectCareerLead) -> DbResult<Lead> {
-    let next_step = match (row.next_text, row.next_due_on) {
-        (Some(text), Some(due)) => Some(NextStep {
+    let reader = clock::zone();
+    let next_step = match (Due::of(&row, &reader)?, row.next_text) {
+        (Some(due), Some(text)) => Some(NextStep {
             text,
-            due_on: due.parse().map_err(|error: jiff::Error| {
-                DrizzleError::Other(format!("stored next step date: {error}").into())
-            })?,
-            time: row.next_time,
+            due_on: due.on,
+            time: (due.at).map(|at| at.to_zoned_datetime(reader).strftime("%H:%M").to_string()),
+            written: due.written,
         }),
         _ => None,
     };
@@ -243,13 +309,7 @@ fn find(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<Lead>> {
         .r#where(eq(logs.lead_id, id))
         .order_by((asc(logs.at), asc(logs.id)))
         .all()?;
-    lead.log = entries
-        .into_iter()
-        .map(|entry| LogEntry {
-            at: entry.at,
-            text: entry.text,
-        })
-        .collect();
+    lead.log = entries.into_iter().map(LogEntry::from).collect();
     Ok(Some(lead))
 }
 /// A lead as the change feed sends it: `GET /v1/career/{id}`.
@@ -299,10 +359,7 @@ fn load_leads(tx: &Tx<'_>, s: Schema, include_deleted: bool) -> DbResult<Vec<Lea
         .all()?;
     for entry in entries {
         if let Some(&position) = index.get(&entry.lead_id) {
-            leads[position].log.push(LogEntry {
-                at: entry.at,
-                text: entry.text,
-            });
+            leads[position].log.push(entry.into());
         }
     }
     leads.sort_by(by_next_due);
@@ -393,6 +450,7 @@ fn clean_next(next: NextStep) -> Result<NextStep, Reply> {
         text: required(&next.text, 300, "the next step")?,
         due_on: next.due_on,
         time,
+        written: None,
     })
 }
 
@@ -593,6 +651,7 @@ fn insert_lead(
     .with_next_text(nullable(next.map(|next| next.text.as_str())))
     .with_next_due_on(nullable(next.map(|next| next.due_on.to_string())))
     .with_next_time(nullable(next.and_then(|next| next.time.as_deref())))
+    .with_next_zone(nullable(next.and_then(NextStep::zone)))
     .with_sample(sample);
     let leads = s.career_lead;
     match &fields.contact {
@@ -614,7 +673,9 @@ fn insert_log(
     text: &str,
 ) -> DbResult<()> {
     tx.insert(s.career_log)
-        .values([InsertCareerLog::new(lead_id, at, text).with_request_id(nullable(request_id))])
+        .values([InsertCareerLog::new(lead_id, at, text)
+            .with_request_id(nullable(request_id))
+            .with_zone(clock::zone_name())])
         .execute()?;
     Ok(())
 }
@@ -755,7 +816,14 @@ impl Patch {
             contact: self.contact.unwrap_or(current.contact),
             fit: self.fit.unwrap_or(current.fit),
             evidence: self.evidence.unwrap_or(current.evidence),
-            next_step: self.next_step.unwrap_or(current.next_step),
+            next_step: match (self.next_step, current.next_step) {
+                // The same moment, sent back by a form: it stays as it was written.
+                (Some(Some(next)), Some(now)) if next.same_time(&now) => Some(NextStep {
+                    text: next.text,
+                    ..now
+                }),
+                (changed, now) => changed.unwrap_or(now),
+            },
         }
     }
 }
@@ -789,7 +857,7 @@ async fn update(
                 return Ok(Edited::Stale);
             }
             let step = next.next_step.as_ref();
-            let changes = UpdateCareerLead::default()
+            let mut changes = UpdateCareerLead::default()
                 .with_company(&next.company)
                 .with_role(&next.role)
                 .with_location(&next.location)
@@ -798,10 +866,18 @@ async fn update(
                 .with_fit(set_nullable(next.fit.as_deref()))
                 .with_evidence(next.evidence.clone())
                 .with_next_text(set_nullable(step.map(|step| step.text.as_str())))
-                .with_next_due_on(set_nullable(step.map(|step| step.due_on.to_string())))
-                .with_next_time(set_nullable(step.and_then(|step| step.time.as_deref())))
                 .with_version(lead.version + 1)
                 .with_updated_at(now());
+            let kept = lead.fields.next_step.as_ref();
+            if !step
+                .zip(kept)
+                .is_some_and(|(step, kept)| step.same_time(kept))
+            {
+                changes = changes
+                    .with_next_due_on(set_nullable(step.map(|step| step.due_on.to_string())))
+                    .with_next_time(set_nullable(step.and_then(|step| step.time.as_deref())))
+                    .with_next_zone(set_nullable(step.and_then(NextStep::zone)));
+            }
             let changes = match &next.contact {
                 Some(contact) => changes.with_contact(contact.clone()),
                 None => changes.with_contact(SQLiteUpdateValue::Null),
@@ -1012,6 +1088,7 @@ fn take_back(
         text,
         due_on,
         time: time.map(str::to_owned),
+        written: None,
     };
     set_step(tx, s, &entry.lead_id, lead.version, Some(&step))?;
     Ok(Step::Changed(entry))
@@ -1031,6 +1108,7 @@ fn set_step(
                 .with_next_text(set_nullable(step.map(|step| step.text.as_str())))
                 .with_next_due_on(set_nullable(step.map(|step| step.due_on.to_string())))
                 .with_next_time(set_nullable(step.and_then(|step| step.time.as_deref())))
+                .with_next_zone(set_nullable(step.and_then(NextStep::zone)))
                 .with_version(version + 1)
                 .with_updated_at(now()),
         )
@@ -1154,7 +1232,7 @@ pub async fn uncheck(db: &CoachDb, entry: i64, time: Option<String>) -> Result<S
             return Ok(Step::Missing);
         };
         let at: jiff::Timestamp = (entry.at.parse()).map_err(|_| vanished("the entry's time"))?;
-        let day = at.to_zoned_datetime(crate::clock::zone()).date();
+        let day = at.to_zoned_datetime(clock::zone()).date();
         let time = time.filter(|time| valid_time(time));
         take_back(tx, s, entry, day, time.as_deref())
     })
@@ -1162,7 +1240,7 @@ pub async fn uncheck(db: &CoachDb, entry: i64, time: Option<String>) -> Result<S
 }
 
 fn day_bounds(day: Date) -> Result<(String, String), StorageError> {
-    let day = ScheduleDay::new(day, crate::clock::zone())?;
+    let day = ScheduleDay::new(day, clock::zone())?;
     Ok((time_text(day.start), time_text(day.end)))
 }
 
@@ -1276,7 +1354,7 @@ struct SeedLog {
 /// On a database that has never held a lead, adds the sample leads with dates relative to
 /// `today`. Returns how many were added.
 pub async fn seed_samples(db: &CoachDb, today: Date) -> Result<usize, StorageError> {
-    let zone = crate::clock::zone();
+    let zone = clock::zone();
     let mut leads = Vec::new();
     for lead in serde_json::from_str::<Vec<SeedLead>>(SAMPLE)? {
         let next_step = lead
@@ -1286,6 +1364,7 @@ pub async fn seed_samples(db: &CoachDb, today: Date) -> Result<usize, StorageErr
                     text: next.text,
                     due_on: today.checked_add(next.day_offset.days())?,
                     time: next.time,
+                    written: None,
                 })
             })
             .transpose()?;
@@ -1347,28 +1426,45 @@ impl ScheduleSource for NextSteps {
     }
 
     async fn read(&self, day: &ScheduleDay) -> Result<Vec<ScheduleItem>, Self::Error> {
-        let date = day.date;
-        let zone = day.zone.clone();
-        let start = time_text(day.start);
-        let end = time_text(day.end);
-        let (leads, finished): (
-            Vec<SelectCareerLead>,
-            Vec<(SelectCareerLog, SelectCareerLead)>,
-        ) = self
+        let day = day.clone();
+        // A day begins elsewhere at most this much earlier or later.
+        let around = |at: jiff::Timestamp, hours: i64| {
+            time_text(
+                at.checked_add(SignedDuration::from_hours(hours))
+                    .unwrap_or(at),
+            )
+        };
+        let (start, end) = (around(day.start, -26), around(day.end, 26));
+        let near = [day.date.yesterday(), Ok(day.date), day.date.tomorrow()];
+        let near: Vec<String> = near
+            .into_iter()
+            .flatten()
+            .map(|day| day.to_string())
+            .collect();
+        type Steps = Vec<(SelectCareerLead, Due)>;
+        type Finished = Vec<(SelectCareerLog, SelectCareerLead)>;
+        let (leads, finished): (Steps, Finished) = self
             .0
             .read(move |tx, s| {
                 let leads = s.career_lead;
                 let logs = s.career_log;
-                let due: Vec<SelectCareerLead> = tx
+                let steps: Vec<SelectCareerLead> = tx
                     .select(())
                     .from(leads)
                     .r#where((
                         is_null(leads.deleted_at),
                         neq(leads.stage, Stage::Closed.as_str()),
-                        eq(leads.next_due_on, date.to_string()),
+                        in_array(leads.next_due_on, near),
                     ))
                     .order_by((asc(leads.next_time), asc(leads.id)))
                     .all()?;
+                let mut due = Vec::new();
+                for lead in steps {
+                    if let Some(step) = Due::of(&lead, &day.zone)?.filter(|due| due.on == day.date)
+                    {
+                        due.push((lead, step));
+                    }
+                }
                 let entries: Vec<SelectCareerLog> = tx
                     .select(())
                     .from(logs)
@@ -1377,7 +1473,10 @@ impl ScheduleSource for NextSteps {
                     .all()?;
                 let mut finished = Vec::new();
                 for entry in entries {
-                    if entry.text.starts_with(DONE)
+                    let on =
+                        (entry.at.parse().ok()).map(|at| clock::day_of(at, entry.zone.as_deref()));
+                    if on == Some(day.date)
+                        && entry.text.starts_with(DONE)
                         && let Some(lead) = find_row(tx, s, &entry.lead_id)?
                             .filter(|lead| lead.deleted_at.is_none())
                     {
@@ -1399,8 +1498,11 @@ impl ScheduleSource for NextSteps {
                 reason: None,
                 id: format!("{}:done:{}", lead.id, entry.id),
                 workspace: "career".to_owned(),
-                time: ScheduleTime::Due {
-                    at: entry.at.parse()?,
+                time: ScheduleTime::Did {
+                    at: (entry.at.parse::<jiff::Timestamp>()?)
+                        .to_zoned_datetime(clock::zone_of(entry.zone.as_deref()))
+                        .datetime(),
+                    minutes: None,
                 },
                 kind: ItemKind::Block,
                 sample: lead.sample,
@@ -1409,20 +1511,11 @@ impl ScheduleSource for NextSteps {
         });
         leads
             .into_iter()
-            .filter_map(|lead| Some((lead.next_text.clone()?, lead)))
-            .map(|(step, lead)| -> Result<_, StorageError> {
-                let time = match lead
-                    .next_time
-                    .as_deref()
-                    .and_then(|time| time.split_once(':'))
-                {
-                    Some((hour, minute)) => ScheduleTime::Due {
-                        at: date
-                            .at(hour.parse()?, minute.parse()?, 0, 0)
-                            .to_zoned_datetime(zone.clone())?
-                            .timestamp(),
-                    },
-                    None => ScheduleTime::DueOn { date },
+            .filter_map(|(lead, due)| Some((lead.next_text.clone()?, lead, due)))
+            .map(|(step, lead, due)| -> Result<_, StorageError> {
+                let time = match due.at {
+                    Some(at) => ScheduleTime::Due { at },
+                    None => ScheduleTime::DueOn { date: due.on },
                 };
                 let stage_label = Stage::parse(&lead.stage).map(Stage::label);
                 let reason = match (lead.role.trim(), stage_label) {
@@ -1430,6 +1523,10 @@ impl ScheduleSource for NextSteps {
                     (role, Some(stage)) => Some(format!("{role} · {stage}")),
                     (role, None) if !role.is_empty() => Some(role.to_owned()),
                     _ => None,
+                };
+                let reason = match (due.written, reason) {
+                    (Some(written), Some(reason)) => Some(format!("{written} · {reason}")),
+                    (written, reason) => written.or(reason),
                 };
                 Ok(ScheduleItem {
                     action: AppAction::new(
@@ -1706,6 +1803,7 @@ mod tests {
 
     #[tokio::test]
     async fn leads_are_idempotent_versioned_and_log_stage_moves() {
+        let _held = clock::held::at("2026-12-02T09:00", "America/Chicago");
         let (db, path) = temp_db("career-crud");
         let input = json!({
             "requestId": "lead-000001",
@@ -1799,7 +1897,7 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(
             entries[0],
-            json!({"at": "2026-11-01T15:30:00.000Z", "text": "Called Sam, demo next week"}),
+            json!({"at": "2026-11-01T09:30:00.000-06:00", "text": "Called Sam, demo next week"}),
             "entries are in time order"
         );
         assert_eq!(logged["version"], 3, "logging doesn't change the version");

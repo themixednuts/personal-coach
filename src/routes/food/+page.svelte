@@ -325,17 +325,19 @@
 		class="composer"
 		bind:this={logForm}
 		method="POST"
-		action={`?/log&day=${data.day}`}
+		action={data.day === data.today ? '?/log' : `?/log&day=${data.day}`}
 		use:enhance={({ cancel: stop, formData }) => {
 			if (saving) return stop();
 			saving = true;
 			const name = String(formData.get('name') ?? '');
 			const requestId = String(formData.get('requestId') ?? '');
-			const undo = `/food?/remove&day=${data.day}`;
 			return async ({ result, update }) => {
 				try {
 					if (result.type !== 'redirect') await update();
 					else {
+						// The day it was saved on: another one after midnight or a flight.
+						const saved = new URL(result.location, location.href).searchParams.get('day');
+						const undo = `/food?/remove&day=${saved}`;
 						await closeSheet();
 						await update();
 						showToast(`Logged ${name}.`, {

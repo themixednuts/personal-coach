@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
-	import { clockIn, clockTime, plusDays } from '#lib/dates.js';
+	import { clockTime, plusDays } from '#lib/dates.js';
 	import { besideSessions, measures } from '#lib/health.js';
 	import { actionHref, splitTitle } from '#lib/schedule/DayLine.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
@@ -41,7 +41,7 @@
 	type Finished = NonNullable<(typeof data.trained)[string]>[number];
 	const finished = (w: Finished): Row => ({
 		key: w.id,
-		time: clockTime(clockIn(w.startedAt, w.zone)),
+		time: clockTime(w.startedAt),
 		area: 'Train',
 		title: w.title,
 		detail: `${w.sets} ${w.sets === 1 ? 'set' : 'sets'}`,

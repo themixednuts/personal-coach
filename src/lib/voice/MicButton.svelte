@@ -63,8 +63,7 @@
 			note = "Didn't catch that.";
 			return;
 		}
-		const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-		const response = await fetch(`/api/voice/transcribe?zone=${encodeURIComponent(zone)}`, {
+		const response = await fetch('/api/voice/transcribe', {
 			method: 'POST',
 			headers: { 'content-type': 'audio/wav' },
 			body: clip

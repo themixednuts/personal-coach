@@ -36,7 +36,7 @@ use serde_json::{Value, json};
 use crate::plan::{self, PlanState};
 use crate::storage::{
     CoachDb, DbResult, InsertSyncChange, Schema, SelectBodyWeight, SelectCareerLead,
-    SelectPantryItem, SelectRecipe, SelectSyncChange, SelectSyncFeed, Tx, UpdateSyncFeed, now,
+    SelectPantryItem, SelectRecipe, SelectSyncChange, SelectSyncFeed, Tx, UpdateSyncFeed,
     time_text, vanished,
 };
 use crate::{
@@ -88,11 +88,12 @@ pub fn touch(tx: &Tx<'_>, s: Schema, entity: EntityType, id: &str) -> DbResult<(
             entity.as_str(),
             id,
             op.as_str(),
-            now(),
+            // The feed is about when the server changed, not when the owner did something.
+            time_text(crate::clock::received()),
         )])
         .execute()?;
     if op == ChangeOp::Delete {
-        drop_old_deletes(tx, s, crate::clock::now())?;
+        drop_old_deletes(tx, s, crate::clock::received())?;
     }
     Ok(())
 }

@@ -13,7 +13,7 @@
           "loadKg": null,
           "loadLb": 95.5,
           "loadMode": null,
-          "performedAt": "2031-03-12T16:50:08Z",
+          "performedAt": "2031-03-12T11:50:08.000-05:00",
           "reps": 6,
           "rpe": 8.5,
           "side": null,
@@ -27,7 +27,7 @@
           "loadKg": null,
           "loadLb": null,
           "loadMode": null,
-          "performedAt": "2031-03-12T16:50:09Z",
+          "performedAt": "2031-03-12T11:50:09.000-05:00",
           "reps": 6,
           "rpe": null,
           "side": null,
@@ -41,7 +41,7 @@
           "loadKg": 22.5,
           "loadLb": 49.6,
           "loadMode": null,
-          "performedAt": "2031-03-12T16:50:11Z",
+          "performedAt": "2031-03-12T11:50:11.000-05:00",
           "reps": 5,
           "rpe": null,
           "side": "left",
@@ -61,7 +61,7 @@
           "loadKg": null,
           "loadLb": null,
           "loadMode": null,
-          "performedAt": "2031-03-12T16:50:10Z",
+          "performedAt": "2031-03-12T11:50:10.000-05:00",
           "reps": null,
           "rpe": null,
           "side": null,
@@ -75,7 +75,7 @@
           "loadKg": null,
           "loadLb": 10.0,
           "loadMode": "added",
-          "performedAt": "2031-03-12T16:50:12Z",
+          "performedAt": "2031-03-12T11:50:12.000-05:00",
           "reps": null,
           "rpe": null,
           "side": null,
@@ -85,7 +85,7 @@
       ]
     }
   ],
-  "startedAt": "2031-03-12T16:50:06.000Z",
+  "startedAt": "2031-03-12T11:50:06.000-05:00",
   "version": 3,
   "workout": {
     "canLower": [],
@@ -429,6 +429,5 @@
     },
     "title": "Full body · Example Gym",
     "variant": 0
-  },
-  "zone": "America/Chicago"
+  }
 }

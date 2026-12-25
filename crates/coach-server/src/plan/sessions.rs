@@ -21,8 +21,8 @@
 //! - `POST /sessions/{id}/reopen` — back in progress (409 while another one is).
 //! - `DELETE /sessions/{id}` — removes a session with its sets, and
 //!   `POST /sessions/{id}/restore` brings them back. One without any sets is really gone.
-//! - `GET /v1/fitness/summary?date=YYYY-MM-DD&zone=` → that day's sets, the unfinished
-//!   session and the sessions finished that day. `zone` (IANA) defaults to the server's.
+//! - `GET /v1/fitness/summary?date=YYYY-MM-DD` → that day's sets, the unfinished
+//!   session and the sessions finished that day.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -50,7 +50,7 @@ use drizzle::core::{
     asc,
     expr::{coalesce, eq, gte, is_null, lt},
 };
-use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date, tz::TimeZone};
+use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
@@ -93,11 +93,9 @@ struct LoggedExercise {
 struct SessionView {
     id: String,
     version: u32,
+    /// By the clock of the place it was started in, like every time of it.
     started_at: String,
     finished_at: Option<String>,
-    /// The time zone it was started in, when that is known.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    zone: Option<String>,
     workout: serde_json::Value,
     logged: Vec<LoggedExercise>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -326,6 +324,7 @@ fn view(
     let sets = session_sets(tx, s, &row.id)?;
     let exercises = planned(&row);
     let logged = group_sets(state, &exercises, sets);
+    let zone = row.context.zone.as_deref();
     // A workout from an older version says what it didn't know then, too.
     let mut workout = row.workout;
     workout["exercises"] = serde_json::to_value(&exercises)?;
@@ -342,9 +341,8 @@ fn view(
         logged,
         id: row.id,
         version: row.version,
-        started_at: row.started_at,
-        finished_at: row.finished_at,
-        zone: row.context.zone,
+        started_at: clock::placed(&row.started_at, zone),
+        finished_at: row.finished_at.map(|at| clock::placed(&at, zone)),
         workout,
     })
 }
@@ -436,13 +434,19 @@ pub(crate) fn active(tx: &Tx<'_>, s: Schema) -> DbResult<Option<SelectWorkoutSes
         .get()
 }
 
-/// Why a set can't go in this workout, or when the workout ended if it has.
+/// When and where a set was done, as far as its workout says.
+pub(super) struct Done {
+    pub at: Option<Timestamp>,
+    pub zone: Option<String>,
+}
+
+/// Why a set can't go in this workout, or when it was done if the workout is over.
 pub(super) fn check_set(
     tx: &Tx<'_>,
     s: Schema,
     id: &str,
     set: &LibrarySet,
-) -> DbResult<Result<Option<Timestamp>, Response>> {
+) -> DbResult<Result<Done, Response>> {
     let Some(row) = find(tx, s, id)? else {
         return Ok(Err(field(
             "workoutSessionId",
@@ -471,7 +475,10 @@ pub(super) fn check_set(
     Ok(match (holds, set.result.effort) {
         (false, SetEffort::DurationSec(_)) => Err(field("reps", "Enter reps for this exercise.")),
         (true, SetEffort::Reps(_)) => Err(field("durationSec", "Enter seconds for this hold.")),
-        _ => Ok(row.finished_at.and_then(|at| at.parse().ok())),
+        _ => Ok(Done {
+            at: row.finished_at.and_then(|at| at.parse().ok()),
+            zone: row.context.zone,
+        }),
     })
 }
 
@@ -582,7 +589,7 @@ pub(super) async fn start(State(state): State<Arc<PlanState>>, body: Bytes) -> R
             if workout.exercises.is_empty() {
                 return Ok(Started::Empty);
             }
-            workout.context.zone = clock::zone().iana_name().map(str::to_owned);
+            workout.context.zone = Some(clock::zone_name());
             let id = Uuid::new_v4().to_string();
             let snapshot = serde_json::to_value(&workout)?;
             tx.insert(sessions)
@@ -593,7 +600,8 @@ pub(super) async fn start(State(state): State<Arc<PlanState>>, body: Bytes) -> R
                     &workout.title,
                     snapshot,
                     workout.context,
-                )])
+                )
+                .with_started_at(now())])
                 .execute()?;
             touch(tx, s, EntityType::WorkoutSession, &id)?;
             let row = find(tx, s, &id)?.ok_or_else(|| vanished("the new workout"))?;
@@ -1240,7 +1248,6 @@ pub fn summary_routes(db: CoachDb) -> Router {
 #[derive(Deserialize)]
 struct SummaryQuery {
     date: Option<String>,
-    zone: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1251,9 +1258,6 @@ struct FinishedSession {
     /// The workout belongs to this day, also when it ends after midnight.
     started_at: String,
     finished_at: String,
-    /// The time zone it was started in, when that is known.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    zone: Option<String>,
     /// Working sets.
     sets: usize,
 }
@@ -1270,6 +1274,9 @@ struct DaySummary {
     finished_sessions: Vec<FinishedSession>,
 }
 
+/// The same day of the calendar starts at most this far apart around the world.
+const APART: SignedDuration = SignedDuration::from_hours(26);
+
 /// The workouts of a day, unfinished ones first. A workout belongs to the day it started where
 /// it started, so it doesn't move when the owner is in another time zone later.
 pub(super) fn started_on(
@@ -1277,8 +1284,6 @@ pub(super) fn started_on(
     s: Schema,
     day: &ScheduleDay,
 ) -> DbResult<Vec<SelectWorkoutSession>> {
-    /// The same day of the calendar starts at most this far apart around the world.
-    const APART: SignedDuration = SignedDuration::from_hours(26);
     let sessions = s.workout_session;
     let near: Vec<SelectWorkoutSession> = tx
         .select(())
@@ -1299,41 +1304,29 @@ pub(super) fn started_on(
     Ok(near
         .into_iter()
         .filter(|row| {
-            let Ok(at) = row.started_at.parse::<Timestamp>() else {
-                return false;
-            };
-            match row.context.zone.as_deref().map(TimeZone::get) {
-                Some(Ok(zone)) => at.to_zoned_datetime(zone).date() == day.date,
-                _ => day.start <= at && at < day.end,
-            }
+            let at = row.started_at.parse::<Timestamp>();
+            at.is_ok_and(|at| clock::day_of(at, row.context.zone.as_deref()) == day.date)
         })
         .collect())
 }
 
 /// A workout and all its sets belong to the day it started, also when it ends after midnight.
 async fn day_summary(State(db): State<CoachDb>, Query(query): Query<SummaryQuery>) -> Response {
-    let zone = match query.zone.as_deref() {
-        Some(name) => match TimeZone::get(name) {
-            Ok(zone) => zone,
-            Err(_) => return field("zone", "Unknown time zone."),
-        },
-        None => clock::zone(),
-    };
     let date = match query.date.as_deref() {
-        None => clock::now().to_zoned_datetime(zone.clone()).date(),
+        None => clock::today(),
         Some(text) => match text.parse::<Date>() {
             Ok(date) => date,
             Err(_) => return field("date", "Use a date like 2026-12-03."),
         },
     };
-    let Ok(day) = ScheduleDay::new(date, zone) else {
+    let Ok(day) = ScheduleDay::new(date, clock::zone()) else {
         return field("date", "Use a date like 2026-12-03.");
     };
     let summary = db
         .read(move |tx, s| {
             let sets = s.training_set;
             let performed = || coalesce(sets.performed_at, sets.recorded_at);
-            let (start, end) = (sql_time(day.start), sql_time(day.end));
+            let (start, end) = (sql_time(day.start - APART), sql_time(day.end + APART));
             let started = started_on(tx, s, &day)?;
             let mut logged: Vec<SelectTrainingSet> = tx
                 .select(())
@@ -1345,6 +1338,10 @@ async fn day_summary(State(db): State<CoachDb>, Query(query): Query<SummaryQuery
                     lt(performed(), end),
                 ))
                 .all()?;
+            logged.retain(|set| {
+                let at = parse_sql_time(set.performed_at.as_deref().unwrap_or(&set.recorded_at));
+                at.is_some_and(|at| clock::day_of(at, set.zone.as_deref()) == day.date)
+            });
             let mut finished_sessions = Vec::new();
             for row in started {
                 let of_workout = session_sets(tx, s, &row.id)?;
@@ -1353,11 +1350,11 @@ async fn day_summary(State(db): State<CoachDb>, Query(query): Query<SummaryQuery
                 if row.finished_at.is_none() {
                     continue;
                 }
+                let zone = row.context.zone.as_deref();
                 finished_sessions.push(FinishedSession {
                     sets,
-                    started_at: row.started_at,
-                    finished_at: row.finished_at.unwrap_or_default(),
-                    zone: row.context.zone,
+                    started_at: clock::placed(&row.started_at, zone),
+                    finished_at: clock::placed(&row.finished_at.unwrap_or_default(), zone),
                     id: row.id,
                     title: row.title,
                 });

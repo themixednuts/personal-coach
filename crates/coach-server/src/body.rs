@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::foods::{clean_text, valid_request_id};
 use crate::health::Imported;
+use crate::places::Places;
 use crate::storage::{
     CoachDb, DbResult, InsertBodyWeight, InsertHealthSample, Schema, SelectBodyWeight,
     SelectHealthSample, StorageError, Tx, UpdateBodyWeight, UpdateHealthSample, now, nullable,
@@ -115,12 +116,12 @@ pub struct WeightListView {
     pub trend: WeightTrend,
 }
 
-fn to_entry(row: SelectBodyWeight, delta_lb: Option<f64>) -> WeightEntryView {
+fn to_entry(row: SelectBodyWeight, delta_lb: Option<f64>, places: &Places) -> WeightEntryView {
     WeightEntryView {
         id: row.id,
         weight_lb: tenths_to_lb(row.weight_tenths_lb),
         weight_tenths_lb: row.weight_tenths_lb,
-        measured_at: row.measured_at,
+        measured_at: places.placed(&row.measured_at, row.zone.as_deref()),
         source: WeightSource::parse(&row.source),
         external_id: row.external_id,
         device_name: row.device_name,
@@ -146,7 +147,7 @@ pub(crate) fn sync_record(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<s
     let Some(row) = find_row(tx, s, id)? else {
         return Ok(None);
     };
-    let mut record = serde_json::to_value(to_entry(row, None))?;
+    let mut record = serde_json::to_value(to_entry(row, None, &Places::load(tx, s)?))?;
     if let Some(fields) = record.as_object_mut() {
         fields.remove("deltaLb");
     }
@@ -176,7 +177,7 @@ async fn list(
     let view = db
         .read(move |tx, s| {
             let weights = s.body_weight;
-            let rows: Vec<SelectBodyWeight> = if include_deleted {
+            let mut rows: Vec<SelectBodyWeight> = if include_deleted {
                 tx.select(()).from(weights).all()?
             } else {
                 tx.select(())
@@ -184,6 +185,9 @@ async fn list(
                     .r#where(is_null(weights.deleted_at))
                     .all()?
             };
+
+            rows.sort_by(|a, b| (&b.measured_at, &b.id).cmp(&(&a.measured_at, &a.id)));
+            let places = Places::load(tx, s)?;
 
             let samples: Vec<WeightSample> = rows
                 .iter()
@@ -194,7 +198,7 @@ async fn list(
                         id: row.id.clone(),
                         weight_tenths_lb: row.weight_tenths_lb,
                         measured_at,
-                        measured_at_text: row.measured_at.clone(),
+                        measured_at_text: places.placed(&row.measured_at, row.zone.as_deref()),
                     })
                 })
                 .collect();
@@ -208,14 +212,9 @@ async fn list(
                     } else {
                         None
                     };
-                    to_entry(row, delta)
+                    to_entry(row, delta, &places)
                 })
                 .collect();
-            entries.sort_by(|a, b| {
-                b.measured_at
-                    .cmp(&a.measured_at)
-                    .then_with(|| b.id.cmp(&a.id))
-            });
             if let Some(limit) = limit {
                 entries.truncate(limit);
             }
@@ -324,6 +323,7 @@ async fn add(State(db): State<CoachDb>, Json(input): Json<NewWeight>) -> Result<
 
     let saved = db
         .write(move |tx, s| {
+            let places = Places::load(tx, s)?;
             let weights = s.body_weight;
             let by_req: Option<SelectBodyWeight> = tx
                 .select(())
@@ -336,7 +336,7 @@ async fn add(State(db): State<CoachDb>, Json(input): Json<NewWeight>) -> Result<
                         "This weight entry was already logged with different details. Reload to log another.",
                     ));
                 }
-                return Ok(Saved::Existing(Box::new(to_entry(existing, None))));
+                return Ok(Saved::Existing(Box::new(to_entry(existing, None, &places))));
             }
             if let Some(ref ext) = external_id {
                 let by_ext: Option<SelectBodyWeight> = tx
@@ -349,7 +349,7 @@ async fn add(State(db): State<CoachDb>, Json(input): Json<NewWeight>) -> Result<
                         && existing.measured_at == measured_at
                         && existing.source == source.as_str()
                     {
-                        return Ok(Saved::Existing(Box::new(to_entry(existing, None))));
+                        return Ok(Saved::Existing(Box::new(to_entry(existing, None, &places))));
                     }
                     return Ok(Saved::Conflict(
                         "A different weight reading already exists for this externalId.",
@@ -368,11 +368,15 @@ async fn add(State(db): State<CoachDb>, Json(input): Json<NewWeight>) -> Result<
                 .with_request_body(nullable(Some(body)))
                 .with_external_id(nullable(external_id))
                 .with_device_name(nullable(device_name))
-                .with_note(nullable(note))])
+                .with_note(nullable(note))
+                // Apple Health doesn't say where it measured.
+                .with_zone(nullable(
+                    (source == WeightSource::Manual).then(crate::clock::zone_name),
+                ))])
                 .execute()?;
             touch(tx, s, EntityType::BodyWeight, &id)?;
             let row = find_row(tx, s, &id)?.ok_or_else(|| vanished("the new body weight"))?;
-            Ok(Saved::Created(Box::new(to_entry(row, None))))
+            Ok(Saved::Created(Box::new(to_entry(row, None, &places))))
         })
         .await
         .map_err(unavailable)?;

@@ -9,6 +9,8 @@
 //! right whichever of the two arrives first. The list also has those sessions, so whoever counts
 //! workouts has all of them.
 
+use std::cmp::Reverse;
+
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
@@ -22,11 +24,13 @@ use drizzle::core::{
     asc, desc,
     expr::{coalesce, eq, gt, gte, is_not_null, is_null, lt},
 };
-use jiff::{SignedDuration, Timestamp};
+use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{Imported, invalid, no_store, unavailable};
+use crate::clock;
+use crate::places::Places;
 use crate::storage::{
     CoachDb, DbResult, InsertHealthSample, InsertHealthWorkout, Schema, SelectHealthSample,
     SelectHealthWorkout, SelectTrainingSet, SelectWorkoutSession, Tx, UpdateHealthWorkout, now,
@@ -180,6 +184,7 @@ struct Session {
     id: String,
     title: String,
     span: Span,
+    zone: TimeZone,
 }
 
 /// Finished sessions that could overlap `from..to`, each until its last set. "Finish" may be
@@ -220,6 +225,7 @@ fn sessions(tx: &Tx<'_>, s: Schema, from: &str, to: &str) -> DbResult<Vec<Sessio
         found.push(Session {
             id: row.id,
             title: row.title,
+            zone: clock::zone_of(row.context.zone.as_deref()),
             span: Span {
                 start,
                 end: end.max(start),
@@ -329,7 +335,8 @@ async fn list(State(db): State<CoachDb>, Query(range): Query<Range>) -> Response
                 .all()?;
             let until = rows.iter().map(|row| row.ended_at.clone()).max();
             let until = until.unwrap_or_default().max(time_text(to));
-            let sessions = sessions(tx, s, &time_text(from), &until)?;
+            let mut sessions = sessions(tx, s, &time_text(from), &until)?;
+            let places = Places::load(tx, s)?;
             let workouts: Vec<WorkoutView> = rows
                 .into_iter()
                 .map(|row| {
@@ -339,8 +346,8 @@ async fn list(State(db): State<CoachDb>, Query(range): Query<Range>) -> Response
                             .and_then(|(start, end)| matching(Span { start, end }, &sessions)),
                         id: row.id,
                         activity: row.activity,
-                        started_at: row.started_at,
-                        ended_at: row.ended_at,
+                        started_at: places.placed(&row.started_at, None),
+                        ended_at: places.placed(&row.ended_at, None),
                         active_kcal: row.active_kcal,
                         avg_bpm: row.avg_bpm,
                         max_bpm: row.max_bpm,
@@ -349,17 +356,17 @@ async fn list(State(db): State<CoachDb>, Query(range): Query<Range>) -> Response
                     }
                 })
                 .collect();
-            let mut logged: Vec<SessionView> = sessions
+            sessions.sort_by_key(|session| Reverse(session.span.start));
+            let logged: Vec<SessionView> = sessions
                 .into_iter()
                 .filter(|session| (from..to).contains(&session.span.start))
                 .map(|session| SessionView {
                     id: session.id,
                     title: session.title,
-                    started_at: time_text(session.span.start),
-                    ended_at: time_text(session.span.end),
+                    started_at: clock::written(session.span.start, session.zone.clone()),
+                    ended_at: clock::written(session.span.end, session.zone),
                 })
                 .collect();
-            logged.sort_by(|a, b| b.started_at.cmp(&a.started_at));
             Ok(json!({ "workouts": workouts, "sessions": logged }))
         })
         .await;
@@ -419,6 +426,7 @@ mod tests {
         Session {
             id: id.to_owned(),
             title: "Strength".to_owned(),
+            zone: TimeZone::UTC,
             span,
         }
     }

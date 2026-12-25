@@ -18,7 +18,8 @@ import {
 } from '@sveltejs/kit';
 import { Cause, ConfigProvider, Effect, Exit, Layer, Option } from 'effect';
 import { FetchHttpClient } from 'effect/http';
-import { layerFromConfig } from './config.js';
+import { requestZone } from '../zone.js';
+import { CallZone, layerFromConfig } from './config.js';
 import { isNotFound, isUnavailable, type CoachError } from './errors.js';
 import { CoachApi, layer as coachApiLayer } from './http.js';
 
@@ -33,13 +34,20 @@ export function coachLayer() {
 		Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(env))),
 		Layer.orDie
 	);
-	return coachApiLayer.pipe(Layer.provide(Layer.merge(config, FetchHttpClient.layer)));
+	const zone = Layer.succeed(CallZone, requestZone());
+	return coachApiLayer.pipe(Layer.provide(Layer.mergeAll(config, zone, FetchHttpClient.layer)));
 }
 
 const run = <A, E>(event: Event, program: Effect.Effect<A, E, CoachApi>) =>
 	Effect.runPromiseExit(program.pipe(Effect.provide(coachLayer())), {
 		signal: event.request.signal
 	});
+
+/** Runs a program whose answer can be done without: null when it fails. */
+export async function runQuietly<A>(event: Event, program: Effect.Effect<A, CoachError, CoachApi>) {
+	const exit = await run(event, program);
+	return Exit.isSuccess(exit) ? exit.value : null;
+}
 
 /** The typed failure, or the cause rethrown as-is (defects, interruption). */
 function failure<E>(cause: Cause.Cause<E>): E {

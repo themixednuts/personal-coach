@@ -14,8 +14,8 @@ import { readHealthWorkouts, readReceived, removeHealthWorkout } from './health.
 const run: HealthWorkout = {
 	id: 'w1',
 	activity: 'Running',
-	startedAt: '2026-12-05T17:00:00.000Z',
-	endedAt: '2026-12-05T18:05:00.000Z',
+	startedAt: '2026-12-05T23:30:00.000-06:00',
+	endedAt: '2026-12-06T00:35:00.000-06:00',
 	activeKcal: null,
 	avgBpm: null,
 	maxBpm: null,
@@ -52,17 +52,20 @@ describe('calls to /v1/health', () => {
 					: json(url.includes('received') ? mail : { workouts: [run], sessions: [] })
 			);
 			assert.deepStrictEqual(yield* Effect.provide(readReceived, api.layer), mail);
-			const range = readHealthWorkouts(
-				new Date('2026-12-01T00:00Z'),
-				new Date('2026-12-08T00:00Z')
-			);
-			assert.deepStrictEqual(yield* Effect.provide(range, api.layer), [run]);
+			const range = readHealthWorkouts('2026-12-01', '2026-12-07');
+			assert.deepStrictEqual(yield* Effect.provide(range, api.layer), [
+				{ ...run, date: '2026-12-05' }
+			]);
+			// Only what is on those days, by the clock of the place it was done.
+			const before = readHealthWorkouts('2026-12-06', '2026-12-07');
+			assert.deepStrictEqual(yield* Effect.provide(before, api.layer), []);
 			yield* Effect.provide(removeHealthWorkout('a/b'), api.layer);
 			assert.deepStrictEqual(
 				api.seen.map((s) => `${s.method} ${new URL(s.url).pathname}${new URL(s.url).search}`),
 				[
 					'GET /v1/health/received',
-					'GET /v1/health/workouts?from=2026-12-01T00:00:00.000Z&to=2026-12-08T00:00:00.000Z',
+					'GET /v1/health/workouts?from=2026-11-30T00:00:00Z&to=2026-12-09T00:00:00Z',
+					'GET /v1/health/workouts?from=2026-12-05T00:00:00Z&to=2026-12-09T00:00:00Z',
 					'DELETE /v1/health/workouts/a%2Fb'
 				]
 			);
