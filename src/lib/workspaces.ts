@@ -23,6 +23,7 @@ export const subTabs: Partial<Record<TabId, { label: string; href: string }[]>> 
 	train: [
 		{ label: 'Plan', href: '/train' },
 		{ label: 'Body', href: '/train/body' },
+		{ label: 'Health', href: '/train/health' },
 		{ label: 'History', href: '/train/history' }
 	],
 	food: [

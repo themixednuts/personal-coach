@@ -18,7 +18,7 @@ import {
 	Preferences,
 	ShoppingList
 } from './food.js';
-import { HealthReceived, HealthWorkouts } from './health.js';
+import { HealthFacts, HealthNotes, HealthReceived, HealthWorkouts } from './health.js';
 import { MediaList } from './media.js';
 import { Cook, CookRecipe, Dishes, RecipeDetail, SuggestPage } from './recipes.js';
 import { Agenda, Week } from './today.js';
@@ -53,6 +53,8 @@ const contracts: [Schema.Codec<unknown, unknown>, ...string[]][] = [
 	[HealthStatus, 'health-status.json', 'health-status-unlinked.json'],
 	[HealthReceived, 'health-received.json'],
 	[HealthWorkouts, 'health-workouts.json'],
+	[HealthFacts, 'health-facts.json'],
+	[HealthNotes, 'health-notes.json'],
 	[SuggestPage, 'recipes-suggest.json', 'recipes-suggest-page.json'],
 	[Dishes, 'recipes-dishes.json'],
 	[RecipeDetail, 'recipe.json', 'recipe-sparse.json'],

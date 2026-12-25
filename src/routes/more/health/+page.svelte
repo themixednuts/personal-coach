@@ -14,6 +14,7 @@
 	import { dayTime, fullDate } from '#lib/dates.js';
 	import { lastUsed } from '#lib/devices.js';
 	import { healthKinds, inWords, latestProblem, type HealthKind } from '#lib/health.js';
+	import HealthNotices from '#lib/health/HealthNotices.svelte';
 	import ImportAddress from '#lib/health/ImportAddress.svelte';
 	import { ago } from '#lib/money/labels.js';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
@@ -25,17 +26,17 @@
 
 	let { data, form }: PageProps = $props();
 
-	/** Each kind's icon, and where Coach shows it. */
-	const looks: Record<HealthKind, { icon: typeof Scale; where?: string }> = {
-		weight: { icon: Scale, where: '/train/body' },
-		workout: { icon: Dumbbell, where: '/train/history' },
-		sleep_analysis: { icon: Moon },
-		heart_rate: { icon: Heart },
-		resting_heart_rate: { icon: HeartPulse },
-		heart_rate_variability: { icon: Activity },
-		step_count: { icon: Footprints },
-		active_energy: { icon: Flame },
-		apple_exercise_time: { icon: Timer }
+	/** Each kind's icon, and where Coach shows it: Health, when nothing else is said. */
+	const looks: Record<HealthKind, { icon: typeof Scale; where?: string; use: string }> = {
+		weight: { icon: Scale, where: '/train/body', use: 'Your weight trend in Body.' },
+		workout: { icon: Dumbbell, where: '/train/history', use: 'Your training history. One you also logged in Train counts once.' },
+		sleep_analysis: { icon: Moon, use: 'How long you slept each night, with stages when your watch tells them apart.' },
+		heart_rate: { icon: Heart, use: 'The lowest, average and highest of each day. It also tells which device you wore, so steps count once.' },
+		resting_heart_rate: { icon: HeartPulse, use: 'Each day beside your own usual range.' },
+		heart_rate_variability: { icon: Activity, use: 'Each day beside your own usual range.' },
+		step_count: { icon: Footprints, use: 'Your total for each day.' },
+		active_energy: { icon: Flame, use: 'What you burned by moving, each day.' },
+		apple_exercise_time: { icon: Timer, use: 'Your exercise minutes for each day.' }
 	};
 	const names = (kinds: readonly HealthKind[]) => inWords(kinds.map((kind) => healthKinds[kind]));
 	const here = $derived(data.mail?.received ?? []);
@@ -114,6 +115,8 @@
 		</section>
 	{/if}
 
+	{#if data.mail}<HealthNotices mail={data.mail} now={data.now} />{/if}
+
 	<section aria-labelledby="arrived-h">
 		<div class="pc-sh"><h2 class="pc-sh__title" id="arrived-h">What arrived</h2></div>
 		{#if data.mail}
@@ -129,10 +132,10 @@
 					</li>
 				{/if}
 				{#each here as last (last.kind)}
-					{@const { icon: Icon, where } = looks[last.kind]}
+					{@const { icon: Icon, where = '/train/health' } = looks[last.kind]}
 					{@const problem = latestProblem(last, data.now)}
 					<li>
-						<svelte:element this={where ? 'a' : 'div'} class="pc-row top" href={where}>
+						<a class="pc-row top" href={where}>
 							<span class="pc-row__lead"><Icon size={20} aria-hidden="true" /></span>
 							<span class="pc-row__body">
 								<span class="pc-row__title">{healthKinds[last.kind]}</span>
@@ -142,8 +145,8 @@
 								</span>
 								{#if problem}<span class="pc-error">{dayTime(problem.at)}: {problem.text}</span>{/if}
 							</span>
-							{#if where}<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />{/if}
-						</svelte:element>
+							<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
+						</a>
 					</li>
 				{:else}
 					<li class="pc-row"><span class="pc-row__body"><span class="pc-row__sub">Nothing received yet</span></span></li>
@@ -251,6 +254,21 @@
 		</div>
 	</section>
 
+	<section aria-labelledby="use-h">
+		<div class="pc-sh"><h2 class="pc-sh__title" id="use-h">What Coach does with it</h2></div>
+		<div class="pc-card stack">
+			<dl class="trouble">
+				{#each Object.entries(looks) as [kind, { use }] (kind)}
+					<div><dt>{healthKinds[kind as HealthKind]}</dt><dd>{use}</dd></div>
+				{/each}
+			</dl>
+			<p class="aside">
+				All of it is in <a href="/train/health">Health</a>. Your workout and food
+				plans don't use it yet. Coach makes no health score and no diagnosis from it, and sends it nowhere.
+			</p>
+		</div>
+	</section>
+
 	<section aria-labelledby="know-h">
 		<div class="pc-sh"><h2 class="pc-sh__title" id="know-h">Good to know</h2></div>
 		<ul class="pc-card know">
@@ -258,7 +276,7 @@
 			<li>What you delete in Apple Health goes away here too. What you log in Coach yourself never does.</li>
 			<li>A weight or workout you remove here stays removed. Apple Health keeps its own copy.</li>
 			<li>A workout you also logged in Train shows with that session and counts once.</li>
-			<li>Coach keeps every type the app sends, but doesn't plan with sleep, steps, heart rate and the others yet. It never keeps GPS routes.</li>
+			<li>Coach keeps every type the app sends, but never GPS routes.</li>
 		</ul>
 	</section>
 

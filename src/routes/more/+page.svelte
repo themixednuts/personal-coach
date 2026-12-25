@@ -14,7 +14,7 @@
 		{ name: 'Goals', detail: 'Body, targets, cuisines', href: '/goals', icon: Target },
 		{ name: 'Budget', detail: 'Connection for Money', href: '/more/budget', icon: Wallet },
 		{ name: 'Voice', detail: 'Speech in Tell the coach', href: '/more/voice', icon: Mic },
-		{ name: 'Apple Health', detail: 'Weight and workouts from your iPhone', href: '/more/health', icon: HeartPulse },
+		{ name: 'Apple Health', detail: 'What your iPhone sends, and how to set it up', href: '/more/health', icon: HeartPulse },
 		{ name: 'Devices', detail: 'Paired iPhone, Watch and Windows apps', href: '/more/devices', icon: MonitorSmartphone }
 	];
 	const places = $derived([

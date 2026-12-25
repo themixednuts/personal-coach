@@ -37,7 +37,7 @@ test('a run over midnight is on the evening it began', async () => {
 		if (path.includes('week')) return Response.json({ ...week, today: plusDays(second, 1) });
 		if (path.includes('diary')) return Response.json({ ...diary, date });
 		if (path.includes('weight')) return Response.json(weights);
-		if (path.includes('health')) return Response.json({ workouts: [run] });
+		if (path.includes('health')) return Response.json({ workouts: [run], sessions: [] });
 		return Response.json({
 			date: first,
 			setsLogged: 0,

@@ -228,7 +228,7 @@
 					{:else}
 						<p class="pc-headline">Bring in Apple Health</p>
 						<p class="pc-callout">
-							A free app on your iPhone can send your weight and Apple Watch workouts here.
+							A free app on your iPhone can send your weight, workouts, sleep, heart rate and activity here.
 						</p>
 					{/if}
 				</div>

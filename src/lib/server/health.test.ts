@@ -32,7 +32,9 @@ const receipt = {
 	problemAt: '2026-12-05T18:09:58.000Z',
 	oldestAt: run.startedAt,
 	newestAt: run.startedAt,
-	sendAgain: false
+	sendAgain: false,
+	arrivedUpTo: null,
+	quiet: false
 };
 
 const mail = {
@@ -47,7 +49,7 @@ describe('calls to /v1/health', () => {
 			const api = fakeCoachApi(({ url, method }) =>
 				method === 'DELETE'
 					? new Response(null, { status: 204 })
-					: json(url.includes('received') ? mail : { workouts: [run] })
+					: json(url.includes('received') ? mail : { workouts: [run], sessions: [] })
 			);
 			assert.deepStrictEqual(yield* Effect.provide(readReceived, api.layer), mail);
 			const range = readHealthWorkouts(

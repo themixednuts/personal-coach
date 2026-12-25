@@ -14,6 +14,8 @@ export const healthKinds = {
 } as const;
 
 export type HealthKind = keyof typeof healthKinds;
+/** The kinds a day's facts are made of. */
+export type DayKind = Exclude<HealthKind, 'weight' | 'workout'>;
 
 export type Received = {
 	readonly kind: HealthKind;
@@ -29,6 +31,10 @@ export type Received = {
 	readonly newestAt: string | null;
 	/** Some of it came before Coach kept this kind, and hasn't come again. */
 	readonly sendAgain: boolean;
+	/** While the phone sends years of history, oldest first: how far it has come. */
+	readonly arrivedUpTo: string | null;
+	/** Nothing has come for longer than usual for this kind. */
+	readonly quiet: boolean;
 };
 
 /** Everything Settings › Apple Health shows of what arrived. */
@@ -36,6 +42,75 @@ export type HealthMail = {
 	readonly received: readonly Received[];
 	readonly test: { readonly receivedAt: string; readonly sender: string | null } | null;
 	readonly later: readonly { readonly kind: string; readonly receivedAt: string }[];
+};
+
+export type Night = {
+	readonly fellAsleepAt: string;
+	readonly wokeAt: string;
+	readonly asleepMin: number;
+	readonly stages: {
+		readonly coreMin: number;
+		readonly deepMin: number;
+		readonly remMin: number;
+		readonly awakeMin: number;
+	} | null;
+	readonly napMin: number;
+};
+
+/** What was measured on one day. Null is never zero: nothing was recorded. */
+export type HealthDay = {
+	readonly day: string;
+	readonly partial: boolean;
+	readonly sleep: Night | null;
+	readonly restingBpm: number | null;
+	readonly hrvMs: number | null;
+	readonly steps: number | null;
+	readonly activeKcal: number | null;
+	readonly exerciseMin: number | null;
+	readonly heartRate: {
+		readonly lowest: number;
+		readonly average: number;
+		readonly highest: number;
+	} | null;
+	/** Kinds of which more may come: it is today, or the phone hasn't sent all of that day yet. */
+	readonly unfinished: readonly DayKind[];
+};
+
+/** The middle half of the owner's own last four weeks. */
+export type UsualRange = {
+	readonly low: number;
+	readonly middle: number;
+	readonly high: number;
+	readonly days: number;
+};
+export type UsualMeasure =
+	| 'asleepMin'
+	| 'restingBpm'
+	| 'hrvMs'
+	| 'steps'
+	| 'activeKcal'
+	| 'exerciseMin';
+
+export type HealthFacts = {
+	readonly days: readonly HealthDay[];
+	readonly usual: Readonly<Record<UsualMeasure, UsualRange | null>>;
+	readonly recorders: readonly { readonly kind: DayKind; readonly name: string | null }[];
+};
+
+export type HealthNote = {
+	readonly id: string;
+	readonly kind: 'note' | 'question';
+	readonly text: string;
+	/** The day it is about. */
+	readonly day: string;
+};
+
+/** A workout logged in Train, until its last set. */
+export type LoggedSession = {
+	readonly id: string;
+	readonly title: string;
+	readonly startedAt: string;
+	readonly endedAt: string;
 };
 
 export type HealthWorkout = {
@@ -73,11 +148,18 @@ function heartRate({ avgBpm, maxBpm }: Pick<HealthWorkout, 'avgBpm' | 'maxBpm'>)
 
 const miles = (metres: number) => (metres / 1609.344).toFixed(metres < 16_093 ? 2 : 1);
 
-export function minutes(workout: Pick<HealthWorkout, 'startedAt' | 'endedAt'>) {
-	const total = Math.round((Date.parse(workout.endedAt) - Date.parse(workout.startedAt)) / 60_000);
-	if (total < 1) return 'under 1 min';
+/** "7 h 12 min" */
+export function duration(total: number) {
 	if (total < 60) return `${total} min`;
 	return total % 60 ? `${Math.floor(total / 60)} h ${total % 60} min` : `${total / 60} h`;
+}
+
+export const lengthMin = (span: { readonly startedAt: string; readonly endedAt: string }) =>
+	Math.round((Date.parse(span.endedAt) - Date.parse(span.startedAt)) / 60_000);
+
+export function minutes(workout: Pick<HealthWorkout, 'startedAt' | 'endedAt'>) {
+	const total = lengthMin(workout);
+	return total < 1 ? 'under 1 min' : duration(total);
 }
 
 /** "45 min · 2.10 mi · 212 kcal · heart rate unknown". Few activities have a distance. */
