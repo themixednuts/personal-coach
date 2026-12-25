@@ -54,8 +54,8 @@ fn session_order_tier(pattern: MovementPattern) -> u8 {
     }
 }
 
-/// How many exercises got clearly worse twice in a row, compared with the best before: no more
-/// load, and over 15% fewer reps in the best set. The sizes are coaching practice.
+/// How many exercises got clearly worse twice in a row: over 15% fewer reps in the best set than
+/// before with at least as much weight. The sizes are coaching practice.
 fn falling(history: &History) -> usize {
     let best_set = |exposure: &progress::Exposure| {
         let sets = exposure.sets.iter();
@@ -72,10 +72,12 @@ fn falling(history: &History) -> usize {
         let Some(at) = log.len().checked_sub(2).filter(|at| *at > 0) else {
             return false;
         };
-        let (load, reps) = log[..at].iter().max().copied().unwrap_or_default();
-        log[at..]
-            .iter()
-            .all(|now| now.0 <= load && u32::from(now.1) * 100 < u32::from(reps) * 85)
+        let (before, lately) = log.split_at(at);
+        lately.iter().all(|(load, reps)| {
+            let as_heavy = before.iter().filter(|(before, _)| before >= load);
+            let best = as_heavy.map(|(_, reps)| u32::from(*reps)).max();
+            best.is_some_and(|best| u32::from(*reps) * 100 < best * 85)
+        })
     };
     history.ids().filter(falls).count()
 }
