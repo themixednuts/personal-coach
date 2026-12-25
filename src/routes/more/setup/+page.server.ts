@@ -1,7 +1,7 @@
 import { Effect } from 'effect';
-import { readHealth } from '#lib/server/body.js';
 import { whenAvailable } from '#lib/server/effect/errors.js';
 import { runLoad } from '#lib/server/effect/sveltekit.js';
+import { readReceived } from '#lib/server/health.js';
 import { readGoal } from '#lib/server/goals.js';
 import { moneyStatus } from '#lib/server/money/api.js';
 import { readPlan } from '#lib/server/plan.js';
@@ -17,7 +17,7 @@ export const load: PageServerLoad = async (event) => {
 	// Null is "didn't answer", which isn't the same as not connected.
 	const [money, health] = await runLoad(
 		event,
-		Effect.all([whenAvailable(moneyStatus(false)), whenAvailable(readHealth)], {
+		Effect.all([whenAvailable(moneyStatus(false)), whenAvailable(readReceived)], {
 			concurrency: 'unbounded'
 		})
 	);
@@ -26,6 +26,7 @@ export const load: PageServerLoad = async (event) => {
 		goal: profile.goal,
 		questions: setup.questions,
 		budget: money && money.status === 'connected',
-		health: health && health.linked
+		// Whichever app sends it: connected is that something arrived.
+		health: health && (health.received.length > 0 || health.test !== null)
 	};
 };
