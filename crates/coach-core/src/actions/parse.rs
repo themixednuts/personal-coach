@@ -18,6 +18,8 @@
 //! picked (inside a workout, the one exercise that is in it is picked, and that is said);
 //! nothing is scored; voice and typing take the same path.
 
+mod setup;
+
 use std::collections::BTreeSet;
 
 use serde::Serialize;
@@ -234,6 +236,10 @@ fn rule_label(rule: &str) -> &'static str {
         "S4" => "Move + time",
         "S5" => "Number for the open exercise",
         "F1" => "Food list",
+        "G1" => "I have + gear",
+        "A1" => "I can do + number + move",
+        "Y1" => "I train + days",
+        "E1" => "I don't eat + foods",
         "SPLIT" => "One action per part",
         _ => "Rule",
     }
@@ -1722,6 +1728,7 @@ fn rule_food(t: &[String], transcript: &str, ctx: &ParseContext<'_>) -> Option<P
 
 fn single(t: &[String], transcript: &str, ctx: &ParseContext<'_>) -> Option<ParseOutcome> {
     rule_weight(t, transcript)
+        .or_else(|| setup::rule(t, transcript, ctx))
         .or_else(|| rule_money(t, transcript))
         .or_else(|| rule_pantry(t, transcript))
         .or_else(|| rule_shopping(t, transcript))
@@ -1822,6 +1829,17 @@ pub fn is_id_field(field: &str) -> bool {
     )
 }
 
+/// The numbers in a list of objects, less the count 1 that "a" says.
+fn nested_numbers(items: &[Value]) -> Vec<f64> {
+    items
+        .iter()
+        .filter_map(Value::as_object)
+        .flatten()
+        .filter(|(field, value)| !(*field == "count" && **value == json!(1)))
+        .filter_map(|(_, value)| value.as_f64())
+        .collect()
+}
+
 fn digit_runs(text: &str) -> Vec<f64> {
     let mut out = Vec::new();
     let mut current = String::new();
@@ -1860,6 +1878,7 @@ pub fn unsourced_numbers(outcome: &ParseOutcome) -> Vec<String> {
             let (values, in_text_ok) = match value {
                 Value::Number(n) => (n.as_f64().into_iter().collect(), false),
                 Value::String(s) => (digit_runs(s), true),
+                Value::Array(items) => (nested_numbers(items), false),
                 _ => (Vec::new(), false),
             };
             for v in values {

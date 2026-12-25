@@ -645,3 +645,78 @@ fn no_text_breaks_the_invariants() {
         assert_eq!(out.transcript, text.trim());
     }
 }
+
+#[test]
+fn what_the_owner_says_about_themselves() {
+    let world = World::new();
+    let say = |text: &str| world.parse_with(text, None, None, WeightUnit::Lb);
+    let inputs = |text: &str| -> Vec<(&'static str, Value)> {
+        let out = say(text);
+        assert_eq!(out.status, Status::Match, "{text}: {}", out.reason);
+        assert!(
+            unsourced_numbers(&out).is_empty(),
+            "{text}: {:?}",
+            unsourced_numbers(&out)
+        );
+        out.proposals
+            .into_iter()
+            .map(|p| (p.tool, p.input))
+            .collect()
+    };
+
+    assert_eq!(
+        inputs("I have two 35 lb kettlebells"),
+        [(
+            "set_gear",
+            json!({"gear": "kettlebell", "have": true, "weights": [{"weight": 35.0, "unit": "lb", "count": 2}]})
+        )]
+    );
+    assert_eq!(
+        inputs("I have a 16 and a 24 kg kettlebell, a pull-up bar and a yoga mat"),
+        [
+            (
+                "set_gear",
+                json!({"gear": "kettlebell", "have": true, "weights": [
+                    {"weight": 16.0, "unit": "kg", "count": 1},
+                    {"weight": 24.0, "unit": "kg", "count": 1}
+                ]})
+            ),
+            ("set_gear", json!({"gear": "pullUpBar", "have": true})),
+            ("set_gear", json!({"gear": "yogaMat", "have": true})),
+        ]
+    );
+    assert_eq!(
+        inputs("I can do 5 pull-ups in a row"),
+        [("set_training_profile", json!({"pullUps": 5}))]
+    );
+    assert_eq!(
+        inputs("I train Mondays, Wed and Friday"),
+        [(
+            "set_training_profile",
+            json!({"days": ["mon", "wed", "fri"]})
+        )]
+    );
+    assert_eq!(
+        inputs("I don't eat peanuts, dairy or cilantro"),
+        [(
+            "set_avoided_foods",
+            json!({"add": ["peanuts", "milk", "cilantro"]})
+        )]
+    );
+    assert_eq!(say("I can do pull-ups").status, Status::Incomplete);
+    // Two eggs aren't gear, and 35 kettlebells is more likely a weight than a count.
+    for text in [
+        "I have 2 eggs",
+        "I have 35 kettlebells",
+        "I train hard",
+        "I have a 35 lb bench",
+    ] {
+        let out = say(text);
+        assert!(
+            out.proposals
+                .iter()
+                .all(|p| p.tool != "set_gear" && p.tool != "set_training_profile"),
+            "{text}"
+        );
+    }
+}

@@ -37,6 +37,40 @@ export const foodSources = ['packageLabel', 'foodDatabase', 'estimate'] as const
 export const meals = ['breakfast', 'lunch', 'dinner', 'snack'] as const;
 export const blockStates = ['past', 'now', 'next', 'later', 'due'] as const;
 
+export const trainingGoals = ['strength', 'muscleGrowth', 'general', 'endurance'] as const;
+export const experiences = ['beginner', 'intermediate', 'advanced'] as const;
+export const weekdays = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+export const weightUnits = ['lb', 'kg'] as const;
+export const gearKinds = [
+	'kettlebell',
+	'dumbbells',
+	'barbell',
+	'ezBar',
+	'plasticBarbell',
+	'plates',
+	'weightedVest',
+	'bands',
+	'bench',
+	'sturdyChair',
+	'pullUpBar',
+	'squatRack',
+	'cableStation',
+	'machine',
+	'yogaMat',
+	'medicineBall',
+	'exerciseBall',
+	'foamRoll'
+] as const;
+export const bodyAreas = [
+	'lowerBack',
+	'shoulder',
+	'knee',
+	'wristElbow',
+	'hipAnkle',
+	'neck'
+] as const;
+export const cares = ['modify', 'avoidLoading', 'none'] as const;
+
 const RequestId = Schema.String.check(Schema.isUUID()).annotate({
 	description:
 		'A UUID for this write. Repeating it never duplicates the write. Generated when omitted.'
@@ -56,6 +90,10 @@ const Amount = (description: string) =>
 
 /** What the owner reads when their RPE isn't on the scale; the same words as coach-core's. */
 const rpeMessage = 'Enter an RPE from 1 to 10 in half steps, or leave it blank.';
+
+const InARow = Schema.NullOr(
+	Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 500 }))
+).annotate({ description: 'In a row. 0 is not one yet; null is not sure.' });
 
 /** What was paid (cents); `amount`/`unit` default to the quantity and unit added. */
 const PricePaid = {
@@ -128,6 +166,37 @@ export const AgendaOutput = Schema.Struct({
 		})
 	).check(Schema.isMaxLength(20)),
 	failedSources: Schema.Array(Schema.String)
+});
+
+export const SetupOutput = Schema.Struct({
+	ok: Schema.Literal(true),
+	goal: Schema.NullOr(Schema.String),
+	loseFat: Schema.NullOr(Schema.Boolean),
+	targetWeightLb: Schema.NullOr(Schema.Number),
+	targetDate: Schema.NullOr(Schema.String),
+	days: Schema.Array(Schema.String),
+	daysPerWeek: Schema.NullOr(Schema.Number),
+	sessionMinutes: Schema.NullOr(Schema.Number),
+	experience: Schema.NullOr(Schema.String),
+	pullUps: Schema.NullOr(Schema.Number),
+	pushUps: Schema.NullOr(Schema.Number),
+	places: Schema.Array(
+		Schema.Struct({
+			name: Schema.String,
+			gear: Schema.Array(Schema.String),
+			weights: Schema.Array(
+				Schema.Struct({
+					gear: Schema.String,
+					weight: Schema.Number,
+					unit: Schema.String,
+					count: Schema.NullOr(Schema.Number)
+				})
+			)
+		})
+	),
+	limits: Schema.Array(Schema.Struct({ area: Schema.String, care: Schema.String })),
+	avoidedFoods: Schema.Array(Schema.String),
+	open: Schema.Array(Schema.String)
 });
 
 export const SuggestOutput = Schema.Struct({
@@ -302,6 +371,127 @@ export const actions = {
 				description: 'Pounds, one decimal.'
 			}),
 			note: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	get_setup: action({
+		name: 'get_setup',
+		title: 'Read the setup',
+		description:
+			'Reads what the app knows about the owner: goal, days, session length, strength now, places with their gear and weights, limits and foods to leave out. Null is unknown, never zero. open lists the questions nobody has answered.',
+		tier: 'read',
+		input: Schema.Record(Schema.String, Schema.Never),
+		output: SetupOutput
+	}),
+	set_training_profile: action({
+		name: 'set_training_profile',
+		title: 'Change the training profile',
+		description:
+			"Saves the owner's own answers: goal, losing fat, target weight and date, training days, session length, experience, and how many pull-ups or push-ups in a row. Give only what the owner said. Null means unknown or not sure.",
+		tier: 'log',
+		input: Schema.Struct({
+			goal: Schema.optionalKey(Schema.Literals(trainingGoals)),
+			loseFat: Schema.optionalKey(Schema.Boolean),
+			targetWeightLb: Schema.optionalKey(
+				Schema.NullOr(Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 1500 })))
+			),
+			targetDate: Schema.optionalKey(Schema.NullOr(Day)),
+			days: Schema.optionalKey(
+				Schema.Array(Schema.Literals(weekdays))
+					.check(Schema.isMaxLength(7))
+					.annotate({ description: 'The days they train. Empty when they vary.' })
+			),
+			daysPerWeek: Schema.optionalKey(
+				Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 7 })))
+			),
+			sessionMinutes: Schema.optionalKey(
+				Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 10, maximum: 180 })))
+			),
+			experience: Schema.optionalKey(Schema.NullOr(Schema.Literals(experiences))),
+			pullUps: Schema.optionalKey(InARow),
+			pushUps: Schema.optionalKey(InARow),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	set_gear: action({
+		name: 'set_gear',
+		title: 'Change the gear at a place',
+		description:
+			"Says gear is at a place (have: true) or isn't, and what it weighs. weights adds or changes the sizes given and keeps the others; count 0 takes one off. Leave place out for the usual one. Never guess a weight.",
+		tier: 'log',
+		input: Schema.Struct({
+			place: Schema.optionalKey(Text(60, "The place's name.")),
+			gear: Schema.Literals(gearKinds),
+			have: Schema.optionalKey(Schema.Boolean),
+			weights: Schema.optionalKey(
+				Schema.Array(
+					Schema.Struct({
+						weight: Schema.Finite.check(Schema.isBetween({ minimum: 0.5, maximum: 300 })),
+						unit: Schema.Literals(weightUnits),
+						count: Schema.optionalKey(
+							Schema.NullOr(
+								Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 40 }))
+							).annotate({
+								description: 'Single pieces, so a pair is 2. Null when unknown.'
+							})
+						)
+					})
+				).check(Schema.isMaxLength(60))
+			),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	set_body_limit: action({
+		name: 'set_body_limit',
+		title: 'Change a body limit',
+		description:
+			"Notes an area the plan should be careful with: modify goes lighter, avoidLoading leaves out exercises that load it, none ends it. The note is kept in the owner's words. This is not medical advice.",
+		tier: 'log',
+		input: Schema.Struct({
+			area: Schema.Literals(bodyAreas),
+			care: Schema.Literals(cares),
+			note: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	set_exercise_target: action({
+		name: 'set_exercise_target',
+		title: 'Set an exercise target',
+		description:
+			'Sets what to reach on one exercise: reps in a row, a weight with reps, or seconds, and optionally by when. Without a number it is just something to get better at. remove: true ends it.',
+		tier: 'log',
+		input: Schema.Struct({
+			exerciseId: Id('An exercise id, e.g. pullups.'),
+			reps: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
+			weight: Schema.optionalKey(
+				Schema.Finite.check(Schema.isBetween({ minimum: 0.5, maximum: 2000 }))
+			),
+			unit: Schema.optionalKey(Schema.Literals(weightUnits)),
+			seconds: Schema.optionalKey(
+				Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3600 }))
+			),
+			by: Schema.optionalKey(Day),
+			remove: Schema.optionalKey(Schema.Boolean),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	set_avoided_foods: action({
+		name: 'set_avoided_foods',
+		title: 'Change foods to leave out',
+		description:
+			'Adds or removes foods that recipe suggestions leave out. Groups go by id: peanuts, treeNuts, milk, eggs, fish, shellfish, gluten, soy, sesame, meat, pork, beef, alcohol. Anything else is a food by name.',
+		tier: 'log',
+		input: Schema.Struct({
+			add: Schema.optionalKey(
+				Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(40))).check(
+					Schema.isMaxLength(40)
+				)
+			),
+			remove: Schema.optionalKey(
+				Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(40))).check(
+					Schema.isMaxLength(40)
+				)
+			),
 			requestId: Schema.optionalKey(RequestId)
 		})
 	}),

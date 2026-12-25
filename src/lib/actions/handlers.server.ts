@@ -64,6 +64,19 @@ import {
 } from '#lib/server/plan.js';
 import { amountText } from '#lib/kitchen/amounts.js';
 import { suggest } from '#lib/server/recipes.js';
+import {
+	describeSetup,
+	setAvoidedFoods,
+	setGear,
+	setLimit,
+	setProfile,
+	setTarget,
+	type FoodsInput,
+	type GearInput,
+	type LimitInput,
+	type ProfileInput,
+	type TargetInput
+} from '#lib/server/setup-actions.js';
 import { actions, careerStages, decodeInput, type ActionName } from './catalog.js';
 
 /** A string an agent will read, cut to `max` characters. */
@@ -132,6 +145,19 @@ const setFields = (input: SetInput): SetFields => ({
 	...(input.side ? { side: input.side } : {}),
 	rpe: num(input.rpe)
 });
+
+/** What a change to the setup answers, with the way back. */
+const setupChange = <Tool extends string, Before extends object, E, R>(
+	tool: Tool,
+	change: Effect.Effect<{ message: string; before: Before }, E, R>,
+	href: string
+) =>
+	Effect.map(change, ({ message, before }) => ({
+		ok: true as const,
+		message: clip(message),
+		href,
+		undo: { tool, input: { ...before }, label: 'Undo' }
+	}));
 
 const handlers = {
 	get_today_agenda: () =>
@@ -240,6 +266,25 @@ const handlers = {
 				undo: { tool: 'remove_body_weight', input: { id: logged.id }, label: 'Undo' }
 			})
 		),
+
+	get_setup: () => Effect.map(describeSetup, (setup) => ({ ok: true as const, ...setup })),
+
+	set_training_profile: (input: ProfileInput) =>
+		setupChange('set_training_profile', setProfile(input), '/more/setup'),
+
+	set_gear: (input: GearInput) =>
+		Effect.flatMap(setGear(input), (saved) =>
+			setupChange('set_gear', Effect.succeed(saved), saved.href)
+		),
+
+	set_body_limit: (input: LimitInput) =>
+		setupChange('set_body_limit', setLimit(input), '/train/plan/limits'),
+
+	set_exercise_target: (input: TargetInput) =>
+		setupChange('set_exercise_target', setTarget(input), '/goals/exercises'),
+
+	set_avoided_foods: (input: FoodsInput) =>
+		setupChange('set_avoided_foods', setAvoidedFoods(input), '/goals/foods'),
 
 	log_food: (input: {
 		day?: string;

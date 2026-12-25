@@ -42,6 +42,42 @@ pub const CATEGORY_KINDS: &[&str] = &["category", "ready-to-assign"];
 pub const USDA_SOURCES: &[&str] = &["fdcFoundation", "fdcSrLegacy"];
 pub const BLOCK_STATES: &[&str] = &["past", "now", "next", "later", "due"];
 
+pub const TRAINING_GOALS: &[&str] = &["strength", "muscleGrowth", "general", "endurance"];
+pub const EXPERIENCES: &[&str] = &["beginner", "intermediate", "advanced"];
+pub const WEEKDAYS: &[&str] = &["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+pub const WEIGHT_UNITS: &[&str] = &["lb", "kg"];
+/// What a place can have, as in `ExerciseEquipment`, and plates, which only have weights.
+pub const GEAR_KINDS: &[&str] = &[
+    "kettlebell",
+    "dumbbells",
+    "barbell",
+    "ezBar",
+    "plasticBarbell",
+    "plates",
+    "weightedVest",
+    "bands",
+    "bench",
+    "sturdyChair",
+    "pullUpBar",
+    "squatRack",
+    "cableStation",
+    "machine",
+    "yogaMat",
+    "medicineBall",
+    "exerciseBall",
+    "foamRoll",
+];
+pub const BODY_AREAS: &[&str] = &[
+    "lowerBack",
+    "shoulder",
+    "knee",
+    "wristElbow",
+    "hipAnkle",
+    "neck",
+];
+pub const CARES: &[&str] = &["modify", "avoidLoading", "none"];
+const IN_A_ROW: &str = "In a row. 0 is not one yet; null is not sure.";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Tier {
@@ -191,6 +227,55 @@ fn agenda_output() -> Ty {
             ),
         ),
         req("failedSources", array(string(), None)),
+    ])
+}
+
+fn setup_output() -> Ty {
+    let number_or_unknown = || nullable(any_number());
+    let text_or_unknown = || nullable(string());
+    object(vec![
+        req("ok", Ty::True),
+        req("goal", text_or_unknown()),
+        req("loseFat", nullable(Ty::Boolean)),
+        req("targetWeightLb", number_or_unknown()),
+        req("targetDate", text_or_unknown()),
+        req("days", array(string(), None)),
+        req("daysPerWeek", number_or_unknown()),
+        req("sessionMinutes", number_or_unknown()),
+        req("experience", text_or_unknown()),
+        req("pullUps", number_or_unknown()),
+        req("pushUps", number_or_unknown()),
+        req(
+            "places",
+            array(
+                object(vec![
+                    req("name", string()),
+                    req("gear", array(string(), None)),
+                    req(
+                        "weights",
+                        array(
+                            object(vec![
+                                req("gear", string()),
+                                req("weight", any_number()),
+                                req("unit", string()),
+                                req("count", number_or_unknown()),
+                            ]),
+                            None,
+                        ),
+                    ),
+                ]),
+                None,
+            ),
+        ),
+        req(
+            "limits",
+            array(
+                object(vec![req("area", string()), req("care", string())]),
+                None,
+            ),
+        ),
+        req("avoidedFoods", array(string(), None)),
+        req("open", array(string(), None)),
     ])
 }
 
@@ -376,6 +461,119 @@ fn build() -> Vec<ActionSpec> {
             object(vec![
                 req("weightLb", number(1.0, 1500.0)).describe("Pounds, one decimal."),
                 opt("note", max_text(200)),
+                request_id(),
+            ]),
+        ),
+        ActionSpec {
+            output: setup_output(),
+            ..spec(
+            "get_setup",
+            "Read the setup",
+            "Reads what the app knows about the owner: goal, days, session length, strength now, places with their gear and weights, limits and foods to leave out. Null is unknown, never zero. open lists the questions nobody has answered.",
+                Read,
+                Agents,
+                &[
+                    call("GET", "/v1/fitness/plan"),
+                    call("GET", "/v1/goals"),
+                    call("GET", "/v1/setup"),
+                ],
+                object(vec![]),
+            )
+        },
+        spec(
+            "set_training_profile",
+            "Change the training profile",
+            "Saves the owner's own answers: goal, losing fat, target weight and date, training days, session length, experience, and how many pull-ups or push-ups in a row. Give only what the owner said. Null means unknown or not sure.",
+            Log,
+            Agents,
+            &[
+                call("PUT", "/v1/fitness/plan"),
+                call("POST", "/v1/setup/marks"),
+                call("PUT", "/v1/goals"),
+            ],
+            object(vec![
+                opt("goal", Ty::Enum(TRAINING_GOALS)),
+                opt("loseFat", Ty::Boolean),
+                opt("targetWeightLb", nullable(number(1.0, 1500.0))),
+                opt("targetDate", nullable(day())),
+                opt("days", array(Ty::Enum(WEEKDAYS), Some(7)))
+                    .describe("The days they train. Empty when they vary."),
+                opt("daysPerWeek", nullable(int(1, 7))),
+                opt("sessionMinutes", nullable(int(10, 180))),
+                opt("experience", nullable(Ty::Enum(EXPERIENCES))),
+                opt("pullUps", nullable(int(0, 500))).describe(IN_A_ROW),
+                opt("pushUps", nullable(int(0, 500))).describe(IN_A_ROW),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "set_gear",
+            "Change the gear at a place",
+            "Says gear is at a place (have: true) or isn't, and what it weighs. weights adds or changes the sizes given and keeps the others; count 0 takes one off. Leave place out for the usual one. Never guess a weight.",
+            Log,
+            Agents,
+            &[call("PUT", "/v1/fitness/plan")],
+            object(vec![
+                opt("place", text(1, 60)).describe("The place's name."),
+                req("gear", Ty::Enum(GEAR_KINDS)),
+                opt("have", Ty::Boolean),
+                opt(
+                    "weights",
+                    array(
+                        object(vec![
+                            req("weight", number(0.5, 300.0)),
+                            req("unit", Ty::Enum(WEIGHT_UNITS)),
+                            opt("count", nullable(int(0, 40)))
+                                .describe("Single pieces, so a pair is 2. Null when unknown."),
+                        ]),
+                        Some(60),
+                    ),
+                ),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "set_body_limit",
+            "Change a body limit",
+            "Notes an area the plan should be careful with: modify goes lighter, avoidLoading leaves out exercises that load it, none ends it. The note is kept in the owner's words. This is not medical advice.",
+            Log,
+            Agents,
+            &[call("PUT", "/v1/fitness/plan")],
+            object(vec![
+                req("area", Ty::Enum(BODY_AREAS)),
+                req("care", Ty::Enum(CARES)),
+                opt("note", max_text(200)),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "set_exercise_target",
+            "Set an exercise target",
+            "Sets what to reach on one exercise: reps in a row, a weight with reps, or seconds, and optionally by when. Without a number it is just something to get better at. remove: true ends it.",
+            Log,
+            Agents,
+            &[call("PUT", "/v1/fitness/plan")],
+            object(vec![
+                id_field("exerciseId", "An exercise id, e.g. pullups."),
+                opt("reps", int(1, 500)),
+                opt("weight", number(0.5, 2000.0)),
+                opt("unit", Ty::Enum(WEIGHT_UNITS)),
+                opt("seconds", int(1, 3600)),
+                opt("by", day()).describe("A date, YYYY-MM-DD."),
+                opt("remove", Ty::Boolean),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "set_avoided_foods",
+            "Change foods to leave out",
+            "Adds or removes foods that recipe suggestions leave out. Groups go by id: peanuts, treeNuts, milk, eggs, fish, shellfish, gluten, soy, sesame, meat, pork, beef, alcohol. Anything else is a food by name.",
+            Log,
+            Agents,
+            &[call("PUT", "/v1/goals")],
+            object(vec![
+                opt("add", array(text(1, 40), Some(40))),
+                opt("remove", array(text(1, 40), Some(40))),
                 request_id(),
             ]),
         ),

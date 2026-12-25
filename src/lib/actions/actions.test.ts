@@ -33,6 +33,10 @@ import {
 } from './catalog.js';
 import { createExecutor, type ActionReply, type ExecutorDeps } from './executor.js';
 import { invokeAction } from './handlers.server.js';
+import exerciseFixture from '../../../crates/coach-server/tests/fixtures/contracts/fitness-exercise.json';
+import planFixture from '../../../crates/coach-server/tests/fixtures/contracts/fitness-plan.json';
+import goalFixture from '../../../crates/coach-server/tests/fixtures/contracts/goals.json';
+import setupFixture from '../../../crates/coach-server/tests/fixtures/contracts/setup.json';
 
 const uuid = '6f2b7d4e-1c2a-4b8e-9f00-aa11bb22cc33';
 
@@ -64,6 +68,28 @@ const samples: Record<
 		path: /^\/v1\/body\/weight$/,
 		body: ['requestId', 'weightLb', 'source']
 	},
+	get_setup: { input: {}, method: 'GET', path: /^\/v1\/setup$/ },
+	set_training_profile: {
+		input: { days: ['mon', 'thu'], pullUps: null },
+		method: 'PUT',
+		path: /^\/v1\/fitness\/plan$/
+	},
+	set_gear: {
+		input: { gear: 'kettlebell', weights: [{ weight: 35, unit: 'lb', count: 2 }] },
+		method: 'PUT',
+		path: /^\/v1\/fitness\/plan$/
+	},
+	set_body_limit: {
+		input: { area: 'knee', care: 'modify' },
+		method: 'PUT',
+		path: /^\/v1\/fitness\/plan$/
+	},
+	set_exercise_target: {
+		input: { exerciseId: 'pullups', reps: 10, by: '2027-06-01' },
+		method: 'PUT',
+		path: /^\/v1\/fitness\/plan$/
+	},
+	set_avoided_foods: { input: { add: ['peanuts'] }, method: 'PUT', path: /^\/v1\/goals$/ },
 	log_food: {
 		input: {
 			day: '2026-12-10',
@@ -446,10 +472,15 @@ const session = {
 const answer = (seen: Seen) => {
 	const path = new URL(seen.url).pathname;
 	if (path === '/v1/schedule/day') return json(agenda);
+	if (path === '/v1/fitness/plan' && seen.method === 'GET') return json(planFixture);
+	if (path === '/v1/goals' && seen.method === 'GET') return json(goalFixture);
+	if (path === '/v1/setup' || path === '/v1/setup/marks') return json(setupFixture);
+	if (path.startsWith('/v1/fitness/exercises/')) return json(exerciseFixture);
 	if (path === '/v1/recipes/suggest')
 		return json({
 			day: '2026-12-10',
 			meal: 'dinner',
+			leftOut: 0,
 			total: 0,
 			limit: 3,
 			offset: 0,
@@ -597,6 +628,7 @@ describe('action JSON Schemas', () => {
 			'add_shopping_item',
 			'complete_recipe_cook',
 			'eat_leftovers',
+			'get_setup',
 			'get_shopping_list',
 			'get_today_agenda',
 			'list_pantry',
@@ -604,7 +636,12 @@ describe('action JSON Schemas', () => {
 			'log_food',
 			'log_training_set',
 			'mark_schedule_block_done',
+			'set_avoided_foods',
+			'set_body_limit',
+			'set_exercise_target',
+			'set_gear',
 			'set_pantry_amount',
+			'set_training_profile',
 			'suggest_recipes',
 			'tick_shopping_item',
 			'use_pantry_item'
@@ -649,6 +686,32 @@ describe('actions match the API contracts', () => {
 				assert.strictEqual(decoded._tag, 'Success');
 			})
 		);
+
+	it.effect('undoing a setup change sends what was there before', () =>
+		Effect.gen(function* () {
+			const api = fakeCoachApi(answer);
+			const run = (name: string, input: unknown) =>
+				Effect.provide(invokeAction(name, input), api.layer);
+			const place = planFixture.locations.find((l) => l.isDefault)!;
+			const missing = ['kettlebell', 'medicineBall'].find(
+				(g) => !(place.equipment as string[]).includes(g)
+			)!;
+			const added = yield* run('set_gear', { gear: missing });
+			assert.deepStrictEqual(added.undo?.input, { place: place.id, gear: missing, have: false });
+			const sent = api.seen.at(-1)!.body as typeof planFixture;
+			assert.include(sent.locations.find((l) => l.isDefault)!.equipment, missing);
+
+			const foods = yield* run('set_avoided_foods', { add: ['Okra', 'soy'], remove: ['peanuts'] });
+			assert.deepStrictEqual(foods.undo?.input, { add: ['peanuts'], remove: ['soy'] });
+
+			const profile = yield* run('set_training_profile', { sessionMinutes: 20 });
+			assert.deepStrictEqual(profile.undo?.input, { sessionMinutes: planFixture.sessionMinutes });
+			assert.strictEqual(
+				(yield* Effect.flip(run('set_training_profile', {}))).message,
+				'Say what to change.'
+			);
+		})
+	);
 
 	it.effect("get_today_agenda's output is a projection of the API's Agenda", () =>
 		Effect.gen(function* () {

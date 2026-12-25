@@ -505,6 +505,791 @@
     },
     {
       "annotations": {
+        "consequentialHint": false,
+        "readOnlyHint": true,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "GET",
+          "path": "/v1/fitness/plan"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/goals"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/setup"
+        }
+      ],
+      "description": "Reads what the app knows about the owner: goal, days, session length, strength now, places with their gear and weights, limits and foods to leave out. Null is unknown, never zero. open lists the questions nobody has answered.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "get_setup",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "avoidedFoods": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "days": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "daysPerWeek": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "experience": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "limits": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "area": {
+                  "type": "string"
+                },
+                "care": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "area",
+                "care"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "loseFat": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ok": {
+            "const": true
+          },
+          "open": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "places": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "gear": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "weights": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "count": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "gear": {
+                        "type": "string"
+                      },
+                      "unit": {
+                        "type": "string"
+                      },
+                      "weight": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "gear",
+                      "weight",
+                      "unit",
+                      "count"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name",
+                "gear",
+                "weights"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "pullUps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pushUps": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sessionMinutes": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetDate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetWeightLb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "goal",
+          "loseFat",
+          "targetWeightLb",
+          "targetDate",
+          "days",
+          "daysPerWeek",
+          "sessionMinutes",
+          "experience",
+          "pullUps",
+          "pushUps",
+          "places",
+          "limits",
+          "avoidedFoods",
+          "open"
+        ],
+        "type": "object"
+      },
+      "requestId": "none",
+      "route": null,
+      "tier": 1,
+      "tierName": "read",
+      "title": "Read the setup"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "PUT",
+          "path": "/v1/fitness/plan"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/setup/marks"
+        },
+        {
+          "method": "PUT",
+          "path": "/v1/goals"
+        }
+      ],
+      "description": "Saves the owner's own answers: goal, losing fat, target weight and date, training days, session length, experience, and how many pull-ups or push-ups in a row. Give only what the owner said. Null means unknown or not sure.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "days": {
+            "description": "The days they train. Empty when they vary.",
+            "items": {
+              "enum": [
+                "mon",
+                "tue",
+                "wed",
+                "thu",
+                "fri",
+                "sat",
+                "sun"
+              ],
+              "type": "string"
+            },
+            "maxItems": 7,
+            "type": "array"
+          },
+          "daysPerWeek": {
+            "anyOf": [
+              {
+                "maximum": 7,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "experience": {
+            "anyOf": [
+              {
+                "enum": [
+                  "beginner",
+                  "intermediate",
+                  "advanced"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "goal": {
+            "enum": [
+              "strength",
+              "muscleGrowth",
+              "general",
+              "endurance"
+            ],
+            "type": "string"
+          },
+          "loseFat": {
+            "type": "boolean"
+          },
+          "pullUps": {
+            "anyOf": [
+              {
+                "maximum": 500,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "In a row. 0 is not one yet; null is not sure."
+          },
+          "pushUps": {
+            "anyOf": [
+              {
+                "maximum": 500,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "In a row. 0 is not one yet; null is not sure."
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "sessionMinutes": {
+            "anyOf": [
+              {
+                "maximum": 180,
+                "minimum": 10,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetDate": {
+            "anyOf": [
+              {
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetWeightLb": {
+            "anyOf": [
+              {
+                "maximum": 1500.0,
+                "minimum": 1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "set_training_profile",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Change the training profile"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "PUT",
+          "path": "/v1/fitness/plan"
+        }
+      ],
+      "description": "Says gear is at a place (have: true) or isn't, and what it weighs. weights adds or changes the sizes given and keeps the others; count 0 takes one off. Leave place out for the usual one. Never guess a weight.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "gear": {
+            "enum": [
+              "kettlebell",
+              "dumbbells",
+              "barbell",
+              "ezBar",
+              "plasticBarbell",
+              "plates",
+              "weightedVest",
+              "bands",
+              "bench",
+              "sturdyChair",
+              "pullUpBar",
+              "squatRack",
+              "cableStation",
+              "machine",
+              "yogaMat",
+              "medicineBall",
+              "exerciseBall",
+              "foamRoll"
+            ],
+            "type": "string"
+          },
+          "have": {
+            "type": "boolean"
+          },
+          "place": {
+            "description": "The place's name.",
+            "maxLength": 60,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "weights": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "count": {
+                  "anyOf": [
+                    {
+                      "maximum": 40,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Single pieces, so a pair is 2. Null when unknown."
+                },
+                "unit": {
+                  "enum": [
+                    "lb",
+                    "kg"
+                  ],
+                  "type": "string"
+                },
+                "weight": {
+                  "maximum": 300.0,
+                  "minimum": 0.5,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "weight",
+                "unit"
+              ],
+              "type": "object"
+            },
+            "maxItems": 60,
+            "type": "array"
+          }
+        },
+        "required": [
+          "gear"
+        ],
+        "type": "object"
+      },
+      "name": "set_gear",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Change the gear at a place"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "PUT",
+          "path": "/v1/fitness/plan"
+        }
+      ],
+      "description": "Notes an area the plan should be careful with: modify goes lighter, avoidLoading leaves out exercises that load it, none ends it. The note is kept in the owner's words. This is not medical advice.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "area": {
+            "enum": [
+              "lowerBack",
+              "shoulder",
+              "knee",
+              "wristElbow",
+              "hipAnkle",
+              "neck"
+            ],
+            "type": "string"
+          },
+          "care": {
+            "enum": [
+              "modify",
+              "avoidLoading",
+              "none"
+            ],
+            "type": "string"
+          },
+          "note": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "area",
+          "care"
+        ],
+        "type": "object"
+      },
+      "name": "set_body_limit",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Change a body limit"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "PUT",
+          "path": "/v1/fitness/plan"
+        }
+      ],
+      "description": "Sets what to reach on one exercise: reps in a row, a weight with reps, or seconds, and optionally by when. Without a number it is just something to get better at. remove: true ends it.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "by": {
+            "description": "A date, YYYY-MM-DD.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "exerciseId": {
+            "description": "An exercise id, e.g. pullups.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "remove": {
+            "type": "boolean"
+          },
+          "reps": {
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "seconds": {
+            "maximum": 3600,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "unit": {
+            "enum": [
+              "lb",
+              "kg"
+            ],
+            "type": "string"
+          },
+          "weight": {
+            "maximum": 2000.0,
+            "minimum": 0.5,
+            "type": "number"
+          }
+        },
+        "required": [
+          "exerciseId"
+        ],
+        "type": "object"
+      },
+      "name": "set_exercise_target",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Set an exercise target"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "PUT",
+          "path": "/v1/goals"
+        }
+      ],
+      "description": "Adds or removes foods that recipe suggestions leave out. Groups go by id: peanuts, treeNuts, milk, eggs, fish, shellfish, gluten, soy, sesame, meat, pork, beef, alcohol. Anything else is a food by name.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "add": {
+            "items": {
+              "maxLength": 40,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 40,
+            "type": "array"
+          },
+          "remove": {
+            "items": {
+              "maxLength": 40,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 40,
+            "type": "array"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "set_avoided_foods",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Change foods to leave out"
+    },
+    {
+      "annotations": {
         "consequentialHint": true,
         "readOnlyHint": false,
         "untrustedContentHint": false
