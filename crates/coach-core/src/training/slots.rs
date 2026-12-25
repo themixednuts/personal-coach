@@ -70,7 +70,7 @@ const FOREARMS: Slot = accessory(&[MuscleArea::Forearm]);
 /// 2021, <https://pmc.ncbi.nlm.nih.gov/articles/PMC8449772/>).
 pub const FULL_BODY: &[&[Slot]] = &[
     &[
-        SQUAT, PRESS, PULL_UP, HINGE, CORE, OVERHEAD, ROW, LUNGE, TRICEPS, BICEPS, CALVES,
+        SQUAT, PRESS, PULL_UP, HINGE, CORE, ROW, OVERHEAD, LUNGE, TRICEPS, BICEPS, CALVES,
     ],
     &[
         HINGE,

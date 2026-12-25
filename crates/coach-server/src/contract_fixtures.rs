@@ -913,6 +913,9 @@ async fn training(world: &World) {
     world
         .keep("fitness-today.json", 200, "/v1/fitness/plan/today")
         .await;
+    world
+        .keep("fitness-progress.json", 200, "/v1/fitness/plan/progress")
+        .await;
     let second = world
         .send(
             "POST",

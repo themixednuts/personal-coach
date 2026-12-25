@@ -39,7 +39,9 @@ pub mod generate;
 pub mod history;
 mod pick;
 pub mod progress;
+pub mod signals;
 pub mod slots;
+pub mod trend;
 pub mod volume;
 
 pub use generate::generate;
@@ -47,6 +49,7 @@ pub use generate::generate;
 use aim::{Aim, Change};
 use facts::Facts;
 use history::{Easier, History, Version};
+use signals::Signals;
 use slots::Slot;
 
 pub const POLICY: &str = "training-context";
@@ -1011,19 +1014,7 @@ pub struct Today<'a> {
     pub location: Option<&'a str>,
     pub minutes: Option<u16>,
     pub focus: Option<DayType>,
-    /// The owner wants a lighter day.
-    pub easier: bool,
     pub signals: Signals,
-}
-
-/// What other parts of the app know about the last days. All of it may be unknown, and it only
-/// ever leads to a suggestion.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Signals {
-    /// Nights in a row, up to last night, shorter than the owner's usual.
-    pub short_nights: Option<u8>,
-    /// Minutes of running, cycling and the like yesterday.
-    pub leg_cardio_minutes: Option<u16>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -1074,10 +1065,9 @@ pub struct GeneratedWorkout {
     pub variant: u8,
     pub easier: Option<Easier>,
     pub exercises: Vec<PlannedExercise>,
-    /// What is different because of the log, refused changes too.
+    /// What is different because of the log, also after a no, and what the owner is asked or
+    /// told once.
     pub changes: Vec<Change>,
-    /// Something to consider. Nothing changes unless the owner takes it.
-    pub suggestion: Option<String>,
     /// Muscles nothing here trains directly.
     pub gaps: Vec<Gap>,
     pub rationale: Rationale,
@@ -1263,7 +1253,7 @@ mod tests {
     const I: Option<Mechanic> = Some(Mechanic::Isolation);
     const B: Level = Level::Beginner;
 
-    fn library() -> Vec<Exercise> {
+    pub(super) fn library() -> Vec<Exercise> {
         let squat = ex(
             "barbell-squat",
             &[A::Quadriceps],

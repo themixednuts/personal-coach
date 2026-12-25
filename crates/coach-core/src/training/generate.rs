@@ -30,6 +30,16 @@ pub const MAIN_AREAS: [MuscleArea; 11] = [
     MuscleArea::Abs,
 ];
 
+/// The muscles the big movements are for, which every week should cover.
+const BIG_AREAS: [MuscleArea; 6] = [
+    MuscleArea::Chest,
+    MuscleArea::UpperBack,
+    MuscleArea::FrontDeltoids,
+    MuscleArea::Quadriceps,
+    MuscleArea::Hamstring,
+    MuscleArea::Gluteal,
+];
+
 fn most_exercises(minutes: u16) -> usize {
     MOST_EXERCISES
         .into_iter()
@@ -71,12 +81,9 @@ fn falling(history: &History) -> usize {
     history.ids().filter(falls).count()
 }
 
-/// Whether today is lighter, and the change that says so. An easier week starts when two
-/// exercises are falling, lasts 7 days, and doesn't start again for four weeks.
-fn easier(history: &History, asked: bool) -> (Option<Easier>, Option<Change>) {
-    if asked {
-        return (Some(Easier::Today), None);
-    }
+/// An easier week starts when two exercises are falling, lasts 7 days, and doesn't start again
+/// for four weeks.
+fn easier_week(history: &History) -> Option<Change> {
     let started = history
         .sessions()
         .iter()
@@ -90,33 +97,31 @@ fn easier(history: &History, asked: bool) -> (Option<Easier>, Option<Change>) {
         None if worse >= 2 => format!(
             "Easier week: {worse} exercises got worse two sessions in a row, so fewer sets for 7 days."
         ),
-        _ => return (None, None),
+        _ => return None,
     };
     let key = format!("easier:{}", history.now.as_second() / 86_400 / HABIT_DAYS);
-    let refused = history.refused(&key);
-    let change = Change {
+    Some(Change::new(
+        history,
         key,
-        kind: ChangeKind::EasierWeek,
-        exercise_id: None,
+        ChangeKind::EasierWeek,
+        None,
         text,
-        refused,
-    };
-    ((!refused).then_some(Easier::Week), Some(change))
+    ))
 }
 
 /// A lighter session after a break, until the owner says no.
 fn after_break(history: &History) -> Option<Change> {
     let gone = history.break_days()?;
-    let key = history.break_key();
-    Some(Change {
-        refused: history.refused(&key),
-        key,
-        kind: ChangeKind::AfterBreak,
-        exercise_id: None,
-        text: format!(
-            "You last trained {gone} days ago, so today is lighter. What you missed isn't added."
-        ),
-    })
+    let text = format!(
+        "You last trained {gone} days ago, so today is lighter. What you missed isn't added."
+    );
+    Some(Change::new(
+        history,
+        history.break_key(),
+        ChangeKind::AfterBreak,
+        None,
+        text,
+    ))
 }
 
 /// The days to plan for: fewer than chosen when fewer were trained lately.
@@ -128,21 +133,15 @@ fn days_used(plan: &TrainingPlan, history: &History) -> (u8, Option<Change>) {
         return (chosen, None);
     };
     let key = format!("days:{chosen}:{trained}");
-    let refused = history.refused(&key);
     let often = match trained {
         1 => "once".to_owned(),
         times => format!("{times} times"),
     };
-    let change = Change {
-        key,
-        kind: ChangeKind::FewerDays,
-        exercise_id: None,
-        text: format!(
-            "You trained about {often} a week in the last 4 weeks, so sessions are planned for that instead of {chosen}."
-        ),
-        refused,
-    };
-    (if refused { chosen } else { trained }, Some(change))
+    let text = format!(
+        "You trained about {often} a week in the last 4 weeks, so sessions are planned for that instead of {chosen}."
+    );
+    let change = Change::new(history, key, ChangeKind::FewerDays, None, text);
+    (if change.applied { trained } else { chosen }, Some(change))
 }
 
 /// One note for everything today that a heavier weight would help, named by the heaviest one
@@ -167,33 +166,127 @@ fn heavier_gear(
         if bells { "kettlebell" } else { "weight" }
     );
     let names: Vec<&str> = outgrown.iter().map(|one| one.name.as_str()).collect();
-    Some(Change {
-        refused: history.refused(&key),
-        key,
-        kind: ChangeKind::Gear,
-        exercise_id: None,
-        text: format!(
-            "A {} over {} would help now: {} can't get much harder without one.",
-            if bells { "kettlebell" } else { "weight" },
-            aim::load_text(load, context.units),
-            names.join(" and ")
-        ),
-    })
+    let text = format!(
+        "A {} over {} would help now: {} can't get much harder without one.",
+        if bells { "kettlebell" } else { "weight" },
+        aim::load_text(load, context.units),
+        list(&names)
+    );
+    Some(Change::new(history, key, ChangeKind::Gear, None, text)).filter(|note| !note.answered)
 }
 
-fn suggestion(signals: Signals, day_type: DayType) -> Option<String> {
-    if let Some(nights) = signals.short_nights.filter(|nights| *nights >= 3) {
-        return Some(format!(
-            "You slept under your usual for {nights} nights. Do one set less?"
-        ));
+/// "a, b and c".
+fn list(names: &[&str]) -> String {
+    match names {
+        [before @ .., last] if !before.is_empty() => format!("{} and {last}", before.join(", ")),
+        _ => names.concat(),
     }
+}
+
+/// The question whether to do less today. A no holds for that run of short nights, or that day.
+fn less_today(signals: Signals, day_type: DayType, history: &History) -> Option<Change> {
+    let hours = |minutes: u32| format!("{} h {} min", minutes / 60, minutes % 60);
     let legs = matches!(day_type, DayType::FullBody | DayType::Lower | DayType::Legs);
-    let minutes = signals
-        .leg_cardio_minutes
-        .filter(|minutes| legs && *minutes >= 60)?;
-    Some(format!(
-        "You did {minutes} minutes of cardio yesterday. Go easier on your legs?"
-    ))
+    let (key, text) = if let Some(sleep) = signals.short_sleep {
+        (
+            format!("sleep:{}", sleep.since),
+            format!(
+                "You slept about {} the last {} nights; {} is usual for you. Do one set less of everything?",
+                hours(sleep.average_min),
+                sleep.nights,
+                hours(sleep.usual_min)
+            ),
+        )
+    } else {
+        let cardio = signals.leg_cardio.filter(|_| legs)?;
+        (
+            format!("cardio:{}", cardio.day),
+            format!(
+                "Your legs did {} minutes of cardio since yesterday. Do one set less of everything?",
+                cardio.minutes
+            ),
+        )
+    };
+    let question = Change::new(history, key, ChangeKind::LessToday, None, text);
+    (question.applied || !question.answered).then_some(question)
+}
+
+/// Sets a week that each big muscle of one kind of day gets, if its sessions are these.
+fn sets_a_week(sessions: &[GeneratedWorkout], index: &HashMap<&str, &Exercise>) -> f64 {
+    let Some(first) = sessions.first() else {
+        return 0.0;
+    };
+    let kinds = first.rationale.split.day_types();
+    let days = f64::from(first.rationale.inputs.days_used);
+    let areas = first.day_type.areas();
+    let big = BIG_AREAS.iter().filter(|area| areas.contains(area));
+    let sets: Vec<f64> = big
+        .map(|area| {
+            let exercises = sessions.iter().flat_map(|one| &one.exercises);
+            let halves: u32 = exercises
+                .filter_map(|one| Some((index.get(one.exercise_id.as_str())?, one.sets)))
+                .map(|(exercise, sets)| volume::halves(exercise, *area) * u32::from(sets))
+                .sum();
+            let times = kinds.iter().filter(|day| day.areas().contains(area));
+            let a_week = days * times.count() as f64 / kinds.len() as f64;
+            f64::from(halves) / 2.0 / sessions.len() as f64 * a_week
+        })
+        .collect();
+    sets.iter().sum::<f64>() / sets.len().max(1) as f64
+}
+
+/// What little time gives, and what more would. Said until the owner has read it. `all` plans
+/// every session of today's kind at a length.
+fn more_time(
+    plan: &TrainingPlan,
+    today: &GeneratedWorkout,
+    all: impl Fn(u16) -> Vec<GeneratedWorkout>,
+    index: &HashMap<&str, &Exercise>,
+    history: &History,
+) -> Option<Change> {
+    /// More sets a week than this add little (`volume`).
+    const PLENTY: f64 = 8.0;
+    let builds = match plan.goal {
+        PlanGoal::MuscleGrowth => "build muscle",
+        PlanGoal::Strength => "get stronger",
+        PlanGoal::General | PlanGoal::Endurance => return None,
+    };
+    let (days, minutes) = (plan.days_per_week?, plan.session_minutes?);
+    let key = format!("time:{days}:{minutes}");
+    if days != today.rationale.inputs.days_used
+        || minutes != today.minutes
+        || today.easier.is_some()
+        || history.decision(&key).is_some()
+    {
+        return None;
+    }
+    let now = sets_a_week(&all(minutes), index);
+    if now >= PLENTY {
+        return None;
+    }
+    let mut more = Vec::new();
+    if days < 7 {
+        let with = now * f64::from(days + 1) / f64::from(days);
+        more.push(("One more session a week", with.round()));
+    }
+    let longer = sets_a_week(&all(minutes + 10), index);
+    more.push(("10 more minutes each time", longer.round()));
+    let more: Vec<String> = more
+        .into_iter()
+        .filter(|(_, sets)| *sets > now.round())
+        .map(|(what, sets)| format!(" {what} makes it about {sets}."))
+        .collect();
+    let text = format!(
+        "{days} × {minutes} minutes gives each big muscle about {} hard sets a week. {}{}",
+        now.round(),
+        if now.round() >= 4.0 {
+            format!("That's enough to {builds}; around 10 is a little faster.")
+        } else {
+            format!("That's a start; from about 4 you {builds} more steadily.")
+        },
+        more.concat()
+    );
+    Some(Change::new(history, key, ChangeKind::MoreTime, None, text))
 }
 
 fn gaps(candidates: &[Candidate]) -> Vec<Gap> {
@@ -241,6 +334,35 @@ pub fn generate(
     history: &History,
     today: &Today,
 ) -> Result<GeneratedWorkout, Unavailable> {
+    let index: HashMap<&str, &Exercise> = library
+        .iter()
+        .map(|exercise| (exercise.id.as_str(), exercise))
+        .collect();
+    let mut workout = session(plan, library, &index, history, today, None)?;
+    let all = |minutes| {
+        let today = Today {
+            minutes: Some(minutes),
+            ..*today
+        };
+        (0..workout.day_type.slots().len())
+            .filter_map(|nth| session(plan, library, &index, history, &today, Some(nth)).ok())
+            .collect()
+    };
+    if let Some(note) = more_time(plan, &workout, all, &index, history) {
+        workout.changes.push(note);
+    }
+    Ok(workout)
+}
+
+/// `nth` asks for one of the day type's sessions instead of the next in turn.
+fn session(
+    plan: &TrainingPlan,
+    library: &[Exercise],
+    index: &HashMap<&str, &Exercise>,
+    history: &History,
+    today: &Today,
+    nth: Option<usize>,
+) -> Result<GeneratedWorkout, Unavailable> {
     let (location, location_source) = match today.location {
         Some(id) => (
             plan.location(id).ok_or(Unavailable::UnknownLocation)?,
@@ -274,10 +396,6 @@ pub fn generate(
         facts: facts(location),
         units: plan.units,
     };
-    let index: HashMap<&str, &Exercise> = library
-        .iter()
-        .map(|exercise| (exercise.id.as_str(), exercise))
-        .collect();
 
     let mut excluded: BTreeMap<(ExclusionReason, Option<LimitationRegion>), usize> =
         BTreeMap::new();
@@ -375,9 +493,9 @@ pub fn generate(
         let sessions = history.sessions().iter().rev();
         sessions.filter(|session| session.day_type == day_type)
     };
-    let variant = same_day()
-        .next()
-        .map_or(0, |last| (usize::from(last.variant) + 1) % in_turn);
+    let next = same_day().next();
+    let variant =
+        nth.unwrap_or_else(|| next.map_or(0, |last| (usize::from(last.variant) + 1) % in_turn));
     let picker = Picker {
         candidates: candidates
             .iter()
@@ -395,7 +513,8 @@ pub fn generate(
     let picks = picker.pick(day_type.slots()[variant], most);
 
     // Every muscle's share of the week, handed out in order of importance.
-    let band = volume::band(plan.goal, experience);
+    let weekly_minutes = u16::from(days) * minutes;
+    let band = volume::band(plan.goal, experience, weekly_minutes);
     let mut open: Vec<(MuscleArea, u32)> = ALL_AREAS
         .into_iter()
         .map(|area| {
@@ -406,7 +525,7 @@ pub fn generate(
             });
             let with = kinds.iter().filter(|day| day.areas().contains(&area));
             let sessions = u32::try_from(a_week(with.count())).unwrap_or(1);
-            let open = volume::open_today(history, &index, area, band, stalled, sessions);
+            let open = volume::open_today(history, index, area, band, stalled, sessions);
             (area, open)
         })
         .collect();
@@ -459,16 +578,24 @@ pub fn generate(
         session.sort_by_key(|one| session_order_tier(planned[one.option].0.pattern));
     }
 
-    let (easier, easier_week) = easier(history, today.easier);
+    let applied = |change: &Option<Change>| change.as_ref().is_some_and(|change| change.applied);
+    let easier_week = easier_week(history);
     let back = after_break(history);
-    let shorter = back.as_ref().is_some_and(|change| !change.refused);
+    let lighter = applied(&easier_week) || applied(&back);
+    let less = less_today(today.signals, day_type, history).filter(|_| !lighter);
+    let easier = if applied(&easier_week) {
+        Some(Easier::Week)
+    } else {
+        applied(&less).then_some(Easier::Today)
+    };
     for one in &mut session {
-        if easier.is_some() {
+        one.sets = match easier {
             // About 40% fewer, at the same weight. The size is coaching practice.
-            one.sets = (one.sets * 3).div_ceil(5).max(1);
-        } else if shorter && one.sets > 2 {
-            one.sets -= 1;
-        }
+            Some(Easier::Week) => (one.sets * 3).div_ceil(5).max(1),
+            Some(Easier::Today) => one.sets.saturating_sub(1).max(1),
+            None if applied(&back) && one.sets > 2 => one.sets - 1,
+            None => one.sets,
+        };
     }
 
     let warm_up = if plan.include_warmup {
@@ -477,7 +604,7 @@ pub fn generate(
         0
     };
     let seconds = budget::seconds(&options, &session) + warm_up;
-    let mut changes: Vec<Change> = [fewer_days, back, easier_week]
+    let mut changes: Vec<Change> = [less, fewer_days, back, easier_week]
         .into_iter()
         .flatten()
         .collect();
@@ -503,7 +630,7 @@ pub fn generate(
         }
         exercises.push(one);
     }
-    changes.extend(heavier_gear(&outgrown, &index, &context, history));
+    changes.extend(heavier_gear(&outgrown, index, &context, history));
 
     let area_sets = ALL_AREAS
         .iter()
@@ -526,7 +653,6 @@ pub fn generate(
         include_warmup: plan.include_warmup,
         estimated_minutes: u16::try_from(seconds.div_ceil(60)).unwrap_or(u16::MAX),
         variant: u8::try_from(variant).unwrap_or(0),
-        suggestion: suggestion(today.signals, day_type).filter(|_| easier.is_none()),
         easier,
         exercises,
         changes,

@@ -13,7 +13,7 @@
 //!   workout's place has the gear and they aren't in it yet. `instead` offers those for the same
 //!   muscles as one being swapped, `otherGear` only those that need none of its gear.
 //! - `PATCH /sessions/{id} {version, op, …}` — one edit (`swap`, `add`, `remove`, `reorder`,
-//!   `superset`, `separate`). 409 when `version` is stale or the session is finished. Sets
+//!   `superset`, `separate`, `lowering`). 409 when `version` is stale or the session is finished. Sets
 //!   logged for an exercise that is swapped or removed stay in the workout.
 //! - `POST /sessions/{id}/finish` — sets `finishedAt` and returns a summary of sets, reps
 //!   and volume per exercise. Finishing again returns the same result. A workout left open for
@@ -41,24 +41,28 @@ use coach_core::plan::DayType;
 use coach_core::schedule::ScheduleDay;
 use coach_core::sync::EntityType;
 use coach_core::training::{
-    self, PlannedExercise, Prescription, SessionContext, Today, Unavailable,
+    self, GeneratedWorkout, MovementPattern, PlannedExercise, Prescription, SessionContext, Today,
+    Unavailable, aim,
     history::{Easier, History, PastSession, Version},
+    signals::{LegCardio, ShortSleep, Signals},
 };
 use drizzle::core::{
     asc,
     expr::{coalesce, eq, gte, is_null, lt},
 };
-use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
+use jiff::{SignedDuration, Timestamp, ToSpan, civil::Date, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
 use super::sets::{LoggedSet, exposures, work_sets, working};
 use super::{
-    PlanState, field, message, parse_body, parse_sql_time, read_plan, reply, sql_time, unavailable,
+    PlanState, answers, field, message, parse_body, parse_sql_time, read_plan, reply, sql_time,
+    unavailable,
 };
 use crate::clock;
 use crate::exercises::Row;
+use crate::health;
 use crate::storage::{
     CoachDb, DbResult, InsertWorkoutSession, Schema, SelectTrainingSet, SelectWorkoutSession, Tx,
     UpdateTrainingSet, UpdateWorkoutSession, now, set_nullable, time_text, vanished,
@@ -137,6 +141,55 @@ struct PlannedAs {
     easier: Option<Easier>,
 }
 
+/// The workout the plan has for now.
+pub(super) fn plan_today(
+    tx: &Tx<'_>,
+    s: Schema,
+    state: &PlanState,
+    asked: Asked<'_>,
+) -> DbResult<Result<GeneratedWorkout, Unavailable>> {
+    let plan = read_plan(tx, s)?;
+    let history = training_history(tx, s, state)?;
+    let today = Today {
+        location: asked.location,
+        minutes: asked.minutes,
+        focus: asked.focus,
+        signals: signals(tx, s)?,
+    };
+    Ok(training::generate(
+        &plan.plan,
+        &state.library,
+        &history,
+        &today,
+    ))
+}
+
+/// What the owner chose for this once.
+#[derive(Clone, Copy)]
+pub(super) struct Asked<'a> {
+    pub location: Option<&'a str>,
+    pub minutes: Option<u16>,
+    pub focus: Option<DayType>,
+}
+
+/// What Apple Health says about the last days, as far as it does.
+fn signals(tx: &Tx<'_>, s: Schema) -> DbResult<Signals> {
+    /// Longer runs of short nights read the same.
+    const NIGHTS: usize = 8;
+    let today = clock::today();
+    let facts = health::facts::load(tx, s, NIGHTS)?;
+    let yesterday = today.saturating_sub(1.day());
+    let activities = match yesterday.to_zoned_datetime(clock::zone()) {
+        Ok(start) => health::workouts::activities(tx, s, start.timestamp())?,
+        // Off jiff's calendar.
+        Err(_) => Vec::new(),
+    };
+    Ok(Signals {
+        short_sleep: ShortSleep::find(&facts),
+        leg_cardio: LegCardio::find(&activities, today),
+    })
+}
+
 /// Everything trained so far, as the rules read it.
 pub(super) fn training_history(tx: &Tx<'_>, s: Schema, state: &PlanState) -> DbResult<History> {
     let sessions = s.workout_session;
@@ -193,7 +246,7 @@ pub(super) fn training_history(tx: &Tx<'_>, s: Schema, state: &PlanState) -> DbR
         clock::now(),
         log,
         past,
-        BTreeMap::new(),
+        answers::decisions(tx, s)?,
     ))
 }
 
@@ -489,19 +542,15 @@ pub(super) async fn start(State(state): State<Arc<PlanState>>, body: Bytes) -> R
                     Started::Conflict
                 });
             }
-            let plan = read_plan(tx, s)?;
-            let history = training_history(tx, s, &worker)?;
-            let today = Today {
+            let asked = Asked {
                 location: request.location.as_deref(),
                 minutes: request.minutes,
                 focus: request.focus,
-                ..Today::default()
             };
-            let mut workout =
-                match training::generate(&plan.plan, &worker.library, &history, &today) {
-                    Ok(workout) => workout,
-                    Err(reason) => return Ok(Started::Unavailable(reason)),
-                };
+            let mut workout = match plan_today(tx, s, &worker, asked)? {
+                Ok(workout) => workout,
+                Err(reason) => return Ok(Started::Unavailable(reason)),
+            };
             if let Some(current) = active(tx, s)? {
                 return Ok(Started::Busy(current.id));
             }
@@ -697,6 +746,9 @@ enum Op {
     Superset { exercise_ids: Vec<String> },
     #[serde(rename_all = "camelCase")]
     Separate { exercise_id: String },
+    /// Only the lowering part of a pull-up, or whole ones again.
+    #[serde(rename_all = "camelCase")]
+    Lowering { exercise_id: String, on: bool },
 }
 
 #[derive(Debug, Deserialize)]
@@ -817,6 +869,21 @@ impl PlanState {
             Op::Separate { exercise_id } => {
                 let at = position(&exercises, "exerciseId", &exercise_id)?;
                 exercises[at].superset = None;
+            }
+            Op::Lowering { exercise_id, on } => {
+                let at = position(&exercises, "exerciseId", &exercise_id)?;
+                let one = &mut exercises[at];
+                let on_a_bar = self.exercise(&exercise_id).is_some_and(|exercise| {
+                    exercise.equipment.contains(&ExerciseEquipment::PullUpBar)
+                });
+                if one.pattern != MovementPattern::VerticalPull || !on_a_bar {
+                    return Err(field("exerciseId", "Only pull-ups can be done that way."));
+                }
+                if on {
+                    aim::only_lower(one);
+                } else {
+                    aim::whole_reps(one);
+                }
             }
         }
         // One exercise alone is no superset, and neither are two that were moved apart.

@@ -241,19 +241,15 @@ impl<'c, 'a> Picker<'c, 'a> {
             let other = self.instead(slot, chosen, used, true);
             (other, "it hasn't improved in 4 sessions", ChangeKind::Swap)
         };
-        let change = |key: String, kind, id: &str, text: String| Change {
-            refused: self.history.refused(&key),
-            key,
-            kind,
-            exercise_id: Some(id.to_owned()),
-            text,
+        let change = |key: String, kind, id: &str, text: String| {
+            Change::new(self.history, key, kind, Some(id), text)
         };
         if let Some(better) = better.map(|better| (better, better.exercise)) {
             let (candidate, next) = better;
             let key = format!("swap:{}:{}", exercise.id, next.id);
             let text = format!("{} instead of {}: {why}.", next.name, exercise.name);
             let mut swap = change(key, kind, &next.id, text);
-            if swap.refused {
+            if !swap.applied {
                 swap.exercise_id = Some(exercise.id.clone());
                 return stay(Some(swap));
             }
@@ -279,7 +275,7 @@ impl<'c, 'a> Picker<'c, 'a> {
                 ),
             );
             return Pick {
-                slow: !slower.refused,
+                slow: slower.applied,
                 ..stay(Some(slower))
             };
         }
@@ -297,18 +293,40 @@ impl<'c, 'a> Picker<'c, 'a> {
         }))
     }
 
+    /// Without anything to pull down or hang from, another row takes that place, so pulling keeps
+    /// up with pushing. And the other way round.
+    fn possible(&self, slot: Slot) -> Slot {
+        let instead = match slot.pattern {
+            MovementPattern::VerticalPull => MovementPattern::HorizontalPull,
+            MovementPattern::HorizontalPull => MovementPattern::VerticalPull,
+            _ => return slot,
+        };
+        let has = |pattern| {
+            let mut all = self.candidates.iter();
+            all.any(|c| c.pattern == pattern && c.trains(&slot))
+        };
+        if has(slot.pattern) || !has(instead) {
+            return slot;
+        }
+        Slot {
+            pattern: instead,
+            ..slot
+        }
+    }
+
     /// Exercises in order of importance: each movement once, then more staples until there are
     /// `enough`.
     pub fn pick(&self, slots: &[Slot], enough: usize) -> Vec<Pick<'c, 'a>> {
         let mut picks: Vec<Pick> = Vec::new();
         let mut used: HashSet<&str> = HashSet::new();
-        for slot in slots {
+        let slots: Vec<Slot> = slots.iter().map(|slot| self.possible(*slot)).collect();
+        for slot in &slots {
             if let Some(pick) = self.first_choice(slot, &used) {
                 used.insert(&pick.candidate.exercise.id);
                 picks.push(pick);
             }
         }
-        for slot in slots {
+        for slot in &slots {
             if picks.len() >= enough {
                 break;
             }

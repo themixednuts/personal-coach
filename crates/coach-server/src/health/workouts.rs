@@ -17,8 +17,9 @@ use axum::{
     routing::{delete, get, post},
 };
 use coach_core::health_import::WorkoutReading;
+use coach_core::training::signals::Activity;
 use drizzle::core::{
-    desc,
+    asc, desc,
     expr::{coalesce, eq, gt, gte, is_not_null, is_null, lt},
 };
 use jiff::{SignedDuration, Timestamp};
@@ -235,6 +236,38 @@ fn matching(workout: Span, sessions: &[Session]) -> Option<String> {
         .filter_map(|session| Some((workout.shared(session.span)?, &session.id)))
         .max()
         .map(|(_, id)| id.clone())
+}
+
+/// What other apps recorded since `from`, oldest first, without the workouts that were logged
+/// in Train too.
+pub(crate) fn activities(tx: &Tx<'_>, s: Schema, from: Timestamp) -> DbResult<Vec<Activity>> {
+    let table = s.health_workout;
+    let from = time_text(from);
+    let rows: Vec<SelectHealthWorkout> = tx
+        .select(())
+        .from(table)
+        .r#where((is_null(table.deleted_at), gte(table.started_at, &from)))
+        .order_by(asc(table.started_at))
+        .all()?;
+    let until = rows.iter().map(|row| row.ended_at.as_str()).max();
+    let sessions = match until {
+        Some(until) => sessions(tx, s, &from, until)?,
+        None => Vec::new(),
+    };
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            let span = Span {
+                start: row.started_at.parse().ok()?,
+                end: row.ended_at.parse().ok()?,
+            };
+            matching(span, &sessions).is_none().then_some(Activity {
+                name: row.activity,
+                started_at: span.start,
+                ended_at: span.end,
+            })
+        })
+        .collect())
 }
 
 // ---- Reading ----

@@ -2,7 +2,7 @@
   "changes": [],
   "dayType": "fullBody",
   "easier": null,
-  "estimatedMinutes": 40,
+  "estimatedMinutes": 43,
   "exercises": [
     {
       "aim": {
@@ -61,29 +61,6 @@
     {
       "aim": null,
       "basis": "New here: start light and log it. The plan builds on what you lift.",
-      "exerciseId": "romanian-deadlift",
-      "lighterLoadNote": null,
-      "mechanic": "compound",
-      "name": "Romanian Deadlift",
-      "pattern": "hinge",
-      "perSide": false,
-      "prescription": {
-        "high": 6,
-        "kind": "reps",
-        "low": 3
-      },
-      "prescriptionRule": "primary",
-      "primaryAreas": [
-        "hamstring"
-      ],
-      "restSec": 180,
-      "sets": 2,
-      "superset": null,
-      "version": "full"
-    },
-    {
-      "aim": null,
-      "basis": "New here: start light and log it. The plan builds on what you lift.",
       "exerciseId": "bent-over-barbell-row",
       "lighterLoadNote": null,
       "mechanic": "compound",
@@ -107,22 +84,45 @@
     {
       "aim": null,
       "basis": "New here: start light and log it. The plan builds on what you lift.",
-      "exerciseId": "lying-dumbbell-tricep-extension",
+      "exerciseId": "romanian-deadlift",
       "lighterLoadNote": null,
-      "mechanic": "isolation",
-      "name": "Lying Dumbbell Tricep Extension",
-      "pattern": "accessory",
+      "mechanic": "compound",
+      "name": "Romanian Deadlift",
+      "pattern": "hinge",
       "perSide": false,
       "prescription": {
-        "high": 12,
+        "high": 6,
         "kind": "reps",
-        "low": 8
+        "low": 3
       },
-      "prescriptionRule": "assistance",
+      "prescriptionRule": "primary",
       "primaryAreas": [
-        "triceps"
+        "hamstring"
       ],
-      "restSec": 60,
+      "restSec": 180,
+      "sets": 2,
+      "superset": null,
+      "version": "full"
+    },
+    {
+      "aim": null,
+      "basis": "New here: start light and log it. The plan builds on what you lift.",
+      "exerciseId": "one-arm-dumbbell-row",
+      "lighterLoadNote": null,
+      "mechanic": "compound",
+      "name": "One-Arm Dumbbell Row",
+      "pattern": "horizontalPull",
+      "perSide": true,
+      "prescription": {
+        "high": 6,
+        "kind": "reps",
+        "low": 3
+      },
+      "prescriptionRule": "primary",
+      "primaryAreas": [
+        "upper-back"
+      ],
+      "restSec": 180,
       "sets": 2,
       "superset": null,
       "version": "full"
@@ -314,7 +314,6 @@
     "restSource": "goal",
     "split": "fullBody"
   },
-  "suggestion": null,
   "title": "Full body · Example Gym",
   "variant": 0
 }

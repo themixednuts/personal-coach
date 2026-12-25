@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::history::{Decision, HABIT_DAYS, History, Version};
-use super::progress::{Exposure, Move, RepRange, Target, Weights, next_target, stalled};
+use super::progress::{Exposure, Move, RepRange, Weights, next_target, stalled};
 use super::{PlannedExercise, Prescription, SessionContext};
 use crate::exercises::{Exercise, ExerciseEquipment};
 use crate::plan::{PlanGoal, Units};
@@ -67,8 +67,19 @@ pub enum ChangeKind {
     EasierWeek,
     AfterBreak,
     FewerDays,
+    /// A question: one set less today? The plan only does it after a yes.
+    LessToday,
     /// Nothing in the plan changes: heavier gear would help.
     Gear,
+    /// Nothing in the plan changes: what the time gives, and what more of it would.
+    MoreTime,
+}
+
+impl ChangeKind {
+    /// Whether the plan does it before the owner said anything.
+    fn at_once(self) -> bool {
+        !matches!(self, Self::LessToday | Self::Gear | Self::MoreTime)
+    }
 }
 
 /// Something the plan does differently because of what was logged.
@@ -81,8 +92,32 @@ pub struct Change {
     #[serde(default)]
     pub exercise_id: Option<String>,
     pub text: String,
-    /// The owner said no, so the plan is as it was.
-    pub refused: bool,
+    /// Today's plan does it. After a no the plan is as it was.
+    pub applied: bool,
+    pub answered: bool,
+}
+
+impl Change {
+    pub(super) fn new(
+        history: &History,
+        key: String,
+        kind: ChangeKind,
+        exercise_id: Option<&str>,
+        text: String,
+    ) -> Self {
+        let answer = history.decision(&key);
+        Self {
+            key,
+            kind,
+            exercise_id: exercise_id.map(str::to_owned),
+            text,
+            applied: match answer {
+                None => kind.at_once(),
+                Some(answer) => answer != Decision::Refused,
+            },
+            answered: answer.is_some(),
+        }
+    }
 }
 
 pub(super) fn ladder(id: &str) -> Option<&'static [&'static str]> {
@@ -222,20 +257,32 @@ pub(super) fn is_outgrown(
     last.version != Version::Lowering && target.change == Move::Outgrown
 }
 
+/// Plans a pull-up as only its lowering part, for someone who can't do whole ones yet.
+pub fn only_lower(planned: &mut PlannedExercise) {
+    planned.version = Version::Lowering;
+    planned.aim = Some(Aim {
+        load_lb: None,
+        step: None,
+        amounts: vec![LOWERING.low; usize::from(planned.sets)],
+    });
+    planned.basis =
+        "Step up to the top and take 3 to 5 seconds to lower. That builds up to a whole one."
+            .to_owned();
+}
+
+/// Plans whole pull-ups again.
+pub fn whole_reps(planned: &mut PlannedExercise) {
+    planned.version = Version::Full;
+    planned.aim = None;
+    planned.basis = "Do as many whole ones as you can do well, in every set.".to_owned();
+}
+
 /// A first target from the most the owner said they do in a row: a couple of reps short of it, so
 /// every set can be finished. Coaching practice.
 fn first_from_answer(planned: &mut PlannedExercise, exercise: &Exercise, most: u16, sets: usize) {
     let pull_up = exercise.equipment.contains(&ExerciseEquipment::PullUpBar);
     if most == 0 && pull_up {
-        planned.version = Version::Lowering;
-        planned.aim = Some(Aim {
-            load_lb: None,
-            step: None,
-            amounts: vec![LOWERING.low; sets],
-        });
-        planned.basis =
-            "You can't do one yet, so step up to the top and take 3 to 5 seconds to lower."
-                .to_owned();
+        only_lower(planned);
         return;
     }
     let high = match planned.prescription {
@@ -357,55 +404,43 @@ pub(super) fn aim(
     let mut target = next_target(&log, usual, sets, &have);
     let mut change = None;
     let mut step = None;
-    let named = |kind, verb: &str, target: &Target, from: i32, text: String| Change {
-        key: format!("{verb}:{}:{from}", exercise.id),
-        kind,
-        exercise_id: Some(exercise.id.clone()),
-        refused: false,
-        text: match target.load {
-            Some(to) => format!(
-                "{}: {} → {}. {text}",
-                exercise.name,
-                load_text(from, units),
-                load_text(to, units)
-            ),
-            None => format!(
-                "{}: one weight {} from {}. {text}",
-                exercise.name,
-                if kind == ChangeKind::Heavier {
-                    "up"
-                } else {
-                    "down"
-                },
-                load_text(from, units)
-            ),
-        },
+    let offered = match target.change {
+        Move::Heavier { from } => Some((
+            ChangeKind::Heavier,
+            ("heavier", "up"),
+            from,
+            format!("You did {done} last time."),
+        )),
+        Move::Lighter { from } => Some((
+            ChangeKind::Lighter,
+            ("lighter", "down"),
+            from,
+            format!("Two sessions in a row fell under {} reps.", usual.low),
+        )),
+        _ => None,
     };
-    match target.change {
-        Move::Heavier { from } => {
-            let text = format!("You did {done} last time.");
-            let mut offered = named(ChangeKind::Heavier, "heavier", &target, from, text);
-            match history.decision(&offered.key) {
-                Some(Decision::Refused) => {
-                    offered.refused = true;
-                    have = Weights::Exact(vec![from]);
-                    target = next_target(&log, usual, sets, &have);
-                }
-                Some(Decision::Instead { load_tenths_lb }) => target.load = Some(load_tenths_lb),
-                _ => {}
-            }
-            change = Some(offered);
+    if let Some((kind, (verb, way), from, why)) = offered {
+        let key = format!("{verb}:{}:{from}", exercise.id);
+        let answer = history.decision(&key);
+        if let Some(Decision::Instead { load_tenths_lb }) = answer {
+            target.load = Some(load_tenths_lb);
         }
-        Move::Lighter { from } => {
-            let text = format!("Two sessions in a row fell under {} reps.", usual.low);
-            let mut offered = named(ChangeKind::Lighter, "lighter", &target, from, text);
-            if history.refused(&offered.key) {
-                offered.refused = true;
-                target = next_target(&log, usual, sets, &Weights::Exact(vec![from]));
+        let from_text = load_text(from, units);
+        let text = match target.load {
+            Some(to) => {
+                let to = load_text(to, units);
+                format!("{}: {from_text} → {to}. {why}", exercise.name)
             }
-            change = Some(offered);
+            None => format!(
+                "{}: one weight {way} from {from_text}. {why}",
+                exercise.name
+            ),
+        };
+        change = Some(Change::new(history, key, kind, Some(&exercise.id), text));
+        if answer == Some(Decision::Refused) {
+            have = Weights::Exact(vec![from]);
+            target = next_target(&log, usual, sets, &have);
         }
-        _ => {}
     }
     if target.load.is_none() {
         let (way, from) = match target.change {

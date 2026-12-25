@@ -11,6 +11,8 @@
 //! - `POST /sets` → logs a set against a library exercise, optionally in an unfinished
 //!   workout session (`workoutSessionId`). `GET /sets?exerciseId=` → its recent sets.
 //! - `/sessions` → pinned workout sessions (`sessions`).
+//! - `GET /progress` → whether it is going up (`progress`).
+//! - `PUT /answers` → what the owner says about a change the plan made (`answers`).
 //!
 //! `PlannedSessions` puts a workout on the schedule on each of the plan's preferred days.
 
@@ -30,12 +32,14 @@ use coach_core::schedule::{
     AppAction, ItemKind, ScheduleDay, ScheduleItem, ScheduleSource, ScheduleTime,
 };
 use coach_core::sync::{EntityType, SINGLETON_ID};
-use coach_core::training::{self, Today, Unavailable};
+use coach_core::training::{self, Unavailable};
 use drizzle::core::expr::eq;
 use jiff::Timestamp;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
 
+mod answers;
+mod progress;
 mod sessions;
 mod sets;
 #[cfg(test)]
@@ -77,6 +81,8 @@ pub fn routes(db: CoachDb, library: Arc<[Exercise]>) -> Router {
         .route("/", get(read).put(save))
         .route("/locations/presets/{preset}", post(preset))
         .route("/today", get(today))
+        .route("/answers", put(answers::save))
+        .route("/progress", get(progress::read))
         .route("/sets", get(sets::history).post(sets::record))
         .route("/sets/{id}", put(sets::correct).delete(sets::remove))
         .route("/sets/{id}/restore", post(sets::restore))
@@ -195,26 +201,22 @@ async fn today(State(state): State<Arc<PlanState>>, Query(query): Query<TodayQue
         }
     };
     let worker = state.clone();
-    let loaded = state
+    let planned = state
         .db
         .read(move |tx, s| {
-            Ok((
-                read_plan(tx, s)?,
-                sessions::training_history(tx, s, &worker)?,
-            ))
+            let asked = sessions::Asked {
+                location: location.as_deref(),
+                minutes,
+                focus,
+            };
+            sessions::plan_today(tx, s, &worker, asked)
         })
         .await;
-    let (plan, history) = match loaded {
-        Ok(loaded) => loaded,
+    let planned = match planned {
+        Ok(planned) => planned,
         Err(error) => return unavailable(error),
     };
-    let request = Today {
-        location: location.as_deref(),
-        minutes,
-        focus,
-        ..Today::default()
-    };
-    match training::generate(&plan.plan, &state.library, &history, &request) {
+    match planned {
         Ok(workout) => Json(workout).into_response(),
         Err(Unavailable::NoLocation) => reply(
             StatusCode::CONFLICT,
@@ -435,6 +437,11 @@ mod tests {
     use super::*;
 
     async fn serve(name: &str) -> (SocketAddr, std::path::PathBuf) {
+        let (addr, root, _) = serve_with_db(name).await;
+        (addr, root)
+    }
+
+    async fn serve_with_db(name: &str) -> (SocketAddr, std::path::PathBuf, CoachDb) {
         let root = std::env::temp_dir().join(format!(
             "coach-plan-{name}-{}-{}",
             std::process::id(),
@@ -444,11 +451,14 @@ mod tests {
         let library = crate::exercises::Library::load().unwrap();
         let app = Router::new()
             .nest("/v1/fitness/summary", summary_routes(db.clone()))
-            .nest("/v1/fitness/plan", routes(db, library.exercises().into()));
+            .nest(
+                "/v1/fitness/plan",
+                routes(db.clone(), library.exercises().into()),
+            );
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        (addr, root)
+        (addr, root, db)
     }
     async fn send(
         addr: SocketAddr,
@@ -1494,6 +1504,200 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// Today's first exercise and the change of one kind, if it is there.
+    async fn today_with(addr: SocketAddr, kind: &str) -> (Value, Option<Value>) {
+        let (status, workout) = send(addr, "GET", "/v1/fitness/plan/today", None).await;
+        assert_eq!(status, 200, "{workout}");
+        let mut changes = workout["changes"].as_array().unwrap().iter();
+        let change = changes.find(|change| change["kind"] == kind).cloned();
+        (workout, change)
+    }
+
+    async fn answer(addr: SocketAddr, body: Value) -> u16 {
+        send(addr, "PUT", "/v1/fitness/plan/answers", Some(&body))
+            .await
+            .0
+    }
+
+    #[tokio::test]
+    async fn the_owner_accepts_changes_or_refuses_what_the_plan_does() {
+        let (addr, root) = serve("answers").await;
+        let doc = json!({
+            "version": 0, "goal": "muscleGrowth", "experience": "intermediate",
+            "daysPerWeek": 3, "sessionMinutes": 45,
+            "locations": [{ "id": "gym", "name": "Gym", "isDefault": true,
+                "equipment": ["barbell", "dumbbells", "bench", "squatRack", "cableStation"] }]
+        });
+        let (status, saved) = send(addr, "PUT", "/v1/fitness/plan", Some(&doc)).await;
+        assert_eq!(status, 200, "{saved}");
+        let (first, change) = today_with(addr, "heavier").await;
+        assert!(change.is_none(), "nothing was logged");
+        let id = first["exercises"][0]["exerciseId"].as_str().unwrap();
+        let at = Timestamp::now() - jiff::SignedDuration::from_hours(48);
+        for _ in 0..3 {
+            let set = json!({
+                "requestId": Uuid::new_v4(), "exerciseId": id, "performedAt": at,
+                "reps": 12, "loadLb": 100
+            });
+            let (status, refused) = send(addr, "POST", "/v1/fitness/plan/sets", Some(&set)).await;
+            assert_eq!(status, 204, "{refused}");
+        }
+        let load = |workout: &Value| workout["exercises"][0]["aim"]["loadLb"].clone();
+        let (offered, change) = today_with(addr, "heavier").await;
+        let change = change.expect("every set got there");
+        assert_eq!(
+            (&change["applied"], &change["answered"]),
+            (&json!(true), &json!(false))
+        );
+        assert_eq!(load(&offered), 105.0);
+        let key = &change["key"];
+
+        assert_eq!(
+            answer(addr, json!({ "key": key, "answer": "refused" })).await,
+            204
+        );
+        let (kept, change) = today_with(addr, "heavier").await;
+        let change = change.unwrap();
+        assert_eq!(
+            (&change["applied"], &change["answered"]),
+            (&json!(false), &json!(true))
+        );
+        assert_eq!(load(&kept), 100.0);
+
+        let other = json!({ "key": key, "answer": "instead", "loadLb": 102.5 });
+        assert_eq!(answer(addr, other).await, 204);
+        let (changed, change) = today_with(addr, "heavier").await;
+        assert_eq!(load(&changed), 102.5);
+        assert!(
+            change.unwrap()["text"]
+                .as_str()
+                .unwrap()
+                .contains("102.5 lb")
+        );
+        // A pinned workout has it too.
+        let start = json!({ "requestId": Uuid::new_v4() });
+        let (status, pinned) = send(addr, "POST", "/v1/fitness/plan/sessions", Some(&start)).await;
+        assert_eq!(status, 201, "{pinned}");
+        assert_eq!(load(&pinned["workout"]), 102.5);
+
+        assert_eq!(
+            answer(addr, json!({ "key": key, "answer": null })).await,
+            204
+        );
+        let (back, _) = today_with(addr, "heavier").await;
+        assert_eq!(load(&back), 105.0);
+        // The workout in progress stays as it was started.
+        let path = format!(
+            "/v1/fitness/plan/sessions/{}",
+            pinned["id"].as_str().unwrap()
+        );
+        let (_, still) = send(addr, "GET", &path, None).await;
+        assert_eq!(load(&still["workout"]), 102.5);
+
+        for wrong in [
+            json!({ "key": key, "answer": "instead" }),
+            json!({ "key": key, "answer": "instead", "loadLb": -5 }),
+            json!({ "key": "", "answer": "refused" }),
+            json!({ "key": key, "answer": "perhaps" }),
+        ] {
+            assert_eq!(answer(addr, wrong).await, 422);
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn a_pull_up_can_be_only_lowered_and_counts_as_that() {
+        let (addr, root) = serve("lowering").await;
+        let doc = json!({
+            "version": 0, "goal": "muscleGrowth", "experience": "intermediate",
+            "daysPerWeek": 3, "sessionMinutes": 45,
+            "locations": [{ "id": "home", "name": "Home", "isDefault": true,
+                "equipment": ["pullUpBar", "kettlebell"] }]
+        });
+        send(addr, "PUT", "/v1/fitness/plan", Some(&doc)).await;
+        let start = json!({ "requestId": Uuid::new_v4() });
+        let (_, session) = send(addr, "POST", "/v1/fitness/plan/sessions", Some(&start)).await;
+        let id = session["id"].as_str().unwrap();
+        let path = format!("/v1/fitness/plan/sessions/{id}");
+        let edit = |version: u64, exercise: &str, on: bool| json!({ "version": version, "op": "lowering", "exerciseId": exercise, "on": on });
+        let (status, _) = send(addr, "PATCH", &path, Some(&edit(1, "pushups", true))).await;
+        assert_eq!(status, 422, "a push-up isn't lowered from a bar");
+        let (status, lowered) = send(addr, "PATCH", &path, Some(&edit(1, "pullups", true))).await;
+        assert_eq!(status, 200, "{lowered}");
+        let pull_up = |workout: &Value| {
+            let all = workout["exercises"].as_array().unwrap().iter();
+            let mut found = all.filter(|one| one["exerciseId"] == "pullups");
+            found.next().cloned()
+        };
+        assert_eq!(pull_up(&lowered["workout"]).unwrap()["version"], "lowering");
+        for _ in 0..3 {
+            assert_eq!(log_set(addr, "pullups", 5, None, id).await.0, 204);
+        }
+        send(addr, "POST", &format!("{path}/finish"), None).await;
+        // Five lowered in every set: the next ones are whole.
+        let upper = "/v1/fitness/plan/today?focus=pull";
+        let (_, next) = send(addr, "GET", upper, None).await;
+        let next = pull_up(&next).expect("the bar is still there");
+        assert_eq!(next["version"], "full");
+        assert!(
+            next["basis"].as_str().unwrap().contains("whole ones"),
+            "{next}"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn a_long_run_yesterday_only_asks_and_a_yes_takes_a_set_off() {
+        let (addr, root, db) = serve_with_db("cardio").await;
+        send(addr, "PUT", "/v1/fitness/plan", Some(&gym_plan(0))).await;
+        let sets = |workout: &Value| -> u64 {
+            let exercises = workout["exercises"].as_array().unwrap().iter();
+            exercises.map(|one| one["sets"].as_u64().unwrap()).sum()
+        };
+        let (usual, asked) = today_with(addr, "lessToday").await;
+        assert!(asked.is_none(), "nothing was measured");
+        let at = |hours: i64| {
+            crate::storage::time_text(Timestamp::now() - jiff::SignedDuration::from_hours(hours))
+        };
+        db.write(move |tx, s| {
+            tx.insert(s.health_workout)
+                .values([crate::storage::InsertHealthWorkout::new(
+                    "run",
+                    "apple-run",
+                    "Running",
+                    at(20),
+                    at(18),
+                )])
+                .execute()?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let (same, asked) = today_with(addr, "lessToday").await;
+        let asked = asked.expect("two hours of running");
+        assert_eq!(asked["applied"], false);
+        assert!(asked["text"].as_str().unwrap().contains("120 minutes"));
+        assert_eq!(sets(&same), sets(&usual));
+
+        assert_eq!(
+            answer(addr, json!({ "key": asked["key"], "answer": "accepted" })).await,
+            204
+        );
+        let (less, taken) = today_with(addr, "lessToday").await;
+        assert_eq!(taken.unwrap()["applied"], true);
+        assert_eq!(less["easier"], "today");
+        assert!(sets(&less) < sets(&usual));
+
+        assert_eq!(
+            answer(addr, json!({ "key": asked["key"], "answer": "refused" })).await,
+            204
+        );
+        let (back, gone) = today_with(addr, "lessToday").await;
+        assert!(gone.is_none(), "asked again after a no");
+        assert_eq!(sets(&back), sets(&usual));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[tokio::test]
     async fn an_exercise_with_sets_can_be_swapped_and_paired() {
         let (addr, root) = serve("swap").await;
@@ -1779,9 +1983,9 @@ mod tests {
                 for goal in GOALS {
                     for day_type in DAY_TYPES {
                         let plan = preset_plan(preset, goal, minutes);
-                        let today = Today {
+                        let today = training::Today {
                             focus: Some(day_type),
-                            ..Today::default()
+                            ..training::Today::default()
                         };
                         let workout =
                             training::generate(&plan, exercises, &no_history, &today).unwrap();

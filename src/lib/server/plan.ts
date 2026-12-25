@@ -16,6 +16,7 @@ import {
 	SetHistory,
 	SetResult,
 	StartedSession,
+	TrainProgress,
 	Workout
 } from './contracts/train.js';
 import { exec, get, segment, send } from './effect/http.js';
@@ -28,6 +29,8 @@ export type Experience = NonNullable<Plan['experience']>;
 export type SplitMode = Plan['splitMode'];
 export type Region = Plan['limitations'][number]['region'];
 export type Workout = typeof Workout.Type;
+export type PlanChange = Workout['changes'][number];
+export type TrainProgress = typeof TrainProgress.Type;
 export type PlannedExercise = Workout['exercises'][number];
 export type Prescription = PlannedExercise['prescription'];
 export type ExerciseSummary = (typeof ExercisePage.Type)['items'][number];
@@ -90,6 +93,15 @@ export function readToday(options: {
 		)
 	);
 }
+
+export const trainProgress = get('/v1/fitness/plan/progress', TrainProgress);
+
+/** What the owner says about a change; null takes it back. */
+export const answerChange = (input: {
+	key: string;
+	answer: 'accepted' | 'refused' | 'instead' | null;
+	loadLb?: number;
+}) => exec('PUT', '/v1/fitness/plan/answers', input);
 
 export const listExercises = (query: URLSearchParams) =>
 	get(`/v1/fitness/exercises?${query}`, ExercisePage).pipe(

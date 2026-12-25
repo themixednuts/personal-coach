@@ -18,6 +18,9 @@ const STEP: u32 = 4;
 /// (Remmert et al. 2026, <https://pubmed.ncbi.nlm.nih.gov/43155272/>).
 const MOST_A_SESSION: u32 = 16;
 
+/// Half sets a week for any muscle.
+const MOST_A_WEEK: u32 = 48;
+
 /// The least worth doing for a muscle in a session, and how many times a week it is due that.
 const LEAST_A_SESSION: u32 = 4;
 const TURNS_A_WEEK: u32 = 3;
@@ -31,7 +34,11 @@ pub struct Band {
     pub most: u32,
 }
 
-pub fn band(goal: PlanGoal, experience: Experience) -> Band {
+/// With this much time a week, someone past the beginning gets the higher sets too: up to 18
+/// still add a little (Pelland 2026).
+const PLENTY_OF_TIME_MIN: u16 = 180;
+
+pub fn band(goal: PlanGoal, experience: Experience, weekly_minutes: u16) -> Band {
     let (start, usual, most) = match (goal, experience) {
         (PlanGoal::MuscleGrowth, Experience::Beginner) => (8, 10, 14),
         (PlanGoal::MuscleGrowth, Experience::Intermediate) => (10, 14, 18),
@@ -42,6 +49,13 @@ pub fn band(goal: PlanGoal, experience: Experience) -> Band {
         (PlanGoal::General | PlanGoal::Endurance, Experience::Beginner) => (6, 10, 12),
         (PlanGoal::General | PlanGoal::Endurance, _) => (8, 12, 14),
     };
+    if experience != Experience::Beginner && weekly_minutes >= PLENTY_OF_TIME_MIN {
+        return Band {
+            start: usual,
+            usual: most,
+            most,
+        };
+    }
     Band { start, usual, most }
 }
 
@@ -74,7 +88,7 @@ pub fn open_today(
             sets * 2
         }
     };
-    let top = share(if stalled { band.most } else { band.usual });
+    let top = share(if stalled { band.most } else { band.usual }).min(MOST_A_WEEK);
     let lately = history.half_sets(index, area, HABIT_DAYS) / history.recent_weeks();
     let start = share(band.start).max(LEAST_A_SESSION * sessions_a_week.min(TURNS_A_WEEK));
     let week = (lately + STEP).clamp(start, top.max(start));

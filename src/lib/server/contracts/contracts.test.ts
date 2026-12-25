@@ -31,6 +31,7 @@ import {
 	ExercisePage,
 	Plan,
 	SetHistory,
+	TrainProgress,
 	Workout
 } from './train.js';
 
@@ -74,6 +75,7 @@ const contracts: [Schema.Codec<unknown, unknown>, ...string[]][] = [
 	[BarcodeLookup, 'foods-barcode.json', 'foods-barcode-sparse.json', 'foods-barcode-unknown.json'],
 	[Plan, 'fitness-plan.json', 'fitness-plan-unset.json'],
 	[Workout, 'fitness-today.json'],
+	[TrainProgress, 'fitness-progress.json'],
 	[ExercisePage, 'fitness-exercises.json'],
 	[ExerciseChoices, 'fitness-choices.json'],
 	[Exercise, 'fitness-exercise.json', 'fitness-exercise-photos.json'],

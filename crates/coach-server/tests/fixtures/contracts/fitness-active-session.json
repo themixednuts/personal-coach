@@ -13,7 +13,7 @@
           "loadKg": null,
           "loadLb": 95.5,
           "loadMode": null,
-          "performedAt": "2031-03-12T16:50:04Z",
+          "performedAt": "2031-03-12T16:50:05Z",
           "reps": 6,
           "rpe": 8.5,
           "side": null,
@@ -27,7 +27,7 @@
           "loadKg": null,
           "loadLb": null,
           "loadMode": null,
-          "performedAt": "2031-03-12T16:50:05Z",
+          "performedAt": "2031-03-12T16:50:06Z",
           "reps": 6,
           "rpe": null,
           "side": null,
@@ -41,7 +41,7 @@
           "loadKg": 22.5,
           "loadLb": 49.6,
           "loadMode": null,
-          "performedAt": "2031-03-12T16:50:07Z",
+          "performedAt": "2031-03-12T16:50:08Z",
           "reps": 5,
           "rpe": null,
           "side": "left",
@@ -61,7 +61,7 @@
           "loadKg": null,
           "loadLb": null,
           "loadMode": null,
-          "performedAt": "2031-03-12T16:50:06Z",
+          "performedAt": "2031-03-12T16:50:07Z",
           "reps": null,
           "rpe": null,
           "side": null,
@@ -75,7 +75,7 @@
           "loadKg": null,
           "loadLb": 10.0,
           "loadMode": "added",
-          "performedAt": "2031-03-12T16:50:08Z",
+          "performedAt": "2031-03-12T16:50:09Z",
           "reps": null,
           "rpe": null,
           "side": null,
@@ -85,13 +85,13 @@
       ]
     }
   ],
-  "startedAt": "2031-03-12T16:50:02.000Z",
+  "startedAt": "2031-03-12T16:50:03.000Z",
   "version": 3,
   "workout": {
     "changes": [],
     "dayType": "fullBody",
     "easier": null,
-    "estimatedMinutes": 40,
+    "estimatedMinutes": 43,
     "exercises": [
       {
         "aim": {
@@ -173,29 +173,6 @@
       {
         "aim": null,
         "basis": "New here: start light and log it. The plan builds on what you lift.",
-        "exerciseId": "romanian-deadlift",
-        "lighterLoadNote": null,
-        "mechanic": "compound",
-        "name": "Romanian Deadlift",
-        "pattern": "hinge",
-        "perSide": false,
-        "prescription": {
-          "high": 6,
-          "kind": "reps",
-          "low": 3
-        },
-        "prescriptionRule": "primary",
-        "primaryAreas": [
-          "hamstring"
-        ],
-        "restSec": 180,
-        "sets": 2,
-        "superset": null,
-        "version": "full"
-      },
-      {
-        "aim": null,
-        "basis": "New here: start light and log it. The plan builds on what you lift.",
         "exerciseId": "bent-over-barbell-row",
         "lighterLoadNote": null,
         "mechanic": "compound",
@@ -219,22 +196,45 @@
       {
         "aim": null,
         "basis": "New here: start light and log it. The plan builds on what you lift.",
-        "exerciseId": "lying-dumbbell-tricep-extension",
+        "exerciseId": "romanian-deadlift",
         "lighterLoadNote": null,
-        "mechanic": "isolation",
-        "name": "Lying Dumbbell Tricep Extension",
-        "pattern": "accessory",
+        "mechanic": "compound",
+        "name": "Romanian Deadlift",
+        "pattern": "hinge",
         "perSide": false,
         "prescription": {
-          "high": 12,
+          "high": 6,
           "kind": "reps",
-          "low": 8
+          "low": 3
         },
-        "prescriptionRule": "assistance",
+        "prescriptionRule": "primary",
         "primaryAreas": [
-          "triceps"
+          "hamstring"
         ],
-        "restSec": 60,
+        "restSec": 180,
+        "sets": 2,
+        "superset": null,
+        "version": "full"
+      },
+      {
+        "aim": null,
+        "basis": "New here: start light and log it. The plan builds on what you lift.",
+        "exerciseId": "one-arm-dumbbell-row",
+        "lighterLoadNote": null,
+        "mechanic": "compound",
+        "name": "One-Arm Dumbbell Row",
+        "pattern": "horizontalPull",
+        "perSide": true,
+        "prescription": {
+          "high": 6,
+          "kind": "reps",
+          "low": 3
+        },
+        "prescriptionRule": "primary",
+        "primaryAreas": [
+          "upper-back"
+        ],
+        "restSec": 180,
         "sets": 2,
         "superset": null,
         "version": "full"
@@ -426,7 +426,6 @@
       "restSource": "goal",
       "split": "fullBody"
     },
-    "suggestion": null,
     "title": "Full body · Example Gym",
     "variant": 0
   },

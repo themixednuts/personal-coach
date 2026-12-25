@@ -56,6 +56,24 @@ pub struct WorkoutSession {
 #[SQLiteIndex(name = "workout_session_finished")]
 pub struct WorkoutSessionFinished(WorkoutSession::finished_at, WorkoutSession::started_at);
 
+/// What the owner said about a change the plan made (`plan::answers`). `key` names the change
+/// (`coach_core::training::aim::Change`), so the same one isn't made again after a no.
+#[SQLiteTable(check(
+    name = "plan_answer_load",
+    expr = "(answer = 'instead') = (load_tenths_lb IS NOT NULL)"
+))]
+pub struct PlanAnswer {
+    #[column(primary, check = "length(key) BETWEEN 1 AND 200")]
+    pub key: String,
+    #[column(check = "answer IN ('accepted', 'refused', 'instead')")]
+    pub answer: String,
+    /// The load the owner chose over the one offered.
+    #[column(check = "load_tenths_lb BETWEEN 1 AND 15000")]
+    pub load_tenths_lb: Option<i32>,
+    #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
+    pub answered_at: String,
+}
+
 /// One logged set of a library exercise, and the receipt for its `request_id`. Corrected in
 /// place and only soft-deleted. `recorded_at` and `performed_at` use SQLite's `YYYY-MM-DD HH:MM:SS`.
 #[SQLiteTable(check(
@@ -1644,6 +1662,7 @@ pub struct Schema {
     pub body_weight_measured: BodyWeightMeasured,
     pub body_weight_moment: BodyWeightMoment,
     pub health_device_status: HealthDeviceStatus,
+    pub plan_answer: PlanAnswer,
     pub health_workout: HealthWorkout,
     pub health_workout_started: HealthWorkoutStarted,
     pub health_sample: HealthSample,

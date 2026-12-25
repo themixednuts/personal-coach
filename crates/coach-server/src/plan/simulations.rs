@@ -543,14 +543,6 @@ fn progress_gives_harder_work_and_a_stall_gives_a_change() {
             .filter(|log| work(&log[log.len() - 1]) > work(&log[0]))
             .count();
         let all = better.log.values().filter(|log| log.len() >= 6).count();
-        for (id, log) in better.log.iter().filter(|(_, log)| log.len() >= 6) {
-            if work(&log[log.len() - 1]) <= work(&log[0]) {
-                println!(
-                    "{name} {id}: {:?}",
-                    log.iter().map(work).collect::<Vec<_>>()
-                );
-            }
-        }
         assert!(
             harder * 4 >= all * 3,
             "{name}: {harder} of {all} got harder"
@@ -627,7 +619,7 @@ fn a_refused_change_stays_refused() {
     assert!(
         again
             .filter(|change| change.key == offered.key)
-            .all(|change| change.refused)
+            .all(|change| !change.applied && change.answered)
     );
 }
 
@@ -677,6 +669,51 @@ fn what_the_owner_avoids_never_comes_back() {
                 LimitationRegion::Knee
             ));
         }
+    }
+}
+
+#[test]
+fn what_little_time_gives_is_said_until_it_was_read() {
+    let run = |answers| simulate(kettlebell_plan(), Story::Progress, 1, &answers);
+    let first = run(BTreeMap::new());
+    let notes: Vec<_> = first
+        .sessions
+        .iter()
+        .flat_map(|(_, one)| &one.changes)
+        .filter(|change| change.kind == ChangeKind::MoreTime)
+        .collect();
+    assert_eq!(notes.len(), first.sessions.len());
+    let note = notes[0];
+    assert!(!note.applied, "it changes nothing");
+    assert!(
+        note.text.contains("One more session a week"),
+        "{}",
+        note.text
+    );
+    assert!(note.text.contains("10 more minutes"), "{}", note.text);
+    let read = run([(note.key.clone(), Decision::Accepted)].into());
+    assert_eq!(read.changes(ChangeKind::MoreTime), 0);
+}
+
+/// Two pushes and a row would leave the back behind.
+#[test]
+fn without_a_bar_a_second_row_keeps_pulling_up_with_pushing() {
+    use MovementPattern::*;
+    for (days, minutes) in [(2, 45), (3, 45), (4, 60)] {
+        let plan = plan(
+            PlanGoal::MuscleGrowth,
+            Experience::Intermediate,
+            days,
+            minutes,
+            &[Eq::Dumbbells],
+        );
+        let run = simulate(plan, Story::Progress, 4, &BTreeMap::new());
+        let push = run.patterns(&[HorizontalPush, VerticalPush]);
+        let pull = run.patterns(&[HorizontalPull, VerticalPull]);
+        assert!(
+            pull * 4 >= push * 3,
+            "{days} days: {pull} pull, {push} push"
+        );
     }
 }
 
@@ -786,7 +823,8 @@ fn report() {
     }
 
     let found: Mutex<BTreeMap<&str, usize>> = Mutex::default();
-    let times: Mutex<BTreeMap<u16, Vec<u16>>> = Mutex::default();
+    let by_gear: Mutex<BTreeMap<(&str, &str, u8), usize>> = Mutex::default();
+    let times: Mutex<BTreeMap<(u16, u8), Vec<u16>>> = Mutex::default();
     let look = |goal: PlanGoal, level: Experience| {
         use MovementPattern::*;
         for days in 1..=7 {
@@ -827,11 +865,16 @@ fn report() {
                         ("under 70% of the time", average * 10 < minutes * 7),
                     ] {
                         *found.entry(finding).or_default() += usize::from(hit);
+                        *by_gear
+                            .lock()
+                            .unwrap()
+                            .entry((finding, name, days))
+                            .or_default() += usize::from(hit);
                     }
                     times
                         .lock()
                         .unwrap()
-                        .entry(minutes)
+                        .entry((minutes, days))
                         .or_default()
                         .extend(took);
                 }
@@ -850,11 +893,22 @@ fn report() {
     for (finding, count) in found.into_inner().unwrap() {
         println!("  {count:5} {:3}%  {finding}", count * 100 / 2520);
     }
-    for (minutes, all) in times.into_inner().unwrap() {
+    let mut before = "";
+    for ((finding, name, days), count) in by_gear.into_inner().unwrap() {
+        if count == 0 {
+            continue;
+        }
+        if finding != before {
+            println!("  -- {finding}");
+            before = finding;
+        }
+        println!("     {name}, {days} days: {count} of 72");
+    }
+    for ((minutes, days), all) in times.into_inner().unwrap() {
         let sum: u32 = all.iter().copied().map(u32::from).sum();
         let average = sum / all.len() as u32;
         println!(
-            "  {minutes} min: average {average}, longest {:?}",
+            "  {days} x {minutes} min: average {average}, longest {:?}",
             all.iter().max()
         );
     }

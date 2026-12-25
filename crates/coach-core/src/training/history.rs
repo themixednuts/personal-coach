@@ -30,7 +30,7 @@ pub enum Version {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Easier {
-    /// The owner asked for it, that day only.
+    /// The owner said yes to one set less.
     Today,
     /// Several exercises were getting worse.
     Week,
@@ -199,17 +199,19 @@ impl History {
         if self.days_since(self.started()?) < HABIT_DAYS || self.break_days().is_some() {
             return None;
         }
-        let since = self.since(HABIT_DAYS);
-        let days: BTreeSet<i64> = self
-            .exercises
-            .values()
-            .flatten()
-            .filter(|exposure| exposure.at >= since)
-            .map(|exposure| self.days_since(exposure.at))
-            .collect();
-        u8::try_from((days.len() + 2) / 4)
+        u8::try_from((self.days_trained(HABIT_DAYS) + 2) / 4)
             .ok()
             .map(|days| days.max(1))
+    }
+
+    /// Days with a logged set in the last `days`.
+    pub fn days_trained(&self, days: i64) -> usize {
+        let since = self.since(days);
+        let all = self.exercises.values().flatten();
+        all.filter(|exposure| exposure.at >= since)
+            .map(|exposure| self.days_since(exposure.at))
+            .collect::<BTreeSet<_>>()
+            .len()
     }
 
     /// Half sets a muscle got in the last `days`: two for each set it was the target of, one for

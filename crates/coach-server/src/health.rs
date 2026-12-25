@@ -32,7 +32,7 @@ pub(crate) mod facts;
 mod import;
 mod notes;
 mod readings;
-mod workouts;
+pub(crate) mod workouts;
 
 pub(crate) use import::Imported;
 

@@ -1,0 +1,24 @@
+{
+  "cardioMinutes": null,
+  "daysPlanned": 3,
+  "daysTrained": 1,
+  "exercises": [
+    {
+      "days": 0,
+      "direction": "tooEarly",
+      "exerciseId": "barbell-squat",
+      "first": {
+        "amount": 3,
+        "loadLb": 200.0
+      },
+      "hold": false,
+      "name": "Barbell Squat",
+      "now": {
+        "amount": 3,
+        "loadLb": 200.0
+      },
+      "sessions": 2
+    }
+  ],
+  "sessionsToTell": 3
+}

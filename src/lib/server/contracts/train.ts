@@ -156,7 +156,7 @@ export const PlannedExercise = Schema.Struct({
 	basis: Schema.String
 });
 
-/** Something the plan does differently because of what was logged. */
+/** What the plan does differently because of the log, what it asks, and what it says once. */
 export const PlanChange = Schema.Struct({
 	key: Schema.String,
 	kind: Schema.Literals([
@@ -167,12 +167,18 @@ export const PlanChange = Schema.Struct({
 		'easierWeek',
 		'afterBreak',
 		'fewerDays',
-		'gear'
+		/** A question: one set less today? */
+		'lessToday',
+		/** Said once: the plan stays as it is. */
+		'gear',
+		'moreTime'
 	]),
 	exerciseId: text,
 	text: Schema.String,
-	/** The owner said no, so the plan is as it was. */
-	refused: Schema.Boolean
+	/** Today's plan does it. */
+	applied: Schema.Boolean,
+	/** The owner said yes, no or another weight. */
+	answered: Schema.Boolean
 });
 
 /** `GET /v1/fitness/plan/today`: the generated workout and why. */
@@ -190,8 +196,6 @@ export const Workout = Schema.Struct({
 	easier: Schema.NullOr(Schema.Literals(['today', 'week'])),
 	exercises: Schema.Array(PlannedExercise),
 	changes: Schema.Array(PlanChange),
-	/** Something to consider. Nothing changes unless the owner takes it. */
-	suggestion: text,
 	/** Muscles nothing at this place trains directly. */
 	gaps: Schema.Array(Schema.Struct({ area: Schema.String, helpedBy: text })),
 	rationale: Schema.Struct({
@@ -223,6 +227,37 @@ export const Workout = Schema.Struct({
 			})
 		)
 	})
+});
+
+const Best = Schema.Struct({
+	/** Below zero when a band or a machine helps. */
+	loadLb: num,
+	amount: Schema.Number
+});
+
+/** `GET /v1/fitness/plan/progress`: whether training is going up, from logged sets only. */
+export const TrainProgress = Schema.Struct({
+	/** Trained in the last four weeks, the most trained first. */
+	exercises: Schema.Array(
+		Schema.Struct({
+			exerciseId: Schema.String,
+			name: Schema.String,
+			direction: Schema.Literals(['up', 'level', 'down', 'tooEarly']),
+			first: Best,
+			now: Best,
+			/** Between the two. */
+			days: Schema.Number,
+			sessions: Schema.Number,
+			/** `amount` is in seconds. */
+			hold: Schema.Boolean
+		})
+	),
+	sessionsToTell: Schema.Number,
+	/** In the last seven days. */
+	daysTrained: Schema.Number,
+	daysPlanned: num,
+	/** From Apple Health, the last seven days. Null can also mean that nothing was sent. */
+	cardioMinutes: num
 });
 
 export const ExerciseSummary = Schema.Struct({
