@@ -35,7 +35,7 @@ export const careerStages = [
 ] as const;
 export const foodSources = ['packageLabel', 'foodDatabase', 'estimate'] as const;
 export const meals = ['breakfast', 'lunch', 'dinner', 'snack'] as const;
-export const blockStates = ['past', 'now', 'next', 'later', 'due'] as const;
+export const blockStates = ['past', 'now', 'next', 'later', 'due', 'unlogged'] as const;
 
 export const trainingGoals = ['strength', 'muscleGrowth', 'general', 'endurance'] as const;
 export const experiences = ['beginner', 'intermediate', 'advanced'] as const;

@@ -34,6 +34,7 @@
 	import SetFields, { type SetValues } from '#lib/fitness/SetFields.svelte';
 	import { lastTime, loadText, longAgo, setLabels, setText, workingSets, type SetNumbers } from '#lib/fitness/sets.js';
 	import { fromLb, loadIn, loadUnitName } from '#lib/fitness/units.js';
+	import { dayLabel } from '#lib/dates.js';
 	import { workoutWhen } from '#lib/fitness/when.js';
 	import CueToggle from '#lib/cues/CueToggle.svelte';
 	import { say } from '#lib/cues/speaker.svelte.js';
@@ -455,7 +456,7 @@
 		const otherSide = !!row.side && move.rows.some((r, i) => !r.done && i > at && r.side && r.side !== row.side && parseInt(names[i], 10) === parseInt(names[at], 10));
 		if (next && !otherSide) pickedId = next.exerciseId;
 		const rest = !otherSide && (!next || exercises.indexOf(next) <= exercises.indexOf(move)) ? move.restSec : 0;
-		if (rest) startRest(rest);
+		if (rest && !data.session.loggedAt) startRest(rest);
 		await tick();
 		if (typedIn) void focusNext();
 		else if (nextRow < 0) closePad();
@@ -892,10 +893,14 @@
 			<a class="pc-iconbtn" href="/train" aria-label="Minimize workout"><X size={22} aria-hidden="true" /></a>
 			<CueToggle />
 			<div class="ses-title">
-				<span class="pc-sesbar__clock" aria-label="Elapsed {clock(elapsed)}">{clock(elapsed)}</span>
+				{#if data.session.loggedAt}
+					<span class="pc-sesbar__clock">{dayLabel(data.session.startedAt)}</span>
+				{:else}
+					<span class="pc-sesbar__clock" aria-label="Elapsed {clock(elapsed)}">{clock(elapsed)}</span>
+				{/if}
 				<h1 class="pc-row__meta">{data.session.workout.title} · {focus + 1} of {exercises.length}</h1>
 			</div>
-			{#if mounted}
+			{#if mounted && !data.session.loggedAt}
 				{#if resting}
 					<button type="button" class="pc-restpill is-on" onclick={() => (resting = null)} aria-label="Rest {restLabel(restLeft)} left. Skip rest">
 						<Timer size={16} aria-hidden="true" /><span class="pc-num">{restLabel(restLeft)}</span>

@@ -51,6 +51,9 @@ pub struct WorkoutSession {
     pub started_at: String,
     pub finished_at: Option<String>,
     pub deleted_at: Option<String>,
+    /// When it was logged, for one logged on a later day. When it was done is then only known to
+    /// the day, and its times are that day's noon, which no screen shows.
+    pub logged_at: Option<String>,
 }
 
 #[SQLiteIndex(name = "workout_session_finished")]
@@ -128,6 +131,30 @@ pub struct TrainingSetExercise(TrainingSet::exercise_id, TrainingSet::id);
 
 #[SQLiteIndex(name = "training_set_session")]
 pub struct TrainingSetSession(TrainingSet::workout_session_id, TrainingSet::id);
+
+/// The weekdays the plan had workouts on, from the day it was saved that way until the next row.
+/// A day gone by keeps the plan it had. Before the first row nothing is known to be planned.
+#[SQLiteTable(without_rowid)]
+pub struct PlannedDays {
+    #[column(
+        primary,
+        check = "since GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'"
+    )]
+    pub since: String,
+    #[column(json, check = "json_valid(days)")]
+    pub days: std::collections::BTreeSet<coach_core::plan::Weekday>,
+}
+
+/// A planned day the owner said no workout happened on.
+#[SQLiteTable(without_rowid)]
+pub struct WorkoutSkip {
+    #[column(
+        primary,
+        check = "day GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'"
+    )]
+    pub day: String,
+    pub said_at: String,
+}
 
 // ---- Where the owner is ----
 
@@ -1633,6 +1660,8 @@ pub struct Schema {
     pub training_set: TrainingSet,
     pub training_set_exercise: TrainingSetExercise,
     pub training_set_session: TrainingSetSession,
+    pub planned_days: PlannedDays,
+    pub workout_skip: WorkoutSkip,
     pub zone_change: ZoneChange,
     pub personal_goal: PersonalGoal,
     pub food_log: FoodLog,

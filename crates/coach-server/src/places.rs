@@ -27,7 +27,7 @@ use axum::{
     routing::get,
 };
 use drizzle::core::{asc, desc};
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::OnceCell;
@@ -164,6 +164,28 @@ impl Places {
             (None, Ok(moment)) => clock::written(moment, self.at(moment)),
             _ => clock::placed(at, kept),
         }
+    }
+
+    /// Whether the owner had at least half of this day. Flying west over the date line leaves one
+    /// out but for some hours in the air, and nothing can be expected of it.
+    pub fn had(&self, day: Date) -> bool {
+        let begins = |day: Date, zone: &TimeZone| {
+            Some(day.to_zoned_datetime(zone.clone()).ok()?.timestamp())
+        };
+        let mut had = SignedDuration::ZERO;
+        let mut since = Timestamp::MIN;
+        let mut zone = &self.home;
+        let last = (Timestamp::MAX, &self.home);
+        for (until, next) in (self.moves.iter().map(|(at, zone)| (*at, zone))).chain([last]) {
+            let start = begins(day, zone);
+            let end = (day.tomorrow().ok()).and_then(|day| begins(day, zone));
+            if let (Some(start), Some(end)) = (start, end) {
+                let there = end.min(until).duration_since(start.max(since));
+                had += there.max(SignedDuration::ZERO);
+            }
+            (since, zone) = (until, next);
+        }
+        had >= SignedDuration::from_hours(12)
     }
 }
 

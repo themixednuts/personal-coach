@@ -12,6 +12,7 @@
 			title: string;
 			startedAt: string;
 			finishedAt: string;
+			loggedAt?: string;
 			sets: number;
 			reps: number;
 			volumeLb: number | null;

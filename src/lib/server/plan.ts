@@ -137,7 +137,16 @@ export const startSession = (input: {
 	location?: string;
 	minutes?: number;
 	focus?: string;
+	/** A day gone by that it was done on, to log it now. */
+	day?: string;
 }) => send('POST', '/v1/fitness/plan/sessions', input, StartedSession);
+
+const skipPath = (day: string) => `/v1/fitness/plan/skipped/${segment(day)}`;
+
+/** The workout planned for a day gone by didn't happen. */
+export const skipWorkout = (day: string) => exec('PUT', skipPath(day));
+
+export const unskipWorkout = (day: string) => exec('DELETE', skipPath(day));
 
 /** The unfinished session, or null when there is none. */
 export const activeSession = get('/v1/fitness/plan/sessions?active=true', ActiveSession);

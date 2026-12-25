@@ -911,6 +911,31 @@ async fn training(world: &World) {
         }),
     )
     .await;
+    // The day before's workout, logged today.
+    let later = world
+        .send(
+            "POST",
+            "/v1/fitness/plan/sessions",
+            json!({ "requestId": request_id(38), "day": "2031-03-11" }),
+        )
+        .await;
+    let later = format!(
+        "/v1/fitness/plan/sessions/{}",
+        later["id"].as_str().unwrap()
+    );
+    world
+        .send("POST", &format!("{later}/finish"), Value::Null)
+        .await;
+    world
+        .keep("fitness-logged-later-session.json", 200, &later)
+        .await;
+    world
+        .keep(
+            "fitness-logged-later-summary.json",
+            200,
+            "/v1/fitness/summary?date=2031-03-11",
+        )
+        .await;
     at("2031-03-12T11:50:00");
     world
         .keep("fitness-today.json", 200, "/v1/fitness/plan/today")

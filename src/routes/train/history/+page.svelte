@@ -122,7 +122,7 @@
 						<a class="pc-row" href="?session={s.id}" data-sveltekit-noscroll aria-current={s.id === data.openId ? 'true' : undefined}>
 							<span class="pc-row__body">
 								<span class="pc-row__title">{s.title}</span>
-								<span class="pc-row__sub">{dayName(s.date)} · <span class="pc-num">{workoutTimes(s)}</span></span>
+								<span class="pc-row__sub">{dayName(s.date)}{#if workoutTimes(s)}{' · '}<span class="pc-num">{workoutTimes(s)}</span>{/if}</span>
 							</span>
 							<span class="pc-row__trail pc-num">{s.sets} {s.sets === 1 ? 'set' : 'sets'}</span>
 							<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />

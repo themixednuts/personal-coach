@@ -65,7 +65,7 @@ use crate::exercises::Row;
 use crate::health;
 use crate::storage::{
     CoachDb, DbResult, InsertWorkoutSession, Schema, SelectPersonalGoal, SelectTrainingSet,
-    SelectWorkoutSession, Tx, UpdateTrainingSet, UpdateWorkoutSession, now, set_nullable,
+    SelectWorkoutSession, Tx, UpdateTrainingSet, UpdateWorkoutSession, now, nullable, set_nullable,
     time_text, vanished,
 };
 use crate::sync::touch;
@@ -96,6 +96,9 @@ struct SessionView {
     /// By the clock of the place it was started in, like every time of it.
     started_at: String,
     finished_at: Option<String>,
+    /// When it was logged, for one logged on a later day: its times then only say which day.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    logged_at: Option<String>,
     workout: serde_json::Value,
     logged: Vec<LoggedExercise>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -343,6 +346,7 @@ fn view(
         version: row.version,
         started_at: clock::placed(&row.started_at, zone),
         finished_at: row.finished_at.map(|at| clock::placed(&at, zone)),
+        logged_at: row.logged_at,
         workout,
     })
 }
@@ -476,7 +480,11 @@ pub(super) fn check_set(
         (false, SetEffort::DurationSec(_)) => Err(field("reps", "Enter reps for this exercise.")),
         (true, SetEffort::Reps(_)) => Err(field("durationSec", "Enter seconds for this hold.")),
         _ => Ok(Done {
-            at: row.finished_at.and_then(|at| at.parse().ok()),
+            at: match &row.logged_at {
+                Some(_) => Some(&row.started_at),
+                None => row.finished_at.as_ref(),
+            }
+            .and_then(|at| at.parse().ok()),
             zone: row.context.zone,
         }),
     })
@@ -510,6 +518,9 @@ struct StartBody {
     minutes: Option<u16>,
     #[serde(default)]
     focus: Option<String>,
+    /// The day it was done, for one that is logged on a later day.
+    #[serde(default)]
+    day: Option<Date>,
 }
 
 /// The cleaned request. A retry must match it exactly.
@@ -519,6 +530,8 @@ struct StartRequest {
     location: Option<String>,
     minutes: Option<u16>,
     focus: Option<DayType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    day: Option<Date>,
 }
 
 enum Started {
@@ -549,6 +562,18 @@ pub(super) async fn start(State(state): State<Arc<PlanState>>, body: Bytes) -> R
             .filter(|location| !location.is_empty()),
         minutes: body.minutes,
         focus,
+        day: body.day,
+    };
+    // Its time isn't known: noon stands for the day.
+    let noon = match body.day {
+        None => None,
+        Some(day) if day < clock::today() => {
+            match day.at(12, 0, 0, 0).to_zoned_datetime(clock::zone()) {
+                Ok(noon) => Some(noon.timestamp()),
+                Err(_) => return field("day", "Use a date like 2026-12-03."),
+            }
+        }
+        Some(_) => return field("day", "That day isn't over yet."),
     };
     let Ok(request_body) = serde_json::to_string(&request) else {
         return message(
@@ -579,7 +604,13 @@ pub(super) async fn start(State(state): State<Arc<PlanState>>, body: Bytes) -> R
                 minutes: request.minutes,
                 focus: request.focus,
             };
-            let mut workout = match plan_today(tx, s, &worker, asked)? {
+            let generate = || plan_today(tx, s, &worker, asked);
+            // A workout of an earlier day is the one the plan had then.
+            let generated = match noon {
+                Some(noon) => clock::as_at(noon, generate)?,
+                None => generate()?,
+            };
+            let mut workout = match generated {
                 Ok(workout) => workout,
                 Err(reason) => return Ok(Started::Unavailable(reason)),
             };
@@ -601,7 +632,8 @@ pub(super) async fn start(State(state): State<Arc<PlanState>>, body: Bytes) -> R
                     snapshot,
                     workout.context,
                 )
-                .with_started_at(now())])
+                .with_started_at(noon.map_or_else(now, time_text))
+                .with_logged_at(nullable(noon.map(|_| now())))])
                 .execute()?;
             touch(tx, s, EntityType::WorkoutSession, &id)?;
             let row = find(tx, s, &id)?.ok_or_else(|| vanished("the new workout"))?;
@@ -1258,6 +1290,9 @@ struct FinishedSession {
     /// The workout belongs to this day, also when it ends after midnight.
     started_at: String,
     finished_at: String,
+    /// When it was logged, for one logged on a later day: its times then only say which day.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    logged_at: Option<String>,
     /// Working sets.
     sets: usize,
 }
@@ -1355,6 +1390,7 @@ async fn day_summary(State(db): State<CoachDb>, Query(query): Query<SummaryQuery
                     sets,
                     started_at: clock::placed(&row.started_at, zone),
                     finished_at: clock::placed(&row.finished_at.unwrap_or_default(), zone),
+                    logged_at: row.logged_at,
                     id: row.id,
                     title: row.title,
                 });

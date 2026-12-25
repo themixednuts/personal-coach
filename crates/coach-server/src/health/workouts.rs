@@ -24,7 +24,7 @@ use drizzle::core::{
     asc, desc,
     expr::{coalesce, eq, gt, gte, is_not_null, is_null, lt},
 };
-use jiff::{SignedDuration, Timestamp, tz::TimeZone};
+use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -196,6 +196,8 @@ fn sessions(tx: &Tx<'_>, s: Schema, from: &str, to: &str) -> DbResult<Vec<Sessio
         .from(table)
         .r#where((
             is_null(table.deleted_at),
+            // Of one logged on a later day only the day is known.
+            is_null(table.logged_at),
             is_not_null(table.finished_at),
             gt(table.finished_at, from),
             lt(table.started_at, to),
@@ -233,6 +235,35 @@ fn sessions(tx: &Tx<'_>, s: Schema, from: &str, to: &str) -> DbResult<Vec<Sessio
         });
     }
     Ok(found)
+}
+
+/// Words in Apple Health's names for the kind of workout that Train logs.
+const STRENGTH: [&str; 3] = ["strength", "core training", "cross training"];
+
+pub(crate) fn is_strength(activity: &str) -> bool {
+    let name = activity.to_lowercase();
+    STRENGTH.iter().any(|word| name.contains(word))
+}
+
+/// The sessions logged on a later day, by the day they are of: that is all that is known.
+fn logged_later(tx: &Tx<'_>, s: Schema) -> DbResult<Vec<(String, Date)>> {
+    let table = s.workout_session;
+    let rows: Vec<SelectWorkoutSession> = tx
+        .select(())
+        .from(table)
+        .r#where((
+            is_null(table.deleted_at),
+            is_not_null(table.finished_at),
+            is_not_null(table.logged_at),
+        ))
+        .all()?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            let at = row.started_at.parse().ok()?;
+            Some((row.id, clock::day_of(at, row.context.zone.as_deref())))
+        })
+        .collect())
 }
 
 /// The session that shares the most time with it.
@@ -336,14 +367,23 @@ async fn list(State(db): State<CoachDb>, Query(range): Query<Range>) -> Response
             let until = rows.iter().map(|row| row.ended_at.clone()).max();
             let until = until.unwrap_or_default().max(time_text(to));
             let mut sessions = sessions(tx, s, &time_text(from), &until)?;
+            let later = logged_later(tx, s)?;
             let places = Places::load(tx, s)?;
             let workouts: Vec<WorkoutView> = rows
                 .into_iter()
                 .map(|row| {
                     let span = row.started_at.parse().ok().zip(row.ended_at.parse().ok());
+                    let session_id = span.and_then(|(start, end): (Timestamp, Timestamp)| {
+                        let same_day = || {
+                            let on = start.to_zoned_datetime(places.at(start)).date();
+                            let mut later = later.iter().filter(|(_, day)| *day == on);
+                            let (id, _) = later.next().filter(|_| is_strength(&row.activity))?;
+                            Some(id.clone())
+                        };
+                        matching(Span { start, end }, &sessions).or_else(same_day)
+                    });
                     WorkoutView {
-                        session_id: span
-                            .and_then(|(start, end)| matching(Span { start, end }, &sessions)),
+                        session_id,
                         id: row.id,
                         activity: row.activity,
                         started_at: places.placed(&row.started_at, None),

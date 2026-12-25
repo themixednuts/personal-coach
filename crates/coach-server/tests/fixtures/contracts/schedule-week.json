@@ -4,23 +4,6 @@
       "blocks": [
         {
           "action": {
-            "href": "/fitness",
-            "label": "Open today's workout"
-          },
-          "area": "fitness",
-          "done": false,
-          "id": "fitness:2031-03-10:workout",
-          "kind": "block",
-          "minutes": null,
-          "reason": "Strength",
-          "sample": false,
-          "source": "fitness",
-          "start": "All day",
-          "state": "due",
-          "title": "Workout · Example Gym · 45 min"
-        },
-        {
-          "action": {
             "href": "/career?lead=00000000-0000-4000-8000-000000000001",
             "label": "Open Example Kites"
           },
@@ -119,7 +102,7 @@
       "date": "2031-03-10",
       "failedSources": [],
       "isToday": false,
-      "remaining": 4
+      "remaining": 3
     },
     {
       "blocks": [
@@ -202,13 +185,13 @@
           "done": true,
           "id": "fitness:2031-03-12:workout",
           "kind": "block",
-          "minutes": null,
+          "minutes": 40,
           "reason": "Finished · 2 sets",
           "sample": false,
           "source": "fitness",
-          "start": "All day",
-          "state": "due",
-          "title": "Workout · Example Gym · 45 min"
+          "start": "06:30",
+          "state": "past",
+          "title": "Legs · Example Gym"
         },
         {
           "action": null,

@@ -179,7 +179,12 @@ function readGlance(input: {
 			id: 'workout',
 			label: 'Workout',
 			value: 'Done',
-			note: `${fitness.finishedSessions.length === 1 ? `${workoutTimes(fitness.finishedSessions[0])} · ` : ''}${fitness.setsLogged} ${fitness.setsLogged === 1 ? 'set' : 'sets'}`,
+			note: [
+				fitness.finishedSessions.length === 1 && workoutTimes(fitness.finishedSessions[0]),
+				`${fitness.setsLogged} ${fitness.setsLogged === 1 ? 'set' : 'sets'}`
+			]
+				.filter(Boolean)
+				.join(' · '),
 			href: '/train/history',
 			known: true
 		});

@@ -413,12 +413,16 @@ export const SessionSummary = Schema.Struct({
 	)
 });
 
+/** Of a workout logged on a later day. Its other times then only say which day it was on. */
+const loggedAt = Schema.optionalKey(Schema.String);
+
 /** A pinned session: the workout fixed at start, and the sets logged against it. */
 export const Session = Schema.Struct({
 	id: Schema.String,
 	version: Schema.Number,
 	startedAt: Schema.String,
 	finishedAt: text,
+	loggedAt,
 	workout: Schema.Struct({
 		title: Workout.fields.title,
 		dayType: DayType,
@@ -459,6 +463,7 @@ export const DaySummary = Schema.Struct({
 			title: Schema.String,
 			startedAt: Schema.String,
 			finishedAt: Schema.String,
+			loggedAt,
 			sets: Schema.Number
 		})
 	)

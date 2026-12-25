@@ -473,6 +473,11 @@ fn days_of_a_flight_and_of_a_clock_change_have_their_own_length() {
         trip.arrive(HONOLULU).await;
         it_is("2027-03-03T02:30", APIA);
         trip.arrive(APIA).await;
+        let places = trip.db.read(Places::load).await.unwrap();
+        let day = |text: &str| text.parse::<Date>().unwrap();
+        assert!(places.had(day("2027-03-01")));
+        assert!(!places.had(day("2027-03-02")), "hardly lived");
+        assert!(places.had(day("2027-03-03")));
         // Back east, the same day comes again. It is one day in the diary.
         trip.eat(APIA, "2027-03-03", "Poi").await;
         it_is("2027-03-03T08:00", HONOLULU);

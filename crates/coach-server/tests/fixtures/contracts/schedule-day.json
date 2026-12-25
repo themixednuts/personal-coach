@@ -26,13 +26,13 @@
       "done": true,
       "id": "fitness:2031-03-12:workout",
       "kind": "block",
-      "minutes": null,
+      "minutes": 40,
       "reason": "Finished · 2 sets",
       "sample": false,
       "source": "fitness",
-      "start": "All day",
-      "state": "due",
-      "title": "Workout · Example Gym · 45 min"
+      "start": "06:30",
+      "state": "past",
+      "title": "Legs · Example Gym"
     },
     {
       "action": null,

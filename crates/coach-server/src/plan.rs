@@ -10,11 +10,13 @@
 //!   this request only and nothing is stored.
 //! - `POST /sets` → logs a set against a library exercise, optionally in an unfinished
 //!   workout session (`workoutSessionId`). `GET /sets?exerciseId=` → its recent sets.
+//! - `PUT /skipped/{day}` → no workout happened on that planned day. `DELETE` takes it back.
 //! - `/sessions` → pinned workout sessions (`sessions`).
 //! - `GET /progress` → whether it is going up (`progress`).
 //! - `PUT /answers` → what the owner says about a change the plan made (`answers`).
 //!
-//! `PlannedSessions` puts a workout on the schedule on each of the plan's preferred days.
+//! `PlannedSessions` puts a workout on the schedule on each of the plan's preferred days, and
+//! says what became of the ones gone by (`planned`).
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -27,7 +29,7 @@ use axum::{
     routing::{get, post, put},
 };
 use coach_core::exercises::Exercise;
-use coach_core::plan::{DayType, FieldError, LocationPreset, PlanGoal, PlanVersion, Weekday};
+use coach_core::plan::{DayType, FieldError, LocationPreset, PlanGoal, PlanVersion};
 use coach_core::schedule::{
     AppAction, ItemKind, ScheduleDay, ScheduleItem, ScheduleSource, ScheduleTime,
 };
@@ -39,19 +41,23 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
 
 mod answers;
+mod planned;
 mod progress;
 mod sessions;
 mod sets;
 #[cfg(test)]
 mod simulations;
 
+use planned::Became;
+pub use planned::remember_days;
 pub use sessions::summary_routes;
 pub(crate) use sessions::{active as active_session, session_missing, session_record};
 pub(crate) use sets::set_record;
 
+use crate::clock;
 use crate::storage::{
-    CoachDb, DbResult, InsertTrainingPlan, Schema, SelectTrainingPlan, SelectWorkoutSession,
-    StorageError, Tx, UpdateTrainingPlan,
+    CoachDb, DbResult, InsertTrainingPlan, Schema, SelectTrainingPlan, StorageError, Tx,
+    UpdateTrainingPlan,
 };
 use crate::sync::touch;
 
@@ -83,6 +89,7 @@ pub fn routes(db: CoachDb, library: Arc<[Exercise]>) -> Router {
         .route("/today", get(today))
         .route("/answers", put(answers::save))
         .route("/progress", get(progress::read))
+        .route("/skipped/{day}", put(planned::skip).delete(planned::unskip))
         .route("/sets", get(sets::history).post(sets::record))
         .route("/sets/{id}", put(sets::correct).delete(sets::remove))
         .route("/sets/{id}/restore", post(sets::restore))
@@ -273,7 +280,9 @@ fn save_plan(tx: &Tx<'_>, s: Schema, doc: PlanVersion) -> DbResult<Saved> {
             .execute()?;
     }
     touch(tx, s, EntityType::TrainingPlan, SINGLETON_ID)?;
-    Ok(Saved::Current(read_plan(tx, s)?))
+    let saved = read_plan(tx, s)?;
+    planned::remember(tx, s, &saved.plan.preferred_days)?;
+    Ok(Saved::Current(saved))
 }
 
 /// SQLite's `CURRENT_TIMESTAMP` format, in UTC, so stored times compare as text.
@@ -298,16 +307,6 @@ pub(crate) fn plan_record(tx: &Tx<'_>, s: Schema) -> DbResult<serde_json::Value>
 }
 
 // ---- Schedule ----
-
-const WEEKDAYS: [Weekday; 7] = [
-    Weekday::Mon,
-    Weekday::Tue,
-    Weekday::Wed,
-    Weekday::Thu,
-    Weekday::Fri,
-    Weekday::Sat,
-    Weekday::Sun,
-];
 
 fn goal_label(goal: PlanGoal) -> &'static str {
     match goal {
@@ -337,8 +336,8 @@ fn sets_phrase(sets: usize) -> String {
     }
 }
 
-/// A workout on each of the plan's preferred days. A plan without preferred days adds
-/// nothing, since its sessions aren't tied to a day.
+/// A workout on each day it was planned for. A plan without preferred days adds nothing, since
+/// its sessions aren't tied to a day.
 pub struct PlannedSessions(pub CoachDb);
 
 impl ScheduleSource for PlannedSessions {
@@ -349,73 +348,63 @@ impl ScheduleSource for PlannedSessions {
     }
 
     async fn read(&self, day: &ScheduleDay) -> Result<Vec<ScheduleItem>, Self::Error> {
-        let started_on = day.clone();
-        let weekday =
-            WEEKDAYS[usize::from(day.date.weekday().to_monday_zero_offset().unsigned_abs())];
-        let (doc, finished_count, finished_sets, active_count, active_sets) = self
+        let today = clock::now().to_zoned_datetime(day.zone.clone()).date();
+        let date = day.date;
+        let (doc, became) = self
             .0
-            .read(move |tx, s| {
-                let doc = read_plan(tx, s)?;
-                if !doc.plan.preferred_days.contains(&weekday) {
-                    return Ok((doc, 0, 0, 0, 0));
-                }
-                let (active, finished): (Vec<_>, Vec<_>) =
-                    sessions::started_on(tx, s, &started_on)?
-                        .into_iter()
-                        .partition(|row| row.finished_at.is_none());
-                let logged = |rows: &[SelectWorkoutSession]| -> DbResult<usize> {
-                    rows.iter().try_fold(0, |sum, row| {
-                        Ok(sum + sets::working(&sessions::session_sets(tx, s, &row.id)?))
-                    })
-                };
-                let (finished_sets, active_sets) = (logged(&finished)?, logged(&active)?);
-                Ok((
-                    doc,
-                    finished.len(),
-                    finished_sets,
-                    active.len(),
-                    active_sets,
-                ))
-            })
+            .read(move |tx, s| Ok((read_plan(tx, s)?, planned::became(tx, s, date, today)?)))
             .await?;
-        if !doc.plan.preferred_days.contains(&weekday) {
+        let Some(became) = became else {
             return Ok(Vec::new());
-        }
+        };
         let minutes = doc
             .plan
             .session_minutes
             .unwrap_or(training::DEFAULT_SESSION_MINUTES);
-        let title = match doc.plan.default_location() {
+        let planned = match doc.plan.default_location() {
             Some(place) => format!("Workout · {} · {minutes} min", place.name),
             None => format!("Workout · {minutes} min"),
         };
-        let (done, reason) = if finished_count > 0 {
-            let reason = if finished_sets > 0 {
-                format!("Finished · {}", sets_phrase(finished_sets))
-            } else {
-                "Finished".to_owned()
-            };
-            (true, Some(reason))
-        } else if active_count > 0 {
-            let reason = if active_sets > 0 {
-                format!("In progress · {}", sets_phrase(active_sets))
-            } else {
-                "In progress".to_owned()
-            };
-            (false, Some(reason))
-        } else {
-            let reason = match doc.plan.focus {
-                Some(focus) => format!("{} · {}", goal_label(doc.plan.goal), focus_label(focus)),
-                None => goal_label(doc.plan.goal).to_owned(),
-            };
-            (false, Some(reason))
+        let progress = |word: &str, sets: usize| match sets {
+            0 => word.to_owned(),
+            sets => format!("{word} · {}", sets_phrase(sets)),
+        };
+        let open = ScheduleTime::DueOn { date };
+        let (title, time, done, reason) = match became {
+            Became::Done(done) => {
+                let time = done.at.map_or(open, |(at, minutes)| ScheduleTime::Did {
+                    at,
+                    minutes: Some(minutes),
+                });
+                let reason = match done.sets {
+                    Some(sets) => progress("Finished", sets),
+                    None => "Apple Health".to_owned(),
+                };
+                (done.title, time, true, reason)
+            }
+            Became::Active { sets } => (planned, open, false, progress("In progress", sets)),
+            Became::Ahead => {
+                let goal = goal_label(doc.plan.goal);
+                let reason = match doc.plan.focus {
+                    Some(focus) => format!("{goal} · {}", focus_label(focus)),
+                    None => goal.to_owned(),
+                };
+                (planned, open, false, reason)
+            }
+            // The plan may be another one by now, so only that there was a workout is certain.
+            Became::Unlogged => (
+                "Workout".to_owned(),
+                ScheduleTime::Unlogged { date },
+                false,
+                String::new(),
+            ),
         };
         Ok(vec![ScheduleItem {
-            id: format!("{}:workout", day.date),
+            id: planned::block_id(date),
             workspace: "fitness".to_owned(),
             title,
-            reason,
-            time: ScheduleTime::DueOn { date: day.date },
+            reason: Some(reason).filter(|reason| !reason.is_empty()),
+            time,
             kind: ItemKind::Block,
             sample: false,
             done,

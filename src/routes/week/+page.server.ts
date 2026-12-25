@@ -1,14 +1,15 @@
 import { error } from '@sveltejs/kit';
-import { Effect } from 'effect';
+import { Effect, Schema } from 'effect';
 import { isCalendarDay, isoDay, plusDays } from '#lib/dates.js';
 import { whenAvailable } from '#lib/server/effect/errors.js';
-import { runLoad } from '#lib/server/effect/sveltekit.js';
+import { decodeRequest, textField } from '#lib/server/effect/form.js';
+import { runAction, runLoad, type ActionProblem } from '#lib/server/effect/sveltekit.js';
 import { readWeights } from '#lib/server/body.js';
 import { readHealthWorkouts } from '#lib/server/health.js';
 import { readDiary } from '#lib/server/nutrition.js';
-import { daySummary } from '#lib/server/plan.js';
+import { daySummary, skipWorkout, startSession, unskipWorkout } from '#lib/server/plan.js';
 import { readWeek } from '#lib/server/schedule.js';
-import type { PageServerLoad } from './$types.js';
+import type { Actions, PageServerLoad, RequestEvent } from './$types.js';
 
 /** Weights and Apple Health workouts of the days gone by, read once for the whole week. */
 const readMeasured = (first: string, last: string) =>
@@ -57,7 +58,13 @@ export const load: PageServerLoad = async (event) => {
 					Object.fromEntries(next.map((date, i) => [date, days[i]?.finishedSessions ?? []]))
 				)
 			);
-			if (!past.length) return { week, logged: {}, trained: yield* summaries };
+			const asked = {
+				/** The day just said to have had no workout, to take back without JavaScript. */
+				skipped: event.url.searchParams.get('skipped'),
+				/** So that logging a workout twice starts one. */
+				requestIds: Object.fromEntries(past.map((date) => [date, crypto.randomUUID()]))
+			};
+			if (!past.length) return { week, ...asked, logged: {}, trained: yield* summaries };
 			const [trained, days, [weights, health]] = yield* Effect.all(
 				[
 					summaries,
@@ -80,11 +87,88 @@ export const load: PageServerLoad = async (event) => {
 						: null
 				] as const;
 			});
-			return { week, logged: Object.fromEntries(logged), trained };
+			return { week, ...asked, logged: Object.fromEntries(logged), trained };
 		}),
 		{
 			notFound: 'Week not found.',
 			unavailable: 'Schedule unavailable. Reload to try again.'
 		}
 	);
+};
+
+// ---- A planned workout that nothing was logged for ----
+
+const DayForm = Schema.Struct({ day: textField });
+const LogForm = Schema.Struct({ day: textField, requestId: textField });
+
+const weekOf = (event: RequestEvent, more = '') => {
+	const query = new URLSearchParams(more);
+	const start = event.url.searchParams.get('start');
+	if (start) query.set('start', start);
+	return `/week${query.size ? `?${query}` : ''}`;
+};
+const refused = (problem: ActionProblem, fallback: string) =>
+	problem.status === 409 || problem.status === 422
+		? (Object.values(problem.fields)[0] ?? problem.message)
+		: fallback;
+
+export const actions: Actions = {
+	/** Starts the workout of that day, to enter its sets. */
+	log: (event) => {
+		let day = '';
+		return runAction(
+			event,
+			Effect.gen(function* () {
+				const input = yield* decodeRequest(LogForm)(event.request);
+				day = input.day;
+				return yield* startSession(input);
+			}),
+			{
+				redirectTo: ({ id }) => `/train/workout?session=${id}`,
+				redirectEnhanced: true,
+				failure: (problem) => {
+					const conflict = problem.error._tag === 'CoachConflictError' && problem.error.details;
+					return {
+						day,
+						message: refused(problem, "Couldn't open the workout. Try again."),
+						active: conflict ? String(conflict.activeSessionId ?? '') : ''
+					};
+				}
+			}
+		);
+	},
+
+	skip: (event) => {
+		let day = '';
+		return runAction(
+			event,
+			Effect.gen(function* () {
+				({ day } = yield* decodeRequest(DayForm)(event.request));
+				yield* skipWorkout(day);
+				return { skipped: day };
+			}),
+			{
+				redirectTo: () => weekOf(event, `skipped=${day}`),
+				failure: (problem) => ({
+					day,
+					message: refused(problem, "Couldn't save that. Try again."),
+					active: ''
+				})
+			}
+		);
+	},
+
+	unskip: (event) =>
+		runAction(
+			event,
+			Effect.gen(function* () {
+				const { day } = yield* decodeRequest(DayForm)(event.request);
+				yield* unskipWorkout(day);
+				return { unskipped: day };
+			}),
+			{
+				redirectTo: () => weekOf(event),
+				failure: () => ({ day: '', message: "Couldn't undo that. Try again.", active: '' })
+			}
+		)
 };

@@ -85,9 +85,10 @@ const contracts: [Schema.Codec<unknown, unknown>, ...string[]][] = [
 		ActiveSession,
 		'fitness-active-session.json',
 		'fitness-active-session-none.json',
-		'fitness-finished-session.json'
+		'fitness-finished-session.json',
+		'fitness-logged-later-session.json'
 	],
-	[DaySummary, 'fitness-summary.json']
+	[DaySummary, 'fitness-summary.json', 'fitness-logged-later-summary.json']
 ];
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

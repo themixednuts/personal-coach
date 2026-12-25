@@ -4,7 +4,8 @@
  */
 import { Schema } from 'effect';
 
-export const blockStates = ['past', 'now', 'next', 'later', 'due'] as const;
+/** `unlogged`: planned on a day that is over, and nothing says that it was done. */
+export const blockStates = ['past', 'now', 'next', 'later', 'due', 'unlogged'] as const;
 
 export const Block = Schema.Struct({
 	id: Schema.NonEmptyString,

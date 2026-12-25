@@ -96,6 +96,16 @@ pub async fn during<T>(told: Told, work: impl Future<Output = T>) -> T {
     TOLD.scope(told, work).await
 }
 
+/// Runs `work` as if it were `at`, for something done earlier that is logged now.
+pub fn as_at<T>(at: Timestamp, work: impl FnOnce() -> T) -> T {
+    let told = Told {
+        zone: zone(),
+        at: Some(at),
+        home: zone_of(None),
+    };
+    TOLD.sync_scope(told, work)
+}
+
 /// This task's clock, for the thread that runs its query.
 pub struct Carried {
     told: Option<Told>,

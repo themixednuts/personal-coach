@@ -78,6 +78,10 @@ pub enum ScheduleTime {
         at: DateTime,
         minutes: Option<i64>,
     },
+    /// Planned on a day that is over, and nothing says that it was done.
+    Unlogged {
+        date: Date,
+    },
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -120,6 +124,8 @@ pub enum BlockState {
     Next,
     Later,
     Due,
+    /// Its day is over, and nothing says that it was done.
+    Unlogged,
 }
 
 #[derive(Clone, Serialize)]
@@ -225,7 +231,9 @@ pub fn project(
                     day.start,
                     false,
                     None,
-                    if now >= day.start {
+                    if item.done {
+                        BlockState::Past
+                    } else if now >= day.start {
                         BlockState::Due
                     } else {
                         BlockState::Later
@@ -242,11 +250,25 @@ pub fn project(
                         ProjectedTiming::DueAt { at: shown },
                     )
                 }
+                ScheduleTime::Unlogged { date } if date == day.date => (
+                    day.start,
+                    false,
+                    None,
+                    if item.done {
+                        BlockState::Past
+                    } else {
+                        BlockState::Unlogged
+                    },
+                    ProjectedTiming::DueOn { date },
+                ),
                 _ => return None,
             };
             let label = match item.time {
                 ScheduleTime::Did { at, .. } => at.strftime("%H:%M").to_string(),
                 _ if timed => local_clock(start, &day.zone),
+                // Something that is done didn't take all day.
+                _ if item.done => "Done".to_owned(),
+                ScheduleTime::Unlogged { .. } => "Not logged".to_owned(),
                 _ => "All day".to_owned(),
             };
             let block = AgendaBlock {
@@ -299,7 +321,9 @@ pub fn project(
     // 3. Overdue due-at-time block (at <= now, no end/duration)
     // 4. All-day / due-on-date block
     // Ties within a tier follow the block order (earliest start, then id).
-    let over = |block: &AgendaBlock| block.done || block.state == BlockState::Past;
+    let over = |block: &AgendaBlock| {
+        block.done || matches!(block.state, BlockState::Past | BlockState::Unlogged)
+    };
     let actionable = |row: &&ProjectedRow| !over(&row.block) && row.block.action.is_some();
     let next = rows
         .iter()

@@ -64,6 +64,7 @@ export const load: PageServerLoad = async (event) => {
 						title: open.workout.title,
 						startedAt: open.startedAt,
 						finishedAt: open.finishedAt,
+						...(open.loggedAt ? { loggedAt: open.loggedAt } : {}),
 						sets: open.summary.sets,
 						reps: open.summary.reps,
 						volumeLb: open.summary.volumeLb,

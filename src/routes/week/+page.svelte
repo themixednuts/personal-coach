@@ -1,17 +1,24 @@
 <script lang="ts">
 	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
-	import { clockTime, plusDays } from '#lib/dates.js';
+	import { enhance, type SubmitFunction } from '$app/forms';
+	import { clockTime, dayLabel, plusDays } from '#lib/dates.js';
 	import { besideSessions, measures } from '#lib/health.js';
 	import { actionHref, splitTitle } from '#lib/schedule/DayLine.svelte';
+	import { once, postAction, problemText } from '#lib/ui/action.js';
+	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
+	import Sheet from '#lib/ui/Sheet.svelte';
+	import { closeSheet } from '#lib/ui/sheet.svelte.js';
+	import { showToast } from '#lib/ui/toast.svelte.js';
 	import { areaMeta } from '#lib/workspaces.js';
 	import type { PageProps } from './$types.js';
 
 	/**
-	 * A week of the schedule. Days gone by show what was logged on them, or say nothing was; what
-	 * was only planned is over. Seven columns when the window has room, a list of days otherwise.
+	 * A week of the schedule. Days gone by show what was logged on them, or say nothing was. A
+	 * planned workout nothing was logged for says so, and is logged or taken off from here. Seven
+	 * columns when the window has room, a list of days otherwise.
 	 */
-	let { data }: PageProps = $props();
+	let { data, form }: PageProps = $props();
 	const week = $derived(data.week);
 
 	const utc = (day: string) => new Date(`${day}T00:00:00Z`);
@@ -41,7 +48,7 @@
 	type Finished = NonNullable<(typeof data.trained)[string]>[number];
 	const finished = (w: Finished): Row => ({
 		key: w.id,
-		time: clockTime(w.startedAt),
+		time: w.loggedAt ? '' : clockTime(w.startedAt),
 		area: 'Train',
 		title: w.title,
 		detail: `${w.sets} ${w.sets === 1 ? 'set' : 'sets'}`,
@@ -55,7 +62,7 @@
 		const trained = data.trained[day.date] ?? [];
 		const rows = day.blocks.filter((block) => !(trained.length && block.done && block.source === 'fitness')).map(row);
 		if (!trained.length) return rows;
-		const at = (r: Row) => (r.time === 'All day' ? '' : r.time);
+		const at = (r: Row) => (/^\d/.test(r.time) ? r.time : '');
 		return [...rows, ...trained.map(finished)].sort((a, b) => at(a).localeCompare(at(b)));
 	}
 	const row = (block: Day['blocks'][number]): Row => {
@@ -72,6 +79,18 @@
 				href: block.action ? actionHref(block.action.href) : undefined
 			};
 	};
+	const sheetOf = (day: string) => `not-logged-${day}`;
+	/** What the plan's workout of a day gone by adds to what was logged on it. */
+	function leftOver(day: Day, trained: boolean): Row[] {
+		return day.blocks
+			.filter((block) => block.source === 'fitness')
+			.flatMap((block): Row[] => {
+				if (block.state === 'unlogged')
+					return [{ ...row(block), time: '', detail: 'Not logged', href: `#${sheetOf(day.date)}` }];
+				// Done without a record of its own: checked off by hand. Else it is still open.
+				return block.done && trained ? [] : [{ ...row(block), time: '' }];
+			});
+	}
 	/** Of the whole week: after a trip, Apple Health's copy can be on the day before or after. */
 	const sessions = $derived(Object.values(data.logged).flatMap((log) => log?.workouts ?? []));
 	function logged(day: Day): Row[] {
@@ -90,6 +109,7 @@
 				href: '/train/history'
 			});
 		rows.sort((a, b) => a.time.localeCompare(b.time));
+		if (log) rows.push(...leftOver(day, rows.length > 0));
 		if (log && log.weightLb !== null)
 			rows.push({
 				key: `${day.date}-weight`,
@@ -117,6 +137,31 @@
 		// Workouts and food above come from their own records; the rest are checked-off items.
 		return [...rows, ...planned(day).filter((r) => r.done && r.area !== 'Train')];
 	}
+	const unlogged = $derived(
+		week.days.filter((day) => data.logged[day.date] && day.blocks.some((block) => block.state === 'unlogged')).map((day) => day.date)
+	);
+	const actionUrl = (action: string) => `?/${action}&start=${week.start}`;
+
+	const start: SubmitFunction = () => async ({ result, update }) => {
+		if (result.type === 'redirect') await closeSheet();
+		await update();
+	};
+	const skip =
+		(day: string): SubmitFunction =>
+		() =>
+		async ({ result }) => {
+			const fresh = await refreshQuietly('coach:agenda');
+			if (result.type !== 'success') return showToast(problemText(result, fresh, "Couldn't save that. Try again."));
+			await closeSheet();
+			showToast(`No workout on ${dayLabel(day)}.`, {
+				label: 'Undo',
+				run: async () => {
+					const undone = await postAction(actionUrl('unskip'), { day });
+					const back = await refreshQuietly('coach:agenda');
+					if (undone.type !== 'success') showToast(problemText(undone, back, "Couldn't undo that."));
+				}
+			});
+		};
 	const days = $derived(
 		week.days.map((day) => {
 			const past = day.date < week.today;
@@ -138,6 +183,15 @@
 	{#if failed.length}
 		<p class="pc-section-note" role="status">Couldn't load {failed.join(', ')}. Showing other items.</p>
 	{/if}
+
+	{#if data.skipped && week.days.some((day) => day.date === data.skipped)}
+		<form class="pc-card undo-row" method="POST" action={actionUrl('unskip')} role="status">
+			<span>No workout on {dayLabel(data.skipped)}.</span>
+			<input type="hidden" name="day" value={data.skipped} />
+			<button class="pc-btn pc-btn--sm">Undo</button>
+		</form>
+	{/if}
+	{#if form && 'message' in form && !unlogged.includes(form.day ?? '')}<p class="pc-error" role="alert">{form.message}</p>{/if}
 
 	<div class="days">
 		{#each days as day (day.date)}
@@ -165,6 +219,7 @@
 											</span>
 										{/if}
 									</span>
+									{#if row.href?.startsWith('#')}<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />{/if}
 								</svelte:element>
 							</li>
 						{/each}
@@ -177,7 +232,43 @@
 	</div>
 </div>
 
+{#each unlogged as day (day)}
+	{@const problem = form && 'message' in form && form.day === day ? form : null}
+	<Sheet id={sheetOf(day)} title="Workout, {dayLabel(day)}" initiallyOpen={!!problem}>
+		<p class="pc-callout ask">It was planned, and nothing is logged for it.</p>
+		{#if problem}
+			<p class="pc-error" role="alert">
+				{problem.message}
+				{#if problem.active}<a href="/train/workout?session={problem.active}">Open it</a>{/if}
+			</p>
+		{/if}
+		<form method="POST" action={actionUrl('log')} use:enhance={once(start)}>
+			<input type="hidden" name="day" value={day} />
+			<input type="hidden" name="requestId" value={data.requestIds[day]} />
+			<button class="pc-btn pc-btn--lg pc-btn--primary wide">Log it for that day</button>
+		</form>
+		<form method="POST" action={actionUrl('skip')} use:enhance={once(skip(day))}>
+			<input type="hidden" name="day" value={day} />
+			<button class="pc-btn pc-btn--lg wide">It didn't happen</button>
+		</form>
+	</Sheet>
+{/each}
+
 <style>
+	.undo-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3);
+		margin-bottom: var(--space-3);
+		padding-block: var(--space-2);
+	}
+	.ask {
+		margin-bottom: var(--space-4);
+	}
+	.wide {
+		width: 100%;
+	}
 	.range {
 		margin-bottom: var(--space-5);
 	}
@@ -292,7 +383,8 @@
 			font-size: 13px;
 			line-height: 18px;
 		}
-		.time:empty {
+		.time:empty,
+		.pc-row :global(.pc-row__chev) {
 			display: none;
 		}
 		.pc-row__body {
