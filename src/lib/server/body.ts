@@ -16,6 +16,9 @@ export {
 
 export const readWeights = (limit = 60) => get(`/v1/body/weight?limit=${limit}`, Weights);
 
+/** Every reading there is, for a period of any length. */
+export const readAllWeights = get('/v1/body/weight', Weights);
+
 export const logWeight = (input: {
 	requestId: string;
 	weightLb: number;

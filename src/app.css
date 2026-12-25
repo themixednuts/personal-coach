@@ -2513,3 +2513,28 @@ button.pc-tick::after {
 		color: GrayText;
 	}
 }
+
+/* ---------- On paper ---------- */
+@media print {
+	:root,
+	:root[data-appearance] {
+		color-scheme: light !important;
+		--bg: #ffffff;
+		--shadow-card: none;
+		--tabbar: 0px;
+	}
+	:is(.skip-link, .side, .pc-top, .pc-toptabs, .pc-tabbar, .pc-navbar, .toaster, .no-print) {
+		display: none !important;
+	}
+	.app {
+		display: block !important;
+	}
+	.page {
+		max-width: none;
+		padding: 0;
+	}
+	/* Browsers leave backgrounds out, and with them a chart's bars. */
+	svg {
+		print-color-adjust: exact;
+	}
+}

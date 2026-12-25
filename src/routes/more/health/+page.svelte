@@ -263,7 +263,7 @@
 				{/each}
 			</dl>
 			<p class="aside">
-				All of it is in <a href="/train/health">Health</a>. Your workout and food
+				All of it is in <a href="/train/health">Health</a> and on the page <a href="/train/health/doctor">for a doctor's visit</a>. Your workout and food
 				plans don't use it yet. Coach makes no health score and no diagnosis from it, and sends it nowhere.
 			</p>
 		</div>
