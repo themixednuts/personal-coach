@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { onMount, tick, untrack } from 'svelte';
 	import {
+		ArrowDownToLine,
 		ArrowLeftRight,
 		BookOpen,
 		Check,
@@ -25,6 +26,8 @@
 	import Instructions from '#lib/fitness/Instructions.svelte';
 	import PhotoPair from '#lib/fitness/PhotoPair.svelte';
 	import Keypad from '#lib/fitness/Keypad.svelte';
+	import { aimMode, howText, loadAim, setsText } from '#lib/fitness/aim.js';
+	import StopNote from '#lib/fitness/StopNote.svelte';
 	import { areaLabel, dose, restLabel } from '#lib/fitness/labels.js';
 	import LoggedSets from '#lib/fitness/LoggedSets.svelte';
 	import MuscleMap from '#lib/fitness/MuscleMap.svelte';
@@ -59,11 +62,14 @@
 		done: boolean;
 		saving: boolean;
 	};
+	type Planned = (typeof data.exercises)[number]['planned'];
 	type Move = { exerciseId: string; name: string; timed: boolean; unloaded: boolean };
 	type Ex = Move & {
 		areas: readonly string[];
 		restSec: number;
+		/** The range, for the spoken cues, and today's own target with why. */
 		target: string;
+		plan: Planned;
 		superset: number | null;
 		lastDone: string | undefined;
 		previous: readonly SetNumbers[];
@@ -105,7 +111,8 @@
 	let drafts: Record<string, Row[]> = {};
 
 	// The same initial state on the server and in the browser: logged sets first, then the rest
-	// of the prescription prefilled from last time (or the low end of the rep range).
+	// of the plan, prefilled with today's target. Without one, nothing is logged yet and the
+	// numbers stay blank: the first ones have to be real.
 	function initial(): Ex[] {
 		return source.map((e, guide) => {
 			const { exerciseId, prescription, sets } = e.planned;
@@ -141,10 +148,21 @@
 			const rows = [...done, ...pending];
 			const before = lastTime(rows, e.previous);
 			const latest = [...e.previous, ...e.logged].findLast((r) => r.kind === 'work' && r.loadLb !== null);
+			const { aim } = e.planned;
+			const names = setLabels(rows);
 			for (const row of fresh) {
+				if (aim) {
+					const nth = (parseInt(names[rows.indexOf(row)], 10) || 1) - 1;
+					const now = e.logged.findLast((r) => r.kind === 'work' && r.loadLb !== null);
+					const mode = now ? now.loadMode : aimMode(e.planned, e.guide?.equipment ?? []);
+					// Today's own weight goes on. One weight up or down is only known once it is typed.
+					const load = now ? typed(now).load : aim.loadLb === null || aim.step ? '' : String(fromLb(Math.abs(aim.loadLb), unit));
+					Object.assign(row, { reps: String(aim.amounts[nth] ?? aim.amounts.at(-1) ?? ''), load, mode });
+					continue;
+				}
 				const same = before[rows.indexOf(row)] ?? latest;
 				Object.assign(row, {
-					reps: String((before[rows.indexOf(row)] && typed(before[rows.indexOf(row)]!).reps) || prescription.low),
+					reps: String((before[rows.indexOf(row)] && typed(before[rows.indexOf(row)]!).reps) || ''),
 					load: (same && typed(same).load) || (latest && latest.loadMode === same?.loadMode ? typed(latest).load : ''),
 					mode: same?.loadMode ?? null
 				});
@@ -155,6 +173,7 @@
 				areas: e.planned.primaryAreas,
 				restSec: e.planned.restSec,
 				target: dose(prescription),
+				plan: e.planned,
 				superset: e.planned.superset,
 				lastDone: e.lastDone,
 				previous: e.previous,
@@ -315,7 +334,7 @@
 	const hint = $derived.by(() => {
 		if (!ex || !target) return '';
 		if (target.field === 'rpe') return ' · optional, 1 to 10';
-		return before[target.row] ? ' · prefilled from last time' : '';
+		return ex.plan.aim ? " · today's target" : before[target.row] ? ' · prefilled from last time' : '';
 	});
 	/** What − and + change the selected cell by. */
 	const step = $derived(target?.field === 'rpe' ? 0.5 : 1);
@@ -768,6 +787,15 @@
 		}
 	}
 
+	/** Today's target: "3 × 10 · 35 lb · each side". */
+	const targetText = (move: Ex) => {
+		const equipment = data.exercises[move.guide]?.guide?.equipment ?? [];
+		return [setsText(move.plan), loadAim(move.plan, equipment, unit), ...howText(move.plan)].filter(Boolean).join(' · ');
+	};
+	const canLower = (move: Ex) => data.session.workout.canLower.includes(move.exerciseId);
+	/** The weight is one up or down from last time's, and only the owner knows which that is. */
+	const needsLoad = (move: Ex, row: Row) => !!move.plan.aim?.step && row.kind === 'work' && !row.done;
+
 	const setCount = $derived(
 		exercises.reduce((n, e) => n + e.rows.filter((r) => r.done).length, 0) + data.takenOut.reduce((n, e) => n + e.sets.length, 0)
 	);
@@ -908,8 +936,9 @@
 								? 'All sets logged'
 								: ex.rows[nextRow].kind === 'warmup'
 									? 'Warm-up'
-									: `Set ${parseInt(labels[nextRow], 10)} of ${workingSets(ex.rows)}${ex.rows[nextRow].side ? `, ${ex.rows[nextRow].side} side` : ''}`} · target {ex.target}
+									: `Set ${parseInt(labels[nextRow], 10)} of ${workingSets(ex.rows)}${ex.rows[nextRow].side ? `, ${ex.rows[nextRow].side} side` : ''}`} · target {targetText(ex)}
 						</p>
+						{#if ex.plan.basis}<p class="basis">{ex.plan.basis}</p>{/if}
 						{#if partners.length}<p class="pc-footnote">Superset with {partners.map((p) => p.name).join(' and ')}</p>{/if}
 						{#if gap}<p class="pc-footnote">{gap}</p>{/if}
 						{#if data.exercises[ex.guide]?.planned.lighterLoadNote}
@@ -989,7 +1018,8 @@
 											form={formId}
 											name="load"
 											inputmode={mounted ? 'none' : 'decimal'}
-											placeholder="—"
+											placeholder={needsLoad(ex, row) ? (ex.plan.aim?.step === 'up' ? '↑' : '↓') : '—'}
+											required={needsLoad(ex, row)}
 											autocomplete="off"
 											aria-label="{row.mode === 'added' ? 'Added load' : row.mode === 'assisted' ? 'Help' : 'Load'} in {loadUnitName(unit)}, {name}"
 											bind:value={row.load}
@@ -1062,6 +1092,14 @@
 								addSet(ex);
 							}}><Plus size={16} aria-hidden="true" />Add set</a
 						>
+						{#if canLower(ex) && ex.plan.version !== 'lowering' && nextRow >= 0}
+							<form method="POST" action={actionUrl('edit')} onsubmit={changeExercise}>
+								{@render editFields('lowering')}
+								<input type="hidden" name="exerciseId" value={ex.exerciseId} />
+								<input type="hidden" name="on" value="true" />
+								<button class="pc-btn pc-btn--sm" disabled={editing}>Only lower</button>
+							</form>
+						{/if}
 						{#if mounted}
 							<button type="button" class="pc-btn pc-btn--sm" onclick={() => addWarmup(ex)}><Plus size={16} aria-hidden="true" />Warm-up</button>
 						{/if}
@@ -1087,6 +1125,7 @@
 					>
 					<a class="pc-btn" id="finish" class:pc-btn--primary={current < 0} href="#finish-workout">Finish</a>
 				</div>
+				<StopNote />
 				{#if data.takenOut.length}
 					<div class="pc-sh"><h2 class="pc-sh__title">Also done</h2></div>
 					<LoggedSets moves={data.takenOut} {unit} edit={editSets} />
@@ -1170,6 +1209,23 @@
 						<span class="pc-row__lead"><SplitSquareHorizontal size={20} aria-hidden="true" /></span>
 						<span class="pc-row__title">{splits(actionsFor) ? 'Log each side' : 'Log both sides together'}</span>
 					</button>
+				</li>
+			{/if}
+			{#if canLower(actionsFor)}
+				{@const lowering = actionsFor.plan.version === 'lowering'}
+				<li>
+					<form method="POST" action={actionUrl('edit')} onsubmit={changeExercise}>
+						{@render editFields('lowering')}
+						<input type="hidden" name="exerciseId" value={actionsFor.exerciseId} />
+						<input type="hidden" name="on" value={String(!lowering)} />
+						<button class="pc-row" disabled={editing}>
+							<span class="pc-row__lead"><ArrowDownToLine size={20} aria-hidden="true" /></span>
+							<span class="pc-row__body">
+								<span class="pc-row__title">{lowering ? 'Whole ones again' : 'Only lower'}</span>
+								{#if !lowering}<span class="pc-row__sub">For when you can't do a whole one yet</span>{/if}
+							</span>
+						</button>
+					</form>
 				</li>
 			{/if}
 			{#if exercises.length > 1}
@@ -1385,6 +1441,13 @@
 	.move-head .pc-callout {
 		margin-top: 2px;
 	}
+	.basis {
+		max-width: 60ch;
+		margin: var(--space-1) 0 0;
+		color: var(--ink-2);
+		font-size: 14px;
+		line-height: 20px;
+	}
 	.guide {
 		position: relative;
 		min-width: 0;
@@ -1486,7 +1549,7 @@
 			font-size: 18px;
 			line-height: 22px;
 		}
-		.entering .move-head .pc-footnote,
+		.entering .move-head :is(.pc-footnote, .basis),
 		.entering .guide :global(:is(.chips, .cuenow, .pc-media__time, .failed, .slide, figcaption)) {
 			display: none;
 		}

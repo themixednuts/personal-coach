@@ -181,9 +181,10 @@ pub(super) fn changes(
         .map_or(0, |last| last.at.as_second());
     sentences(now, history, library)
         .into_iter()
-        .enumerate()
-        .map(|(nth, text)| {
-            let key = format!("setup:{since}:{nth}");
+        .map(|text| {
+            // Its own words name it, so one that was read doesn't hide the next.
+            let words: String = text.chars().take(100).collect();
+            let key = format!("setup:{since}:{words}");
             Change::new(history, key, ChangeKind::Setup, None, text)
         })
         .collect()

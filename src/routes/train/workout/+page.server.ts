@@ -151,6 +151,7 @@ export const load: PageServerLoad = async (event) => {
 						instructions: detail.instructions,
 						primaryAreas: detail.primaryAreas,
 						secondaryAreas: detail.secondaryAreas,
+						equipment: detail.equipment,
 						source: detail.source
 					}
 				: null,
@@ -318,7 +319,9 @@ export const actions: Actions = {
 							? { op, exerciseIds: form.getAll('exerciseIds').map(String) }
 							: op === 'separate' && exerciseId
 								? { op, exerciseId }
-								: null;
+								: op === 'lowering' && exerciseId
+									? { op, exerciseId, on: form.get('on') === 'true' }
+									: null;
 		if (!session || !edit || !Number.isInteger(version))
 			return fail(422, { message: 'Reload and try again.' });
 		const result = await runAction(event, editSession(session, { ...edit, version }), {

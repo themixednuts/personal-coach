@@ -40,7 +40,6 @@ pub fn routes(db: CoachDb) -> Router {
 
 /// The latest `days` days with today as the last, and what is usual. `days` doesn't change what is
 /// usual: that is always from the four weeks before today.
-#[allow(dead_code, reason = "for Train's plans, which don't use it yet")]
 pub(crate) fn load(tx: &Tx<'_>, s: Schema, days: usize) -> DbResult<HealthFacts> {
     let found = latest(tx, s, days)?;
     let shown = found.days.into_iter().map(|day| day.facts).collect();

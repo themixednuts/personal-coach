@@ -4,16 +4,18 @@ import { whenAvailable } from '#lib/server/effect/errors.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
 import {
 	activeSession,
+	answerChange,
 	daySummary,
 	readExercise,
 	readPlan,
 	readToday,
-	startSession
+	startSession,
+	trainProgress
 } from '#lib/server/plan.js';
 import { today as todayDate } from '#lib/server/nutrition.js';
 import { askNow } from '#lib/fitness/setup.js';
 import { readSetup } from '#lib/server/setup.js';
-import { readOverrides } from '#lib/fitness/overrides.js';
+import { overrideQuery, readOverrides } from '#lib/fitness/overrides.js';
 import type { Actions, PageServerLoad } from './$types.js';
 
 const unavailable = 'Workout service unavailable. Reload to try again.';
@@ -35,7 +37,7 @@ export const load: PageServerLoad = async (event) => {
 		redirect(303, '/train/setup/place');
 
 	const workout = today?.kind === 'workout' ? today.workout : null;
-	const [details, active, summary] = await runLoad(
+	const [details, active, summary, progress] = await runLoad(
 		event,
 		Effect.all(
 			[
@@ -44,7 +46,8 @@ export const load: PageServerLoad = async (event) => {
 					{ concurrency: 'unbounded' }
 				),
 				whenAvailable(activeSession),
-				whenAvailable(daySummary(todayDate()))
+				whenAvailable(daySummary(todayDate())),
+				whenAvailable(trainProgress)
 			],
 			{ concurrency: 'unbounded' }
 		)
@@ -53,6 +56,7 @@ export const load: PageServerLoad = async (event) => {
 		plan,
 		chosen,
 		workout,
+		progress,
 		ask: setup
 			? askNow(
 					setup.questions,
@@ -81,7 +85,35 @@ export const load: PageServerLoad = async (event) => {
 	};
 };
 
+const lbPerKg = 1 / 0.45359237;
+
 export const actions: Actions = {
+	/** What the owner says about a change: keep it, refuse it, use another weight, or undo that. */
+	answer: async (event) => {
+		const form = await event.request.formData();
+		const said = form.get('answer');
+		const answer = said === 'accepted' || said === 'refused' || said === 'instead' ? said : null;
+		// The server says so when the weight isn't one.
+		const load = Number(
+			String(form.get('load') ?? '')
+				.trim()
+				.replace(',', '.')
+		);
+		const loadLb = form.get('unit') === 'kg' ? load * lbPerKg : load;
+		const program = answerChange({
+			key: String(form.get('key') ?? ''),
+			answer,
+			...(answer === 'instead' ? { loadLb: Number.isFinite(loadLb) ? loadLb : 0 } : {})
+		});
+		return runAction(event, Effect.as(program, { answered: true, message: null, about: null }), {
+			redirectTo: () => `/train${overrideQuery(readOverrides(event.url))}#changes`,
+			failure: (problem) => ({
+				about: 'change' as const,
+				message: Object.values(problem.fields)[0] ?? "Couldn't save that. Try again."
+			})
+		});
+	},
+
 	/** Start workout: pins today's workout (with the chosen overrides) as a session, then opens it. */
 	start: async (event) => {
 		const form = await event.request.formData();
@@ -106,6 +138,7 @@ export const actions: Actions = {
 			redirectTo: (id) => `/train/workout?session=${id}`,
 			redirectEnhanced: true,
 			failure: (problem) => ({
+				about: 'start' as const,
 				message:
 					problem.status === 422 || problem.status === 409
 						? problem.message

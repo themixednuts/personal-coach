@@ -5,7 +5,7 @@ use axum::{
     body::{Body, to_bytes},
     http::Request,
 };
-use jiff::{SignedDuration, Timestamp};
+use jiff::{SignedDuration, Timestamp, ToSpan as _};
 use serde_json::Value;
 use tower::ServiceExt;
 
@@ -868,6 +868,91 @@ fn app_metric(name: &str, units: &str, data: Vec<Value>) -> Value {
 
 fn beat(n: usize) -> Value {
     json!({ "id": uuid(n), "date": app_time(ago(n as i64 / 60 + 1)), "qty": 60 + n % 40, "source": "Apple Watch" })
+}
+
+/// The owner's first month: sleep and heart from the watch with days missing, and no workout,
+/// weight or logged set. The plan asks only after short nights, and never fills a gap.
+#[test]
+fn a_month_of_health_data_alone_changes_no_workout() {
+    on_a_big_stack(|| async {
+        for (name, short) in [("month", false), ("short-nights", true)] {
+            let world = world(name).await;
+            let gym = json!({
+                "id": "home", "name": "Home", "isDefault": true,
+                "equipment": ["kettlebell", "pullUpBar", "yogaMat"], "without": [],
+                "sizes": { "kettlebells": [{ "weight": 35, "unit": "lb", "count": 1 }] },
+            });
+            let (_, mut plan) = world.owner("GET", "/v1/fitness/plan", None).await;
+            plan["locations"] = json!([gym]);
+            plan["daysPerWeek"] = json!(3);
+            plan["sessionMinutes"] = json!(20);
+            let (status, said) = world.owner("PUT", "/v1/fitness/plan", Some(plan)).await;
+            assert!(status < 300, "{said}");
+            let today = async || {
+                let (status, workout) = world.owner("GET", "/v1/fitness/plan/today", None).await;
+                assert_eq!(status, 200, "{workout}");
+                workout
+            };
+            let before = today().await;
+
+            let key = world.header().await;
+            let mut all = page();
+            let mut nights = Vec::new();
+            let mut days: [Vec<Value>; 3] = Default::default();
+            for day in 0..30_i64 {
+                // Off the wrist: no night and no readings on these.
+                if [6, 7, 13, 20].contains(&day) {
+                    continue;
+                }
+                // Asleep from midnight on the owner's own clock.
+                let zone = crate::clock::zone();
+                let night = crate::clock::today().saturating_sub(day.days());
+                let midnight = night.to_zoned_datetime(zone).unwrap().timestamp();
+                let at = |hours: i64| midnight + SignedDuration::from_hours(hours);
+                let hours = if short && day < 4 { 4 } else { 7 };
+                let id = |kind: i64| uuid((kind * 1000 + day) as usize);
+                if at(hours) < Timestamp::now() {
+                    nights.push(json!({ "id": id(1), "start": app_time(at(0)), "end": app_time(at(hours)), "stage": "core" }));
+                }
+                if at(0) < Timestamp::now() {
+                    for (nth, value) in [(0, 52 + day % 5), (1, 45 + day % 9), (2, 6000 + day * 50)]
+                    {
+                        days[nth].push(json!({ "id": id(2 + nth as i64), "date": app_time(at(0)), "qty": value, "source": "Apple Watch" }));
+                    }
+                }
+            }
+            all["sleep"] = json!(nights);
+            let [resting, hrv, steps] = days;
+            all["metrics"] = json!([
+                { "name": "resting_heart_rate", "units": "count/min", "data": resting },
+                { "name": "heart_rate_variability", "units": "ms", "data": hrv },
+                { "name": "step_count", "units": "count", "data": steps },
+            ]);
+            world.page(&key, &all).await;
+
+            let after = today().await;
+            // What to do is the same either way: a question changes nothing.
+            assert_eq!(after["exercises"], before["exercises"], "{name}");
+            let asks: Vec<&Value> = after["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|change| change["kind"] == "lessToday")
+                .collect();
+            assert_eq!(asks.len(), usize::from(short), "{name}: {asks:?}");
+            for ask in asks {
+                assert_eq!(ask["applied"], false);
+                assert!(
+                    ask["text"].as_str().unwrap().contains("7 h 0 min is usual"),
+                    "{ask}"
+                );
+            }
+            let (_, progress) = world.owner("GET", "/v1/fitness/plan/progress", None).await;
+            assert_eq!(progress["cardioMinutes"], Value::Null, "{progress}");
+            assert_eq!(progress["weight"], Value::Null);
+            assert_eq!(progress["exercises"], json!([]));
+        }
+    });
 }
 
 #[test]

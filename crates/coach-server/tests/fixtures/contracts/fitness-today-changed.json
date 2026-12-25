@@ -1,0 +1,328 @@
+{
+  "changes": [
+    {
+      "answered": false,
+      "applied": true,
+      "exerciseId": null,
+      "key": "setup:1931081401:Your goal is muscle growth now: 6 to 12 reps on the big lifts instead of 3 to 6.",
+      "kind": "setup",
+      "text": "Your goal is muscle growth now: 6 to 12 reps on the big lifts instead of 3 to 6."
+    }
+  ],
+  "dayType": "fullBody",
+  "easier": null,
+  "estimatedMinutes": 36,
+  "exercises": [
+    {
+      "aim": {
+        "amounts": [
+          5,
+          5,
+          5
+        ],
+        "loadLb": 182.5,
+        "step": null
+      },
+      "basis": "Last time 182.5 lb × 5, 5. A tough day happens: try the same again.",
+      "exerciseId": "barbell-squat",
+      "lighterLoadNote": null,
+      "mechanic": "compound",
+      "name": "Barbell Squat",
+      "pattern": "squat",
+      "perSide": false,
+      "prescription": {
+        "high": 12,
+        "kind": "reps",
+        "low": 6
+      },
+      "prescriptionRule": "primary",
+      "primaryAreas": [
+        "quadriceps"
+      ],
+      "restSec": 120,
+      "sets": 3,
+      "superset": null,
+      "version": "full"
+    },
+    {
+      "aim": null,
+      "basis": "New here: start light and log it. The plan builds on what you lift.",
+      "exerciseId": "dumbbell-bench-press",
+      "lighterLoadNote": null,
+      "mechanic": "compound",
+      "name": "Dumbbell Bench Press",
+      "pattern": "horizontalPush",
+      "perSide": false,
+      "prescription": {
+        "high": 12,
+        "kind": "reps",
+        "low": 6
+      },
+      "prescriptionRule": "primary",
+      "primaryAreas": [
+        "chest"
+      ],
+      "restSec": 120,
+      "sets": 3,
+      "superset": null,
+      "version": "full"
+    },
+    {
+      "aim": null,
+      "basis": "New here: start light and log it. The plan builds on what you lift.",
+      "exerciseId": "bent-over-barbell-row",
+      "lighterLoadNote": null,
+      "mechanic": "compound",
+      "name": "Bent Over Barbell Row",
+      "pattern": "horizontalPull",
+      "perSide": false,
+      "prescription": {
+        "high": 12,
+        "kind": "reps",
+        "low": 6
+      },
+      "prescriptionRule": "primary",
+      "primaryAreas": [
+        "upper-back"
+      ],
+      "restSec": 120,
+      "sets": 3,
+      "superset": null,
+      "version": "full"
+    },
+    {
+      "aim": null,
+      "basis": "New here: start light and log it. The plan builds on what you lift.",
+      "exerciseId": "romanian-deadlift",
+      "lighterLoadNote": null,
+      "mechanic": "compound",
+      "name": "Romanian Deadlift",
+      "pattern": "hinge",
+      "perSide": false,
+      "prescription": {
+        "high": 12,
+        "kind": "reps",
+        "low": 6
+      },
+      "prescriptionRule": "primary",
+      "primaryAreas": [
+        "hamstring"
+      ],
+      "restSec": 120,
+      "sets": 2,
+      "superset": null,
+      "version": "full"
+    },
+    {
+      "aim": null,
+      "basis": "New here: start light and log it. The plan builds on what you lift.",
+      "exerciseId": "one-arm-dumbbell-row",
+      "lighterLoadNote": null,
+      "mechanic": "compound",
+      "name": "One-Arm Dumbbell Row",
+      "pattern": "horizontalPull",
+      "perSide": true,
+      "prescription": {
+        "high": 12,
+        "kind": "reps",
+        "low": 6
+      },
+      "prescriptionRule": "primary",
+      "primaryAreas": [
+        "upper-back"
+      ],
+      "restSec": 120,
+      "sets": 2,
+      "superset": null,
+      "version": "full"
+    },
+    {
+      "aim": null,
+      "basis": "New here: stop while your form still holds, and log it.",
+      "exerciseId": "plank",
+      "lighterLoadNote": null,
+      "mechanic": "isolation",
+      "name": "Plank",
+      "pattern": "core",
+      "perSide": false,
+      "prescription": {
+        "high": 30,
+        "kind": "seconds",
+        "low": 10
+      },
+      "prescriptionRule": "isometric",
+      "primaryAreas": [
+        "abs"
+      ],
+      "restSec": 45,
+      "sets": 3,
+      "superset": null,
+      "version": "full"
+    }
+  ],
+  "gaps": [],
+  "includeWarmup": true,
+  "locationId": "gym",
+  "locationName": "Example Gym",
+  "minutes": 45,
+  "rationale": {
+    "areaSets": [
+      {
+        "area": "chest",
+        "sets": 0
+      },
+      {
+        "area": "upper-back",
+        "sets": 0
+      },
+      {
+        "area": "trapezius",
+        "sets": 0
+      },
+      {
+        "area": "front-deltoids",
+        "sets": 0
+      },
+      {
+        "area": "back-deltoids",
+        "sets": 0
+      },
+      {
+        "area": "biceps",
+        "sets": 0
+      },
+      {
+        "area": "triceps",
+        "sets": 0
+      },
+      {
+        "area": "forearm",
+        "sets": 0
+      },
+      {
+        "area": "abs",
+        "sets": 0
+      },
+      {
+        "area": "obliques",
+        "sets": 0
+      },
+      {
+        "area": "lower-back",
+        "sets": 0
+      },
+      {
+        "area": "gluteal",
+        "sets": 0
+      },
+      {
+        "area": "quadriceps",
+        "sets": 3
+      },
+      {
+        "area": "hamstring",
+        "sets": 0
+      },
+      {
+        "area": "adductor",
+        "sets": 0
+      },
+      {
+        "area": "abductors",
+        "sets": 0
+      },
+      {
+        "area": "calves",
+        "sets": 0
+      }
+    ],
+    "candidates": 280,
+    "dayTypeSource": "split",
+    "dayTypes": [
+      {
+        "candidates": 280,
+        "dayType": "fullBody",
+        "lastTrained": "2031-03-12T11:30:02Z",
+        "setsInWindow": 3
+      }
+    ],
+    "evidence": [
+      "https://pmc.ncbi.nlm.nih.gov/articles/PMC12965823/",
+      "https://pubmed.ncbi.nlm.nih.gov/41343037/",
+      "https://pubmed.ncbi.nlm.nih.gov/39903375/",
+      "https://pubmed.ncbi.nlm.nih.gov/19204579/",
+      "https://pubmed.ncbi.nlm.nih.gov/22292516/",
+      "https://pmc.ncbi.nlm.nih.gov/articles/PMC7927075/",
+      "https://www.nsca.com/contentassets/8323553f698a466a98220b21d9eb9a65/foundationsoffitnessprogramming_201508.pdf",
+      "https://pubmed.ncbi.nlm.nih.gov/26010794/"
+    ],
+    "excluded": [
+      {
+        "count": 254,
+        "reason": "notWorkingSets"
+      },
+      {
+        "count": 5,
+        "reason": "noBodyMapArea"
+      },
+      {
+        "count": 291,
+        "reason": "equipment"
+      },
+      {
+        "count": 1,
+        "reason": "excludedByYou"
+      },
+      {
+        "count": 7,
+        "reason": "limitation",
+        "region": "neck"
+      },
+      {
+        "count": 27,
+        "reason": "specialSetup"
+      },
+      {
+        "count": 12,
+        "reason": "experience"
+      }
+    ],
+    "goalRule": {
+      "goal": "muscleGrowth",
+      "repsHigh": 12,
+      "repsLow": 6,
+      "restHighSec": 120,
+      "restLowSec": 90
+    },
+    "inputs": {
+      "activeLimitations": [
+        {
+          "active": true,
+          "note": "Fine below shoulder height",
+          "region": "shoulder",
+          "severity": "modify"
+        },
+        {
+          "active": true,
+          "note": null,
+          "region": "neck",
+          "severity": "avoidLoading"
+        }
+      ],
+      "daysPerWeek": 3,
+      "daysUsed": 3,
+      "experience": "intermediate",
+      "experienceUsed": "intermediate",
+      "goal": "muscleGrowth",
+      "locationSource": "plan",
+      "minutesSource": "plan",
+      "splitMode": "automatic",
+      "windowDays": 7
+    },
+    "policy": "training-context",
+    "restSource": "goal",
+    "split": "fullBody"
+  },
+  "title": "Full body · Example Gym",
+  "variant": 0
+}

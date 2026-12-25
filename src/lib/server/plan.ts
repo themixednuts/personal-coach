@@ -48,7 +48,9 @@ export type SessionEdit =
 	| { op: 'reorder'; exerciseIds: string[] }
 	/** Done back to back, resting after the last. */
 	| { op: 'superset'; exerciseIds: string[] }
-	| { op: 'separate'; exerciseId: string };
+	| { op: 'separate'; exerciseId: string }
+	/** Only the lowering part, or whole ones again. */
+	| { op: 'lowering'; exerciseId: string; on: boolean };
 
 /** Image URLs point at the API; the browser loads them through our proxy route. */
 const proxied = (url: string | null) =>

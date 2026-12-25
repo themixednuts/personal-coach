@@ -42,5 +42,5 @@ export const withFatLoss = (goal: string | null) =>
 	goal === 'muscleGrowth'
 		? 'Losing fat and growing muscle pull against each other. Expect muscle to come slower, and judge training by the strength you keep.'
 		: goal === 'strength'
-			? 'While you lose fat, holding your strength counts as progress.'
+			? 'While you lose fat, holding your strength counts as progress, so your plan waits longer before it changes a lift that stands still.'
 			: null;

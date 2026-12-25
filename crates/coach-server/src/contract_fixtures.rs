@@ -916,6 +916,16 @@ async fn training(world: &World) {
     world
         .keep("fitness-progress.json", 200, "/v1/fitness/plan/progress")
         .await;
+    // Another answer since the last workout, which today's says.
+    let mut changed = plan.clone();
+    changed["goal"] = json!("muscleGrowth");
+    let changed = world.send("PUT", "/v1/fitness/plan", changed).await;
+    world
+        .keep("fitness-today-changed.json", 200, "/v1/fitness/plan/today")
+        .await;
+    let mut back = plan.clone();
+    back["version"] = changed["version"].clone();
+    world.send("PUT", "/v1/fitness/plan", back).await;
     let second = world
         .send(
             "POST",
@@ -928,7 +938,7 @@ async fn training(world: &World) {
         .send(
             "PATCH",
             &format!("/v1/fitness/plan/sessions/{session}"),
-            json!({ "version": 1, "op": "add", "exerciseId": "plank", "sets": 2 }),
+            json!({ "version": 1, "op": "add", "exerciseId": "side-bridge", "sets": 2 }),
         )
         .await;
     let lift = second["workout"]["exercises"]

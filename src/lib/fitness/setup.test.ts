@@ -156,14 +156,14 @@ describe('the gear form', () => {
 		});
 		assert.strictEqual(
 			sizesEffect('kettlebell', bells([35, 1], [53, 1])),
-			"Those are big jumps, so you'll progress by reps first. No two alike, so moves that need a pair stay out."
+			"Those are big jumps, so you'll add reps before you go up. No two alike, so moves that need a pair stay out."
 		);
 		assert.strictEqual(
 			sizesEffect('kettlebell', bells([35, 2])),
-			"With one weight, you'll progress by reps."
+			"With one weight, you'll progress by reps, then by harder moves and slower reps."
 		);
 		assert.strictEqual(sizesEffect('kettlebell', bells([50, 2], [55, 2])), '');
-		assert.match(sizesEffect('kettlebell', bells()), /logs reps only/);
+		assert.match(sizesEffect('kettlebell', bells()), /learns from the weights you log/);
 		assert.strictEqual(sizesSummary('kettlebell', bells([35, 2], [53, null])), '2 x 35 lb, 53 lb');
 		assert.isNull(sizesSummary('kettlebell', bells()));
 	});

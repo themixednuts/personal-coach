@@ -10,22 +10,28 @@ use std::{
     time::Instant,
 };
 
+use axum::{
+    body::{Body, to_bytes},
+    http::Request,
+};
 use drizzle::migrations::{
     DiffOptions, Schema as _, Snapshot, diff_with, generate::Plan, parser::SchemaParser,
 };
 use rusqlite::types::ValueRef;
+use tower::ServiceExt as _;
 
 use super::*;
 use crate::storage::{CoachDb, migrations};
 
 const OLD: &str = "20261222154516_real_warhawk";
 /// Every version there is a database of, `OLD` first.
-const VERSIONS: [&str; 5] = [
+const VERSIONS: [&str; 6] = [
     OLD,
     "20261222162209_silky_captain_america",
     "20261224044128_great_scream",
     "20261224211851_big_toad",
     "20261224233828_high_vampiro",
+    "20261225003115_blushing_hydra",
 ];
 const CHILD: &str = "COACH_UPGRADE_TEST_DATABASE";
 
@@ -344,6 +350,52 @@ fn keeps_every_row(at: usize, version: &str) {
     }
     // The server can work with it.
     CoachDb::open(&place.database()).unwrap();
+}
+
+/// Plans and workouts of every version still open, and the plan can make the next workout.
+#[test]
+fn every_old_plan_still_trains() {
+    let work = async {
+        for version in VERSIONS {
+            let place = Place::of("trains", version);
+            let app = crate::app(crate::Options {
+                db_path: place.database(),
+                media_dir: place.0.join("media"),
+                internal_token: None,
+                background: false,
+            });
+            let app = app.await.unwrap();
+            let get = async |path: &str| {
+                let request = Request::builder().uri(path).header("host", "127.0.0.1");
+                let request = request.body(Body::empty()).unwrap();
+                let answer = app.clone().oneshot(request).await.unwrap();
+                let status = answer.status();
+                let bytes = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+                let body = String::from_utf8(bytes.to_vec()).unwrap();
+                assert_eq!(status, 200, "{version} {path}: {body}");
+                serde_json::from_str::<serde_json::Value>(&body).unwrap()
+            };
+            let saved = get("/v1/fitness/plan").await;
+            assert!(saved["version"].as_u64().unwrap() > 0, "{version}: {saved}");
+            get("/v1/fitness/plan/sessions?active=true").await;
+            get("/v1/fitness/plan/progress").await;
+            let today = get("/v1/fitness/plan/today").await;
+            assert!(
+                !today["exercises"].as_array().unwrap().is_empty(),
+                "{version}: {today}"
+            );
+        }
+    };
+    let run = move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(work);
+    };
+    // Every router at once needs more than a test's own stack.
+    let thread = std::thread::Builder::new().stack_size(8 * 1024 * 1024);
+    thread.spawn(run).unwrap().join().unwrap();
 }
 
 /// `pantry_item` was rebuilt, and prices point at its rows.

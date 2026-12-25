@@ -75,6 +75,7 @@ const contracts: [Schema.Codec<unknown, unknown>, ...string[]][] = [
 	[BarcodeLookup, 'foods-barcode.json', 'foods-barcode-sparse.json', 'foods-barcode-unknown.json'],
 	[Plan, 'fitness-plan.json', 'fitness-plan-unset.json'],
 	[Workout, 'fitness-today.json'],
+	[Workout, 'fitness-today-changed.json'],
 	[TrainProgress, 'fitness-progress.json'],
 	[ExercisePage, 'fitness-exercises.json'],
 	[ExerciseChoices, 'fitness-choices.json'],

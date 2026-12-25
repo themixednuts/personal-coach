@@ -447,7 +447,8 @@ const session = {
 		minutes: 30,
 		includeWarmup: true,
 		exercises: [],
-		changes: []
+		changes: [],
+		canLower: []
 	}
 };
 

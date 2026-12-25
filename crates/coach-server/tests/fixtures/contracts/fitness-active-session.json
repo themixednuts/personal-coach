@@ -13,7 +13,7 @@
           "loadKg": null,
           "loadLb": 95.5,
           "loadMode": null,
-          "performedAt": "2031-03-12T16:50:05Z",
+          "performedAt": "2031-03-12T16:50:08Z",
           "reps": 6,
           "rpe": 8.5,
           "side": null,
@@ -27,7 +27,7 @@
           "loadKg": null,
           "loadLb": null,
           "loadMode": null,
-          "performedAt": "2031-03-12T16:50:06Z",
+          "performedAt": "2031-03-12T16:50:09Z",
           "reps": 6,
           "rpe": null,
           "side": null,
@@ -41,7 +41,7 @@
           "loadKg": 22.5,
           "loadLb": 49.6,
           "loadMode": null,
-          "performedAt": "2031-03-12T16:50:08Z",
+          "performedAt": "2031-03-12T16:50:11Z",
           "reps": 5,
           "rpe": null,
           "side": "left",
@@ -61,7 +61,7 @@
           "loadKg": null,
           "loadLb": null,
           "loadMode": null,
-          "performedAt": "2031-03-12T16:50:07Z",
+          "performedAt": "2031-03-12T16:50:10Z",
           "reps": null,
           "rpe": null,
           "side": null,
@@ -75,7 +75,7 @@
           "loadKg": null,
           "loadLb": 10.0,
           "loadMode": "added",
-          "performedAt": "2031-03-12T16:50:09Z",
+          "performedAt": "2031-03-12T16:50:12Z",
           "reps": null,
           "rpe": null,
           "side": null,
@@ -85,13 +85,14 @@
       ]
     }
   ],
-  "startedAt": "2031-03-12T16:50:03.000Z",
+  "startedAt": "2031-03-12T16:50:06.000Z",
   "version": 3,
   "workout": {
+    "canLower": [],
     "changes": [],
     "dayType": "fullBody",
     "easier": null,
-    "estimatedMinutes": 43,
+    "estimatedMinutes": 41,
     "exercises": [
       {
         "aim": {
@@ -143,7 +144,7 @@
           "abs"
         ],
         "restSec": 45,
-        "sets": 2,
+        "sets": 3,
         "superset": 1,
         "version": "full"
       },
@@ -241,24 +242,24 @@
       },
       {
         "aim": null,
-        "basis": "New here: start light and log it. The plan builds on what you lift.",
-        "exerciseId": "barbell-ab-rollout",
+        "basis": "New here: stop while your form still holds, and log it.",
+        "exerciseId": "side-bridge",
         "lighterLoadNote": null,
-        "mechanic": "compound",
-        "name": "Barbell Ab Rollout",
+        "mechanic": null,
+        "name": "Side Bridge",
         "pattern": "core",
-        "perSide": false,
+        "perSide": true,
         "prescription": {
-          "high": 12,
-          "kind": "reps",
-          "low": 8
+          "high": 30,
+          "kind": "seconds",
+          "low": 10
         },
-        "prescriptionRule": "assistance",
+        "prescriptionRule": "isometric",
         "primaryAreas": [
           "abs"
         ],
-        "restSec": 60,
-        "sets": 3,
+        "restSec": 45,
+        "sets": 2,
         "superset": null,
         "version": "full"
       }

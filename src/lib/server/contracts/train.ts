@@ -164,6 +164,8 @@ export const PlanChange = Schema.Struct({
 		'lighter',
 		'harder',
 		'swap',
+		/** The owner changed an answer, and the plan follows. Said until the next workout is done. */
+		'setup',
 		'easierWeek',
 		'afterBreak',
 		'fewerDays',
@@ -235,7 +237,23 @@ const Best = Schema.Struct({
 	amount: Schema.Number
 });
 
-/** `GET /v1/fitness/plan/progress`: whether training is going up, from logged sets only. */
+const outlook = Schema.Literals([
+	'reached',
+	/** No gear for it here, or the owner leaves it out. */
+	'notPlanned',
+	/** Nothing logged, or too little to tell. */
+	'tooEarly',
+	/** Coming closer, with no day to reach it by. */
+	'closer',
+	'onTrack',
+	'late',
+	/** Far too fast for how it has gone. */
+	'unlikely',
+	/** No closer than weeks ago. */
+	'level'
+]);
+
+/** `GET /v1/fitness/plan/progress`: how it goes, from logged sets and weigh-ins only. */
 export const TrainProgress = Schema.Struct({
 	/** Trained in the last four weeks, the most trained first. */
 	exercises: Schema.Array(
@@ -253,6 +271,32 @@ export const TrainProgress = Schema.Struct({
 		})
 	),
 	sessionsToTell: Schema.Number,
+	/** The owner's exercise targets, the most important first. */
+	targets: Schema.Array(
+		Schema.Struct({
+			exerciseId: Schema.String,
+			name: Schema.String,
+			outlook,
+			/** The best so far and the target, as short texts: "5", "10 in a row". */
+			now: text,
+			goal: text,
+			by: text,
+			/** 0 to 1, when both are numbers. */
+			share: num,
+			text: Schema.String
+		})
+	),
+	weight: Schema.NullOr(
+		Schema.Struct({
+			outlook,
+			nowLb: num,
+			goalLb: Schema.Number,
+			by: text,
+			text: Schema.String
+		})
+	),
+	/** Holding on counts as progress then. */
+	loseFat: Schema.Boolean,
 	/** In the last seven days. */
 	daysTrained: Schema.Number,
 	daysPlanned: num,
@@ -385,7 +429,9 @@ export const Session = Schema.Struct({
 		minutes: Schema.Number,
 		includeWarmup: Schema.Boolean,
 		exercises: Workout.fields.exercises,
-		changes: Workout.fields.changes
+		changes: Workout.fields.changes,
+		/** Exercises that can be done as only their lowering part: pull-ups and push-ups. */
+		canLower: Schema.Array(Schema.String)
 	}),
 	/** Sets logged against this session, grouped by exercise in the workout's order. */
 	logged: Schema.Array(

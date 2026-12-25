@@ -28,9 +28,9 @@
 
 	/** Each kind's icon, and where Coach shows it: Health, when nothing else is said. */
 	const looks: Record<HealthKind, { icon: typeof Scale; where?: string; use: string }> = {
-		weight: { icon: Scale, where: '/train/body', use: 'Your weight trend in Body.' },
-		workout: { icon: Dumbbell, where: '/train/history', use: 'Your training history. One you also logged in Train counts once.' },
-		sleep_analysis: { icon: Moon, use: 'How long you slept each night, with stages when your watch tells them apart.' },
+		weight: { icon: Scale, where: '/train/body', use: 'Your weight trend in Body, and how close you are to a target weight.' },
+		workout: { icon: Dumbbell, where: '/train/history', use: 'Your training history. One you also logged in Train counts once. After an hour of running or riding, Train asks if you want a lighter leg day.' },
+		sleep_analysis: { icon: Moon, use: 'How long you slept each night, with stages when your watch tells them apart. After three nights far below your usual, Train asks if you want to do less.' },
 		heart_rate: { icon: Heart, use: 'The lowest, average and highest of each day. It also tells which device you wore, so steps count once.' },
 		resting_heart_rate: { icon: HeartPulse, use: 'Each day beside your own usual range.' },
 		heart_rate_variability: { icon: Activity, use: 'Each day beside your own usual range.' },
@@ -263,8 +263,9 @@
 				{/each}
 			</dl>
 			<p class="aside">
-				All of it is in <a href="/train/health">Health</a> and on the page <a href="/train/health/doctor">for a doctor's visit</a>. Your workout and food
-				plans don't use it yet. Coach makes no health score and no diagnosis from it, and sends it nowhere.
+				All of it is in <a href="/train/health">Health</a> and on the page <a href="/train/health/doctor">for a doctor's visit</a>. Train only
+				ever asks: your workout stays the same unless you say yes. Heart rate and its variability change nothing in it, and your food plans don't use
+				any of it yet. Coach makes no health score and no diagnosis from it, and sends it nowhere.
 			</p>
 		</div>
 	</section>

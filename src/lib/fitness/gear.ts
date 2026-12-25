@@ -157,12 +157,13 @@ export function sizesEffect(kind: 'kettlebell' | 'dumbbells', sizes: GearSizes):
 		.sort((a, b) => a.lb - b.lb);
 	if (kind === 'dumbbells' && sizes.dumbbellRange) return '';
 	if (!pieces.length)
-		return "Left blank, the plan doesn't know what you can lift, and logs reps only.";
+		return "Left blank, the plan learns from the weights you log, and can't tell what else you have.";
 	const says: string[] = [];
-	if (pieces.length === 1) says.push("With one weight, you'll progress by reps.");
+	if (pieces.length === 1)
+		says.push("With one weight, you'll progress by reps, then by harder moves and slower reps.");
 	else {
 		const jump = pieces.slice(1).some((piece, i) => piece.lb / pieces[i].lb > 1.2);
-		if (jump) says.push("Those are big jumps, so you'll progress by reps first.");
+		if (jump) says.push("Those are big jumps, so you'll add reps before you go up.");
 	}
 	if (pieces.every((piece) => piece.count === 1))
 		says.push('No two alike, so moves that need a pair stay out.');

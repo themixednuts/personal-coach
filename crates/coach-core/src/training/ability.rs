@@ -2,7 +2,7 @@
 //! they do in a row. A set logged since then says more than the answer. Where each version starts
 //! is coaching practice: no trial was found.
 
-use jiff::tz::TimeZone;
+use jiff::{SignedDuration, tz::TimeZone};
 
 use super::history::History;
 use super::{SessionContext, aim};
@@ -73,8 +73,11 @@ impl SessionContext {
             .filter(|other| self::movement(other) == Some(movement))
             .filter_map(|other| history.last_performed(other))
             .any(|at| {
-                let day = TimeZone::UTC.to_datetime(at).date();
-                answer.answered_on.is_none_or(|answered| day >= answered)
+                // The day starts first 14 hours ahead of UTC, so no set since is missed anywhere.
+                // One from the evening before counts too: it also says more than the answer.
+                let day = TimeZone::UTC.to_datetime(at + SignedDuration::from_hours(14));
+                let answered = answer.answered_on;
+                answered.is_none_or(|answered| day.date() >= answered)
             });
         (!logged_since).then_some(Said { movement, reps })
     }

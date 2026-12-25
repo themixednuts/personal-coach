@@ -329,6 +329,11 @@ fn view(
     // A workout from an older version says what it didn't know then, too.
     let mut workout = row.workout;
     workout["exercises"] = serde_json::to_value(&exercises)?;
+    let ids = exercises.iter().map(|one| one.exercise_id.as_str());
+    workout["canLower"] = json!(
+        ids.filter(|id| training::movement(id).is_some())
+            .collect::<Vec<_>>()
+    );
     if workout["changes"].is_null() {
         workout["changes"] = json!([]);
     }

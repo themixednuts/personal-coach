@@ -2,7 +2,7 @@
   "changes": [],
   "dayType": "fullBody",
   "easier": null,
-  "estimatedMinutes": 43,
+  "estimatedMinutes": 41,
   "exercises": [
     {
       "aim": {
@@ -129,23 +129,23 @@
     },
     {
       "aim": null,
-      "basis": "New here: start light and log it. The plan builds on what you lift.",
-      "exerciseId": "barbell-ab-rollout",
+      "basis": "New here: stop while your form still holds, and log it.",
+      "exerciseId": "plank",
       "lighterLoadNote": null,
-      "mechanic": "compound",
-      "name": "Barbell Ab Rollout",
+      "mechanic": "isolation",
+      "name": "Plank",
       "pattern": "core",
       "perSide": false,
       "prescription": {
-        "high": 12,
-        "kind": "reps",
-        "low": 8
+        "high": 30,
+        "kind": "seconds",
+        "low": 10
       },
-      "prescriptionRule": "assistance",
+      "prescriptionRule": "isometric",
       "primaryAreas": [
         "abs"
       ],
-      "restSec": 60,
+      "restSec": 45,
       "sets": 3,
       "superset": null,
       "version": "full"

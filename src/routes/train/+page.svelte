@@ -7,18 +7,24 @@
 		equipmentLabel,
 		experienceLabel,
 		goalLabel,
-		dose,
 		placeEquipmentLabel,
 		regionLabel
 	} from '#lib/fitness/labels.js';
+	import { howText, loadAim, setsText } from '#lib/fitness/aim.js';
 	import MuscleMap from '#lib/fitness/MuscleMap.svelte';
+	import PlanChanges from '#lib/fitness/PlanChanges.svelte';
+	import StopNote from '#lib/fitness/StopNote.svelte';
+	import TrainProgress from '#lib/fitness/TrainProgress.svelte';
 	import { focusChoices, minuteChoices, overrideQuery } from '#lib/fitness/overrides.js';
 	import { once } from '#lib/ui/action.js';
 	import AskCard from '#lib/ui/AskCard.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import type { PageProps } from './$types.js';
 
-	/** Train · Plan (StFitPlan): today's workout at the chosen place, its muscles and its moves. */
+	/**
+	 * Train · Plan (StFitPlan): today's workout at the chosen place, what is new in it and why, and
+	 * whether it brings the owner closer to what they want.
+	 */
 	let { data, form }: PageProps = $props();
 	const workout = $derived(data.workout);
 	const chosen = $derived(data.chosen);
@@ -31,12 +37,13 @@
 	const minutes = $derived(workout?.minutes ?? chosen.minutes ?? data.plan.sessionMinutes ?? 45);
 	const minutesText = $derived(`${minutes} min`);
 	const focusText = $derived(chosen.focus ? dayTypeLabel[chosen.focus as keyof typeof dayTypeLabel] : 'Auto');
-	// A plastic barbell nobody has weighed (StGear): its moves log reps only.
-	const unweighedBar = $derived(
-		!!currentPlace?.equipment.includes('plasticBarbell') && !currentPlace.sizes.bars.some((bar) => bar.kind === 'plasticBarbell')
-	);
 	const gear = $derived((currentPlace?.equipment ?? []).map((id) => placeEquipmentLabel[id] ?? id));
 	const gearHref = $derived(currentPlace ? `/train/plan/places/${encodeURIComponent(currentPlace.id)}?from=fitness` : '/train/plan/places');
+	/** The other moves of a superset, to do back to back. */
+	const partners = (one: NonNullable<typeof workout>['exercises'][number]) =>
+		(workout?.exercises ?? []).filter((other) => one.superset !== null && other !== one && other.superset === one.superset).map((other) => other.name);
+	/** Trained in the last days, the most first. */
+	const trained = $derived([...(workout?.rationale.areaSets ?? [])].filter((a) => a.sets > 0).sort((a, b) => b.sets - a.sets));
 	const totalSets = $derived(workout?.exercises.reduce((n, e) => n + e.sets, 0) ?? 0);
 	// The schedule's training block gives the time; without one the card just says Today.
 	const block = $derived(data.agenda?.blocks.find((b) => b.area === 'fitness') ?? null);
@@ -61,6 +68,7 @@
 			noBodyMapArea: 'no muscle map',
 			equipment: 'equipment not here',
 			excludedByYou: 'excluded by you',
+			specialSetup: 'need a partner or a special setup',
 			limitation: `${region ? regionLabel[region as keyof typeof regionLabel] : 'limitation'} limitation`,
 			experience: 'experience level'
 		})[reason] ?? reason;
@@ -115,7 +123,7 @@
 					<span class="pc-pill" class:pc-pill--soon={status.tone === 'soon'} class:pc-pill--done={status.tone === 'done'}>{status.text}</span>
 				</div>
 				<dl class="pc-stats stats">
-					<div><dt class="pc-stat__label">Time</dt><dd class="pc-stat__value">{minutes}<small>min</small></dd></div>
+					<div><dt class="pc-stat__label">Time</dt><dd class="pc-stat__value">{workout.estimatedMinutes}<small>of {minutes} min</small></dd></div>
 					<div><dt class="pc-stat__label">Moves</dt><dd class="pc-stat__value">{workout.exercises.length}</dd></div>
 					<div><dt class="pc-stat__label">Sets</dt><dd class="pc-stat__value">{totalSets}</dd></div>
 					<div>
@@ -144,10 +152,12 @@
 						{#if chosen.minutes}<input type="hidden" name="minutes" value={chosen.minutes} />{/if}
 						{#if chosen.focus}<input type="hidden" name="focus" value={chosen.focus} />{/if}
 						<button class="pc-btn pc-btn--lg pc-btn--primary">Start workout</button>
-						{#if form?.message}<p class="pc-error" role="alert">{form.message}</p>{/if}
+						{#if form?.message && form.about !== 'change'}<p class="pc-error" role="alert">{form.message}</p>{/if}
 					</form>
 				{/if}
 			</section>
+
+			<PlanChanges changes={workout.changes} unit={data.plan.units} action="?/answer{overrideQuery(chosen).replace('?', '&')}" message={form?.about === 'change' ? form.message : undefined} />
 
 			{#if muscles.length}
 				<section aria-labelledby="muscles-h">
@@ -172,6 +182,11 @@
 							</li>
 						{/each}
 					</ul>
+					{#if workout.gaps.length}
+						<p class="pc-section-note">
+							No exercise with this gear is mainly for {#each workout.gaps as gap, i (gap.area)}{i ? (i === workout.gaps.length - 1 ? ' or ' : ', ') : ''}{(areaLabel[gap.area] ?? gap.area).toLowerCase()}{gap.helpedBy ? ` (${gap.helpedBy} helps)` : ''}{/each}.
+						</p>
+					{/if}
 				</section>
 			{/if}
 
@@ -184,7 +199,8 @@
 					{#each workout.exercises as exercise, index (exercise.exerciseId)}
 						{@const detail = data.exercises[index]}
 						{@const needs = detail?.equipment.map((x) => equipmentLabel[x] ?? x).join(', ') || 'Bodyweight'}
-						{@const unweighed = unweighedBar && !!detail?.equipment.includes('barbell')}
+						{@const load = loadAim(exercise, detail?.equipment ?? [], data.plan.units)}
+						{@const others = partners(exercise)}
 						<li>
 							<a class="pc-row" href="/train/exercises/{exercise.exerciseId}?from=fitness">
 								<span class="pc-thumb">
@@ -197,24 +213,24 @@
 								<span class="pc-row__body">
 									<span class="pc-row__title">{exercise.name}</span>
 									<span class="pc-row__sub"
-										>{needs}{unweighed ? ' · load not weighed' : ''}{detail && !detail.clip ? ' · no clip' : ''}</span
+										>{[needs, exercise.primaryAreas.slice(0, 2).map((area) => areaLabel[area] ?? area).join(', '), detail && !detail.clip ? 'no clip' : '']
+											.filter(Boolean)
+											.join(' · ')}</span
 									>
-									{#if exercise.primaryAreas.length}
-										<span class="pc-tags">
-											{#each exercise.primaryAreas.slice(0, 2) as area (area)}<span class="pc-tag">{areaLabel[area] ?? area}</span>{/each}
-										</span>
-									{/if}
-									{#if exercise.lighterLoadNote}<span class="pc-row__meta">{exercise.lighterLoadNote}</span>{/if}
+									{#if exercise.basis}<span class="basis">{exercise.basis}</span>{/if}
+									{#if exercise.lighterLoadNote}<span class="basis">{exercise.lighterLoadNote}</span>{/if}
+									{#if others.length}<span class="basis">Back to back with {others.join(' and ')}</span>{/if}
 								</span>
-								<span class="pc-row__trail pc-num">{exercise.sets} × {dose(exercise.prescription)}</span>
+								<span class="pc-row__trail pc-num target">
+									<span>{setsText(exercise)}</span>
+									{#each [load, ...howText(exercise)].filter(Boolean) as part (part)}<small>{part}</small>{/each}
+								</span>
 								<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
 							</a>
 						</li>
 					{/each}
 				</ol>
-				{#if unweighedBar}
-					<p class="pc-section-note">Barbell weight not measured, so barbell moves log reps only. <a href={gearHref}>Edit gear</a></p>
-				{/if}
+				<StopNote />
 			</section>
 		{:else if data.noExercises}
 			<div class="pc-empty" role="status">
@@ -230,6 +246,8 @@
 				<p class="pc-empty__body">The workout service didn't answer. Reload to try again.</p>
 			</div>
 		{/if}
+
+		{#if data.progress}<TrainProgress progress={data.progress} unit={data.plan.units} />{/if}
 
 		<section aria-labelledby="more-h">
 			<div class="pc-sh"><h2 class="pc-sh__title" id="more-h">More in Train</h2></div>
@@ -254,7 +272,7 @@
 				</li>
 				<li>
 					<a class="pc-row" href="/train/progress">
-						<span class="pc-row__body"><span class="pc-row__title">Progress</span><span class="pc-row__sub">Clips and photos</span></span>
+						<span class="pc-row__body"><span class="pc-row__title">Clips and photos</span><span class="pc-row__sub">Your technique and how you change</span></span>
 						<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
 					</a>
 				</li>
@@ -295,6 +313,10 @@
 			</div>
 			<div class="pc-row is-fact"><dt class="pc-row__meta">Goal</dt><dd>{goalLabel[r.inputs.goal]} · {experienceLabel[r.inputs.experienceUsed]}</dd></div>
 			<div class="pc-row is-fact"><dt class="pc-row__meta">Place</dt><dd>{workout.locationName} · {sourceText(r.inputs.locationSource)}</dd></div>
+			<div class="pc-row is-fact">
+				<dt class="pc-row__meta">Time</dt>
+				<dd>About {workout.estimatedMinutes} of {workout.minutes} min{workout.includeWarmup ? ', warm-up included' : ''}</dd>
+			</div>
 			{#if r.excluded.length}
 				<div class="pc-row is-fact">
 					<dt class="pc-row__meta">Left out</dt>
@@ -304,12 +326,17 @@
 					</dd>
 				</div>
 			{/if}
-			{#if r.areaSets.length}
-				<div class="pc-row is-fact"><dt class="pc-row__meta">Muscles today</dt><dd>{r.areaSets.map((a) => areaLabel[a.area] ?? a.area).join(', ')}</dd></div>
+			{#if trained.length}
+				<div class="pc-row is-fact">
+					<dt class="pc-row__meta">Sets by muscle, last {r.inputs.windowDays} days</dt>
+					<dd>{#each trained as a, i (a.area)}{i ? ' · ' : ''}{areaLabel[a.area] ?? a.area} <span class="pc-num">{a.sets}</span>{/each}</dd>
+				</div>
 			{/if}
 		</dl>
 		<p class="pc-section-note">
-			Rule-based. Never sets loads or judges recovery.
+			Fixed rules make this from your answers and what you logged. You add reps first, then weight. An exercise that hasn't improved in {data.progress?.loseFat
+				? 8
+				: 4} sessions is swapped. You can say no to every change.
 			{#each r.evidence as url, i (url)}{i ? ' · ' : 'Sources: '}<a href={url} rel="noreferrer">{new URL(url).hostname.replace(/^www\./, '')}</a>{/each}
 		</p>
 	</Sheet>
@@ -361,6 +388,27 @@
 	}
 	.pc-error {
 		margin-top: var(--space-2);
+	}
+	.basis {
+		display: block;
+		margin-top: 4px;
+		color: var(--ink-2);
+		font-size: 13px;
+		line-height: 18px;
+	}
+	.target {
+		display: grid;
+		justify-items: end;
+		align-self: start;
+		max-width: 7.5rem;
+		padding-top: 2px;
+		text-align: end;
+	}
+	.target small {
+		color: var(--ink-2);
+		font-size: 12px;
+		line-height: 16px;
+		font-weight: 600;
 	}
 	.facts dd {
 		margin: 0;

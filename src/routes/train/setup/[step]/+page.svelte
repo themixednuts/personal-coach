@@ -30,11 +30,11 @@
 	const why: Record<Step, string> = {
 		place: 'Your plan only uses what is there.',
 		gear: 'Tap what you have, then what it weighs.',
-		goal: 'Sets your reps and rest.',
-		days: 'Workouts show up on these days in Today and Week.',
+		goal: 'Sets your reps, sets and rest.',
+		days: 'Workouts show up on these days in Today and Week, and share out your sets.',
 		length: 'Decides how many exercises fit.',
-		experience: 'Decides how hard the exercises are.',
-		ability: 'Picks the version you start with.',
+		experience: 'Decides how hard the exercises are, and how many sets.',
+		ability: 'Picks the version and reps you start with. What you log counts more later.',
 		limits: 'Your plan leaves these out or keeps them light.'
 	};
 	const places = [

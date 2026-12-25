@@ -103,7 +103,7 @@ export function askNow(
 				gear.endsWith('s') || many !== gear
 					? `How heavy are your ${many}?`
 					: `How heavy is your ${gear}?`,
-			body: 'Today uses them. With the weights, your plan knows what you can lift.',
+			body: 'Today uses them. With the weights, your plan asks only for ones you have.',
 			answer: { label: 'Add weights', href: stepHref(at, 'train') },
 			dismiss: { label: "Don't ask", action: actionHref(at, 'never') }
 		};

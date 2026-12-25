@@ -20,5 +20,55 @@
       "sessions": 2
     }
   ],
-  "sessionsToTell": 3
+  "loseFat": true,
+  "sessionsToTell": 3,
+  "targets": [
+    {
+      "by": "2031-09-01",
+      "exerciseId": "pullups",
+      "goal": "10 in a row",
+      "name": "Pullups",
+      "now": null,
+      "outlook": "notPlanned",
+      "share": null,
+      "text": "Not in your plan here: the gear is missing or you leave it out."
+    },
+    {
+      "by": null,
+      "exerciseId": "barbell-squat",
+      "goal": "220.5 lb × 5",
+      "name": "Barbell Squat",
+      "now": "182.5 lb",
+      "outlook": "tooEarly",
+      "share": 0.8276643990929705,
+      "text": "Too early to say. It takes a few entries over two weeks."
+    },
+    {
+      "by": null,
+      "exerciseId": "plank",
+      "goal": "90 s",
+      "name": "Plank",
+      "now": null,
+      "outlook": "tooEarly",
+      "share": null,
+      "text": "Nothing logged yet."
+    },
+    {
+      "by": null,
+      "exerciseId": "pushups",
+      "goal": null,
+      "name": "Pushups",
+      "now": null,
+      "outlook": "notPlanned",
+      "share": null,
+      "text": "Not in your plan here: the gear is missing or you leave it out."
+    }
+  ],
+  "weight": {
+    "by": "2031-09-01",
+    "goalLb": 171.5,
+    "nowLb": null,
+    "outlook": "tooEarly",
+    "text": "No weigh-in yet."
+  }
 }
