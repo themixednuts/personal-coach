@@ -1,5 +1,5 @@
 //! Apple Health under `/v1/health`: what an iPhone sends (`import`), the
-//! workouts among it (`workouts`), what it says about each day (`facts`), and the iPhone app's link state and permission preferences
+//! workouts among it (`workouts`), what it says about each day (`facts`), what the owner notes for a doctor (`notes`), and the iPhone app's link state and permission preferences
 //! (`/status`).
 //!
 //! `/status` tracks whether an owner's iPhone has linked Apple Health plus per-category read, write,
@@ -27,8 +27,10 @@ use crate::storage::{
 };
 use crate::sync::touch;
 
+mod arrival;
 pub(crate) mod facts;
 mod import;
+mod notes;
 mod readings;
 mod workouts;
 
@@ -43,6 +45,7 @@ pub fn routes(db: CoachDb) -> Router {
         .with_state(db.clone())
         .merge(import::routes(db.clone()))
         .merge(facts::routes(db.clone()))
+        .nest("/notes", notes::routes(db.clone()))
         .nest("/workouts", workouts::routes(db))
 }
 

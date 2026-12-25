@@ -1403,6 +1403,25 @@ pub struct HealthReceipt {
     /// Until then this kind was answered with success and not kept, so the app has to send it
     /// again.
     pub dropped_until: Option<String>,
+    /// While the app sends years of history, oldest first: how far it has come.
+    pub arrived_up_to: Option<String>,
+}
+
+/// What the owner wants to tell or ask at a doctor's visit.
+#[SQLiteTable]
+pub struct HealthNote {
+    /// The `requestId` it was added with.
+    #[column(primary)]
+    pub id: String,
+    #[column(check = "kind IN ('note', 'question')")]
+    pub kind: String,
+    #[column(check = "length(text) BETWEEN 1 AND 1000")]
+    pub text: String,
+    /// The day it is about, `YYYY-MM-DD`.
+    #[column(check = "length(day) = 10")]
+    pub day: String,
+    pub created_at: String,
+    pub deleted_at: Option<String>,
 }
 
 /// Explicit owner check-off for a schedule block (`PUT/DELETE /v1/schedule/blocks/{id}/done`).
@@ -1624,6 +1643,7 @@ pub struct Schema {
     pub health_deleted: HealthDeleted,
     pub health_held: HealthHeld,
     pub health_receipt: HealthReceipt,
+    pub health_note: HealthNote,
     pub schedule_block_done: ScheduleBlockDone,
     pub cook: Cook,
     pub cook_open: CookOpen,

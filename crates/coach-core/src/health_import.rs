@@ -185,6 +185,25 @@ pub struct Batch {
 }
 
 impl Batch {
+    /// The oldest moment in a full page of history, which more of this kind will follow. The app
+    /// doesn't say so, but it asks Apple Health for as many records as its batch size (50 to 5000
+    /// in steps of 50, normally 500) until it gets fewer.
+    pub fn more_follows(&self, now: Timestamp) -> Option<Timestamp> {
+        const STEP: usize = 50;
+        const NORMAL: usize = 500;
+        let starts: Vec<Timestamp> = match &self.readings {
+            Readings::Weight(all) => all.iter().map(|one| one.measured_at).collect(),
+            Readings::Workout(all) => all.iter().map(|one| one.started_at).collect(),
+            Readings::Measured(all) => all.iter().map(|one| one.started_at).collect(),
+            Readings::Sleep(all) => all.iter().map(|one| one.started_at).collect(),
+        };
+        let count = starts.len() + self.refused.len();
+        let oldest = starts.into_iter().min()?;
+        let is_history = now.duration_since(oldest) > SignedDuration::from_hours(24);
+        (count > 0 && count.is_multiple_of(STEP) && (count >= NORMAL || is_history))
+            .then_some(oldest)
+    }
+
     fn empty(kind: Kind) -> Self {
         Self {
             kind,

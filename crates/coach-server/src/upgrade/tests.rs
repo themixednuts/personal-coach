@@ -20,11 +20,12 @@ use crate::storage::{CoachDb, migrations};
 
 const OLD: &str = "20261222154516_real_warhawk";
 /// Every version there is a database of, `OLD` first.
-const VERSIONS: [&str; 4] = [
+const VERSIONS: [&str; 5] = [
     OLD,
     "20261222162209_silky_captain_america",
     "20261224044128_great_scream",
     "20261224211851_big_toad",
+    "20261224233828_high_vampiro",
 ];
 const CHILD: &str = "COACH_UPGRADE_TEST_DATABASE";
 

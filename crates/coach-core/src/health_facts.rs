@@ -25,7 +25,8 @@ pub struct HealthFacts {
 pub struct HealthDay {
     pub day: Date,
     /// Its totals can still grow: it is today, or the phone hasn't sent all of it yet. Don't
-    /// compare them with `Usual`. Its night is over, so that can be compared.
+    /// compare them with `Usual`. Its night is told only when it is over and all here, so that can
+    /// be compared.
     pub partial: bool,
     /// The night that ended on this day. `None` also when only a nap was recorded.
     pub sleep: Option<Night>,

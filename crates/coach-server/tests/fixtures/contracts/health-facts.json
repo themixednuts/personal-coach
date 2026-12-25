@@ -1,0 +1,85 @@
+{
+  "days": [
+    {
+      "activeKcal": null,
+      "day": "2031-03-10",
+      "exerciseMin": null,
+      "heartRate": null,
+      "hrvMs": null,
+      "partial": false,
+      "restingBpm": null,
+      "sleep": null,
+      "steps": null,
+      "unfinished": []
+    },
+    {
+      "activeKcal": null,
+      "day": "2031-03-11",
+      "exerciseMin": null,
+      "heartRate": null,
+      "hrvMs": null,
+      "partial": true,
+      "restingBpm": null,
+      "sleep": {
+        "asleepMin": 420,
+        "fellAsleepAt": "2031-03-11T04:00:00Z",
+        "napMin": 0,
+        "stages": {
+          "awakeMin": 0,
+          "coreMin": 420,
+          "deepMin": 0,
+          "remMin": 0
+        },
+        "wokeAt": "2031-03-11T11:00:00Z"
+      },
+      "steps": 900,
+      "unfinished": [
+        "sleep_analysis",
+        "resting_heart_rate",
+        "heart_rate_variability",
+        "step_count",
+        "active_energy",
+        "apple_exercise_time",
+        "heart_rate"
+      ]
+    },
+    {
+      "activeKcal": null,
+      "day": "2031-03-12",
+      "exerciseMin": null,
+      "heartRate": null,
+      "hrvMs": null,
+      "partial": true,
+      "restingBpm": null,
+      "sleep": null,
+      "steps": null,
+      "unfinished": [
+        "sleep_analysis",
+        "resting_heart_rate",
+        "heart_rate_variability",
+        "step_count",
+        "active_energy",
+        "apple_exercise_time",
+        "heart_rate"
+      ]
+    }
+  ],
+  "recorders": [
+    {
+      "kind": "sleep_analysis",
+      "name": "Pretend Watch"
+    },
+    {
+      "kind": "step_count",
+      "name": null
+    }
+  ],
+  "usual": {
+    "activeKcal": null,
+    "asleepMin": null,
+    "exerciseMin": null,
+    "hrvMs": null,
+    "restingBpm": null,
+    "steps": null
+  }
+}

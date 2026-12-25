@@ -1135,3 +1135,205 @@ fn what_arrives_becomes_the_facts_of_each_day() {
         crate::clock::held::set(None);
     });
 }
+
+#[test]
+fn history_that_is_still_coming_is_said_to_be() {
+    on_a_big_stack(|| async {
+        let world = world("app-history").await;
+        let key = world.header().await;
+        let days = |from: usize, count: usize| {
+            let beats = (from..from + count)
+                .map(|n| {
+                    json!({
+                        "id": uuid(n), "date": app_time(ago((400 - n as i64) * 24)),
+                        "qty": 55, "source": "Watch",
+                    })
+                })
+                .collect();
+            app_metric("resting_heart_rate", "count/min", beats)
+        };
+        let progress = async || {
+            let row = world.received().await["received"][0]["arrivedUpTo"].clone();
+            row.as_str().map(str::to_owned)
+        };
+        let facts = async || {
+            world
+                .owner("GET", "/v1/health/facts?days=250", None)
+                .await
+                .1
+        };
+        let days_ago = |at: Option<String>| {
+            let at: Timestamp = at.unwrap().parse().unwrap();
+            Timestamp::now().duration_since(at).as_hours() / 24
+        };
+        // The newest days were here before the owner sent everything again.
+        world.page(&key, &days(370, 31)).await;
+        assert_eq!(progress().await, None);
+        assert_eq!(facts().await["usual"]["restingBpm"]["days"], 28);
+
+        world.page(&key, &days(0, 100)).await;
+        assert_eq!(days_ago(progress().await), 400);
+        world.page(&key, &days(100, 100)).await;
+        assert_eq!(days_ago(progress().await), 300);
+        let found = facts().await;
+        assert!(found["usual"]["restingBpm"].is_null(), "{}", found["usual"]);
+        let waits = |day: &Value| {
+            let unfinished = day["unfinished"].as_array().unwrap();
+            unfinished.contains(&json!("resting_heart_rate"))
+        };
+        let list = found["days"].as_array().unwrap();
+        assert!(list[1..].iter().all(waits));
+        // A page of what is here already says nothing about what follows.
+        world.page(&key, &days(100, 100)).await;
+        assert!(progress().await.is_some());
+        // Fewer than asked for: that was the last.
+        world.page(&key, &days(200, 170)).await;
+        assert_eq!(progress().await, None);
+        assert_eq!(facts().await["usual"]["restingBpm"]["days"], 28);
+
+        // A shortcut has no pages.
+        let weights = (0..50).map(|_| "81").collect::<Vec<_>>().join("\n");
+        let (_, _) = world
+            .post(&key[7..], &json!({ "type": "Weight", "value": weights }))
+            .await;
+        let received = world.received().await;
+        let rows = received["received"].as_array().unwrap();
+        assert!(rows.iter().all(|row| row["arrivedUpTo"].is_null()));
+    });
+}
+
+#[test]
+fn a_kind_that_went_quiet_is_marked_and_the_others_are_not() {
+    on_a_big_stack(|| async {
+        let world = world("app-quiet").await;
+        let key = world.header().await;
+        let hourly = |name: &str, units: &str| {
+            let data = (0..24 * 9 + 1)
+                .map(|n| {
+                    json!({ "id": uuid(n), "date": app_time(ago(n as i64)), "qty": 60, "source": "Watch" })
+                })
+                .collect();
+            app_metric(name, units, data)
+        };
+        world.page(&key, &hourly("heart_rate", "count/min")).await;
+        world.page(&key, &hourly("step_count", "count")).await;
+        let quiet = async || {
+            let received = world.received().await;
+            let rows = received["received"].as_array().unwrap().clone();
+            let quiet: Vec<String> = rows
+                .iter()
+                .filter(|row| row["quiet"] == true)
+                .map(|row| row["kind"].as_str().unwrap().to_owned())
+                .collect();
+            quiet
+        };
+        assert!(quiet().await.is_empty());
+        let zone = jiff::tz::TimeZone::UTC;
+        let later = |hours: i64| Timestamp::now() + SignedDuration::from_hours(hours);
+        crate::clock::held::set(Some((later(23), zone.clone())));
+        assert!(quiet().await.is_empty());
+        crate::clock::held::set(Some((later(26), zone)));
+        assert_eq!(quiet().await, ["heart_rate", "step_count"]);
+        // Anything of that kind ends it.
+        let page = app_metric("heart_rate", "count/min", vec![beat(5000)]);
+        world.page(&key, &page).await;
+        assert_eq!(quiet().await, ["step_count"]);
+        crate::clock::held::set(None);
+    });
+}
+
+#[test]
+fn facts_of_any_days_name_who_recorded_them() {
+    on_a_big_stack(|| async {
+        let zone = jiff::tz::TimeZone::UTC;
+        let now = "2026-12-20T18:00:00Z".parse().unwrap();
+        crate::clock::held::set(Some((now, zone)));
+        let world = world("app-days").await;
+        let key = world.header().await;
+        let steps = |n: usize, source: &str| json!({ "id": uuid(n), "date": "2026-12-10T10:00:00Z", "end": "2026-12-10T10:10:00Z", "qty": 500, "source": source });
+        let page = app_metric(
+            "step_count",
+            "count",
+            vec![steps(1, "Watch"), steps(2, "iPhone"), steps(3, "Watch")],
+        );
+        world.page(&key, &page).await;
+        let ask = async |query: &str| {
+            world
+                .owner("GET", &format!("/v1/health/facts?{query}"), None)
+                .await
+        };
+        let (status, found) = ask("from=2026-12-09&to=2026-12-11").await;
+        assert_eq!(status, 200);
+        assert_eq!(found["days"].as_array().unwrap().len(), 3);
+        assert_eq!(found["days"][1]["steps"], 1000);
+        assert_eq!(
+            found["recorders"],
+            json!([
+                { "kind": "step_count", "name": "Watch" },
+                { "kind": "step_count", "name": "iPhone" }
+            ])
+        );
+        for query in [
+            "from=2026-12-11&to=2026-12-09",
+            "from=2026-12-09&to=2026-12-21",
+            "from=2025-01-01&to=2026-12-20",
+            "from=2026-12-09",
+            "days=3&from=2026-12-09&to=2026-12-11",
+        ] {
+            assert_eq!(ask(query).await.0, 422, "{query}");
+        }
+        crate::clock::held::set(None);
+    });
+}
+
+#[test]
+fn notes_for_a_doctor_are_kept_once_and_can_come_back() {
+    on_a_big_stack(|| async {
+        let world = world("notes").await;
+        let note = |id: usize, kind: &str, text: &str, day: Value| json!({ "requestId": uuid(id).to_lowercase(), "kind": kind, "text": text, "day": day });
+        let add = async |body: Value| world.owner("POST", "/v1/health/notes", Some(body)).await.0;
+        assert_eq!(
+            add(note(1, "note", "Pretend headache", json!("2026-01-05"))).await,
+            201
+        );
+        assert_eq!(
+            add(note(1, "note", "Pretend headache", json!("2026-01-05"))).await,
+            201
+        );
+        assert_eq!(
+            add(note(2, "question", " Pretend question? ", Value::Null)).await,
+            201
+        );
+        for (text, day) in [
+            ("  ", Value::Null),
+            (&*"x".repeat(1001), Value::Null),
+            ("x", json!("2999-01-01")),
+        ] {
+            assert_eq!(add(note(3, "note", text, day)).await, 422);
+        }
+        let texts = async || -> Vec<String> {
+            let (_, found) = world.owner("GET", "/v1/health/notes", None).await;
+            let notes = found["notes"].as_array().unwrap();
+            notes
+                .iter()
+                .map(|note| note["text"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(texts().await, ["Pretend question?", "Pretend headache"]);
+        let path = format!("/v1/health/notes/{}", uuid(1).to_lowercase());
+        assert_eq!(world.owner("DELETE", &path, None).await.0, 204);
+        assert_eq!(texts().await, ["Pretend question?"]);
+        assert_eq!(
+            world
+                .owner("POST", &format!("{path}/restore"), None)
+                .await
+                .0,
+            204
+        );
+        assert_eq!(texts().await.len(), 2);
+        assert_eq!(
+            world.owner("DELETE", "/v1/health/notes/none", None).await.0,
+            404
+        );
+    });
+}

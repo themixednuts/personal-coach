@@ -1142,7 +1142,12 @@ async fn apple_health(world: &World) {
                     "data": [{ "id": "example-1", "date": "2031-03-11T12:00:00Z", "qty": 1 }]
                 }
             ],
-            "sleep": [], "deleted": []
+            "sleep": [{
+                "id": "00000000-0000-4000-8000-000000000002", "stage": "core",
+                "start": "2031-03-11T04:00:00Z", "end": "2031-03-11T11:00:00Z",
+                "source": "Pretend Watch"
+            }],
+            "deleted": []
         })
     };
     import(Some(KEY), page(true)).await;
@@ -1156,6 +1161,23 @@ async fn apple_health(world: &World) {
             200,
             "/v1/health/workouts?from=2031-03-10T00:00:00Z&to=2031-03-13T00:00:00Z",
         )
+        .await;
+    world
+        .keep(
+            "health-facts.json",
+            200,
+            "/v1/health/facts?from=2031-03-10&to=2031-03-12",
+        )
+        .await;
+    for (id, kind, text) in [
+        (90, "note", "Pretend headache after rowing"),
+        (91, "question", "Is a pretend question fine?"),
+    ] {
+        let note = json!({ "requestId": request_id(id), "kind": kind, "text": text });
+        world.send("POST", "/v1/health/notes", note).await;
+    }
+    world
+        .keep("health-notes.json", 200, "/v1/health/notes")
         .await;
 }
 

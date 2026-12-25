@@ -15,6 +15,10 @@
 //! The night is the longest sleep that either reached into midnight to 6:00 or took three hours,
 //! for whoever works nights. The rest are naps. Lying in bed isn't sleep, so a phone that only
 //! knows that says nothing here.
+//!
+//! **Unfinished** days are those of which more may come: today, the last ones the phone sent, and
+//! those an iPhone that sends years of history hasn't reached yet. That is known for each kind, so
+//! what is usual leaves out only the days whose own numbers could still change.
 
 use std::{
     cmp::Reverse,
@@ -24,6 +28,20 @@ use std::{
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 
 use super::{HealthDay, HeartRate, Night, Stages, Usual, UsualRange};
+use crate::health_import::Kind;
+
+/// The kinds a day is made of.
+pub const KINDS: [Kind; 7] = [
+    Kind::Sleep,
+    Kind::RestingHeartRate,
+    Kind::HeartRateVariability,
+    Kind::Steps,
+    Kind::ActiveEnergy,
+    Kind::ExerciseMinutes,
+    Kind::HeartRate,
+];
+/// Those that are recorded from morning to night: a day that has some gets more until the next one.
+pub const ALL_DAY: [Kind; 3] = [Kind::HeartRate, Kind::Steps, Kind::ActiveEnergy];
 
 /// Whole days before today that `Usual` is from.
 pub const USUAL_DAYS: usize = 28;
@@ -97,12 +115,24 @@ pub struct Recorded {
     pub sleep: Vec<Stretch>,
 }
 
-/// When the newest sample of what is recorded all day long started, of any day.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Newest {
-    pub heart_rate: Option<i64>,
-    pub steps: Option<i64>,
-    pub active_energy: Option<i64>,
+/// How far the phone is with one kind. In whole seconds since 1970.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Arrival {
+    /// When the newest sample of any day started.
+    pub newest: Option<i64>,
+    /// History is being sent, oldest first, and has come up to here. What is later may have gaps.
+    pub up_to: Option<i64>,
+    /// What came before this was once dropped, and hasn't been sent again.
+    pub dropped_until: Option<i64>,
+}
+
+pub type Arrivals = HashMap<Kind, Arrival>;
+
+/// One day, and what of it can still change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Day {
+    pub facts: HealthDay,
+    pub unfinished: Vec<Kind>,
 }
 
 struct Bounds {
@@ -133,8 +163,8 @@ pub fn work_out(
     zone: &TimeZone,
     now: Timestamp,
     recorded: &Recorded,
-    newest: Newest,
-) -> Vec<HealthDay> {
+    arrivals: &Arrivals,
+) -> Vec<Day> {
     let bounds: Vec<Bounds> = first
         .series(jiff::Span::new().days(1))
         .take_while(|day| *day <= last)
@@ -153,18 +183,31 @@ pub fn work_out(
         .enumerate()
         .map(|(at, bounds)| {
             let worn = Worn::on(&beats[at]);
-            let ended_before = |newest: Option<i64>| newest.is_none_or(|at| at < bounds.end);
-            let partial = now < bounds.end
-                || [newest.heart_rate, newest.steps, newest.active_energy]
-                    .into_iter()
-                    .all(ended_before)
-                || (!beats[at].is_empty() && ended_before(newest.heart_rate))
-                || (!steps[at].is_empty() && ended_before(newest.steps))
-                || (!energy[at].is_empty() && ended_before(newest.active_energy));
-            HealthDay {
+            let of = |kind: Kind| arrivals.get(&kind).copied().unwrap_or_default();
+            let waits = |kind: Kind| {
+                let arrival = of(kind);
+                arrival.up_to.is_some_and(|at| at < bounds.end)
+                    || arrival.dropped_until.is_some_and(|at| at > bounds.start)
+            };
+            let nothing_later = |kind: Kind| of(kind).newest.is_none_or(|at| at < bounds.end);
+            let still_on = now < bounds.end || KINDS.into_iter().all(nothing_later);
+            let has = |kind: Kind| match kind {
+                Kind::HeartRate => !beats[at].is_empty(),
+                Kind::Steps => !steps[at].is_empty(),
+                Kind::ActiveEnergy => !energy[at].is_empty(),
+                _ => false,
+            };
+            let unfinished: Vec<Kind> = KINDS
+                .into_iter()
+                .filter(|kind| still_on || waits(*kind) || (has(*kind) && nothing_later(*kind)))
+                .collect();
+            let facts = HealthDay {
                 day: bounds.day,
-                partial,
-                sleep: night(&sleeps, bounds, now),
+                partial: !unfinished.is_empty(),
+                // Half a night would look like a short one.
+                sleep: (!waits(Kind::Sleep))
+                    .then(|| night(&sleeps, bounds, now))
+                    .flatten(),
                 resting_bpm: worn.of(&resting[at]).and_then(|mine| {
                     // Apple Health works it out again as the day goes on.
                     let last = mine.max_by_key(|one| (one.end.unwrap_or(one.start), one.start))?;
@@ -178,16 +221,17 @@ pub fn work_out(
                 active_kcal: worn.total(&energy[at]).and_then(whole),
                 exercise_min: worn.total(&exercise[at]).and_then(whole),
                 heart_rate: heart_rate(&beats[at]),
-            }
+            };
+            Day { facts, unfinished }
         })
         .collect()
 }
 
 /// What is usual, from days like those before today.
-pub fn usual(days: &[HealthDay]) -> Usual {
-    let range = |measure: fn(&HealthDay) -> Option<u32>| {
-        let whole_days = days.iter().filter(|day| !day.partial);
-        let mut values: Vec<u32> = whole_days.filter_map(measure).collect();
+pub fn usual(days: &[Day]) -> Usual {
+    let range = |kind: Kind, measure: fn(&HealthDay) -> Option<u32>| {
+        let finished = days.iter().filter(|day| !day.unfinished.contains(&kind));
+        let mut values: Vec<u32> = finished.filter_map(|day| measure(&day.facts)).collect();
         if values.len() < ENOUGH_DAYS {
             return None;
         }
@@ -200,13 +244,35 @@ pub fn usual(days: &[HealthDay]) -> Usual {
         })
     };
     Usual {
-        asleep_min: range(|day| day.sleep.as_ref().map(|night| night.asleep_min)),
-        resting_bpm: range(|day| day.resting_bpm),
-        hrv_ms: range(|day| day.hrv_ms),
-        steps: range(|day| day.steps),
-        active_kcal: range(|day| day.active_kcal),
-        exercise_min: range(|day| day.exercise_min),
+        asleep_min: range(Kind::Sleep, |day| {
+            day.sleep.as_ref().map(|night| night.asleep_min)
+        }),
+        resting_bpm: range(Kind::RestingHeartRate, |day| day.resting_bpm),
+        hrv_ms: range(Kind::HeartRateVariability, |day| day.hrv_ms),
+        steps: range(Kind::Steps, |day| day.steps),
+        active_kcal: range(Kind::ActiveEnergy, |day| day.active_kcal),
+        exercise_min: range(Kind::ExerciseMinutes, |day| day.exercise_min),
     }
+}
+
+/// Whether nothing has come for longer than this owner's records leave a reason for: twice the
+/// longest pause between two of `starts`, and at least a day. `starts` are those of the four weeks
+/// up to the newest. Before a week of them is here, only what is recorded all day long can be late.
+pub fn is_unusually_quiet(kind: Kind, starts: &mut [i64], last_heard: i64, now: i64) -> bool {
+    starts.sort_unstable();
+    let span = starts
+        .last()
+        .zip(starts.first())
+        .map(|(last, first)| last - first);
+    let longest = starts.windows(2).map(|pair| pair[1] - pair[0]).max();
+    let limit = match longest {
+        Some(longest) if starts.len() >= 5 && span >= Some(7 * 24 * HOUR) => {
+            (2 * longest).max(24 * HOUR)
+        }
+        _ if ALL_DAY.contains(&kind) => 48 * HOUR,
+        _ => return false,
+    };
+    now - last_heard > limit
 }
 
 /// The value `quarters` quarters of the way through sorted values.
@@ -545,14 +611,23 @@ mod tests {
 
     /// Everything has arrived, and it is years later.
     fn facts(first: &str, last: &str, recorded: &Recorded) -> Vec<HealthDay> {
-        let later = Some(at("2030-01-01 00:00"));
-        let newest = Newest {
-            heart_rate: later,
-            steps: later,
-            active_energy: later,
+        worked_out(first, last, recorded, &arrived("2030-01-01 00:00"))
+            .into_iter()
+            .map(|day| day.facts)
+            .collect()
+    }
+
+    fn arrived(newest: &str) -> Arrivals {
+        let arrival = Arrival {
+            newest: Some(at(newest)),
+            ..Arrival::default()
         };
+        ALL_DAY.into_iter().map(|kind| (kind, arrival)).collect()
+    }
+
+    fn worked_out(first: &str, last: &str, recorded: &Recorded, arrivals: &Arrivals) -> Vec<Day> {
         let now = Timestamp::from_second(at("2030-01-01 00:00")).unwrap();
-        work_out((day(first), day(last)), &zone(), now, recorded, newest)
+        work_out((day(first), day(last)), &zone(), now, recorded, arrivals)
     }
 
     fn one(recorded: &Recorded) -> HealthDay {
@@ -737,8 +812,8 @@ mod tests {
         let night_at = |now: &str| {
             let now = Timestamp::from_second(at(now)).unwrap();
             let days = (day("2026-12-20"), day("2026-12-20"));
-            let mut found = work_out(days, &zone(), now, &recorded, Newest::default());
-            found.remove(0).sleep
+            let mut found = work_out(days, &zone(), now, &recorded, &Arrivals::new());
+            found.remove(0).facts.sleep
         };
         assert_eq!(night_at("2026-12-20 06:30"), None);
         assert_eq!(night_at("2026-12-20 07:00").unwrap().asleep_min, 420);
@@ -796,16 +871,14 @@ mod tests {
             ..Recorded::default()
         };
         let partial = |heart_rate: &str, steps: &str| -> Vec<bool> {
-            let newest = Newest {
-                heart_rate: Some(at(heart_rate)),
-                steps: Some(at(steps)),
-                active_energy: None,
-            };
+            let mut arrivals = arrived(heart_rate);
+            arrivals.remove(&Kind::ActiveEnergy);
+            arrivals.get_mut(&Kind::Steps).unwrap().newest = Some(at(steps));
             let now = Timestamp::from_second(at("2026-12-20 12:00")).unwrap();
             let days = (day("2026-12-18"), day("2026-12-20"));
-            work_out(days, &zone(), now, &recorded, newest)
+            work_out(days, &zone(), now, &recorded, &arrivals)
                 .iter()
-                .map(|day| day.partial)
+                .map(|day| day.facts.partial)
                 .collect()
         };
         let whole = partial("2026-12-20 08:00", "2026-12-20 08:00");
@@ -819,10 +892,79 @@ mod tests {
     }
 
     #[test]
-    fn usual_needs_two_weeks_and_leaves_partial_days_out() {
-        let mut days = facts("2026-12-01", "2026-12-14", &Recorded::default());
+    fn days_that_history_has_not_reached_are_unfinished_for_that_kind_only() {
+        let recorded = Recorded {
+            steps: vec![
+                sample("2026-12-18 10:00", 5, 90, WATCH),
+                sample("2026-12-20 10:00", 5, 90, WATCH),
+            ],
+            sleep: vec![slept(
+                "2026-12-19 23:00",
+                "2026-12-20 06:00",
+                Stage::Core,
+                WATCH,
+            )],
+            ..Recorded::default()
+        };
+        let mut arrivals = arrived("2030-01-01 00:00");
+        arrivals.get_mut(&Kind::Steps).unwrap().up_to = Some(at("2026-12-19 08:00"));
+        let days = worked_out("2026-12-18", "2026-12-20", &recorded, &arrivals);
+        let unfinished: Vec<_> = days.iter().map(|day| day.unfinished.clone()).collect();
+        assert_eq!(unfinished, [vec![], vec![Kind::Steps], vec![Kind::Steps]]);
+        assert!(days[2].facts.partial && days[2].facts.sleep.is_some());
+        // Half a night would look like a short one.
+        let arrival = Arrival {
+            up_to: Some(at("2026-12-20 03:00")),
+            ..Arrival::default()
+        };
+        arrivals.insert(Kind::Sleep, arrival);
+        let days = worked_out("2026-12-20", "2026-12-20", &recorded, &arrivals);
+        assert_eq!(days[0].facts.sleep, None);
+        // Dropped until noon of the 19th, and not sent again.
+        let arrival = Arrival {
+            dropped_until: Some(at("2026-12-19 12:00")),
+            ..Arrival::default()
+        };
+        let arrivals = Arrivals::from_iter([(Kind::ExerciseMinutes, arrival)])
+            .into_iter()
+            .chain(arrived("2030-01-01 00:00"))
+            .collect();
+        let days = worked_out("2026-12-18", "2026-12-20", &recorded, &arrivals);
+        let partial: Vec<_> = days.iter().map(|day| day.facts.partial).collect();
+        assert_eq!(partial, [true, true, false]);
+    }
+
+    #[test]
+    fn quiet_is_measured_by_the_owners_own_pauses() {
+        let quiet = |kind: Kind, every: i64, count: i64, silent: i64| {
+            let mut starts: Vec<i64> = (0..count).map(|n| n * every * HOUR).collect();
+            let last = starts.last().copied().unwrap_or(0);
+            is_unusually_quiet(kind, &mut starts, last, last + silent * HOUR)
+        };
+        // Hourly, so a day is the least.
+        assert!(!quiet(Kind::HeartRate, 1, 400, 24));
+        assert!(quiet(Kind::HeartRate, 1, 400, 25));
+        // Nightly, and a weekly weight.
+        assert!(!quiet(Kind::Sleep, 24, 20, 47));
+        assert!(quiet(Kind::Sleep, 24, 20, 49));
+        assert!(!quiet(Kind::Weight, 24 * 5, 5, 24 * 9));
+        assert!(quiet(Kind::Weight, 24 * 5, 5, 24 * 11));
+        // Too little to know what is usual.
+        assert!(!quiet(Kind::Weight, 24, 3, 24 * 90));
+        assert!(!quiet(Kind::Steps, 1, 3, 48));
+        assert!(quiet(Kind::Steps, 1, 3, 49));
+    }
+
+    #[test]
+    fn usual_needs_two_weeks_and_leaves_unfinished_days_out() {
+        let mut days = worked_out(
+            "2026-12-01",
+            "2026-12-14",
+            &Recorded::default(),
+            &arrived("2030-01-01 00:00"),
+        );
         for (steps, day) in (1..).zip(&mut days) {
-            day.steps = Some(steps * 1000);
+            day.facts.steps = Some(steps * 1000);
         }
         let steps = UsualRange {
             low: 4250,
@@ -835,7 +977,10 @@ mod tests {
             ..Usual::default()
         };
         assert_eq!(usual(&days), expected);
-        days[3].partial = true;
+        // Another kind of that day may change what it likes.
+        days[3].unfinished = vec![Kind::HeartRate];
+        assert_eq!(usual(&days).steps, Some(steps));
+        days[3].unfinished = vec![Kind::Steps];
         assert_eq!(usual(&days), Usual::default());
         assert_eq!(usual(&[]), Usual::default());
     }

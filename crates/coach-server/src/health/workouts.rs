@@ -6,7 +6,8 @@
 //! They stay apart from the sessions logged in Train, which hold the sets. When one covers the
 //! same time as a session, `sessionId` names it: that is one workout, recorded twice, so it is
 //! shown with the session and not counted again. The link is worked out on each read, so it is
-//! right whichever of the two arrives first.
+//! right whichever of the two arrives first. The list also has those sessions, so whoever counts
+//! workouts has all of them.
 
 use axum::{
     Json, Router,
@@ -174,9 +175,15 @@ impl Span {
     }
 }
 
+struct Session {
+    id: String,
+    title: String,
+    span: Span,
+}
+
 /// Finished sessions that could overlap `from..to`, each until its last set. "Finish" may be
 /// pressed hours later, and what happened in between isn't part of it.
-fn sessions(tx: &Tx<'_>, s: Schema, from: &str, to: &str) -> DbResult<Vec<(String, Span)>> {
+fn sessions(tx: &Tx<'_>, s: Schema, from: &str, to: &str) -> DbResult<Vec<Session>> {
     let (table, sets) = (s.workout_session, s.training_set);
     let rows: Vec<SelectWorkoutSession> = tx
         .select(())
@@ -209,22 +216,23 @@ fn sessions(tx: &Tx<'_>, s: Schema, from: &str, to: &str) -> DbResult<Vec<(Strin
         else {
             continue;
         };
-        found.push((
-            row.id,
-            Span {
+        found.push(Session {
+            id: row.id,
+            title: row.title,
+            span: Span {
                 start,
                 end: end.max(start),
             },
-        ));
+        });
     }
     Ok(found)
 }
 
 /// The session that shares the most time with it.
-fn matching(workout: Span, sessions: &[(String, Span)]) -> Option<String> {
+fn matching(workout: Span, sessions: &[Session]) -> Option<String> {
     sessions
         .iter()
-        .filter_map(|(id, session)| Some((workout.shared(*session)?, id)))
+        .filter_map(|session| Some((workout.shared(session.span)?, &session.id)))
         .max()
         .map(|(_, id)| id.clone())
 }
@@ -245,6 +253,16 @@ struct WorkoutView {
     source_name: Option<String>,
     /// The Train session it covers, when there is one.
     session_id: Option<String>,
+}
+
+/// A session logged in Train, until its last set.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionView {
+    id: String,
+    title: String,
+    started_at: String,
+    ended_at: String,
 }
 
 #[derive(Deserialize)]
@@ -276,11 +294,10 @@ async fn list(State(db): State<CoachDb>, Query(range): Query<Range>) -> Response
                 ))
                 .order_by((desc(table.started_at), desc(table.id)))
                 .all()?;
-            let Some(until) = rows.iter().map(|row| row.ended_at.clone()).max() else {
-                return Ok(Vec::new());
-            };
+            let until = rows.iter().map(|row| row.ended_at.clone()).max();
+            let until = until.unwrap_or_default().max(time_text(to));
             let sessions = sessions(tx, s, &time_text(from), &until)?;
-            Ok(rows
+            let workouts: Vec<WorkoutView> = rows
                 .into_iter()
                 .map(|row| {
                     let span = row.started_at.parse().ok().zip(row.ended_at.parse().ok());
@@ -298,11 +315,23 @@ async fn list(State(db): State<CoachDb>, Query(range): Query<Range>) -> Response
                         source_name: row.source_name,
                     }
                 })
-                .collect())
+                .collect();
+            let mut logged: Vec<SessionView> = sessions
+                .into_iter()
+                .filter(|session| (from..to).contains(&session.span.start))
+                .map(|session| SessionView {
+                    id: session.id,
+                    title: session.title,
+                    started_at: time_text(session.span.start),
+                    ended_at: time_text(session.span.end),
+                })
+                .collect();
+            logged.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+            Ok(json!({ "workouts": workouts, "sessions": logged }))
         })
         .await;
     match found {
-        Ok(workouts) => (no_store(), Json(json!({ "workouts": workouts }))).into_response(),
+        Ok(found) => (no_store(), Json(found)).into_response(),
         Err(error) => unavailable(error),
     }
 }
@@ -353,6 +382,14 @@ mod tests {
         }
     }
 
+    fn session(id: &str, span: Span) -> Session {
+        Session {
+            id: id.to_owned(),
+            title: "Strength".to_owned(),
+            span,
+        }
+    }
+
     #[test]
     fn sharing_half_of_the_shorter_one_makes_it_the_same_workout() {
         let session = span("18:00", "19:00");
@@ -375,8 +412,8 @@ mod tests {
     #[test]
     fn it_joins_the_session_it_shares_most_time_with() {
         let sessions = [
-            ("a".to_owned(), span("17:30", "18:20")),
-            ("b".to_owned(), span("18:20", "19:00")),
+            session("a", span("17:30", "18:20")),
+            session("b", span("18:20", "19:00")),
         ];
         let found = matching(span("18:00", "19:00"), &sessions);
         assert_eq!(found.as_deref(), Some("b"));

@@ -19,14 +19,13 @@ use drizzle::core::{
     asc, desc,
     expr::{eq, in_array},
 };
-use jiff::Timestamp;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::storage::{
     DbResult, InsertHealthDeleted, InsertHealthHeld, InsertHealthReading, InsertHealthSleep,
     InsertHealthSource, Schema, SelectHealthDeleted, SelectHealthReading, SelectHealthSleep,
-    SelectHealthSource, Tx, now, nullable, time_text,
+    SelectHealthSource, Tx, now, nullable,
 };
 
 /// Rows in one statement. SQLite takes 32,766 values, and a row has six.
@@ -218,8 +217,8 @@ pub fn forget_sleep(tx: &Tx<'_>, s: Schema, ids: &[String]) -> DbResult<usize> {
 }
 
 /// When the oldest and the newest sample that is here started.
-pub fn oldest_and_newest(tx: &Tx<'_>, s: Schema, kind: Kind) -> DbResult<Option<(String, String)>> {
-    let ends = if let Some(code) = code(kind) {
+pub fn oldest_and_newest(tx: &Tx<'_>, s: Schema, kind: Kind) -> DbResult<Option<(i64, i64)>> {
+    Ok(if let Some(code) = code(kind) {
         let table = s.health_reading;
         let mine = eq(table.kind, code);
         let first: Option<SelectHealthReading> = tx
@@ -252,9 +251,7 @@ pub fn oldest_and_newest(tx: &Tx<'_>, s: Schema, kind: Kind) -> DbResult<Option<
             .limit(1)
             .get()?;
         first.zip(last).map(|(a, b)| (a.started_at, b.started_at))
-    };
-    let text = |second: i64| Timestamp::from_second(second).map(time_text);
-    Ok(ends.and_then(|(first, last)| Some((text(first).ok()?, text(last).ok()?))))
+    })
 }
 
 // ---- What a later version will read ----

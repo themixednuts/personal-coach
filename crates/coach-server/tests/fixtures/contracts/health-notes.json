@@ -1,0 +1,16 @@
+{
+  "notes": [
+    {
+      "day": "2031-03-12",
+      "id": "00000000-0000-4000-8000-000000000001",
+      "kind": "question",
+      "text": "Is a pretend question fine?"
+    },
+    {
+      "day": "2031-03-12",
+      "id": "00000000-0000-4000-8000-000000000002",
+      "kind": "note",
+      "text": "Pretend headache after rowing"
+    }
+  ]
+}
