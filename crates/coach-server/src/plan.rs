@@ -1568,6 +1568,8 @@ mod tests {
             (&json!(false), &json!(true))
         );
         assert_eq!(load(&kept), 100.0);
+        let basis = kept["exercises"][0]["basis"].as_str().unwrap();
+        assert!(basis.contains("You chose to stay at 100 lb"), "{basis}");
 
         let other = json!({ "key": key, "answer": "instead", "loadLb": 102.5 });
         assert_eq!(answer(addr, other).await, 204);

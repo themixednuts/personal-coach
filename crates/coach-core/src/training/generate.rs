@@ -173,11 +173,20 @@ fn heavier_gear(
             .iter()
             .all(|one| needs(one, ExerciseEquipment::Kettlebell));
         let what = if bells { "kettlebell" } else { "weight" };
+        // One that is far too heavy leaves a gap to fill.
+        let next = loaded.iter().filter_map(|one| {
+            let exercise = index.get(one.exercise_id.as_str())?;
+            aim::next_weight(exercise, context, history, load)
+        });
+        let from = aim::load_text(load, context.units);
+        let which = match next.min() {
+            Some(next) => format!("between {from} and {}", aim::load_text(next, context.units)),
+            None => format!("over {from}"),
+        };
         notes.push((
             format!("gear:{what}:{load}"),
             format!(
-                "A {what} over {} would help now: {} can't get much harder without one.",
-                aim::load_text(load, context.units),
+                "A {what} {which} would help now: {} can't get much harder without one.",
                 names(&loaded)
             ),
         ));
@@ -193,6 +202,19 @@ fn heavier_gear(
         .into_iter()
         .map(|(key, text)| Change::new(history, key, ChangeKind::Gear, None, text));
     notes.filter(|note| !note.answered).collect()
+}
+
+/// An exercise to leave out for now, unless the owner says no.
+fn too_heavy(exercise: &Exercise, context: &SessionContext, history: &History) -> Option<Change> {
+    let load = aim::too_heavy(exercise, context, history)?;
+    let text = format!(
+        "{} is out for now: {} was too heavy for full sets, and nothing lighter is known here.",
+        exercise.name,
+        aim::load_text(load, context.units)
+    );
+    let key = format!("heavy:{}:{load}", exercise.id);
+    let id = Some(exercise.id.as_str());
+    Some(Change::new(history, key, ChangeKind::Swap, id, text))
 }
 
 /// Asks about a chair where nobody did and push-ups need one, once.
@@ -364,6 +386,8 @@ pub fn generate(
         .map(|exercise| (exercise.id.as_str(), exercise))
         .collect();
     let mut workout = session(plan, library, &index, history, today, None)?;
+    // What a whole week gives, however much of this one is done.
+    let fresh = History::new(library, history.now, [], Vec::new(), BTreeMap::new());
     let all = |minutes| {
         let today = Today {
             minutes: Some(minutes),
@@ -388,8 +412,6 @@ fn session(
     today: &Today,
     nth: Option<usize>,
 ) -> Result<GeneratedWorkout, Unavailable> {
-    // What a whole week gives, however much of this one is done.
-    let fresh = History::new(library, history.now, [], Vec::new(), BTreeMap::new());
     let (location, location_source) = match today.location {
         Some(id) => (
             plan.location(id).ok_or(Unavailable::UnknownLocation)?,
@@ -413,6 +435,7 @@ fn session(
     let mut excluded: BTreeMap<(ExclusionReason, Option<LimitationRegion>), usize> =
         BTreeMap::new();
     let mut candidates = Vec::new();
+    let mut left_out = Vec::new();
     for exercise in library {
         let avoided = active.iter().find(|limitation| {
             limitation.severity == Severity::AvoidLoading
@@ -436,6 +459,13 @@ fn session(
             Some((ExclusionReason::SpecialSetup, None))
         } else if !allowed_levels(experience).contains(&exercise.level) {
             Some((ExclusionReason::Experience, None))
+        } else if !preferred
+            && context.target(&exercise.id).is_none()
+            && let Some(note) = too_heavy(exercise, &context, history)
+            && note.applied
+        {
+            left_out.push(note);
+            Some((ExclusionReason::TooHeavy, None))
         } else {
             None
         };
@@ -621,6 +651,12 @@ fn session(
     let seconds = budget::seconds(&options, &session) + warm_up;
     let mut changes = setup::changes(&context, history, library);
     changes.extend([less, fewer_days, back, easier_week].into_iter().flatten());
+    // Said for a week, then it's just out.
+    let lately = |one: &Change| {
+        let id = one.exercise_id.as_deref().unwrap_or_default();
+        history.sets_within(id, WINDOW_DAYS) > 0
+    };
+    changes.extend(left_out.into_iter().filter(lately));
     let mut exercises = Vec::new();
     let mut outgrown = Vec::new();
     for fitted in &session {

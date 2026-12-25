@@ -7,7 +7,7 @@ use jiff::Timestamp;
 
 use super::aim;
 use super::aim::{Change, ChangeKind};
-use super::history::{HABIT_DAYS, History, Version};
+use super::history::{HABIT_DAYS, History};
 use super::slots::Slot;
 use super::{
     MovementPattern, SessionContext, UNILATERAL_PHRASES, classify_pattern, is_unloaded,
@@ -286,12 +286,8 @@ impl<'c, 'a> Picker<'c, 'a> {
                 change: Some(swap),
             };
         }
-        let version = self
-            .history
-            .of(&exercise.id)
-            .last()
-            .map(|last| last.version);
-        if version == Some(Version::Full) && exercise.force != Some(Force::Static) {
+        let slower = aim::can_go_slower(exercise, self.context, self.history);
+        if slower && exercise.force != Some(Force::Static) {
             let slower = change(
                 format!("slower:{}", exercise.id),
                 ChangeKind::Harder,

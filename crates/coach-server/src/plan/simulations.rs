@@ -522,6 +522,30 @@ fn check(label: &str, plan: &TrainingPlan, run: &Run) {
                         exercise.id
                     );
                 }
+                // A heavier weight starts with a set worth doing, not with a test of strength.
+                let heavier = one.changes.iter().any(|change| {
+                    change.kind == ChangeKind::Heavier
+                        && !change.answered
+                        && change.exercise_id.as_deref() == Some(&exercise.id)
+                });
+                if let Prescription::Reps { low, .. } = planned.prescription
+                    && heavier
+                {
+                    let fewest = aim.amounts.iter().min().copied().unwrap_or(0);
+                    assert!(
+                        fewest >= u16::from(low).div_ceil(2),
+                        "{label}: {} at {:?} for {fewest}",
+                        exercise.id,
+                        aim.load_lb
+                    );
+                }
+                if planned.version == Version::Slow {
+                    assert!(
+                        !exercise.name.contains("Swing"),
+                        "{label}: slow {}",
+                        exercise.id
+                    );
+                }
                 assert!(
                     aim.amounts.iter().all(|n| (1..=40).contains(n)),
                     "{label}: {} {:?}",
@@ -648,6 +672,76 @@ fn pull_ups_start_from_what_the_owner_can_do() {
         vest.next()
             .is_some_and(|one| one.text.contains("weighted vest"))
     );
+}
+
+/// The lightest bell is too heavy for some moves of a beginner, and nothing lighter is there.
+#[test]
+fn what_is_too_heavy_here_is_left_out_and_said() {
+    let run = simulate_body(
+        unknown_plan(),
+        Body::default(),
+        Story::Progress,
+        12,
+        &BTreeMap::new(),
+    );
+    let stuck = run.log.iter().filter(|(_, log)| {
+        let few = |one: &&Exposure| {
+            one.sets
+                .iter()
+                .all(|set| set.load.is_some() && set.reps < 4)
+        };
+        log.iter().filter(few).count() > 3
+    });
+    let stuck: Vec<_> = stuck.map(|(id, _)| id).collect();
+    assert!(stuck.is_empty(), "one or two reps for weeks: {stuck:?}");
+    let changes = run.sessions.iter().flat_map(|(_, one)| &one.changes);
+    let said: Vec<_> = changes
+        .filter(|change| change.text.contains("was too heavy for full sets"))
+        .collect();
+    assert!(!said.is_empty());
+    // A no keeps it.
+    let no = [(said[0].key.clone(), Decision::Refused)].into();
+    let kept = simulate_body(unknown_plan(), Body::default(), Story::Progress, 12, &no);
+    let id = said[0].exercise_id.as_deref().unwrap();
+    assert!(kept.log[id].len() > run.log[id].len());
+}
+
+/// Up a weight, back down, and up again is no progress.
+#[test]
+fn nobody_bounces_between_two_weights() {
+    let gear = places()[4].1.clone();
+    for goal in GOALS {
+        let plan = plan(goal, Experience::Intermediate, 4, 60, &gear);
+        let run = simulate(plan, Story::Progress, 16, &BTreeMap::new());
+        for (id, log) in &run.log {
+            let loads: Vec<_> = log.iter().map(|one| one.sets[0].load).collect();
+            let downs = loads.windows(2).filter(|two| two[1] < two[0]).count();
+            assert!(downs <= 2, "{goal:?} {id}: {loads:?}");
+        }
+    }
+}
+
+/// The bell someone has and can lift is used, however far it is from the lighter one.
+#[test]
+fn the_heavier_bell_gets_tried_on_every_lift() {
+    let plan = kettlebell_plan();
+    let body = Body {
+        pull_ups: Some(15.0),
+        ..Body::default()
+    };
+    let run = simulate_body(plan.clone(), body, Story::Progress, 24, &BTreeMap::new());
+    check("two bells", &plan, &run);
+    for (id, log) in &run.log {
+        let bells = |one: &&Exposure| one.sets.iter().any(|set| set.load == Some(350));
+        let light = log.iter().filter(bells).count();
+        let tried = log
+            .iter()
+            .any(|one| one.sets.iter().any(|set| set.load == Some(530)));
+        assert!(
+            light < 15 || tried,
+            "{id}: {light} times 35 lb, never 53 lb"
+        );
+    }
 }
 
 /// Gear without weights, and nothing else answered.
@@ -1003,6 +1097,8 @@ fn what_little_time_gives_is_said_until_it_was_read() {
         .collect();
     assert_eq!(notes.len(), first.sessions.len());
     let note = notes[0];
+    // It's about a whole week, however much of this one is done.
+    assert!(notes.iter().all(|one| one.text == note.text), "{notes:?}");
     assert!(!note.applied, "it changes nothing");
     assert!(
         note.text.contains("One more session a week"),
@@ -1097,8 +1193,6 @@ fn report() {
             println!(" session {} (week {})", at + 1, run.sessions[at].0);
             line(&run.sessions[at].1);
         }
-    // It's about a whole week, however much of this one is done.
-    assert!(notes.iter().all(|one| one.text == note.text), "{notes:?}");
         let sets: Vec<_> = training::ALL_AREAS
             .into_iter()
             .map(|area| format!("{area:?} {:.1}", run.weekly(area)))

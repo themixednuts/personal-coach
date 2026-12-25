@@ -9,7 +9,9 @@
 //! - A bigger jump, as between two kettlebells, is earned with more reps first, up to
 //!   `RepRange::most`: 5 to 30 reps grow muscle alike when the sets are hard
 //!   (<https://pubmed.ncbi.nlm.nih.gov/33433148/>).
-//! - Under the range twice in a row: the next lighter weight. Once can be a bad day.
+//! - Under the range twice in a row: the next lighter weight. Once can be a bad day. With the
+//!   lighter one already at `RepRange::most` there is nothing to earn down there, so the
+//!   heavier one stays, as long as it allows a set worth doing.
 //!
 //! How many sessions make a pattern is coaching practice.
 
@@ -50,6 +52,8 @@ pub struct RepRange {
     pub high: u16,
     /// As far as it is worth going when the next weight is too big a jump, or there is none.
     pub most: u16,
+    /// Further still when even then the next weight couldn't be lifted for `enough` reps.
+    pub far: u16,
     /// Added to a set at a time.
     pub step: u16,
 }
@@ -76,7 +80,7 @@ pub enum Weights {
 const BODY_TENTHS_LB: i32 = 1_300;
 
 impl Weights {
-    fn above(&self, load: i32) -> Option<i32> {
+    pub(super) fn above(&self, load: i32) -> Option<i32> {
         match self {
             Self::Exact(all) | Self::Added(all) => {
                 all.iter().copied().find(|weight| *weight > load)
@@ -86,7 +90,7 @@ impl Weights {
         }
     }
 
-    fn below(&self, load: i32) -> Option<i32> {
+    pub(super) fn below(&self, load: i32) -> Option<i32> {
         match self {
             Self::Exact(all) => all.iter().rev().copied().find(|weight| *weight < load),
             Self::Added(_) if load <= 0 => None,
@@ -137,6 +141,14 @@ impl Weights {
     }
 }
 
+impl RepRange {
+    /// The fewest reps worth starting a heavier weight with: half the bottom of the range. Fewer
+    /// are a test of strength, not a set. Coaching practice.
+    pub fn enough(self) -> u16 {
+        self.low.div_ceil(2)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Move {
     /// Nothing logged yet.
@@ -149,7 +161,8 @@ pub enum Move {
     Lighter { from: i32 },
     /// The same again: every set was all-out, or the last session fell short once.
     Repeat,
-    /// As many reps as are worth doing with the heaviest weight there is, or with none.
+    /// As many reps as are worth doing with the heaviest weight there is, with none, or before a
+    /// weight that is still far too heavy.
     Outgrown,
 }
 
@@ -231,7 +244,9 @@ pub fn next_target(log: &[Exposure], range: RepRange, sets: usize, weights: &Wei
                 (_, below, _) => Some((from, Some(below?))),
             },
         );
-    if let Some((from, lighter)) = lighter.filter(|_| short(&last)) {
+    // Going back would only lead up here again.
+    let earned = |lighter| fewest >= range.enough() && best_at(log, lighter) >= range.most;
+    if let Some((from, lighter)) = lighter.filter(|both| short(&last) && !earned(both.1)) {
         let again = recent
             .next()
             .is_some_and(|(before, done)| before == load && short(&done));
@@ -247,6 +262,7 @@ pub fn next_target(log: &[Exposure], range: RepRange, sets: usize, weights: &Wei
     }
     // One set at the top is a good set, not a finished range.
     let finished = last.len() >= sets.min(2) && fewest >= range.high;
+    let mut most = range.most;
     if finished {
         if last.iter().all(|set| set.rpe_tenths == Some(ALL_OUT_RPE)) {
             return same(Move::Repeat);
@@ -266,7 +282,9 @@ pub fn next_target(log: &[Exposure], range: RepRange, sets: usize, weights: &Wei
         {
             let body = weights.body();
             let expected = reps_at(from + body, fewest, heavier + body);
-            if expected >= range.low || fewest >= range.most {
+            if expected < range.enough() {
+                most = range.far;
+            } else if expected >= range.low || fewest >= range.most {
                 return Target {
                     change: Move::Heavier { from },
                     load: Some(heavier),
@@ -275,11 +293,14 @@ pub fn next_target(log: &[Exposure], range: RepRange, sets: usize, weights: &Wei
                 };
             }
         }
-        if fewest >= range.most {
-            return same(Move::Outgrown);
+        if fewest >= most {
+            return Target {
+                reps: fill(last.iter().map(|set| set.reps.min(most)), sets),
+                ..same(Move::Outgrown)
+            };
         }
     }
-    let ceiling = if finished { range.most } else { range.high };
+    let ceiling = if finished { most } else { range.high };
     Target {
         change: Move::MoreReps,
         load,
@@ -349,6 +370,7 @@ mod tests {
         low: 6,
         high: 12,
         most: 30,
+        far: 30,
         step: 1,
     };
 
@@ -388,6 +410,56 @@ mod tests {
         assert_eq!(target.change, Move::Heavier { from: 950 });
         assert_eq!(target.load, Some(1000));
         assert!(target.reps.iter().all(|reps| (6..=12).contains(reps)));
+    }
+
+    /// One rep with the next kettlebell isn't a set for muscle, so the reps go on past where they
+    /// usually end.
+    #[test]
+    fn a_jump_to_a_single_rep_waits_for_more() {
+        let one_side = RepRange {
+            most: 15,
+            far: 25,
+            ..GROWTH
+        };
+        let bells = Weights::Exact(vec![350, 530]);
+        let at = |reps: u16| next_target(&[day(0, Some(350), &[reps; 3])], one_side, 3, &bells);
+        assert_eq!((at(15).change, at(15).load), (Move::MoreReps, Some(350)));
+        assert_eq!(at(15).reps, [16; 3]);
+        assert_eq!(at(20).change, Move::Heavier { from: 350 });
+        assert_eq!(at(20).reps, [3; 3]);
+        // Far too heavy even then: something between them is missing.
+        let gap = Weights::Exact(vec![150, 530]);
+        let far = next_target(&[day(0, Some(150), &[25; 3])], one_side, 3, &gap);
+        assert_eq!((far.change, far.load), (Move::Outgrown, Some(150)));
+        assert_eq!(far.reps, [25; 3]);
+    }
+
+    #[test]
+    fn a_few_reps_after_a_big_jump_are_built_on() {
+        let one_side = RepRange {
+            most: 15,
+            far: 15,
+            ..GROWTH
+        };
+        let bells = Weights::Exact(vec![350, 530]);
+        let twice = |reps: u16| {
+            let log = [
+                day(0, Some(350), &[15; 3]),
+                day(3, Some(530), &[reps; 3]),
+                day(6, Some(530), &[reps; 3]),
+            ];
+            next_target(&log, one_side, 3, &bells)
+        };
+        assert_eq!(
+            (twice(3).change, twice(3).load),
+            (Move::MoreReps, Some(530))
+        );
+        assert_eq!(twice(3).reps, [4; 3]);
+        assert_eq!(twice(2).change, Move::Lighter { from: 530 });
+        // Started too heavy, so the lighter one still has something to give.
+        let log = [day(0, Some(530), &[4; 3]), day(3, Some(530), &[4; 3])];
+        let change = next_target(&log, one_side, 3, &bells).change;
+        assert_eq!(change, Move::Lighter { from: 530 });
     }
 
     #[test]
@@ -508,6 +580,7 @@ mod tests {
                 low,
                 high,
                 most: 30,
+                far: 30,
                 step: 1,
             };
             for from in (50..=1000).step_by(50) {

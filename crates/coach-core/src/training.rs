@@ -1116,6 +1116,8 @@ pub enum ExclusionReason {
     /// Needs a partner or a specialty setup (chains, boards, towels, unstable props).
     SpecialSetup,
     Experience,
+    /// The lightest weight here was too heavy for a set worth doing (`aim::too_heavy`).
+    TooHeavy,
 }
 
 #[derive(Debug, Clone, Serialize)]
