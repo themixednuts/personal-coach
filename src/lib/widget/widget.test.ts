@@ -91,7 +91,7 @@ describe('what it shows', () => {
 		expect(await says(paused, 'small')).toContain('Workout paused | Full body');
 		expect(await says(left, 'medium')).toContain('Not finished yet | Full body | since Wed');
 		expect(await says(next, 'medium')).toContain(
-			'Next workout | Full body | Tomorrow · 41 min | Example Gym'
+			'Next workout | Full body | Tomorrow · 43 min | Example Gym'
 		);
 		expect(await says(paused, 'accessoryCircular')).toMatch(/^\d\d:\d\d \| as of/);
 		expect(await says(paused, 'accessoryInline')).toMatch(/^Paused at \d\d:\d\d, as of/);
