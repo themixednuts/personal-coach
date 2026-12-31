@@ -7,16 +7,19 @@
 //!   them, so writing down a little less every day doesn't bend it. It is always a range.
 //! - **Before there is enough log**, height, age and sex give a wider starting range, and without
 //!   those there is none.
+//! - **Creatine** holds water in its first weeks (`supplements::Water`). The scale can't tell that
+//!   from food then, so the log from before it, or from after it, is what counts.
 //! - Calories a watch says were burned are never used: the best of them are a fifth off.
 //!
 //! What the owner typed as a target always wins, and all of it can be switched off
 //! (`goals::Goal::food_numbers_off`).
 
-use jiff::civil::Date;
+use jiff::{ToSpan, civil::Date};
 use serde::{Deserialize, Serialize};
 
 use crate::goals::Goal;
 use crate::plan::PlanGoal;
+use crate::supplements::Water;
 
 const LB_PER_KG: f64 = 2.204_622_621_85;
 const CM_PER_INCH: f64 = 2.54;
@@ -118,6 +121,8 @@ pub struct Facts<'a> {
     pub weigh_ins: &'a [(Date, f64)],
     pub days: &'a [LoggedDay],
     pub today: Date,
+    /// The first weeks of creatine.
+    pub water: Option<Water>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -150,6 +155,8 @@ pub enum Maintain {
         kcal: Range,
         whole_days: usize,
         weigh_ins: usize,
+        /// The log up to this day: creatine moves the weight after it.
+        until: Option<Date>,
     },
     /// Height, weight, age and sex: right for most people, not for everyone.
     Body {
@@ -208,6 +215,11 @@ pub enum Missing {
     },
     /// The weight jumps about too much to tell yet.
     Steadier,
+    /// The water that comes with creatine hides what the weight says of food. From this day on it
+    /// can tell again.
+    Water {
+        until: Date,
+    },
     /// Height, age and sex, for a starting range.
     AboutYou,
 }
@@ -231,6 +243,8 @@ pub struct Intake {
     pub held: Option<Held>,
     /// Pounds a week, by the weigh-ins. `None` until there are enough.
     pub weekly_lb: Option<f64>,
+    /// The first weeks of creatine, while `weekly_lb` has some of them: a gain can be water.
+    pub water: Option<Water>,
     /// Losing more than 1% of body weight a week.
     pub too_fast: bool,
 }
@@ -347,6 +361,59 @@ fn from_log(line: &Line, whole: &[f64], window: usize) -> Option<Range> {
     })
 }
 
+/// The weigh-ins and whole days of some weeks, and what they say.
+struct Weeks {
+    weigh_ins: usize,
+    /// Days from the first weigh-in to the last.
+    span: f64,
+    trend: Option<Line>,
+    whole: Vec<f64>,
+}
+
+impl Weeks {
+    fn read(facts: &Facts<'_>, first: Date, last: Date) -> Self {
+        let day_number = |day: Date| f64::from((day - first).get_days());
+        let points: Vec<(f64, f64)> = facts
+            .weigh_ins
+            .iter()
+            .filter(|(day, _)| *day >= first && *day <= last)
+            .map(|(day, lb)| (day_number(*day), lb / LB_PER_KG))
+            .collect();
+        let span = points
+            .first()
+            .zip(points.last())
+            .map_or(0.0, |(first, last)| last.0 - first.0);
+        let enough = points.len() >= LEAST_WEIGH_INS && span >= f64::from(LEAST_SPAN_DAYS);
+        // Today isn't over.
+        let days: Vec<LoggedDay> = facts
+            .days
+            .iter()
+            .filter(|day| day.day >= first && day.day <= last && day.day < facts.today)
+            .copied()
+            .collect();
+        let whole = day_states(&days)
+            .into_iter()
+            .zip(&days)
+            .filter(|((_, state), _)| *state == DayState::Whole)
+            .map(|(_, day)| f64::from(day.kcal))
+            .collect();
+        Self {
+            weigh_ins: points.len(),
+            span,
+            trend: enough.then(|| line(&points)).flatten(),
+            whole,
+        }
+    }
+
+    /// The calories that keep the weight, if there is enough to tell.
+    fn keeps(&self) -> Option<Range> {
+        let trend = self.trend.as_ref()?;
+        (self.whole.len() >= LEAST_WHOLE_DAYS)
+            .then(|| from_log(trend, &self.whole, WINDOW_DAYS as usize))
+            .flatten()
+    }
+}
+
 /// What the day's energy should be, from what keeps the weight.
 fn aim(
     maintain: Range,
@@ -447,68 +514,65 @@ pub fn intake(facts: &Facts<'_>) -> Intake {
         out.held = Some(Held::LowWeight);
     }
 
-    let day_number = |day: Date| f64::from((day - since).get_days());
-    let points: Vec<(f64, f64)> = recent
-        .iter()
-        .map(|(day, kg)| (day_number(*day), *kg))
-        .collect();
-    let span = points
-        .first()
-        .zip(points.last())
-        .map_or(0.0, |(first, last)| last.0 - first.0);
-    let enough_weight = recent.len() >= LEAST_WEIGH_INS && span >= f64::from(LEAST_SPAN_DAYS);
-    let trend = enough_weight.then(|| line(&points)).flatten();
-    if let Some(trend) = &trend {
+    let lately = Weeks::read(facts, since, facts.today);
+    out.water = facts.water.filter(|water| water.is_in(since, facts.today));
+    if let Some(trend) = &lately.trend {
         let weekly = trend.slope * 7.0;
         out.weekly_lb = Some((weekly * LB_PER_KG * 10.0).round() / 10.0);
         out.too_fast = weekly + NINETY * trend.error * 7.0 < -0.01 * kg;
     }
 
-    // Today isn't over.
-    let past: Vec<LoggedDay> = facts
-        .days
-        .iter()
-        .filter(|day| day.day >= since && day.day < facts.today)
-        .copied()
-        .collect();
-    let whole: Vec<f64> = day_states(&past)
-        .into_iter()
-        .zip(&past)
-        .filter(|((_, state), _)| *state == DayState::Whole)
-        .map(|(_, day)| f64::from(day.kcal))
-        .collect();
-    let logged = (whole.len() >= LEAST_WHOLE_DAYS)
-        .then(|| {
-            trend
-                .as_ref()
-                .and_then(|trend| from_log(trend, &whole, WINDOW_DAYS as usize))
+    let logged = match out.water {
+        None => lately.keeps().map(|kcal| (kcal, &lately, None)),
+        Some(_) => None,
+    };
+    // The weeks after the water came, else those before.
+    let after = (out.water.filter(|water| water.until <= facts.today))
+        .map(|water| Weeks::read(facts, water.until, facts.today));
+    let before = out.water.map(|water| {
+        let last = water.from.saturating_sub(1.day());
+        let weeks = Weeks::read(facts, water.from.saturating_sub(WINDOW_DAYS.days()), last);
+        (weeks, last)
+    });
+    let logged = logged
+        .or_else(|| {
+            let after = after.as_ref()?;
+            Some((after.keeps()?, after, None))
         })
-        .flatten();
-    if let Some(kcal) = logged {
+        .or_else(|| {
+            let (before, last) = before.as_ref()?;
+            Some((before.keeps()?, before, Some(*last)))
+        });
+    if let Some((kcal, weeks, until)) = logged {
         out.maintain = Some(Maintain::Log {
             kcal,
-            whole_days: whole.len(),
-            weigh_ins: recent.len(),
+            whole_days: weeks.whole.len(),
+            weigh_ins: weeks.weigh_ins,
+            until,
         });
     } else {
-        if recent.len() < LEAST_WEIGH_INS {
+        if lately.weigh_ins < LEAST_WEIGH_INS {
             out.missing.push(Missing::WeighIns {
-                have: recent.len(),
+                have: lately.weigh_ins,
                 want: LEAST_WEIGH_INS,
             });
-        } else if !enough_weight {
+        } else if lately.span < f64::from(LEAST_SPAN_DAYS) {
             out.missing.push(Missing::Days {
-                have: span as usize,
+                have: lately.span as usize,
                 want: LEAST_SPAN_DAYS as usize,
             });
         }
-        if whole.len() < LEAST_WHOLE_DAYS {
+        if lately.whole.len() < LEAST_WHOLE_DAYS {
             out.missing.push(Missing::WholeDays {
-                have: whole.len(),
+                have: lately.whole.len(),
                 want: LEAST_WHOLE_DAYS,
             });
         }
-        if out.missing.is_empty() {
+        if let Some(water) = out.water {
+            out.missing.push(Missing::Water {
+                until: water.until.saturating_add(LEAST_SPAN_DAYS.days()),
+            });
+        } else if out.missing.is_empty() {
             out.missing.push(Missing::Steadier);
         }
         match (height_cm, age, goal.sex) {
@@ -579,6 +643,13 @@ pub fn meal_protein_g(goal: &Goal, targets: &DayTargets, training: PlanGoal) -> 
         .protein_g
         .map(|grams| grams / MEALS)
         .or(lifts.then_some(MEAL_PROTEIN_UNWEIGHED))
+}
+
+/// What a meal should bring on a day with shakes: they already bring some of its protein.
+pub fn beside_shakes(meal_protein_g: Option<u32>, shakes_g: u32) -> Option<u32> {
+    meal_protein_g
+        .map(|grams| grams.saturating_sub(shakes_g / MEALS))
+        .filter(|grams| *grams > 0)
 }
 
 #[cfg(test)]

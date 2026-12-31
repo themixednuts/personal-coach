@@ -37,8 +37,23 @@ export const WeightTrend = Schema.Struct({
 });
 export type WeightTrend = typeof WeightTrend.Type;
 
+/** The first weeks of creatine, which put water on the scale. */
+export const Water = Schema.Struct({
+	from: Schema.String,
+	/** The first day after them. */
+	until: Schema.String,
+	/** The owner said when they started; else it is when they first logged it. */
+	sure: Schema.Boolean
+});
+export type Water = typeof Water.Type;
+
 /** `GET /v1/body/weight?limit=`. */
-export const Weights = Schema.Struct({ entries: Schema.Array(WeightEntry), trend: WeightTrend });
+export const Weights = Schema.Struct({
+	entries: Schema.Array(WeightEntry),
+	trend: WeightTrend,
+	/** While the days the trend compares are in those weeks. */
+	water: Schema.NullOr(Water)
+});
 export type Weights = typeof Weights.Type;
 
 /** `POST /v1/body/weight`: the saved reading (only what the app reads back). */

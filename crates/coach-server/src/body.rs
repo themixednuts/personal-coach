@@ -15,10 +15,12 @@ use coach_core::body::{
     WeightSample, WeightTrend, compute_trend, parse_weight_kg, parse_weight_lb, tenths_to_lb,
 };
 use coach_core::health_import::WeightReading;
+use coach_core::intake::WINDOW_DAYS;
+use coach_core::supplements::Water;
 use coach_core::sync::EntityType;
 use drizzle::core::expr::{eq, gte, is_null, lt};
 use drizzle::error::DrizzleError;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{SignedDuration, Timestamp, ToSpan};
 use serde::{Deserialize, Serialize};
 
 use crate::foods::{clean_text, valid_request_id};
@@ -30,6 +32,7 @@ use crate::storage::{
     set_nullable, time_text, vanished,
 };
 use crate::sync::touch;
+use crate::{clock, supplements};
 
 type Reply = (StatusCode, String);
 
@@ -114,6 +117,9 @@ pub struct WeightEntryView {
 pub struct WeightListView {
     pub entries: Vec<WeightEntryView>,
     pub trend: WeightTrend,
+    /// The first weeks of creatine, when some of the last four weeks are in them: a gain can be
+    /// water.
+    pub water: Option<Water>,
 }
 
 fn to_entry(row: SelectBodyWeight, delta_lb: Option<f64>, places: &Places) -> WeightEntryView {
@@ -218,7 +224,13 @@ async fn list(
             if let Some(limit) = limit {
                 entries.truncate(limit);
             }
-            Ok(WeightListView { entries, trend })
+            let today = clock::today();
+            let since = today.saturating_sub(WINDOW_DAYS.days());
+            Ok(WeightListView {
+                entries,
+                trend,
+                water: supplements::water(tx, s)?.filter(|water| water.is_in(since, today)),
+            })
         })
         .await
         .map_err(unavailable)?;

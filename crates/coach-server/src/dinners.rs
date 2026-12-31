@@ -363,6 +363,7 @@ fn week(tx: &Tx<'_>, s: Schema, today: Date, minutes: Option<u32>) -> DbResult<W
             Evening {
                 date,
                 trains: loaded.trains_on(date),
+                shakes_g: loaded.shakes_g(date),
                 minutes: None,
                 // A recipe that was removed since is no dinner.
                 chosen: row.and_then(chosen).filter(|dinner| match dinner {

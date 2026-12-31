@@ -247,9 +247,18 @@ fn signs(tx: &Tx<'_>, s: Schema, first: Date, last: Date) -> DbResult<Vec<Timest
             is_null(workouts.logged_at),
         ))
         .all()?;
+    let taken: Vec<(String,)> = tx
+        .select((s.supplement_taken.taken_at,))
+        .from(s.supplement_taken)
+        .r#where((
+            gte(s.supplement_taken.taken_at, &from),
+            lt(s.supplement_taken.taken_at, &until),
+            is_null(s.supplement_taken.undone_at),
+        ))
+        .all()?;
     let some = |rows: Vec<(Option<String>,)>| rows.into_iter().filter_map(|(at,)| at);
     Ok(some(logged)
-        .chain(weighed.into_iter().map(|(at,)| at))
+        .chain((weighed.into_iter().chain(taken)).map(|(at,)| at))
         .chain((trained.into_iter()).flat_map(|(start, end)| std::iter::once(start).chain(end)))
         .filter_map(|at| at.parse().ok())
         .chain(some(performed).filter_map(|at| parse_sql_time(&at)))

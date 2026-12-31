@@ -415,3 +415,85 @@ fn losing_too_fast_is_said_and_steady_loss_is_not() {
     let steady = found(&falling(1.0));
     assert_eq!((steady.weekly_lb, steady.too_fast), (Some(-1.0), false));
 }
+
+/// A steady weight on 2300 kcal a day, and 1.5 kg of water in the four weeks after a day.
+fn with_water(days: i64, started: i64) -> (Vec<(Date, f64)>, Vec<LoggedDay>) {
+    let weigh_ins = (0..days)
+        .rev()
+        .map(|n| {
+            let since = (started - n).clamp(0, 28) as f64;
+            (ago(n), 176.4 + 1.5 * LB_PER_KG * since / 28.0)
+        })
+        .collect();
+    (
+        weigh_ins,
+        (1..days).map(|n| eaten(ago(n), 4, 2300)).collect(),
+    )
+}
+
+fn started(days: i64) -> Option<Water> {
+    Some(Water {
+        from: ago(days),
+        until: ago(days - 28),
+        sure: true,
+    })
+}
+
+#[test]
+fn water_from_creatine_is_not_too_much_food() {
+    let goal = person(false);
+    let of = |(weigh_ins, days): &(Vec<(Date, f64)>, Vec<LoggedDay>), water| {
+        intake(&Facts {
+            goal: Some(&goal),
+            weigh_ins,
+            days,
+            today: TODAY,
+            water,
+            ..Facts::default()
+        })
+    };
+    let middle = |found: &Intake| {
+        let kcal = found.maintain.unwrap().kcal();
+        (kcal.low + kcal.high) / 2
+    };
+
+    // Two weeks in, after a month of logging: what was known before still holds.
+    let log = with_water(60, 14);
+    let fooled = of(&log, None);
+    assert!(middle(&fooled) < 2150, "the scale alone blames the food");
+    let found = of(&log, started(14));
+    let Some(Maintain::Log { until, .. }) = found.maintain else {
+        panic!("{found:?}")
+    };
+    assert_eq!((middle(&found), until), (2300, Some(ago(15))));
+    assert_eq!(found.water, started(14));
+    assert!(
+        found.weekly_lb.unwrap() > 0.3,
+        "it is still what the scale says"
+    );
+
+    // With no log from before, it waits, and says until when.
+    let short = with_water(20, 19);
+    let found = of(&short, started(19));
+    assert!(matches!(found.maintain, Some(Maintain::Body { .. })));
+    let until = ago(-9 - 14);
+    assert_eq!(found.missing, [Missing::Water { until }]);
+
+    // Weeks after it, the log is read as ever.
+    let log = with_water(80, 45);
+    let found = of(&log, started(45));
+    let Some(Maintain::Log { until, .. }) = found.maintain else {
+        panic!("{found:?}")
+    };
+    assert_eq!((middle(&found), until), (2300, None));
+    let long_ago = of(&with_water(120, 100), started(100));
+    assert_eq!((middle(&long_ago), long_ago.water), (2300, None));
+}
+
+#[test]
+fn a_shake_leaves_less_protein_for_the_meals() {
+    assert_eq!(beside_shakes(Some(35), 0), Some(35));
+    assert_eq!(beside_shakes(Some(35), 24), Some(29));
+    assert_eq!(beside_shakes(Some(20), 100), None, "nothing left to bring");
+    assert_eq!(beside_shakes(None, 24), None);
+}

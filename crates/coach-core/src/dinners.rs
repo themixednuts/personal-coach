@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     groceries::{self, Cooking, FoodWeights, Sold},
+    intake::beside_shakes,
     kitchen::Stock,
     suggest::{Candidate, MainFood, PackagePrice, Pantry, Request, Staples, suggest},
 };
@@ -41,6 +42,8 @@ pub enum Dinner {
 pub struct Evening {
     pub date: Date,
     pub trains: bool,
+    /// Protein that shakes bring that day, in grams.
+    pub shakes_g: u32,
     /// The most a dish may take. `None` when nobody said.
     pub minutes: Option<u32>,
     /// What the owner chose.
@@ -149,6 +152,7 @@ impl State<'_> {
             long_after_shop: self.ahead.shops_first && self.after_shop(evening.date) >= TENDER_DAYS,
             max_minutes: evening.minutes.or(self.ahead.request.max_minutes),
             turn: self.ahead.request.turn ^ u64::from(day),
+            meal_protein_g: beside_shakes(self.ahead.request.meal_protein_g, evening.shakes_g),
             ..self.ahead.request.clone()
         };
         let day = evening.date.to_string();

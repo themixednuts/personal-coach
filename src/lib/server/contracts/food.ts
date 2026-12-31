@@ -1,5 +1,6 @@
 /** `/v1/nutrition/*` and `/v1/goals` contracts. */
 import { Schema } from 'effect';
+import { Water } from './body.js';
 
 const num = Schema.NullOr(Schema.Number);
 export const foodSources = ['packageLabel', 'foodDatabase', 'estimate'] as const;
@@ -119,7 +120,9 @@ export const Intake = Schema.Struct({
 				from: Schema.Literal('log'),
 				...range,
 				wholeDays: Schema.Number,
-				weighIns: Schema.Number
+				weighIns: Schema.Number,
+				/** It stops the day before creatine began: later weights have its water in them. */
+				until: Schema.NullOr(Schema.String)
 			}),
 			Schema.Struct({ from: Schema.Literal('body'), ...range })
 		])
@@ -136,12 +139,16 @@ export const Intake = Schema.Struct({
 	missing: Schema.Array(
 		Schema.Union([
 			Schema.Struct({ need: Schema.Literals(['weight', 'steadier', 'aboutYou']) }),
-			Schema.Struct({ need: Schema.Literals(['weighIns', 'days', 'wholeDays']), ...haveWant })
+			Schema.Struct({ need: Schema.Literals(['weighIns', 'days', 'wholeDays']), ...haveWant }),
+			/** Until enough days after the first weeks of creatine. */
+			Schema.Struct({ need: Schema.Literal('water'), until: Schema.String })
 		])
 	),
 	held: Schema.NullOr(Schema.Literals(['under18', 'lowWeight'])),
 	/** By the weigh-ins, once there are enough. */
 	weeklyLb: num,
+	/** Those weigh-ins have the first weeks of creatine in them. */
+	water: Schema.NullOr(Water),
 	tooFast: Schema.Boolean,
 	/** What a day is planned for: the owner's own targets, else these. */
 	targets: Schema.Struct({

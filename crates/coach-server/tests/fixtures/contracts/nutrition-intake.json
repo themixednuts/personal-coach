@@ -30,6 +30,10 @@
       "have": 0,
       "need": "wholeDays",
       "want": 10
+    },
+    {
+      "need": "water",
+      "until": "2031-04-16"
     }
   ],
   "off": false,
@@ -53,5 +57,10 @@
     "proteinG": 140
   },
   "tooFast": false,
+  "water": {
+    "from": "2031-03-05",
+    "sure": true,
+    "until": "2031-04-02"
+  },
   "weeklyLb": null
 }

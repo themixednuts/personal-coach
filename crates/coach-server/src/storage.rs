@@ -27,7 +27,7 @@ use tokio::{
     task::spawn_blocking,
 };
 
-use crate::{sync::touch, upgrade::Upgrade};
+use crate::{supplements, sync::touch, upgrade::Upgrade};
 
 pub use crate::schema::*;
 
@@ -299,6 +299,7 @@ impl CoachDb {
             };
             tx.delete(food).r#where(eq(food.id, row.id)).execute()?;
             touch(tx, s, EntityType::FoodLog, &request_id)?;
+            supplements::left_diary(tx, s, &request_id)?;
             Ok(Some(RemovedFood {
                 position: row.id,
                 entry: row.payload,
@@ -347,6 +348,7 @@ impl CoachDb {
                 tx.insert(food).values([row.with_id(position)]).execute()?;
             }
             touch(tx, s, EntityType::FoodLog, &request_id)?;
+            supplements::back_in_diary(tx, s, &request_id)?;
             Ok(true)
         })
         .await

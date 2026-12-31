@@ -620,6 +620,49 @@ pub struct PantryEventItem(PantryEvent::item_id, PantryEvent::seq);
 #[SQLiteIndex(name = "pantry_event_cook")]
 pub struct PantryEventCook(PantryEvent::cook_id);
 
+// ---- Shakes and supplements ----
+
+/// A shake or supplement the owner takes (`coach_core::supplements`), as one serving. Rows are
+/// only soft-deleted.
+#[SQLiteTable]
+pub struct Supplement {
+    #[column(primary)]
+    pub id: String,
+    #[column(unique, check = "length(request_id) BETWEEN 8 AND 64")]
+    pub request_id: String,
+    #[column(json, check = "json_valid(payload)")]
+    pub payload: coach_core::supplements::Supplement,
+    pub created_at: String,
+    pub updated_at: String,
+    pub deleted_at: Option<String>,
+    #[column(default = 1, check = "version >= 1")]
+    pub version: u32,
+}
+
+/// Each time one was taken. A shake's entry in the diary is `shake:<id>`.
+#[SQLiteTable]
+pub struct SupplementTaken {
+    /// The request that logged it, so a retry logs nothing twice.
+    #[column(primary, check = "length(id) BETWEEN 8 AND 64")]
+    pub id: String,
+    #[column(references = Supplement::id)]
+    pub supplement_id: String,
+    #[column(check = "servings_milli > 0")]
+    pub servings_milli: i64,
+    /// One serving as it was then.
+    #[column(json, check = "json_valid(was)")]
+    pub was: coach_core::supplements::Supplement,
+    pub taken_at: String,
+    /// The time zone it was logged in (IANA).
+    pub zone: Option<String>,
+    pub undone_at: Option<String>,
+}
+
+#[SQLiteIndex(name = "supplement_taken_when")]
+pub struct SupplementTakenWhen(SupplementTaken::supplement_id, SupplementTaken::taken_at);
+
+// ---- Shopping ----
+
 /// The shopping list. A line is open until it is ticked or removed. Rows are only soft-deleted.
 #[SQLiteTable(check(
     name = "shopping_item_amount",
@@ -1850,6 +1893,9 @@ pub struct Schema {
     pub pantry_event: PantryEvent,
     pub pantry_event_item: PantryEventItem,
     pub pantry_event_cook: PantryEventCook,
+    pub supplement: Supplement,
+    pub supplement_taken: SupplementTaken,
+    pub supplement_taken_when: SupplementTakenWhen,
     pub shopping_item: ShoppingItem,
     pub shopping_item_recipe: ShoppingItemRecipe,
     pub career_lead: CareerLead,

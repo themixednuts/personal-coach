@@ -1,0 +1,70 @@
+{
+  "entries": [
+    {
+      "createdAt": "2031-03-12T17:40:01.000Z",
+      "deletedAt": null,
+      "deltaLb": -0.4,
+      "deviceName": "Pretend Scale",
+      "externalId": null,
+      "id": "00000000-0000-4000-8000-000000000001",
+      "measuredAt": "2031-03-12T07:20:00.000-05:00",
+      "note": null,
+      "source": "appleHealth",
+      "updatedAt": "2031-03-12T17:40:01.000Z",
+      "version": 1,
+      "weightLb": 171.1,
+      "weightTenthsLb": 1711
+    }
+  ],
+  "trend": {
+    "avg7dLb": 171.4,
+    "count": 5,
+    "delta30dLb": -2.1,
+    "delta7dLb": -0.4,
+    "latest": {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "measuredAt": "2031-03-12T07:20:00.000-05:00",
+      "weightLb": 171.1,
+      "weightTenthsLb": 1711
+    },
+    "maxLb": 176.0,
+    "minLb": 171.1,
+    "points": [
+      {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "measuredAt": "2031-02-09T07:00:00.000-06:00",
+        "rolling7dLb": null,
+        "weightLb": 176.0
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "measuredAt": "2031-03-04T07:05:00.000-06:00",
+        "rolling7dLb": null,
+        "weightLb": 173.2
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000004",
+        "measuredAt": "2031-03-11T07:10:00.000-05:00",
+        "rolling7dLb": 172.4,
+        "weightLb": 171.5
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000005",
+        "measuredAt": "2031-03-12T07:00:00.000-05:00",
+        "rolling7dLb": 171.5,
+        "weightLb": 171.5
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "measuredAt": "2031-03-12T07:20:00.000-05:00",
+        "rolling7dLb": 171.4,
+        "weightLb": 171.1
+      }
+    ]
+  },
+  "water": {
+    "from": "2031-03-05",
+    "sure": true,
+    "until": "2031-04-02"
+  }
+}

@@ -40,6 +40,7 @@ mod schema;
 mod setup;
 mod shopping;
 mod storage;
+mod supplements;
 mod sync;
 mod upgrade;
 mod vault;
@@ -205,6 +206,7 @@ async fn router(
         .nest("/v1/pantry", pantry::routes(foods))
         .nest("/v1/dinners", dinners::routes(db.clone(), money.clone()))
         .nest("/v1/shopping", shopping::routes(db.clone()))
+        .nest("/v1/supplements", supplements::routes(db.clone()))
         .nest("/v1/prices", prices::routes(db.clone()))
         .nest("/v1/money", money::routes(money.clone()))
         .nest("/v1/coach", coach::routes(parser.clone()))

@@ -19,7 +19,7 @@ use coach_core::{
     dinners::LATELY_DAYS,
     goals::{CUISINES, Goal},
     ingredient_line::IngredientUsage,
-    intake::{DayTargets, meal_protein_g},
+    intake::{DayTargets, beside_shakes, meal_protein_g},
     kitchen::Stock,
     nutrition::totals,
     plan::TrainingPlan,
@@ -28,6 +28,7 @@ use coach_core::{
         Breakdown, Candidate, Line, MainFood, Meal, PackagePrice, Pantry, PerServing, Remaining,
         Request, Soon, compact_key, left_out, suggest,
     },
+    supplements::{Supplement, shake_protein},
     units::Quantity,
 };
 use drizzle::core::{
@@ -152,6 +153,8 @@ pub(crate) struct Loaded {
     soon: Vec<Soon>,
     last_main: Option<MainFood>,
     meal_protein_g: Option<u32>,
+    /// Shakes bring some of a day's protein, so its meals bring less.
+    supplements: Vec<Supplement>,
     turn: u64,
 }
 
@@ -171,6 +174,11 @@ impl Loaded {
             turn: self.turn,
             ..Request::default()
         }
+    }
+
+    /// Protein from shakes on a day, in grams.
+    pub fn shakes_g(&self, day: Date) -> u32 {
+        shake_protein(&self.supplements, self.trains_on(day))
     }
 
     pub fn trains_on(&self, day: Date) -> bool {
@@ -351,6 +359,7 @@ pub(crate) fn load(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Loaded> {
             protein_g: protein.remaining,
         },
         meal_protein_g: meal_protein_g(&goal, &targets, plan.goal),
+        supplements: crate::supplements::all(tx, s)?,
         up,
         plan,
         targets,
@@ -435,7 +444,8 @@ pub(super) async fn suggest_dishes(
         q: q.as_deref(),
         trains: loaded.trains_on(loaded.up),
         // A snack isn't where a day's protein comes from.
-        meal_protein_g: known.meal_protein_g.filter(|_| meal != Some(Meal::Snack)),
+        meal_protein_g: beside_shakes(known.meal_protein_g, loaded.shakes_g(loaded.up))
+            .filter(|_| meal != Some(Meal::Snack)),
         ..known
     };
     let left_out = left_out(&loaded.candidates, &request);

@@ -34,6 +34,7 @@ pub mod setup;
 pub mod step_ingredients;
 pub mod step_timer;
 pub mod suggest;
+pub mod supplements;
 pub mod sync;
 pub mod training;
 pub mod units;

@@ -519,6 +519,7 @@ async fn collect() -> Fixtures {
         .await;
     after_midnight(&world).await;
     apple_health(&world).await;
+    supplements(&world).await;
     // Near the end: it changes the goals.
     intake(&world).await;
     notifications(&world).await;
@@ -920,6 +921,65 @@ async fn dinners(world: &World, stew: &str) {
 }
 
 /// How much to eat, once there is a weight and a day that was written down.
+/// A shake with a tub in the kitchen, creatine that was just started, and one with nothing known.
+async fn supplements(world: &World) {
+    world
+        .keep("supplements-unset.json", 200, "/v1/supplements")
+        .await;
+    let powder = json!({
+        "requestId": request_id(910), "name": "Pretend powder", "quantity": 150, "unit": "g",
+        "location": "pantry"
+    });
+    let powder = world.send("POST", "/v1/pantry", powder).await;
+    let mut ids = Vec::new();
+    for (id, supplement) in [
+        (
+            911,
+            json!({
+                "name": "Sample shake", "kind": "shake", "often": "trainingDays",
+                "parts": [
+                    {
+                        "name": "Pretend powder", "amount": 30, "unit": "g",
+                        "source": "packageLabel", "tub": powder["id"],
+                        "values": { "calories": 120, "proteinG": 24, "carbsG": 3, "fatG": 1.5 }
+                    },
+                    { "name": "Imaginary milk", "amount": 250, "unit": "ml" }
+                ]
+            }),
+        ),
+        (
+            912,
+            json!({
+                "name": "Creatine", "kind": "supplement", "often": "daily",
+                "parts": [{ "name": "Creatine", "amount": 6, "unit": "g" }],
+                "started": { "when": "on", "day": "2031-03-05" }
+            }),
+        ),
+        (
+            913,
+            json!({
+                "name": "Invented vitamin", "kind": "supplement", "often": "whenever",
+                "parts": [{ "name": "Invented vitamin" }]
+            }),
+        ),
+    ] {
+        let body = json!({ "requestId": request_id(id), "supplement": supplement });
+        let view = world.send("POST", "/v1/supplements", body).await;
+        let last = view["items"].as_array().unwrap().last().unwrap();
+        ids.push(last["id"].as_str().unwrap().to_owned());
+    }
+    for (id, one, servings) in [(914, &ids[0], 1.0), (915, &ids[2], 2.0)] {
+        let body = json!({ "requestId": request_id(id), "servings": servings });
+        world
+            .send("POST", &format!("/v1/supplements/{one}/taken"), body)
+            .await;
+    }
+    world.keep("supplements.json", 200, "/v1/supplements").await;
+    world
+        .keep("body-weight-water.json", 200, "/v1/body/weight?limit=1")
+        .await;
+}
+
 async fn intake(world: &World) {
     world
         .send(

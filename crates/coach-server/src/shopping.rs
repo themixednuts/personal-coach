@@ -201,6 +201,11 @@ fn open_lines(tx: &Tx<'_>, s: Schema) -> DbResult<Vec<SelectShoppingItem>> {
         .all()
 }
 
+/// The foods with an open line.
+pub(crate) fn open_keys(tx: &Tx<'_>, s: Schema) -> DbResult<HashSet<String>> {
+    Ok(open_lines(tx, s)?.into_iter().map(|row| row.key).collect())
+}
+
 // ---- Reads ----
 
 async fn list(State(db): State<CoachDb>) -> Result<Json<Vec<Listed>>, Reply> {

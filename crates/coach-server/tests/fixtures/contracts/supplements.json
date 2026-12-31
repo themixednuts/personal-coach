@@ -1,0 +1,161 @@
+{
+  "day": "2031-03-12",
+  "items": [
+    {
+      "amount": "30 g Pretend powder, 250 ml Imaginary milk",
+      "due": false,
+      "holds": [],
+      "id": "00000000-0000-4000-8000-000000000001",
+      "kind": "shake",
+      "name": "Sample shake",
+      "often": "trainingDays",
+      "parts": [
+        {
+          "amount": 30.0,
+          "name": "Pretend powder",
+          "productId": null,
+          "source": "packageLabel",
+          "tub": "00000000-0000-4000-8000-000000000002",
+          "unit": "g",
+          "values": {
+            "calories": 120.0,
+            "carbsG": 3.0,
+            "fatG": 1.5,
+            "proteinG": 24.0
+          }
+        },
+        {
+          "amount": 250.0,
+          "name": "Imaginary milk",
+          "productId": null,
+          "source": "estimate",
+          "tub": null,
+          "unit": "ml",
+          "values": {
+            "calories": null,
+            "carbsG": null,
+            "fatG": null,
+            "proteinG": null
+          }
+        }
+      ],
+      "started": null,
+      "taken": [
+        {
+          "afterMidnight": false,
+          "amount": null,
+          "at": "2031-03-12T12:40:16.000-05:00",
+          "id": "00000000-0000-4000-8000-000000000003",
+          "servings": 1.0
+        }
+      ],
+      "tubs": [
+        {
+          "itemId": "00000000-0000-4000-8000-000000000002",
+          "left": 4,
+          "low": true,
+          "name": "Pretend powder",
+          "onList": false
+        }
+      ],
+      "values": {
+        "calories": null,
+        "carbsG": null,
+        "fatG": null,
+        "proteinG": null
+      },
+      "version": 1
+    },
+    {
+      "amount": "6 g",
+      "due": true,
+      "holds": [
+        "creatine"
+      ],
+      "id": "00000000-0000-4000-8000-000000000004",
+      "kind": "supplement",
+      "name": "Creatine",
+      "often": "daily",
+      "parts": [
+        {
+          "amount": 6.0,
+          "name": "Creatine",
+          "productId": null,
+          "source": "estimate",
+          "tub": null,
+          "unit": "g",
+          "values": {
+            "calories": null,
+            "carbsG": null,
+            "fatG": null,
+            "proteinG": null
+          }
+        }
+      ],
+      "started": {
+        "day": "2031-03-05",
+        "when": "on"
+      },
+      "taken": [],
+      "tubs": [],
+      "values": {
+        "calories": null,
+        "carbsG": null,
+        "fatG": null,
+        "proteinG": null
+      },
+      "version": 1
+    },
+    {
+      "amount": null,
+      "due": false,
+      "holds": [],
+      "id": "00000000-0000-4000-8000-000000000005",
+      "kind": "supplement",
+      "name": "Invented vitamin",
+      "often": "whenever",
+      "parts": [
+        {
+          "amount": null,
+          "name": "Invented vitamin",
+          "productId": null,
+          "source": "estimate",
+          "tub": null,
+          "unit": null,
+          "values": {
+            "calories": null,
+            "carbsG": null,
+            "fatG": null,
+            "proteinG": null
+          }
+        }
+      ],
+      "started": null,
+      "taken": [
+        {
+          "afterMidnight": false,
+          "amount": "2 servings",
+          "at": "2031-03-12T12:40:17.000-05:00",
+          "id": "00000000-0000-4000-8000-000000000006",
+          "servings": 2.0
+        }
+      ],
+      "tubs": [],
+      "values": {
+        "calories": null,
+        "carbsG": null,
+        "fatG": null,
+        "proteinG": null
+      },
+      "version": 1
+    }
+  ],
+  "over": [
+    "creatine"
+  ],
+  "water": {
+    "from": "2031-03-05",
+    "sure": true,
+    "until": "2031-04-02"
+  }
+}

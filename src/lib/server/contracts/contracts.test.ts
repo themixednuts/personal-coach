@@ -28,6 +28,7 @@ import { NotifiedList } from '../notifications.js';
 import { Cook, CookRecipe, Dishes, RecipeDetail, SuggestPage } from './recipes.js';
 import { Setup } from './setup.js';
 import { UsualSleep } from './sleep.js';
+import { Supplements } from './supplements.js';
 import { Agenda, Week } from './today.js';
 import {
 	ActiveSession,
@@ -62,7 +63,8 @@ const contracts: [Schema.Codec<unknown, unknown>, ...string[]][] = [
 	[RefusedDishes, 'dinners-refused.json'],
 	[Setup, 'setup.json', 'setup-unset.json'],
 	[UsualSleep, 'usual-sleep.json', 'usual-sleep-unset.json'],
-	[Weights, 'body-weight.json', 'body-weight-none.json'],
+	[Weights, 'body-weight.json', 'body-weight-none.json', 'body-weight-water.json'],
+	[Supplements, 'supplements.json', 'supplements-unset.json'],
 	[HealthStatus, 'health-status.json', 'health-status-unlinked.json'],
 	[HealthReceived, 'health-received.json'],
 	[HealthWorkouts, 'health-workouts.json'],

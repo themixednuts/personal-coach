@@ -32,13 +32,15 @@ pub enum Topic {
     FoodTargets,
     /// Height, year of birth and sex, for a first range of calories.
     AboutYou,
+    /// Shakes and supplements they already take, so logging one is a tap.
+    Supplements,
     /// When the owner usually sleeps. Only asked when Apple Health has no sleep to learn it from.
     Sleep,
 }
 
 impl Topic {
     /// All but `Gear` and `Sizes`, which are about one place.
-    const SINGLE: [(Self, &'static str); 14] = [
+    const SINGLE: [(Self, &'static str); 15] = [
         (Self::Place, "place"),
         (Self::Goal, "goal"),
         (Self::LoseFat, "loseFat"),
@@ -52,6 +54,7 @@ impl Topic {
         (Self::Cuisines, "cuisines"),
         (Self::FoodTargets, "foodTargets"),
         (Self::AboutYou, "aboutYou"),
+        (Self::Supplements, "supplements"),
         (Self::Sleep, "sleep"),
     ];
 }
@@ -120,11 +123,12 @@ fn sizes_known(place: &Location, gear: ExerciseEquipment) -> bool {
 
 /// Every question that applies to this owner, in the order they are asked. One that doesn't, like
 /// pull-ups without a bar, isn't there. `sleep`: whether the owner said when they sleep, or `None`
-/// when Apple Health tells.
+/// when Apple Health tells. `supplements`: whether they keep any.
 pub fn questions(
     plan: &TrainingPlan,
     goal: &Goal,
     sleep: Option<bool>,
+    supplements: bool,
     marks: &BTreeMap<String, Mark>,
 ) -> Vec<Question> {
     let state = |id: &str, known: bool| match marks.get(id) {
@@ -160,6 +164,7 @@ pub fn questions(
             Topic::AboutYou => {
                 goal.height_in.is_some() && goal.birth_year.is_some() && goal.sex.is_some()
             }
+            Topic::Supplements => supplements,
             Topic::Sleep => match sleep {
                 Some(said) => said,
                 None => continue,
@@ -235,7 +240,7 @@ mod tests {
             .iter()
             .map(|(id, mark)| ((*id).to_owned(), *mark))
             .collect();
-        questions(plan, &Goal::default(), None, &marks)
+        questions(plan, &Goal::default(), None, false, &marks)
             .into_iter()
             .map(|question| (question.id, question.state))
             .collect()
@@ -276,7 +281,8 @@ mod tests {
                 "avoidFoods",
                 "cuisines",
                 "foodTargets",
-                "aboutYou"
+                "aboutYou",
+                "supplements"
             ]
         );
 
@@ -328,7 +334,13 @@ mod tests {
             food_numbers_off: true,
             ..Goal::default()
         };
-        let all = questions(&TrainingPlan::default(), &goal, None, &BTreeMap::new());
+        let all = questions(
+            &TrainingPlan::default(),
+            &goal,
+            None,
+            false,
+            &BTreeMap::new(),
+        );
         let asked = |topic| all.iter().any(|question| question.topic == topic);
         assert!(asked(Topic::AvoidFoods) && !asked(Topic::FoodTargets) && !asked(Topic::AboutYou));
     }

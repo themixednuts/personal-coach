@@ -86,6 +86,13 @@
     },
     {
       "gear": null,
+      "id": "supplements",
+      "place": null,
+      "state": "open",
+      "topic": "supplements"
+    },
+    {
+      "gear": null,
       "id": "sleep",
       "place": null,
       "state": "open",

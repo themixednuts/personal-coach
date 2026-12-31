@@ -99,6 +99,7 @@ pub fn numbers(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Numbers> {
         weigh_ins: &weigh_ins,
         days: &days,
         today,
+        water: crate::supplements::water(tx, s)?,
     });
     Ok(Numbers {
         targets: day_targets(&goal, &intake),

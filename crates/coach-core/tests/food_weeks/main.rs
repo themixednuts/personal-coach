@@ -269,6 +269,7 @@ fn live(person: &Person) -> Month {
                         Evening {
                             date,
                             trains: person.trains.contains(&n),
+                            shakes_g: 0,
                             minutes: person.minutes,
                             chosen: planned.map(|planned| planned.dinner.clone()),
                             not: vec![],
