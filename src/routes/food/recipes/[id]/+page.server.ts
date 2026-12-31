@@ -1,17 +1,19 @@
-import { error, fail } from '@sveltejs/kit';
+import { error } from '@sveltejs/kit';
 import { Effect } from 'effect';
 import { invokeAction, owner } from '#lib/actions/handlers.server.js';
 import { readCookRecipe } from '#lib/server/cooking.js';
 import { whenAvailable } from '#lib/server/effect/errors.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
 import { allowDish, readRefused, refuseDish } from '#lib/server/dinners.js';
-import { readRecipe, removeRecipe, setServings, suggest } from '#lib/server/recipes.js';
+import { sayServings } from '#lib/server/kitchen-forms.js';
+import { readRecipe, removeRecipe, suggest } from '#lib/server/recipes.js';
 import type { Actions, PageServerLoad } from './$types.js';
 
 const validId = (id: string) => /^[a-z0-9_-]{1,120}$/i.test(id);
 
 export const load: PageServerLoad = async (event) => {
 	const { params } = event;
+	event.depends('coach:kitchen');
 	if (!validId(params.id)) error(404, 'Recipe not found.');
 	const program = Effect.gen(function* () {
 		const [recipe, cook] = yield* Effect.all(
@@ -71,27 +73,8 @@ export const actions: Actions = {
 			}
 		),
 	/** A recipe that doesn't say how many it feeds: the owner does. */
-	serves: async (event) => {
-		const form = await event.request.formData();
-		const servings = Number(form.get('servings'));
-		if (!Number.isInteger(servings) || servings < 1 || servings > 1000)
-			return fail(422, { message: 'Enter a whole number of servings.' });
-		return runAction(
-			event,
-			Effect.as(setServings(event.params.id, Number(form.get('version')), servings), {
-				saved: true as const
-			}),
-			{
-				redirectTo: () => `/food/recipes/${encodeURIComponent(event.params.id)}`,
-				failure: (problem) => ({
-					message:
-						problem.status === 409
-							? 'The recipe changed meanwhile. Reload and try again.'
-							: "Couldn't save. Try again."
-				})
-			}
-		);
-	},
+	serves: (event) =>
+		sayServings(event, () => `/food/recipes/${encodeURIComponent(event.params.id)}`),
 	/** Never suggest this dish, or do again. */
 	refuse: async (event) => {
 		const form = await event.request.formData();

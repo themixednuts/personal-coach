@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'vite-plus/test';
-import { buyText, byAisle, costLines, needsText, shopText, sizesNote } from './groceries.js';
+import {
+	buyText,
+	byAisle,
+	costLines,
+	needsText,
+	shopText,
+	sizesNote,
+	takesText
+} from './groceries.js';
 
 const each = (quantity: number, unit: string) => ({ quantity, unit });
 
@@ -76,6 +84,14 @@ describe('groceries', () => {
 	test('aisles come in the order of a store, and empty ones not at all', () => {
 		const lines = [{ aisle: 'frozen' as const }, { aisle: 'produce' as const }];
 		expect(byAisle(lines).map((group) => group.aisle)).toEqual(['produce', 'frozen']);
+	});
+
+	test('what a dish takes most of reads in US weights', () => {
+		const takes = [
+			{ name: 'beef', amount: each(1, 'kg') },
+			{ name: 'potatoes', amount: each(400, 'g') }
+		];
+		expect(takesText(takes)).toBe('2.2 lb beef and 14.1 oz potatoes');
 	});
 
 	test('a price says when it was paid, and none is no price', () => {

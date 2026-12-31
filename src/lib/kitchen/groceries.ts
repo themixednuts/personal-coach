@@ -140,6 +140,15 @@ export function shopText(
 	return { pick, needs, paid: line.purchase && paidText(line.purchase) };
 }
 
+/** "2.2 lb beef and 14 oz potatoes". */
+export const takesText = (takes: readonly { name: string; amount: Measured }[]) =>
+	takes
+		.map(({ name, amount }) => {
+			const us = usAmount(amount);
+			return `${amountText({ ...us, quantity: tenth(us.quantity) })} ${name}`;
+		})
+		.join(' and ');
+
 /** Who says what a package holds, for those the owner never bought. */
 export const sizesNote = (lines: readonly { purchase: Purchase | null }[]) => {
 	const sources = lines.flatMap(({ purchase }) => purchase?.source ?? []);

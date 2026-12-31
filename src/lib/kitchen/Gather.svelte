@@ -7,6 +7,7 @@
 	import type { CookRecipe } from '#lib/server/cooking.js';
 	import { capital } from '#lib/text.js';
 	import { measuredText } from './amounts.js';
+	import Feeds from './Feeds.svelte';
 	import Making from './Making.svelte';
 	import { pantryNote } from './needs.js';
 
@@ -38,6 +39,7 @@
 	const from = $derived(recipe.servings ? `${recipe.servings} ${recipe.servings === 1 ? 'serving' : 'servings'}` : 'the recipe as written');
 </script>
 
+{#if recipe.servings === null}<div class="pc-card"><Feeds recipeId={recipe.id} name="it" /></div>{/if}
 <Making {scale} servings={recipe.servings} {cookId} {onmake} />
 {#if scaled}
 	<p class="pc-callout">

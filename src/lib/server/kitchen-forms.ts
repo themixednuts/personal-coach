@@ -117,6 +117,35 @@ export async function undoItemChange(event: RequestEvent) {
 	);
 }
 
+/** How many a recipe feeds: the press is the owner saying it. Empty takes the answer back. */
+export async function sayServings(event: RequestEvent, back: () => string) {
+	const form = await event.request.formData();
+	const said = text(form, 'servings');
+	const servings = said ? Number(said) : null;
+	if (servings !== null && (!Number.isInteger(servings) || servings < 1 || servings > 1000))
+		return fail(422, { message: 'Enter a whole number from 1 to 1,000.' });
+	return runAction(
+		event,
+		Effect.map(
+			invokeAction(
+				'set_recipe_servings',
+				{ recipeId: text(form, 'recipeId'), servings },
+				{ context: owner, confirmed: true }
+			),
+			(result) => ({ message: result.message ?? '' })
+		),
+		{
+			redirectTo: back,
+			failure: (problem) => ({
+				message:
+					problem.status === 409
+						? 'The recipe changed meanwhile. Try again.'
+						: refused(problem).message
+			})
+		}
+	);
+}
+
 /** What ran out goes on the shopping list, when the owner says so. */
 export async function listRanOut(event: RequestEvent) {
 	const form = await event.request.formData();

@@ -1,18 +1,13 @@
 import { fail } from '@sveltejs/kit';
 import { Effect } from 'effect';
+import type { ActionName } from '#lib/actions/catalog.js';
+import { invokeAction, owner } from '#lib/actions/handlers.server.js';
 import { whenAvailable, type CoachError } from '#lib/server/effect/errors.js';
 import type { CoachApi } from '#lib/server/effect/http.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
-import {
-	allowDish,
-	chooseDinner,
-	listForDinners,
-	readDinners,
-	refuseDish,
-	swapDinner,
-	unchooseDinner
-} from '#lib/server/dinners.js';
+import { allowDish, readDinners, refuseDish } from '#lib/server/dinners.js';
 import { loadSource } from '#lib/server/ingredients.js';
+import { sayServings } from '#lib/server/kitchen-forms.js';
 import { today } from '#lib/server/nutrition.js';
 import { readRecipeSource } from '#lib/server/recipes.js';
 import type { Actions, PageServerLoad, RequestEvent } from './$types.js';
@@ -37,19 +32,30 @@ export const load: PageServerLoad = async (event) => {
 	return { today: today(), minutes, limits, week, source, requestId: crypto.randomUUID() };
 };
 
-const act = (event: RequestEvent, program: Effect.Effect<string, CoachError, CoachApi>) => {
+const back = (event: RequestEvent) => {
 	const minutes = minutesOf(event.url);
-	return runAction(
+	return `/food/dinners${minutes ? `?minutes=${minutes}` : ''}`;
+};
+const act = (event: RequestEvent, program: Effect.Effect<string, CoachError, CoachApi>) =>
+	runAction(
 		event,
 		Effect.map(program, (message) => ({ message })),
 		{
-			redirectTo: () => `/food/dinners${minutes ? `?minutes=${minutes}` : ''}`,
+			redirectTo: () => back(event),
 			failure: (problem) => ({
 				message: problem.status < 500 ? problem.message : "Couldn't save. Try again."
 			})
 		}
 	);
-};
+/** The press is the owner's own confirmation. */
+const run = (event: RequestEvent, name: ActionName, input: Record<string, unknown>) =>
+	act(
+		event,
+		Effect.map(
+			invokeAction(name, input, { context: owner, confirmed: true }),
+			({ message }) => message ?? ''
+		)
+	);
 const fields = async (event: RequestEvent) => {
 	const form = await event.request.formData();
 	const text = (name: string) => String(form.get(name) ?? '');
@@ -59,25 +65,27 @@ const fields = async (event: RequestEvent) => {
 export const actions: Actions = {
 	swap: async (event) => {
 		const { day, recipeId } = await fields(event);
-		return act(event, Effect.as(swapDinner(day, recipeId), 'Swapped.'));
+		return run(event, 'swap_dinner', { day, recipeId });
 	},
 
 	/** Undo of a swap: that recipe that day. */
 	choose: async (event) => {
 		const { form, day, recipeId } = await fields(event);
 		const kind = form.get('kind') === 'leftovers' ? 'leftovers' : 'cook';
-		return act(event, Effect.as(chooseDinner(day, { kind, recipeId }), 'Back as it was.'));
+		return run(event, 'choose_dinner', { day, kind, recipeId });
 	},
 
 	out: async (event) => {
 		const { day } = await fields(event);
-		return act(event, Effect.as(chooseDinner(day, { kind: 'out' }), 'Nothing to cook that day.'));
+		return run(event, 'skip_dinner', { day, skip: true });
 	},
 
 	suggest: async (event) => {
 		const { day } = await fields(event);
-		return act(event, Effect.as(unchooseDinner(day), 'Here is a suggestion again.'));
+		return run(event, 'skip_dinner', { day, skip: false });
 	},
+
+	serves: (event) => sayServings(event, () => back(event)),
 
 	refuse: async (event) => {
 		const { dishId } = await fields(event);
@@ -93,14 +101,8 @@ export const actions: Actions = {
 		const { form } = await fields(event);
 		const foods = form.getAll('food').map(String);
 		if (!foods.length) return fail(422, { message: 'Choose what to put on the list.' });
-		return act(
-			event,
-			Effect.map(listForDinners(foods, minutesOf(event.url)), ({ added }) =>
-				added
-					? `${added} ${added === 1 ? 'thing is' : 'things are'} on your shopping list.`
-					: 'All of it was on your list already.'
-			)
-		);
+		const maxMinutes = minutesOf(event.url);
+		return run(event, 'shop_for_dinners', { foods, ...(maxMinutes ? { maxMinutes } : {}) });
 	},
 
 	/** The press is the confirmation: it downloads TheMealDB's recipes to the coach server. */

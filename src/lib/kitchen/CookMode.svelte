@@ -12,6 +12,7 @@
 	import { fly } from 'svelte/transition';
 	import { nutritionGap } from '#lib/recipes.js';
 	import { Alarm } from './alarm.svelte.js';
+	import Feeds from './Feeds.svelte';
 	import Gather from './Gather.svelte';
 	import { lessonHref, lessons, type LessonId } from './lessons/index.js';
 	import LessonSheet from './lessons/LessonSheet.svelte';
@@ -485,6 +486,7 @@
 	{#if done}
 		<div class="done-form"><Receipt {...done} {requestId} {justSaved} /></div>
 	{:else}
+		{#if recipe.servings === null}<div class="pc-card feeds"><Feeds recipeId={recipe.id} name="it" query="&step={step}&cooked=1" /></div>{/if}
 		<form class="done-form" method="POST" action="?/complete" use:enhance={complete}>
 			<input type="hidden" name="requestId" value={cookId} />
 			<input type="hidden" name="step" value={step} />
@@ -597,6 +599,9 @@
 	.running {
 		grid-column: 1 / -1;
 		padding-inline: var(--space-2);
+	}
+	.feeds {
+		margin-bottom: var(--space-3);
 	}
 	.running:not(:has(li)) {
 		display: contents;

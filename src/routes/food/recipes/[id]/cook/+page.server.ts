@@ -7,7 +7,7 @@ import { abandonCook, moveCook, readCook, readCookRecipe, type Cook } from '#lib
 import { CoachValidationError, whenAvailable } from '#lib/server/effect/errors.js';
 import { decodeRequest, requestIdOf, textField } from '#lib/server/effect/form.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
-import { listRanOut, placeOf, typedNumber } from '#lib/server/kitchen-forms.js';
+import { listRanOut, placeOf, sayServings, typedNumber } from '#lib/server/kitchen-forms.js';
 import { listEveryItem } from '#lib/server/pantry.js';
 import { readShopping } from '#lib/server/shopping.js';
 import type { Actions, PageServerLoad } from './$types.js';
@@ -152,6 +152,17 @@ export const actions: Actions = {
 			}),
 			{ redirectTo: () => `/food/recipes/${encodeURIComponent(event.params.id)}/cook?step=0` }
 		),
+
+	/** How many it feeds, asked before the first step and, if it is still open, when it is done. */
+	serves: (event) => {
+		const { searchParams } = event.url;
+		const step = /^\d{1,4}$/.exec(searchParams.get('step') ?? '')?.[0] ?? '0';
+		const sheet = searchParams.has('cooked') ? '#cook-done' : '';
+		return sayServings(
+			event,
+			() => `/food/recipes/${encodeURIComponent(event.params.id)}/cook?step=${step}${sheet}`
+		);
+	},
 
 	/** Leaves the cook under way and begins at the first step. */
 	startOver: async (event) => {

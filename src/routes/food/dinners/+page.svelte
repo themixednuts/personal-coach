@@ -6,6 +6,7 @@
 
 	import { Changes, refreshKitchen, type Changed } from '#lib/kitchen/changes.svelte.js';
 	import { byAisle, costLines, shopText, sizesNote } from '#lib/kitchen/groceries.js';
+	import Feeds from '#lib/kitchen/Feeds.svelte';
 	import MoreRecipes from '#lib/kitchen/MoreRecipes.svelte';
 	import type { DinnerDay } from '#lib/server/contracts/food.js';
 	import { capital } from '#lib/text.js';
@@ -49,8 +50,8 @@
 	const listed = $derived([...week.buy, ...week.check].filter((line) => line.listed).length);
 	const cooks = $derived(week.days.filter((day) => day.kind === 'cook').length);
 	const unknownProtein = $derived(week.days.some((day) => day.dish) && week.days.every((day) => day.dish === null || day.dish.proteinG === null));
-	/** No leftovers can be planned from a dish that doesn't say how many it feeds. */
-	const unknownServings = $derived(week.days.filter((day) => day.kind === 'cook' && day.dish?.servings === null).length * 2 > cooks);
+	/** No leftovers can be planned from a dish that doesn't say how many it feeds. One is asked about at a time, the next to be cooked. */
+	const asked = $derived(week.days.find((day) => day.kind === 'cook' && !day.done && day.dish?.servings === null));
 	const forDishes = (dishes: readonly string[]) => (dishes.length > 2 ? `for ${dishes.length} dishes` : `for ${dishes.join(' and ')}`);
 </script>
 
@@ -104,11 +105,14 @@
 							<a class="pc-iconbtn" href="#dinner-{day.day}" aria-label="More for {label(day.day)}"><Ellipsis size={18} aria-hidden="true" /></a>
 						{/if}
 					</li>
+					{#if day === asked && day.dish}
+						<li class="ask">{#key day.dish.recipeId}<Feeds recipeId={day.dish.recipeId} name={day.dish.name} takes={day.dish.takes} {query} />{/key}</li>
+					{/if}
 				{/each}
 			</ol>
 			<p class="pc-section-note">
 				Only a suggestion: skip or swap any of it. A dish is dinner twice at most, and leftovers count for 4 days.
-				{#if unknownServings}Most of these recipes don't say how many they feed, so no leftovers are counted on. Open one to fill it in.{/if}
+				{#if asked}Until you say how many a dish feeds, it counts as one dinner.{/if}
 				{#if unknownProtein && !data.numbersOff}Protein isn't known for these recipes. <a href="/food/ingredients">USDA foods</a> fill it in.{/if}
 			</p>
 			{#if data.source}<MoreRecipes source={data.source} requestId={data.requestId} {changes} />{/if}
@@ -179,6 +183,9 @@
 			{#if day.kind !== 'out'}{@render dayForm('out', day, "Not cooking that day", said('suggest', { day: day.day }))}{/if}
 			{#if day.chosen}{@render dayForm('suggest', day, 'Back to a suggestion', ({ message }) => showToast(message || 'Saved.'))}{/if}
 			{#if day.dish}{@render dayForm('refuse', day, 'Never suggest this dish', said('allow', { dishId: day.dish.dishId }))}{/if}
+			{#if day.dish && (day.dish.servings === null || day.dish.servingsSaid)}
+				<div class="pc-card feeds"><Feeds recipeId={day.dish.recipeId} name={day.dish.name} said={day.dish.servings} takes={day.dish.takes} {query} onsaid={closeSheet} /></div>
+			{/if}
 		</div>
 	</Sheet>
 {/each}
@@ -189,6 +196,13 @@
 		align-items: center;
 		gap: var(--space-1);
 		padding: var(--space-3) var(--space-2) var(--space-3) var(--space-4);
+	}
+	.feeds {
+		padding: var(--space-4) var(--space-4) var(--space-2);
+	}
+	.ask {
+		padding: 0 var(--space-4) var(--space-2);
+		border-top: 0;
 	}
 	.what {
 		flex: 1;

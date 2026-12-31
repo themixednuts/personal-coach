@@ -6,6 +6,7 @@
 	import { capital } from '#lib/text.js';
 	import { once } from '#lib/ui/action.js';
 	import { foodName } from '#lib/foods-avoided.js';
+	import Feeds from '#lib/kitchen/Feeds.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import { useWebMcp } from '#lib/webmcp/use.svelte.js';
@@ -127,12 +128,12 @@
 			</p>
 			{#if form?.message}<p class="pc-error" role="alert">{form.message}</p>{/if}
 			{#if recipe.servings === null}
-				<form class="pc-card serves" method="POST" action="?/serves" use:enhance={once()}>
-					<input type="hidden" name="version" value={recipe.version} />
-					<label for="serves"><b>How many does it feed?</b><span class="pc-row__meta">The recipe doesn't say. Leftovers{data.numbersOff ? '' : ' and nutrition'} count once you do.</span></label>
-					<input id="serves" class="pc-num" name="servings" type="number" inputmode="numeric" min="1" max="1000" required autocomplete="off" />
-					<button class="pc-btn">Save</button>
-				</form>
+				<div class="pc-card serves"><Feeds recipeId={recipe.id} name="it" /></div>
+			{:else if recipe.servingsSaid}
+				<details class="pc-card serves">
+					<summary>You said it feeds {recipe.servings}</summary>
+					<Feeds recipeId={recipe.id} name="it" said={recipe.servings} />
+				</details>
 			{/if}
 			{#if data.cookable}<a class="pc-btn pc-btn--lg pc-btn--primary start" href={cookHref}>{data.cookingStep ? `Go on cooking, step ${data.cookingStep}` : 'Start cooking'}</a>{/if}
 			{#if data.toBuy}
@@ -270,29 +271,17 @@
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
 	.serves {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
 		margin-top: var(--space-3);
 	}
-	.serves label {
-		flex: 1;
-		min-width: 0;
-		font-size: 15px;
-		line-height: 20px;
+	details.serves {
+		padding-block: 4px;
 	}
-	.serves label span {
-		display: block;
-	}
-	.serves input {
-		width: 64px;
-		height: var(--tap);
-		border: 1px solid var(--line-strong, var(--line));
-		border-radius: var(--radius-sm);
-		background: var(--surface);
-		color: inherit;
-		font: inherit;
-		text-align: center;
+	.serves > summary,
+	.uncounted summary {
+		min-height: var(--tap);
+		align-content: center;
+		cursor: pointer;
+		font-weight: 600;
 	}
 	.uncounted {
 		margin-top: var(--space-3);
@@ -300,12 +289,6 @@
 	}
 	.uncounted[open] {
 		padding-bottom: var(--space-3);
-	}
-	.uncounted summary {
-		min-height: var(--tap);
-		align-content: center;
-		cursor: pointer;
-		font-weight: 600;
 	}
 	.hero {
 		overflow: hidden;

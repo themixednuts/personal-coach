@@ -44,7 +44,7 @@
 			<button class="pc-iconbtn is-filled" name="scale" value={more / servings} aria-label="One serving more" aria-disabled={more > most ? 'true' : undefined} {onclick}><Plus size={22} aria-hidden="true" /></button>
 		</span>
 	{:else}
-		<span class="label" id="making-h"><b>How much to make</b><span class="pc-row__meta">The recipe doesn’t say what it serves</span></span>
+		<span class="label" id="making-h"><b>How much to make</b><span class="pc-row__meta">Times the recipe as it is written</span></span>
 		<span class="parts" role="group" aria-labelledby="making-h">
 			{#each parts as part (part)}
 				<button name="scale" value={part} aria-pressed={Math.abs(part - scale) < 0.001} {onclick}>{times(part)}</button>
