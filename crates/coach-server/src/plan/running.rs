@@ -302,6 +302,48 @@ pub(crate) fn notices(tx: &Tx<'_>, s: Schema) -> DbResult<Vec<Notice>> {
     Ok(rest.into_iter().chain(pause).collect())
 }
 
+/// How the workout in progress stands, for a screen outside the app (`live_timer`).
+pub(crate) struct Standing {
+    pub workout: String,
+    /// When it would have begun without its finished pauses.
+    pub began: Timestamp,
+    /// When the last set was done, or it began, or it went on after a pause.
+    pub since: Timestamp,
+    pub paused: Option<Timestamp>,
+    /// When a rest began that is still on, and how long it is suggested to be.
+    pub rest: Option<(Timestamp, u16)>,
+    /// Null once every planned set is done.
+    pub next: Option<Next>,
+    /// When it changes by itself if nothing more is done: it pauses, or was probably left.
+    pub changes_at: Timestamp,
+}
+
+/// None without one, and for one that was probably left.
+pub(crate) fn standing(tx: &Tx<'_>, s: Schema) -> DbResult<Option<Standing>> {
+    let Some(row) = sessions::active(tx, s)?.filter(Open::goes_on) else {
+        return Ok(None);
+    };
+    let open = Open::load(tx, s, row)?;
+    let state = open.state(tx, s)?;
+    let paused = state.paused.map(|pause| pause.at);
+    if paused.is_some_and(|at| live::is_left(at, state.now)) {
+        return Ok(None);
+    }
+    let went_on = open.pauses.iter().filter_map(|one| one.ended_at.as_deref());
+    let went_on = went_on.filter_map(moment).max();
+    let started = moment(&open.row.started_at).unwrap_or(state.now);
+    let away = paused_sec(&open.row, &open.pauses);
+    Ok(Some(Standing {
+        workout: open.row.id,
+        began: started + jiff::SignedDuration::from_secs(away),
+        since: went_on.map_or(state.last_set, |at| at.max(state.last_set)),
+        paused,
+        rest: state.rest,
+        next: state.next,
+        changes_at: paused.map_or(state.pauses_at, live::left_after),
+    }))
+}
+
 // ---- Changes ----
 
 /// A workout in progress with all that `state` needs.

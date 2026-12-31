@@ -59,7 +59,7 @@ async fn world(name: &str) -> World {
         media_dir: root.join("media"),
         internal_token: None,
         background: false,
-        push_stand_in: None,
+        stand_ins: Default::default(),
     }))
     .await
     .unwrap();

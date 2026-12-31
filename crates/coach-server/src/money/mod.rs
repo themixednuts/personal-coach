@@ -1,6 +1,6 @@
 //! Money: the budget lives in ynab-rs, and coach-server is its one client (owner, 20:50 and
 //! 21:15; tech-design-platform §2.1C–D, G). This module holds:
-//! - the OAuth connection, with tokens sealed at rest (`vault`), serialized refresh, and only
+//! - the OAuth connection, with tokens sealed at rest (`crate::vault`), serialized refresh, and only
 //!   the authorize redirect ever reaching the browser;
 //! - `/v1/money/budget/*`, a proxy over an allowlist of ynab-rs endpoints with a short
 //!   in-memory read cache (`proxy`);
@@ -18,7 +18,6 @@ mod groceries;
 mod oauth;
 mod outbox;
 mod proxy;
-mod vault;
 
 #[cfg(test)]
 mod fake;
@@ -52,11 +51,10 @@ use crate::storage::{
     SelectBudgetAuthRequest, SelectBudgetConnection, SelectBudgetOauthClient, StorageError,
     UpdateBudgetConnection, now, nullable, set_nullable, time_text,
 };
+use crate::vault::{self, KeySource, Purpose, Vault};
 use client::{Body, Http, Method, NoReply, Reply, clean_base_url, encode, valid_redirect_uri};
 use oauth::OauthError;
 use proxy::{Cache, Cached};
-pub(crate) use vault::random_token;
-use vault::{KeySource, Purpose, Vault};
 
 /// Refresh this long before the access token runs out.
 const REFRESH_MARGIN: SignedDuration = SignedDuration::from_secs(60);

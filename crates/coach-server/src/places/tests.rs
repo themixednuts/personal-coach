@@ -66,7 +66,7 @@ impl Trip {
             media_dir: root.join("media"),
             internal_token: None,
             background: false,
-            push_stand_in: None,
+            stand_ins: Default::default(),
         };
         let db = CoachDb::open(&options.db_path).unwrap();
         let outside = crate::Outside {

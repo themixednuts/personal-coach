@@ -1,4 +1,4 @@
-//! Secret keys in files beside the database: the one for budget tokens (`money::vault`) and the one
+//! Secret keys in files beside the database: the one for other services' secrets (`vault`) and the one
 //! that signs notifications (`push`). Each is 32 random bytes, made the first time it is needed.
 //! It is never logged or stored in the database, and never belongs in the repository
 //! (`.coach-data/` is ignored).

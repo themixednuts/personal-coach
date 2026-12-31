@@ -24,6 +24,7 @@ mod ingredients;
 mod intake;
 mod key_file;
 mod library;
+mod live_timer;
 mod media;
 mod money;
 mod nutrition;
@@ -41,6 +42,7 @@ mod shopping;
 mod storage;
 mod sync;
 mod upgrade;
+mod vault;
 mod voice;
 
 pub type StartError = Box<dyn Error + Send + Sync>;
@@ -54,9 +56,18 @@ pub struct Options {
     /// Load the recipe library, replay waiting budget writes and send notifications in the
     /// background.
     pub background: bool,
-    /// A stand-in push service on this computer, for trying it out: `http://127.0.0.1:<port>`
-    /// (`COACH_PUSH_STAND_IN`). Any other address is ignored. Without it only the known push services are ever sent anything.
-    pub push_stand_in: Option<String>,
+    pub stand_ins: StandIns,
+}
+
+/// Services on this computer that stand in for real ones, for trying things out:
+/// `http://127.0.0.1:<port>`. Any other address is ignored, and without one only the real, known
+/// services are ever sent anything.
+#[derive(Default)]
+pub struct StandIns {
+    /// For the browsers' push services (`COACH_PUSH_STAND_IN`).
+    pub push: Option<String>,
+    /// For the app that shows the live timer (`COACH_LIVE_TIMER_STAND_IN`).
+    pub live_timer: Option<String>,
 }
 
 impl Options {
@@ -79,7 +90,10 @@ impl Options {
             db_path,
             internal_token,
             background: true,
-            push_stand_in: env::var("COACH_PUSH_STAND_IN").ok(),
+            stand_ins: StandIns {
+                push: env::var("COACH_PUSH_STAND_IN").ok(),
+                live_timer: env::var("COACH_LIVE_TIMER_STAND_IN").ok(),
+            },
         })
     }
 }
@@ -113,7 +127,7 @@ async fn router(
         media_dir,
         internal_token,
         background,
-        push_stand_in,
+        stand_ins,
     } = options;
     let Outside {
         money,
@@ -124,7 +138,12 @@ async fn router(
     let push = push::Push::new(
         db.clone(),
         db_path.with_file_name("push.key"),
-        push_stand_in,
+        stand_ins.push,
+    );
+    let live_timer = live_timer::LiveTimer::new(
+        db.clone(),
+        vault::KeySource::from_env(&db_path),
+        Arc::new(live_timer::PushWard::new(stand_ins.live_timer)),
     );
     let plan_library: Arc<[_]> = exercise_library.exercises().into();
     let coach_exercises = coach::exercise_refs(exercise_library.exercises());
@@ -153,6 +172,7 @@ async fn router(
         library.spawn_startup_autoload()?;
         money.spawn_replay();
         push.spawn();
+        live_timer.spawn();
     }
     let routes = Router::new()
         .nest(
@@ -195,6 +215,7 @@ async fn router(
         .nest("/v1/ingredients", ingredients::routes(db.clone()))
         .nest("/v1/devices", devices::routes(db.clone(), &access))
         .nest("/v1/notifications", push::routes(push))
+        .nest("/v1/live-timer", live_timer::routes(live_timer))
         .nest("/v1/setup", setup::routes(db.clone()))
         .nest("/v1/time-zone", places::routes(db.clone()))
         .nest("/v1/usual-sleep", awake::routes(db.clone()))

@@ -1,8 +1,8 @@
-//! Budget tokens at rest. They are sealed with XChaCha20-Poly1305 under a subkey of the owner's
-//! secret key:
+//! Secrets of other services at rest: the budget's tokens and the key for the live timer. They are
+//! sealed with XChaCha20-Poly1305 under a subkey of the owner's secret key:
 //! - `COACH_SECRET_KEY`: 32 bytes as base64 or 64 hex digits; or else
 //! - the key file `COACH_SECRET_KEY_FILE` (default `budget.key` beside the database). It is
-//!   created with a fresh random key the first time a budget is connected.
+//!   created with a fresh random key the first time there is something to seal.
 //!
 //! The key is never logged or stored in the database, and never belongs in the repository
 //! (`.coach-data/` is ignored). Each sealed value is bound to its purpose, so an access token
@@ -28,6 +28,7 @@ pub enum Purpose {
     AccessToken,
     RefreshToken,
     PkceVerifier,
+    LiveTimerKey,
 }
 
 impl Purpose {
@@ -36,6 +37,7 @@ impl Purpose {
             Self::AccessToken => b"budget-connection/access-token",
             Self::RefreshToken => b"budget-connection/refresh-token",
             Self::PkceVerifier => b"budget-auth-request/pkce-verifier",
+            Self::LiveTimerKey => b"live-timer/key",
         }
     }
 }

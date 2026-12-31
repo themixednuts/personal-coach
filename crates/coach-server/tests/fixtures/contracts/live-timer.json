@@ -1,0 +1,12 @@
+{
+  "timer": {
+    "addedAt": "2031-03-12T17:40:16.000Z",
+    "lastSentAt": "2031-03-12T17:40:16.000Z",
+    "limit": 250,
+    "on": true,
+    "problem": null,
+    "resetsOn": "2031-04-01",
+    "simpleFrom": 30,
+    "used": 192
+  }
+}

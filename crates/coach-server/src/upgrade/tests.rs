@@ -363,7 +363,7 @@ fn every_old_plan_still_trains() {
                 media_dir: place.0.join("media"),
                 internal_token: None,
                 background: false,
-                push_stand_in: None,
+                stand_ins: Default::default(),
             });
             let app = app.await.unwrap();
             let get = async |path: &str| {

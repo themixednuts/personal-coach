@@ -59,7 +59,7 @@ fn plain_host(uri: &Uri) -> Option<&str> {
 }
 
 /// An address the app can be opened at: https, or this computer itself.
-pub(super) fn is_origin(text: &str) -> bool {
+pub(crate) fn is_origin(text: &str) -> bool {
     let Ok(uri) = text.parse::<Uri>() else {
         return false;
     };

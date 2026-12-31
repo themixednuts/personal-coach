@@ -112,30 +112,15 @@ fn decrypt(body: &[u8]) -> Value {
     serde_json::from_slice(text).unwrap()
 }
 
-struct World<'a> {
-    trip: &'a Trip,
-    push: Push,
-    service: PushService,
-    key_file: PathBuf,
-    workout: String,
+/// A workout on March 3 with one move of three sets, started at 15:30, whose rest is 60 seconds
+/// long.
+pub(crate) struct Workout<'a> {
+    pub trip: &'a Trip,
+    path: String,
 }
 
-impl Drop for World<'_> {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.key_file);
-    }
-}
-
-fn time(clock: &str) {
-    it_is(&format!("2027-03-03T{clock}"), CHICAGO);
-}
-
-impl<'a> World<'a> {
-    /// A workout with one move, started at 15:30, whose rest is 60 seconds long.
-    async fn new(trip: &'a Trip) -> Self {
-        let service = PushService::start().await;
-        let key_file = std::env::temp_dir().join(format!("coach-push-{}", Uuid::new_v4()));
-        let push = Push::new(trip.db.clone(), key_file.clone(), Some(service.url.clone()));
+impl<'a> Workout<'a> {
+    pub async fn new(trip: &'a Trip) -> Self {
         let plan = json!({
             "version": 0, "sessionMinutes": 30, "includeWarmup": false, "defaultRestSec": 60,
             "locations": [{
@@ -144,62 +129,113 @@ impl<'a> World<'a> {
         });
         trip.send(CHICAGO, "PUT", "/v1/fitness/plan", plan).await;
         time("15:30");
+        Self::start(trip).await
+    }
+
+    pub async fn start(trip: &'a Trip) -> Self {
         let sessions = "/v1/fitness/plan/sessions";
         let start = json!({ "requestId": Uuid::new_v4() });
         let session = trip.send(CHICAGO, "POST", sessions, start).await;
-        let workout = format!("{sessions}/{}", session["id"].as_str().unwrap());
-        let world = Self {
-            trip,
-            push,
-            service,
-            key_file,
-            workout,
-        };
+        let path = format!("{sessions}/{}", session["id"].as_str().unwrap());
+        let workout = Self { trip, path };
         let there = session["workout"]["exercises"].as_array().unwrap();
         for one in there {
             let id = &one["exerciseId"];
-            world
-                .edit(json!({ "op": "remove", "exerciseId": id }))
-                .await;
+            let remove = json!({ "op": "remove", "exerciseId": id });
+            workout.edit(remove).await;
         }
         let add = json!({ "op": "add", "exerciseId": GOBLET, "sets": 3 });
-        world.edit(add).await;
-        world
+        workout.edit(add).await;
+        workout
     }
 
-    async fn edit(&self, mut op: Value) {
-        let now = self.trip.get(CHICAGO, &self.workout).await;
+    pub async fn edit(&self, mut op: Value) {
+        let now = self.trip.get(CHICAGO, &self.path).await;
         op["version"] = now["version"].clone();
-        self.trip.send(CHICAGO, "PATCH", &self.workout, op).await;
+        self.trip.send(CHICAGO, "PATCH", &self.path, op).await;
     }
 
-    async fn act(&self, method: &str, what: &str, body: Value) {
-        let path = format!("{}/{what}", self.workout);
+    pub async fn act(&self, method: &str, what: &str, body: Value) {
+        let path = format!("{}/{what}", self.path);
         self.trip.send(CHICAGO, method, &path, body).await;
     }
 
-    async fn log(&self) {
+    pub async fn log(&self) {
+        self.log_move(GOBLET).await;
+    }
+
+    pub async fn log_move(&self, id: &str) {
         let set = json!({
-            "requestId": Uuid::new_v4(), "exerciseId": GOBLET, "reps": 10, "loadLb": 20
+            "requestId": Uuid::new_v4(), "exerciseId": id, "reps": 10, "loadLb": 20
         });
         self.act("POST", "sets", json!({ "sets": [set] })).await;
     }
 
+    pub async fn remove(&self) {
+        self.trip
+            .send(CHICAGO, "DELETE", &self.path, Value::Null)
+            .await;
+    }
+}
+
+/// Asks one module's routes as the owner.
+pub(crate) async fn ask(routes: Router, method: &str, path: &str, body: Value) -> (u16, Value) {
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let app = routes.layer(Extension(Caller::Owner));
+    let answer = app.oneshot(request).await.unwrap();
+    let status = answer.status().as_u16();
+    let bytes = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+struct World<'a> {
+    workout: Workout<'a>,
+    push: Push,
+    service: PushService,
+    key_file: PathBuf,
+}
+
+impl Drop for World<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.key_file);
+    }
+}
+
+pub(crate) fn time(clock: &str) {
+    it_is(&format!("2027-03-03T{clock}"), CHICAGO);
+}
+
+impl<'a> World<'a> {
+    async fn new(trip: &'a Trip) -> Self {
+        let service = PushService::start().await;
+        let key_file = std::env::temp_dir().join(format!("coach-push-{}", Uuid::new_v4()));
+        let push = Push::new(trip.db.clone(), key_file.clone(), Some(service.url.clone()));
+        Self {
+            workout: Workout::new(trip).await,
+            push,
+            service,
+            key_file,
+        }
+    }
+
+    async fn act(&self, method: &str, what: &str, body: Value) {
+        self.workout.act(method, what, body).await;
+    }
+
+    async fn log(&self) {
+        self.workout.log().await;
+    }
+
     async fn ask(&self, method: &str, path: &str, body: Value) -> (u16, Value) {
-        let request = Request::builder()
-            .method(method)
-            .uri(path)
-            .header("content-type", "application/json")
-            .body(Body::from(body.to_string()))
-            .unwrap();
-        let app = routes(self.push.clone()).layer(Extension(Caller::Owner));
-        let answer = app.oneshot(request).await.unwrap();
-        let status = answer.status().as_u16();
-        let bytes = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
-        (
-            status,
-            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-        )
+        ask(routes(self.push.clone()), method, path, body).await
     }
 
     fn subscription(&self, name: &str) -> Value {
@@ -497,7 +533,7 @@ fn it_sends_by_itself_when_something_changes() {
         assert!(world.service.got().is_empty());
         time("15:33");
         // Any write wakes it.
-        world.trip.arrive(CHICAGO).await;
+        world.workout.trip.arrive(CHICAGO).await;
         world.act("PUT", "rest", json!({ "seconds": 45 })).await;
         for _ in 0..50 {
             if !world.service.got.lock().unwrap().is_empty() {

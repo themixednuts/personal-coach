@@ -32,7 +32,12 @@ pub fn pauses_at(last: Timestamp, rest_sec: u32, after_min: Option<u16>) -> Time
 
 /// Whether a workout that paused at `at` was probably left there.
 pub fn is_left(at: Timestamp, now: Timestamp) -> bool {
-    now.duration_since(at) > LEFT
+    now > left_after(at)
+}
+
+/// Until when a workout that paused at `at` probably still goes on.
+pub fn left_after(at: Timestamp) -> Timestamp {
+    at.checked_add(LEFT).unwrap_or(Timestamp::MAX)
 }
 
 /// The parts of `start..end` that aren't in a pause, in order.

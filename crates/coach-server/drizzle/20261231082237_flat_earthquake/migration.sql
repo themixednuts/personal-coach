@@ -1,0 +1,20 @@
+CREATE TABLE `live_timer` (
+	`id` INTEGER PRIMARY KEY,
+	`key_sealed` TEXT NOT NULL,
+	`origin` TEXT NOT NULL,
+	`is_on` INTEGER DEFAULT 1 NOT NULL,
+	`added_at` TEXT NOT NULL,
+	`last_sent_at` TEXT,
+	`problem` TEXT,
+	`month` TEXT NOT NULL,
+	`used` INTEGER DEFAULT 0 NOT NULL,
+	`monthly_limit` INTEGER,
+	`is_up` INTEGER DEFAULT 0 NOT NULL,
+	`shown` TEXT,
+	CONSTRAINT `live_timer_problem_check` CHECK(problem IN ('refused', 'failed')),
+	CONSTRAINT `live_timer_month_check` CHECK(month GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]'),
+	CONSTRAINT `live_timer_used_check` CHECK(used >= 0),
+	CONSTRAINT `live_timer_monthly_limit_check` CHECK(monthly_limit >= 0),
+	CONSTRAINT `live_timer_shown_check` CHECK(json_valid(shown)),
+	CONSTRAINT `live_timer_singleton` CHECK(id = 1)
+);

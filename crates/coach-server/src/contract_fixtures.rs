@@ -37,7 +37,7 @@ use crate::{
     recipes::fetch::{FetchError, Page, PageFetcher},
     storage::{
         CoachDb, InsertDataSource, InsertDeviceToken, InsertFdcFood, InsertFdcFoodKey,
-        InsertFdcNutrient, InsertFdcPortion, UpdateDataSource, now,
+        InsertFdcNutrient, InsertFdcPortion, InsertLiveTimer, Schema, Tx, UpdateDataSource, now,
     },
 };
 
@@ -328,7 +328,7 @@ impl World {
             media_dir: root.join("media"),
             internal_token: None,
             background: false,
-            push_stand_in: None,
+            stand_ins: Default::default(),
         };
         let db = CoachDb::open(&options.db_path).unwrap();
         let barcodes = Fake::new(Source::OpenFoodFacts, Answer::Missing);
@@ -522,6 +522,7 @@ async fn collect() -> Fixtures {
     // Near the end: it changes the goals.
     intake(&world).await;
     notifications(&world).await;
+    live_timer(&world).await;
     std::mem::take(&mut *world.fixtures.lock().unwrap())
 }
 
@@ -573,6 +574,20 @@ async fn notifications(world: &World) {
     world.keep("notifications-none.json", 200, path).await;
     world.send("POST", path, subscription).await;
     world.keep("notifications.json", 200, path).await;
+}
+
+/// An app that was connected before. Connecting one here would ask it about the key.
+async fn live_timer(world: &World) {
+    let path = "/v1/live-timer";
+    world.keep("live-timer-none.json", 200, path).await;
+    let row = InsertLiveTimer::new("sealed", "https://coach.example.ts.net", now(), "2031-03")
+        .with_id(1i64)
+        .with_used(192)
+        .with_monthly_limit(250)
+        .with_last_sent_at(now());
+    let insert = move |tx: &Tx<'_>, s: Schema| tx.insert(s.live_timer).values([row]).execute();
+    world.db.write(insert).await.unwrap();
+    world.keep("live-timer.json", 200, path).await;
 }
 
 /// Answers before the owner has entered anything.

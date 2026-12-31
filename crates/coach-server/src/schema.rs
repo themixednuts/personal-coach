@@ -292,7 +292,7 @@ pub struct RefusedDish {
 // tables hold the connection, writes waiting to sync, and grocery review decisions.
 
 /// The one budget connection. Tokens are sealed with XChaCha20-Poly1305 under the owner's key
-/// (`money::vault`) and never leave the server.
+/// (`vault`) and never leave the server.
 #[SQLiteTable(check(name = "budget_connection_singleton", expr = "id = 1"))]
 pub struct BudgetConnection {
     #[column(primary)]
@@ -1739,6 +1739,40 @@ pub struct WorkoutTold {
     pub since: String,
 }
 
+/// The one app that shows the running workout on a phone's lock screen, which the owner connected
+/// with a key from it (`live_timer`).
+#[SQLiteTable(check(name = "live_timer_singleton", expr = "id = 1"))]
+pub struct LiveTimer {
+    #[column(primary)]
+    pub id: i64,
+    /// Sealed under the owner's key (`vault`), and never leaves the server but to that app.
+    pub key_sealed: String,
+    /// The address a tap on it opens the app at.
+    pub origin: String,
+    #[column(default = true)]
+    pub is_on: bool,
+    pub added_at: String,
+    /// When the app last took an update.
+    pub last_sent_at: Option<String>,
+    /// Why the last one failed.
+    #[column(check = "problem IN ('refused', 'failed')")]
+    pub problem: Option<String>,
+    /// The month that `used` counts, in UTC as the app counts it.
+    #[column(check = "month GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]'")]
+    pub month: String,
+    #[column(default = 0, check = "used >= 0")]
+    pub used: i64,
+    /// Null when that app has no limit.
+    #[column(check = "monthly_limit >= 0")]
+    pub monthly_limit: Option<i64>,
+    /// Something may be on the lock screen. Set before the first is sent, so it is surely ended.
+    #[column(default = false)]
+    pub is_up: bool,
+    /// What it showed last, to send only what changes it.
+    #[column(json, check = "json_valid(shown)")]
+    pub shown: Option<serde_json::Value>,
+}
+
 // ---- Change feed ----
 
 /// The latest change to each entity the apps mirror (`sync`). A newer change replaces the row
@@ -1790,6 +1824,7 @@ pub struct Schema {
     pub workout_pause_session: WorkoutPauseSession,
     pub push_device: PushDevice,
     pub workout_told: WorkoutTold,
+    pub live_timer: LiveTimer,
     pub zone_change: ZoneChange,
     pub usual_sleep: UsualSleep,
     pub personal_goal: PersonalGoal,

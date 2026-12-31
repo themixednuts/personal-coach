@@ -36,13 +36,13 @@ use serde_json::json;
 use crate::auth::{Access, Caller, owner_only};
 use crate::clock;
 use crate::foods::clean_text;
-use crate::money::random_token;
 use crate::recipes::store::sha256_hex;
 use crate::storage::{
     CoachDb, DbResult, InsertDeviceToken, InsertPairingCode, Schema, SelectDeviceToken,
     SelectPairingCode, StorageError, Tx, UpdateDeviceToken, UpdatePairingCode, set_nullable,
     time_text, vanished,
 };
+use crate::vault::random_token;
 
 const CODE_LIFETIME: SignedDuration = SignedDuration::from_mins(10);
 const MAX_ATTEMPTS: u32 = 5;

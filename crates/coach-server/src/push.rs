@@ -7,6 +7,9 @@
 //! - `DELETE /{id}`: stops them for one.
 //! - `PUT /{id}/screen {visible}`: whether that browser shows the workout now.
 //!
+//! The owner has either these or the live timer (`live_timer`), so nothing tells them twice:
+//! turning one on turns the other off.
+//!
 //! There are two: the suggested rest is over, and the workout paused by itself. Each is sent once,
 //! at its moment or not at all. Whether it still holds is read in the same transaction that notes
 //! it as sent, so none follows Ready, the next set or Finish.
@@ -36,17 +39,19 @@ use serde_json::json;
 
 mod service;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::auth::owner_only;
 use crate::clock;
 use crate::foods::clean_text;
+use crate::live_timer;
 use crate::plan::{NoticeKind, notices};
 use crate::recipes::store::sha256_hex;
 use crate::storage::{
     CoachDb, DbResult, InsertPushDevice, InsertWorkoutTold, Schema, SelectPushDevice,
     SelectWorkoutTold, StorageError, Tx, UpdatePushDevice, UpdateWorkoutTold, now, time_text,
 };
+pub(crate) use service::is_origin;
 use service::{Sent, Service};
 
 /// Later than this, one is no use: the owner has gone on, or the computer was asleep.
@@ -153,6 +158,7 @@ impl Push {
     /// Sends them as they come due, for as long as the server runs.
     pub fn spawn(&self) {
         let push = self.clone();
+        let mut changes = push.0.db.changes();
         tokio::spawn(async move {
             loop {
                 let wait = match push.tell().await {
@@ -165,7 +171,7 @@ impl Push {
                     }
                 };
                 tokio::select! {
-                    () = push.0.db.changed() => {}
+                    _ = changes.changed() => {}
                     () = tokio::time::sleep(wait) => {}
                 }
             }
@@ -247,6 +253,11 @@ impl Push {
 
 fn until(at: Timestamp) -> Duration {
     Duration::try_from(at.duration_since(clock::now())).unwrap_or_default()
+}
+
+/// The live timer shows it instead: no browser gets any more.
+pub(crate) fn forget_all(tx: &Tx<'_>, s: Schema) -> DbResult<u64> {
+    tx.delete(s.push_device).r#where(true).execute()
 }
 
 fn forget(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<u64> {
@@ -356,7 +367,7 @@ async fn add(State(push): State<Push>, input: Result<Json<NewDevice>, JsonReject
     if service::browser_key(&public_key).is_none() || auth.len() != 16 {
         return refused("That isn't a subscription for notifications.");
     }
-    if !service::is_origin(&new.origin) {
+    if !is_origin(&new.origin) {
         return refused("Open the app at its https address to turn on notifications.");
     }
     let name = clean_text(&new.name, 80).ok().flatten();
@@ -366,6 +377,7 @@ async fn add(State(push): State<Push>, input: Result<Json<NewDevice>, JsonReject
         .0
         .db
         .write(move |tx, s| {
+            live_timer::turn_off(tx, s)?;
             tx.insert(s.push_device)
                 .values([InsertPushDevice::new(
                     &id,
