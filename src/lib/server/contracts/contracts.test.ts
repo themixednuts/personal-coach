@@ -139,10 +139,15 @@ function noteOptional(ast: SchemaAST.AST, sent: unknown, path: string, seen: Map
 }
 
 describe('contracts read what coach-server sends', () => {
+	/** Read by the widget's script, not by this server (`widget/widget.test.ts`). */
+	const elsewhere = (file: string) => file.startsWith('glance');
+
 	it('covers every recorded answer', () => {
 		assert.deepStrictEqual(
 			contracts.flatMap(([, ...files]) => files).sort(),
-			Object.keys(fixtures).sort()
+			Object.keys(fixtures)
+				.filter((file) => !elsewhere(file))
+				.sort()
 		);
 	});
 

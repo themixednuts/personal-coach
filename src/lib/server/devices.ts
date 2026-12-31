@@ -3,7 +3,7 @@
  * removing are the owner's own presses: neither is in the action catalog, so no WebMCP tool,
  * voice command or agent can reach them.
  *
- * A pairing code is a secret, and so is an Apple Health key. Each goes from coach-server's one
+ * A pairing code is a secret, and so is a key. Each goes from coach-server's one
  * answer into the page that asked, and nowhere else: never a URL, a cookie, a log line or an error
  * message.
  */
@@ -40,7 +40,7 @@ export type DevicesAnswer = { now: number } & (
 	| { kind: 'unavailable' }
 );
 
-const HealthKey = Schema.Struct({ token: Schema.NonEmptyString });
+const Key = Schema.Struct({ token: Schema.NonEmptyString });
 
 export const readDevices = whenAvailable(get('/v1/devices', Devices)).pipe(
 	Effect.map((list): DevicesAnswer => ({
@@ -62,7 +62,10 @@ const create = <A, I>(path: string, contract: Schema.Codec<A, I>) =>
 export const createPairingCode = create('/v1/devices/pairing-code', PairingCode);
 
 /** Creates a key for whatever sends Apple Health data. It can only add that data. */
-export const createHealthKey = create('/v1/devices/apple-health', HealthKey);
+export const createHealthKey = create('/v1/devices/apple-health', Key);
+
+/** Creates a key for a widget. It can only read what the widget shows. */
+export const createWidgetKey = create('/v1/devices/widget', Key);
 
 export const cancelPairingCode = exec('DELETE', '/v1/devices/pairing-code');
 

@@ -35,16 +35,17 @@ The API listens on `127.0.0.1:4330` and keeps its data in `.coach-data/`. Set op
 
 **Don't expose the API directly to a network.** Set the same long, random `COACH_INTERNAL_TOKEN` for the API and the web app before putting either behind a proxy.
 
-### Apple Health from an iPhone
+### Apple Health and widgets on an iPhone
 
-A free App Store app, [Actually Free Health Data](https://github.com/elijahmurray/actually-free-health-data), can send weight, workouts, sleep, heart rate and activity to one API path, `/v1/health/import`, with a key that can only add that data. Apple's Shortcuts app can send weight and workouts too. With [Tailscale](https://tailscale.com), serve that path beside the web app and nothing else of the API:
+A free App Store app, [Actually Free Health Data](https://github.com/elijahmurray/actually-free-health-data), can send weight, workouts, sleep, heart rate and activity to one API path, `/v1/health/import`, with a key that can only add that data. Apple's Shortcuts app can send weight and workouts too. The free app [Scriptable](https://scriptable.app) shows the day as a widget: it reads one other path, `/v1/glance`, with a key that can only read that. With [Tailscale](https://tailscale.com), serve those two paths beside the web app and nothing else of the API:
 
 ```sh
 tailscale serve --bg http://127.0.0.1:4320
 tailscale serve --bg --set-path=/v1/health/import http://127.0.0.1:4330/v1/health/import
+tailscale serve --bg --set-path=/v1/glance http://127.0.0.1:4330/v1/glance
 ```
 
-The first line is wherever your web app listens. **Settings › Apple Health** has the steps for the iPhone. **Train › Health** shows each day, and has a page to print for a doctor's visit.
+The first line is wherever your web app listens. **Settings › Apple Health** and **Settings › iPhone widget** have the steps for the iPhone. **Train › Health** shows each day, and has a page to print for a doctor's visit.
 
 ## Updating
 

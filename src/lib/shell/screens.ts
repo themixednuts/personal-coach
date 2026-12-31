@@ -5,6 +5,7 @@ export const settingsScreens = [
 	{ href: '/more/budget', label: 'Budget' },
 	{ href: '/more/voice', label: 'Voice' },
 	{ href: '/more/health', label: 'Apple Health' },
+	{ href: '/more/widget', label: 'iPhone widget' },
 	{ href: '/more/devices', label: 'Devices' }
 ] as const;
 

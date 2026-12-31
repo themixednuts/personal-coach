@@ -1,15 +1,15 @@
 <script lang="ts">
 	/**
 	 * Settings > Devices: pair an iPhone, Watch or Windows app with a short-lived code, see what's
-	 * paired, and remove one. The key that adds Apple Health data is listed too, and created
-	 * in Settings > Apple Health. The code is a secret that coach-server sends once: it stays in this
+	 * paired, and remove one. The keys for Apple Health data and the iPhone widget are listed too, and
+	 * created on their own screens. The code is a secret that coach-server sends once: it stays in this
 	 * component, out of the URL, the title and every tool, and is dropped once it stops working.
 	 *
 	 * Without JavaScript the code shows in the answer to the post, and "Check if it paired" says
 	 * what became of it.
 	 */
 	import { enhance, type SubmitFunction } from '$app/forms';
-	import { Bell, Check, ChevronDown, HeartPulse, Monitor, MonitorSmartphone, Smartphone, Timer, Watch } from '@lucide/svelte';
+	import { Bell, Check, ChevronDown, HeartPulse, LayoutGrid, Monitor, MonitorSmartphone, Smartphone, Timer, Watch } from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
 	import {
 		codeState,
@@ -33,7 +33,7 @@
 	let { data, form }: PageProps = $props();
 
 	type Tracked = { expiresAt: string; code: string | null; lastAttemptsLeft: number | null; replaced?: true };
-	const icons = { iphone: Smartphone, watch: Watch, windows: Monitor, appleHealth: HeartPulse };
+	const icons = { iphone: Smartphone, watch: Watch, windows: Monitor, appleHealth: HeartPulse, widget: LayoutGrid };
 
 	// The newest answer: the load's, or one from `./status` or a press. Not an overridden derived:
 	// the shell refreshes itself every minute, which would bring the load's old answer back.
@@ -67,6 +67,13 @@
 	const openUntil = $derived(waiting ? (list?.pairing?.expiresAt ?? null) : null);
 	const shown = $derived(code?.kind === 'open' ? (tracked?.code ?? null) : null);
 
+	const afterwards: Record<Device['platform'], string> = {
+		iphone: 'to use it again, pair it with a new code.',
+		watch: 'to use it again, pair it with a new code.',
+		windows: 'to use it again, pair it with a new code.',
+		appleHealth: 'whatever sends your Apple Health data then needs a new key.',
+		widget: 'the widget forgets what it showed. To use it again, send it to Scriptable once more.'
+	};
 	const tries = (left: number) =>
 		`${codeTries - left} wrong ${codeTries - left === 1 ? 'try' : 'tries'}. ${left} left before the code locks.`;
 	const spelled = (text: string) => text.split('-').map((group) => [...group].join(', ')).join(', dash, ');
@@ -358,7 +365,7 @@
 									<input type="hidden" name="id" value={device.id} />
 									<p class="pc-callout">
 										Its next request to your coach is refused. This can't be undone:
-										{device.platform === 'appleHealth' ? 'whatever sends your Apple Health data then needs a new key.' : 'to use it again, pair it with a new code.'}
+										{afterwards[device.platform]}
 									</p>
 									{#if failure?.form === 'remove' && failure.id === device.id}<p class="pc-error" role="alert">{failure.message}</p>{/if}
 									<button class="pc-btn pc-btn--accent" disabled={busy}>Remove this device</button>

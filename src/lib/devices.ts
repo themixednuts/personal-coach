@@ -4,7 +4,7 @@
  */
 import { fullDate } from './dates.js';
 
-export const platforms = ['iphone', 'watch', 'windows', 'appleHealth'] as const;
+export const platforms = ['iphone', 'watch', 'windows', 'appleHealth', 'widget'] as const;
 export type Platform = (typeof platforms)[number];
 
 export type Device = {
@@ -27,8 +27,13 @@ export const platformLabel: Record<Platform, string> = {
 	iphone: 'iPhone',
 	watch: 'Apple Watch',
 	windows: 'Windows PC',
-	appleHealth: 'Can only add Apple Health data'
+	appleHealth: 'Can only add Apple Health data',
+	widget: 'Can only read what the widget shows'
 };
+
+/** A key made in Settings, not a device paired with a code. */
+export const isKey = ({ platform }: Pick<Device, 'platform'>) =>
+	platform === 'appleHealth' || platform === 'widget';
 
 /** coach-server's limits: a code lasts 10 minutes, and five wrong tries lock it. */
 export const codeLifetimeMs = 10 * 60_000;
@@ -58,8 +63,7 @@ export function codeState(
 	const expires = Date.parse(expiresAt);
 	const created = expires - codeLifetimeMs;
 	const device = list.devices.findLast((d) => {
-		// An Apple Health key is created in Settings, not paired with a code.
-		if (d.platform === 'appleHealth') return false;
+		if (isKey(d)) return false;
 		const paired = Date.parse(d.pairedAt);
 		return paired >= created && paired <= expires;
 	});
@@ -78,7 +82,7 @@ export function timeLeft(expiresAt: string, now: number) {
 }
 
 export const pairedOn = (device: Device) =>
-	`${device.platform === 'appleHealth' ? 'Created' : 'Paired'} ${fullDate(device.pairedAt)}`;
+	`${isKey(device) ? 'Created' : 'Paired'} ${fullDate(device.pairedAt)}`;
 
 /** "Last used 5 min ago", a date after a week, or plainly that it hasn't been used. */
 export function lastUsed(device: Device, now: number) {

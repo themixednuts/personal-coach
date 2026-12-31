@@ -8,6 +8,7 @@ import {
 	cancelPairingCode,
 	createPairingCode,
 	createHealthKey,
+	createWidgetKey,
 	readDevices,
 	removeDevice
 } from './devices.js';
@@ -79,17 +80,21 @@ describe('calls to /v1/devices', () => {
 		})
 	);
 
-	it.effect('creates an Apple Health key once, and never reports it', () =>
-		Effect.gen(function* () {
-			const down = fakeCoachApi(() => json({ message: 'down' }, 503));
-			yield* Effect.flip(Effect.provide(createHealthKey, down.layer));
-			assert.strictEqual(down.seen.length, 1);
-			assert.strictEqual(new URL(down.seen[0].url).pathname, '/v1/devices/apple-health');
-			const odd = fakeCoachApi(() => json({ token: { text: 'SECRET' } }, 201));
-			const error = yield* Effect.flip(Effect.provide(createHealthKey, odd.layer));
-			assert.notInclude(JSON.stringify(error) + String(error), 'SECRET');
-		})
-	);
+	for (const [create, path] of [
+		[createHealthKey, '/v1/devices/apple-health'],
+		[createWidgetKey, '/v1/devices/widget']
+	] as const)
+		it.effect(`creates a key at ${path} once, and never reports it`, () =>
+			Effect.gen(function* () {
+				const down = fakeCoachApi(() => json({ message: 'down' }, 503));
+				yield* Effect.flip(Effect.provide(create, down.layer));
+				assert.strictEqual(down.seen.length, 1);
+				assert.strictEqual(new URL(down.seen[0].url).pathname, path);
+				const odd = fakeCoachApi(() => json({ token: { text: 'SECRET' } }, 201));
+				const error = yield* Effect.flip(Effect.provide(create, odd.layer));
+				assert.notInclude(JSON.stringify(error) + String(error), 'SECRET');
+			})
+		);
 
 	it.effect('removes and cancels; a device already gone counts as removed', () =>
 		Effect.gen(function* () {
@@ -124,7 +129,13 @@ describe('what became of a code', () => {
 		assert.strictEqual(
 			codeState(
 				expiresAt,
-				list({ devices: [{ ...phone, platform: 'appleHealth' }], pairing: open }),
+				list({
+					devices: [
+						{ ...phone, platform: 'appleHealth' },
+						{ ...phone, id: 'd2', platform: 'widget' }
+					],
+					pairing: open
+				}),
 				at('10:05:00')
 			).kind,
 			'open'
