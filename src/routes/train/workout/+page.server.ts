@@ -1,7 +1,6 @@
 import { fail, redirect } from '@sveltejs/kit';
 import { Effect } from 'effect';
 import { isNotFound, whenAvailable } from '#lib/server/effect/errors.js';
-import { requestIdOf } from '#lib/server/effect/form.js';
 import {
 	isActionFailure,
 	runAction,
@@ -10,13 +9,17 @@ import {
 } from '#lib/server/effect/sveltekit.js';
 import {
 	activeSession,
+	changeRest,
 	correctSet,
 	editSession,
+	endRest,
 	finishSession,
+	goOn,
+	pauseSession,
 	readExercise,
 	readPlan,
 	readSession,
-	recordSet,
+	recordRound,
 	removeSession,
 	removeSet,
 	reopenSession,
@@ -24,6 +27,10 @@ import {
 	restoreSet,
 	sessionChoices,
 	setHistory,
+	startRest,
+	touchSession,
+	undoRound,
+	type Session,
 	type SessionEdit,
 	type SetFields
 } from '#lib/server/plan.js';
@@ -34,21 +41,20 @@ const exerciseIdPattern = /^[a-z0-9_-]{1,120}$/i;
 
 /**
  * What was done in a set, as typed: the API parses the numbers and says which one is wrong. The
- * load goes in the unit it was typed in, so kilograms stay exact.
+ * load goes in the unit it was typed in, so kilograms stay exact. A round has each field once for
+ * every set, in order; `nth` is the set.
  */
-function setFields(form: FormData): SetFields {
-	const text = (name: string) =>
-		String(form.get(name) ?? '')
-			.trim()
-			.replace(',', '.');
+function setFields(form: FormData, nth = 0): SetFields {
+	const field = (name: string) => String(form.getAll(name)[nth] ?? '');
+	const text = (name: string) => field(name).trim().replace(',', '.');
 	const one = <T extends string>(name: string, values: readonly T[]) =>
-		values.find((value) => value === form.get(name));
+		values.find((value) => value === field(name));
 	const mode = one('loadMode', ['added', 'assisted']);
 	const side = one('side', ['left', 'right']);
 	// A bodyweight set: whatever stands in the hidden load field doesn't count.
-	const load = form.get('loadMode') === '' ? '' : text('load');
+	const load = form.has('loadMode') && field('loadMode') === '' ? '' : text('load');
 	return {
-		...(form.has('durationSec') ? { durationSec: text('durationSec') } : { reps: text('reps') }),
+		...(field('timed') === 'true' ? { durationSec: text('amount') } : { reps: text('amount') }),
 		...(form.get('loadUnit') === 'kg' ? { loadKg: load } : { loadLb: load }),
 		...(mode ? { loadMode: mode } : {}),
 		kind: one('kind', ['work', 'warmup']) ?? 'work',
@@ -170,6 +176,8 @@ export const load: PageServerLoad = async (event) => {
 	return {
 		plan,
 		session,
+		/** For the timers until the page's own clock runs. */
+		now: Date.now(),
 		exercises,
 		takenOut,
 		picking,
@@ -206,10 +214,14 @@ const workoutError = (problem: ActionProblem, fallback: string) =>
 			? 'Not confirmed: it may be saved already. Check this page before trying again.'
 			: fallback;
 
+const isExerciseId = (value: string) => exerciseIdPattern.test(value);
 const exerciseFrom = (form: FormData) => {
 	const value = String(form.get('exerciseId') ?? '');
-	return exerciseIdPattern.test(value) ? value : undefined;
+	return isExerciseId(value) ? value : undefined;
 };
+
+/** How the workout stands after a change, so the page needn't be read again. */
+const clockOf = ({ live, pausedSec }: Session) => ({ clock: { live: live ?? null, pausedSec } });
 
 /** Removes a set or brings it back. */
 async function changeSet(event: RequestEvent, change: typeof removeSet, fallback: string) {
@@ -225,28 +237,38 @@ async function changeSet(event: RequestEvent, change: typeof removeSet, fallback
 }
 
 export const actions: Actions = {
-	/** Logs a set, in the workout under way or in a finished one. */
+	/**
+	 * Logs a set, or a round of a superset: all of its sets or none. A button named `only` logs
+	 * just its set, and one named `noWeight` does so with no weight.
+	 */
 	log: async (event) => {
 		const { request } = event;
 		const form = await request.formData();
-		const exerciseId = String(form.get('exerciseId') ?? '');
 		const session = sessionFrom(form);
-		const { requestId = crypto.randomUUID() } = requestIdOf(form);
-		if (!exerciseIdPattern.test(exerciseId) || !session)
+		const list = (name: string) => form.getAll(name).map(String);
+		const before = list('loggedBefore');
+		const noWeight = form.get('noWeight');
+		const only = noWeight ?? form.get('only');
+		const exercises = list('exerciseId');
+		const ids = list('requestId');
+		if (!session || !ids.every((id) => uuid.test(id)) || !exercises.every(isExerciseId))
 			return fail(422, { message: 'Reload and try again.' });
-		const before = String(form.get('loggedBefore') ?? '');
+		const sets = exercises
+			.map((exerciseId, nth) => ({
+				requestId: ids[nth] ?? crypto.randomUUID(),
+				exerciseId,
+				...setFields(form, nth),
+				...(/^\d{1,3}$/.test(before[nth] ?? '') ? { loggedBefore: Number(before[nth]) } : {})
+			}))
+			.filter((set) => only === null || set.requestId === only)
+			.map((set) => (noWeight === null ? set : { ...set, loadKg: undefined, loadLb: '0' }));
+		if (!sets.length) return fail(422, { message: 'Reload and try again.' });
 		const result = await runAction(
 			event,
-			Effect.as(
-				recordSet({
-					requestId,
-					exerciseId,
-					...setFields(form),
-					workoutSessionId: session,
-					...(/^\d{1,3}$/.test(before) ? { loggedBefore: Number(before) } : {})
-				}),
-				{ logged: requestId }
-			),
+			Effect.map(recordRound(session, sets), (saved) => ({
+				logged: sets.map((set) => set.requestId),
+				...clockOf(saved)
+			})),
 			{
 				failure: (problem) => {
 					// Another tab logged it first: the page asks instead of doubling it.
@@ -254,17 +276,57 @@ export const actions: Actions = {
 						problem.error._tag === 'CoachConflictError' &&
 						problem.error.details?.code === 'loggedElsewhere';
 					return {
-						exerciseId,
 						elsewhere,
 						// Else its answer was lost and the numbers were changed since.
 						message:
 							problem.status === 409 && !elsewhere
-								? 'This set was already saved. Check it and correct it if it changed.'
-								: workoutError(problem, "Couldn't log set. Try again.")
+								? 'This was already saved. Check it and correct it if it changed.'
+								: workoutError(problem, "Couldn't log it. Try again.")
 					};
 				}
 			}
 		);
+		if (!isActionFailure(result)) back(request, session, sets[0].exerciseId);
+		return result;
+	},
+
+	/** Takes back what was just logged together. */
+	undo: async (event) => {
+		const form = await event.request.formData();
+		const session = sessionFrom(form);
+		const ids = form.getAll('id').map(String);
+		if (!session || !ids.length || !ids.every((id) => uuid.test(id)))
+			return fail(422, { message: 'Reload and try again.' });
+		return runAction(event, Effect.map(undoRound(session, ids), clockOf), {
+			failure: (problem) => ({ message: workoutError(problem, "Couldn't undo it. Try again.") })
+		});
+	},
+
+	/** The rest and the pause: `change` says what happens to them. */
+	clock: async (event) => {
+		const { request } = event;
+		const form = await request.formData();
+		const session = sessionFrom(form);
+		const change = String(form.get('change') ?? '');
+		const exerciseId = exerciseFrom(form);
+		const seconds = Number(form.get('seconds'));
+		const changes: Record<string, ReturnType<typeof goOn>> = session
+			? {
+					pause: pauseSession(session),
+					goOn: goOn(session),
+					touch: touchSession(session),
+					ready: endRest(session),
+					rest: startRest(session, exerciseId),
+					length: changeRest(session, seconds)
+				}
+			: {};
+		if (!session || !Object.hasOwn(changes, change))
+			return fail(422, { message: 'Reload and try again.' });
+		const result = await runAction(event, Effect.map(changes[change], clockOf), {
+			failure: (problem) => ({
+				message: workoutError(problem, "Couldn't change it. Try again.")
+			})
+		});
 		if (!isActionFailure(result)) back(request, session, exerciseId);
 		return result;
 	},

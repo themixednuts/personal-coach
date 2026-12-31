@@ -428,7 +428,9 @@ export const Live = Schema.Struct({
 			/** Nothing was done for a while, else the owner paused it. */
 			byItself: Schema.Boolean,
 			/** So long ago that it is probably over. */
-			left: Schema.Boolean
+			left: Schema.Boolean,
+			/** How long nothing had been done then. Null when the owner paused it. */
+			idleSec: num
 		})
 	),
 	/** When it pauses by itself if nothing more is done. */

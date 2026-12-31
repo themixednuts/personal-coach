@@ -91,3 +91,8 @@ export function say(_id: CueId, text: string | null, due = Date.now()) {
 	utterance.lang = voice.lang;
 	speechSynthesis.speak(utterance);
 }
+
+/** A short buzz beside a cue, on phones that can. Like the cue, only when cues are on and in time. */
+export function nudge(due = Date.now()) {
+	if (cues.on && Date.now() - due <= 5000) navigator.vibrate?.(200);
+}

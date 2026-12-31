@@ -51,10 +51,10 @@ export function lastTime<S extends Kinded>(rows: readonly Kinded[], previous: re
 const signed = (mode: LoadMode, text: string) =>
 	mode === 'added' ? `+${text}` : mode === 'assisted' ? `−${text}` : text;
 
-/** "95", or on a bodyweight move "+10" (added) and "−20" (assisted). Empty without a load. */
+/** "95", or on a bodyweight move "+10" (added) and "−20" (assisted). Empty without a weight. */
 export const loadText = (set: SetNumbers, unit: LoadUnit) => {
 	const load = loadIn(set, unit);
-	return load === null ? '' : signed(set.loadMode, String(load));
+	return !load ? '' : signed(set.loadMode, String(load));
 };
 
 /** "8 × 95 lb", "8 reps", "30 s × +10 lb", "8 × −20 lb". */

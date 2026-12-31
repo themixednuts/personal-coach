@@ -41,6 +41,12 @@ export function loadAim(planned: Planned, equipment: readonly string[], unit: Lo
 	return step ? `one ${step} from ${text}` : text;
 }
 
+/** Today's target: "3 × 10 · 35 lb · each side". */
+export const targetText = (planned: Planned, equipment: readonly string[], unit: LoadUnit) =>
+	[setsText(planned), loadAim(planned, equipment, unit), ...howText(planned)]
+		.filter(Boolean)
+		.join(' · ');
+
 /** How it is done, when that isn't plain: "each side", "3 seconds down", "only lowering". */
 export function howText({ perSide, version }: Planned) {
 	return [

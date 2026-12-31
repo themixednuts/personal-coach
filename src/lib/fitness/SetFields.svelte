@@ -1,18 +1,6 @@
-<script lang="ts" module>
-	import type { LoadMode, SetKind, Side } from './sets.js';
-
-	/** One set as it is typed. */
-	export type SetValues = {
-		kind: SetKind;
-		side: Side;
-		mode: LoadMode;
-		load: string;
-		reps: string;
-		rpe: string;
-	};
-</script>
-
 <script lang="ts">
+	import type { SetValues } from '#lib/workout/rows.js';
+	import type { SetKind } from './sets.js';
 	import type { LoadUnit } from './units.js';
 
 	/** Everything about one set, inside the form that logs or corrects it. */
@@ -20,8 +8,9 @@
 		values = $bindable(),
 		timed,
 		unloaded,
+		weighted,
 		unit
-	}: { values: SetValues; timed: boolean; unloaded: boolean; unit: LoadUnit } = $props();
+	}: { values: SetValues; timed: boolean; unloaded: boolean; weighted: boolean; unit: LoadUnit } = $props();
 	const kinds: [SetKind, string][] = [
 		['work', 'Working set'],
 		['warmup', 'Warm-up']
@@ -41,6 +30,7 @@
 </script>
 
 <input type="hidden" name="loadUnit" value={unit} />
+<input type="hidden" name="timed" value={timed} />
 <div class="pc-seg" role="group" aria-label="Kind of set">
 	{#each kinds as [value, label] (value)}
 		<label><input type="radio" name="kind" {value} checked={values.kind === value} onchange={() => (values.kind = value)} />{label}</label>
@@ -63,12 +53,12 @@
 <div class="pc-fields">
 	<label class="pc-field load" class:bodyweight>
 		<span>{values.mode === 'assisted' ? 'Help' : values.mode === 'added' ? 'Added weight' : 'Load'}</span>
-		<input name="load" inputmode="decimal" autocomplete="off" placeholder="—" bind:value={values.load} />
+		<input name="load" inputmode="decimal" autocomplete="off" required={weighted} placeholder={weighted ? '0 for none' : '—'} bind:value={values.load} />
 		<span class="pc-field__affix">{unit}</span>
 	</label>
 	<label class="pc-field">
 		<span>{timed ? 'Time' : 'Reps'}</span>
-		<input name={timed ? 'durationSec' : 'reps'} inputmode="numeric" autocomplete="off" required placeholder="—" bind:value={values.reps} />
+		<input name="amount" inputmode="numeric" autocomplete="off" required placeholder="—" bind:value={values.reps} />
 		<span class="pc-field__affix">{timed ? 's' : ''}</span>
 	</label>
 	<label class="pc-field">

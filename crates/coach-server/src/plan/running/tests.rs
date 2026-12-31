@@ -211,6 +211,7 @@ fn one_that_was_left_ends_at_its_last_set() {
             ("15:57", &json!(true))
         );
         assert_eq!(at(&live["lastSetAt"]), "15:51");
+        assert_eq!(live["pause"]["idleSec"], 6 * 60);
         let day = trip.get(CHICAGO, "/v1/fitness/summary").await;
         assert_eq!(day["active"]["live"]["pause"]["left"], true);
         let done = workout.send("POST", "finish", Value::Null).await;

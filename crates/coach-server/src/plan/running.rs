@@ -76,6 +76,8 @@ pub(super) struct Running {
     paused: Option<Paused>,
     /// When it pauses by itself if nothing more is done.
     pauses_at: Timestamp,
+    /// When the owner last did anything.
+    last: Timestamp,
     /// When the last set was done, or it began.
     last_set: Timestamp,
     any_set: bool,
@@ -193,6 +195,7 @@ pub(super) fn state(
         now,
         paused,
         pauses_at,
+        last,
         last_set: last_set.map_or(started, |at| at.max(started)),
         any_set: last_set.is_some(),
         rest: since(row.rest_started_at.as_deref())
@@ -223,6 +226,8 @@ struct PauseView {
     by_itself: bool,
     /// It paused so long ago that it is probably over.
     left: bool,
+    /// How long nothing had been done then. Null when the owner paused it.
+    idle_sec: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -241,6 +246,8 @@ impl Running {
                 at: placed(pause.at),
                 by_itself: pause.by_itself,
                 left: live::is_left(pause.at, self.now),
+                idle_sec: (pause.by_itself)
+                    .then(|| pause.at.duration_since(self.last).as_secs().max(0)),
             }),
             pauses_at: placed(self.pauses_at),
             rest: self.rest.map(|(at, seconds)| RestView {
