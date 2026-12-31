@@ -19,6 +19,7 @@ import { readWeights, type Weights } from './body.js';
 import { readSummary } from './career.js';
 import { whenAvailable, type CoachError } from './effect/errors.js';
 import { runLoad } from './effect/sveltekit.js';
+import { readGoal } from './goals.js';
 import { budgetRead, moneyStatus } from './money/api.js';
 import { MonthPlan, Scheduled } from './money/contracts.js';
 import { readAgain, readDiary, today } from './nutrition.js';
@@ -115,6 +116,8 @@ function readGlance(input: {
 	calories:
 		| { target: number | null; known: number | null; missing: number; remaining: number | null }
 		| undefined;
+	/** The owner switched calories and protein off. */
+	numbersOff: boolean;
 	/** Something was eaten after midnight, so this isn't what the calendar day has. */
 	sinceWaking: boolean;
 	weights: Weights | null;
@@ -122,10 +125,18 @@ function readGlance(input: {
 	/** The plan has its own days. Without them no day is a rest day. */
 	trainingDays: boolean;
 }): Glance[] {
-	const { agenda, fitness, calories, sinceWaking, weights, money, trainingDays } = input;
+	const { agenda, fitness, calories, numbersOff, sinceWaking, weights, money, trainingDays } =
+		input;
 	const cards: Glance[] = [];
 
-	if (calories && calories.target !== null && calories.remaining !== null && !calories.missing)
+	if (numbersOff) {
+		// Nothing about energy, not even that it isn't known.
+	} else if (
+		calories &&
+		calories.target !== null &&
+		calories.remaining !== null &&
+		!calories.missing
+	)
 		cards.push({
 			id: 'energy',
 			label: 'Energy left',
@@ -264,23 +275,25 @@ const soon = <A, R>(read: Effect.Effect<A, CoachError, R>) =>
 export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) {
 	const day = today();
 	// Each source is optional (its pill goes quiet); a contract mismatch fails the shell.
-	const [agenda, diary, weights, plan, fitness, career, expected, again, money] = await runLoad(
-		event,
-		Effect.all(
-			[
-				soon(readAgenda),
-				soon(readDiary(day)),
-				soon(readWeights(30)),
-				soon(readPlan),
-				soon(daySummary(day)),
-				soon(readSummary(day)),
-				soon(readExpected),
-				soon(readAgain),
-				readMoney
-			],
-			{ concurrency: 'unbounded' }
-		)
-	);
+	const [agenda, diary, goal, weights, plan, fitness, career, expected, again, money] =
+		await runLoad(
+			event,
+			Effect.all(
+				[
+					soon(readAgenda),
+					soon(readDiary(day)),
+					soon(readGoal),
+					soon(readWeights(30)),
+					soon(readPlan),
+					soon(daySummary(day)),
+					soon(readSummary(day)),
+					soon(readExpected),
+					soon(readAgain),
+					readMoney
+				],
+				{ concurrency: 'unbounded' }
+			)
+		);
 
 	const status: Partial<Record<TabId, RailStatus>> = {};
 	if (agenda?.remaining) status.today = { text: `${agenda.remaining} ahead` };
@@ -303,7 +316,14 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 
 	// Energy left only when there is a target and every entry's energy is known.
 	const calories = (diary?.whileUp ?? diary)?.nutrients.find((n) => n.label === 'Calories');
-	if (calories && calories.target !== null && calories.remaining !== null && !calories.missing)
+	const numbersOff = goal?.goal.foodNumbersOff ?? false;
+	if (
+		!numbersOff &&
+		calories &&
+		calories.target !== null &&
+		calories.remaining !== null &&
+		!calories.missing
+	)
 		status.food = {
 			text: `${new Intl.NumberFormat('en-US').format(Math.round(calories.remaining))} kcal left`
 		};
@@ -342,6 +362,7 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 		agenda,
 		fitness,
 		calories,
+		numbersOff,
 		sinceWaking: !!diary?.whileUp,
 		weights,
 		money,
