@@ -69,8 +69,9 @@
 		return [...by.values()].sort((a, b) => b.sets - a.sets);
 	});
 	const limited = $derived(!!workout?.rationale.inputs.activeLimitations.length);
-	/** The cheapest gear that would train what nothing here does. */
-	const wouldAdd = $derived([...new Set((workout?.gaps ?? []).flatMap((gap) => gap.addedBy ?? []))]);
+	/** The muscles the one most useful piece of gear would add. */
+	const added = $derived((workout?.gaps ?? []).filter((gap) => gap.addedBy));
+	const and = new Intl.ListFormat('en-US', { type: 'conjunction' });
 	const exclusionText = (reason: string, region?: string) =>
 		({
 			notWorkingSets: 'not strength work',
@@ -195,7 +196,7 @@
 					</ul>
 					{#if workout.gaps.length}
 						<p class="pc-section-note">
-							No exercise your gear{limited ? ' and limitations allow' : ' allows'} is mainly for {#each workout.gaps as gap, i (gap.area)}{i ? (i === workout.gaps.length - 1 ? ' or ' : ', ') : ''}{(areaLabel[gap.area] ?? gap.area).toLowerCase()}{gap.helpedBy ? ` (${gap.helpedBy} helps)` : ''}{/each}.{#if wouldAdd.length}{' '}With {wouldAdd.join(' or ')} there would be one.{/if}
+							No exercise your gear{limited ? ' and limitations allow' : ' allows'} is mainly for {#each workout.gaps as gap, i (gap.area)}{i ? (i === workout.gaps.length - 1 ? ' or ' : ', ') : ''}{(areaLabel[gap.area] ?? gap.area).toLowerCase()}{gap.helpedBy ? ` (${gap.helpedBy} helps)` : ''}{/each}.{#if added.length}{' '}With {added[0].addedBy} there would be one for {added.length === workout.gaps.length ? 'each' : and.format(added.map((gap) => (areaLabel[gap.area] ?? gap.area).toLowerCase()))}.{/if}
 						</p>
 					{/if}
 				</section>

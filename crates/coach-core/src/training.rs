@@ -1186,8 +1186,7 @@ pub struct Gap {
     pub area: MuscleArea,
     /// An exercise that still helps with it.
     pub helped_by: Option<String>,
-    /// The one piece of gear that would add an exercise for it, the cheapest first. `None` when a
-    /// limitation is the reason.
+    /// The one piece of gear that fills the most gaps, when it fills this one.
     pub added_by: Option<&'static str>,
 }
 

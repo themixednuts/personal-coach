@@ -418,36 +418,42 @@ fn gaps(
         ExerciseEquipment::Kettlebell,
         ExerciseEquipment::Dumbbells,
     ];
-    let adds = |item: &ExerciseEquipment, area| {
-        let mut with = context.clone();
-        with.equipment.insert(*item);
-        let staples = super::staples().iter();
-        let mut staples = staples.filter_map(|staple| index.get(staple.exercise_id));
-        staples.any(|exercise| {
-            exercise.primary_areas.contains(&area)
-                && with.has_equipment(exercise)
-                && allowed_levels(context.experience).contains(&exercise.level)
-                && !context.limitations.iter().any(|limit| {
-                    limit.severity == Severity::AvoidLoading && loads_region(exercise, limit.region)
-                })
-        })
-    };
     let staples = || candidates.iter().filter(|c| c.staple_or_preferred());
-    MAIN_AREAS
-        .into_iter()
-        .filter(|area| !staples().any(|c| c.exercise.primary_areas.contains(area)))
-        .map(|area| Gap {
-            area,
-            helped_by: staples()
-                .filter(|c| c.exercise.secondary_areas.contains(&area))
-                .min_by_key(|c| c.rank)
-                .map(|c| c.exercise.name.clone()),
-            added_by: FOR_A_HOME
-                .iter()
-                .find(|item| adds(item, area))
-                .map(|item| gear::gear_name(*item)),
-        })
-        .collect()
+    let is_missing =
+        |area: &MuscleArea| !staples().any(|c| c.exercise.primary_areas.contains(area));
+    let missing: Vec<MuscleArea> = MAIN_AREAS.into_iter().filter(is_missing).collect();
+    let filled_by = |item: ExerciseEquipment| {
+        let mut with = context.clone();
+        with.equipment.insert(item);
+        let hurts = |exercise: &Exercise| {
+            context.limitations.iter().any(|limit| {
+                limit.severity == Severity::AvoidLoading && loads_region(exercise, limit.region)
+            })
+        };
+        let known = super::staples().iter();
+        let added: Vec<&Exercise> = known
+            .filter_map(|staple| index.get(staple.exercise_id).copied())
+            .filter(|one| with.has_equipment(one) && !hurts(one))
+            .filter(|one| allowed_levels(context.experience).contains(&one.level))
+            .collect();
+        let has = |area: &MuscleArea| added.iter().any(|one| one.primary_areas.contains(area));
+        missing.iter().copied().filter(has).collect::<Vec<_>>()
+    };
+    // The last of the best wins a tie, so the cheapest goes last.
+    let most = FOR_A_HOME.into_iter().rev();
+    let most = most.map(|item| (gear::gear_name(item), filled_by(item)));
+    let most = most.max_by_key(|(_, areas)| areas.len());
+    let gap = |area: &MuscleArea| Gap {
+        area: *area,
+        helped_by: staples()
+            .filter(|c| c.exercise.secondary_areas.contains(area))
+            .min_by_key(|c| c.rank)
+            .map(|c| c.exercise.name.clone()),
+        added_by: (most.as_ref())
+            .filter(|(_, areas)| areas.contains(area))
+            .map(|(name, _)| *name),
+    };
+    missing.iter().map(gap).collect()
 }
 
 pub fn generate(

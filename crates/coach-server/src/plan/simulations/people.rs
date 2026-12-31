@@ -1,6 +1,6 @@
 //! People as unlike each other as can be, under the same rules.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use coach_core::exercises::{Exercise, ExerciseEquipment as Eq, MuscleArea as Area};
 use coach_core::plan::{
@@ -216,14 +216,14 @@ fn too_light_is_said_to_whom_it_is_true_for() {
         let all = people();
         let (_, who) = all.iter().find(|(one, _)| one.starts_with(name)).unwrap();
         let life = live(who, Habit::Good, 6);
-        let all = life.sessions.into_iter().flat_map(|(week, one)| {
+        let mut all = life.sessions.into_iter().flat_map(|(week, one)| {
             let gear = one
                 .changes
                 .into_iter()
                 .filter(|one| one.kind == ChangeKind::Gear);
             gear.map(move |one| (week, one.text))
         });
-        all.filter(|(_, text)| text.contains("got light")).next()
+        all.find(|(_, text)| text.contains("got light"))
     };
     let (week, text) = said("20 lb dumbbells").unwrap();
     assert!(
@@ -239,6 +239,25 @@ fn too_light_is_said_to_whom_it_is_true_for() {
     for enough in ["strong", "runner", "sore shoulder"] {
         assert_eq!(said(enough), None, "{enough}");
     }
+}
+
+/// What nothing here trains comes with the one thing that would train the most of it, and never
+/// something that loads what hurts.
+#[test]
+fn gaps_name_the_one_thing_that_fills_most() {
+    let first = |name: &str| {
+        let all = people();
+        let (_, who) = all.iter().find(|(one, _)| one.starts_with(name)).unwrap();
+        live(who, Habit::Good, 1).sessions.remove(0).1.gaps
+    };
+    let none = first("no gear");
+    let back = none.iter().find(|gap| gap.area == Area::UpperBack).unwrap();
+    assert!(back.added_by.is_some());
+    let things: BTreeSet<_> = none.iter().filter_map(|gap| gap.added_by).collect();
+    assert_eq!(things.len(), 1, "{things:?}");
+    let sore = first("sore shoulder");
+    let chest = sore.iter().find(|gap| gap.area == Area::Chest).unwrap();
+    assert_eq!(chest.added_by, None);
 }
 
 /// `cargo test -p coach-server --lib simulations::people::report -- --ignored --nocapture`.
