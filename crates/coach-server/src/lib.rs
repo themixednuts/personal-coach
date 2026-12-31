@@ -22,6 +22,7 @@ mod goals;
 mod health;
 mod ingredients;
 mod intake;
+mod key_file;
 mod library;
 mod media;
 mod money;

@@ -8,21 +8,16 @@
 //! (`.coach-data/` is ignored). Each sealed value is bound to its purpose, so an access token
 //! can't be swapped in as a refresh token.
 
-use std::{
-    fs,
-    io::Write,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
-use base64::{
-    Engine,
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
-};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chacha20poly1305::{
     XChaCha20Poly1305, XNonce,
     aead::{Aead, AeadCore, KeyInit, OsRng, Payload, rand_core::RngCore},
 };
 use sha2::{Digest, Sha256};
+
+use crate::key_file::{self, parse_key};
 
 const VERSION: &str = "v1.";
 const NONCE_BYTES: usize = 24;
@@ -147,47 +142,8 @@ impl KeySource {
                     "COACH_SECRET_KEY must be 32 bytes, as base64 or 64 hex digits.".into()
                 });
         }
-        match fs::read_to_string(&self.file) {
-            Ok(text) => parse_key(&text)
-                .map(|key| Some(Vault::from_secret(&key)))
-                .ok_or_else(|| {
-                    format!(
-                        "The key file {} must hold 32 bytes, as base64 or 64 hex digits.",
-                        self.file.display()
-                    )
-                }),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound && create => {
-                let mut key = [0u8; 32];
-                OsRng.fill_bytes(&mut key);
-                if let Some(parent) = self.file.parent().filter(|p| !p.as_os_str().is_empty()) {
-                    fs::create_dir_all(parent)
-                        .map_err(|e| format!("Couldn't create the key file: {e}"))?;
-                }
-                let mut file = fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&self.file)
-                    .map_err(|e| format!("Couldn't create the key file: {e}"))?;
-                file.write_all(format!("{}\n", STANDARD.encode(key)).as_bytes())
-                    .map_err(|e| format!("Couldn't write the key file: {e}"))?;
-                Ok(Some(Vault::from_secret(&key)))
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(format!("Couldn't read the key file: {error}")),
-        }
+        Ok(key_file::read(&self.file, create)?.map(|key| Vault::from_secret(&key)))
     }
-}
-
-fn parse_key(text: &str) -> Option<[u8; 32]> {
-    let text = text.trim();
-    let bytes = if text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit()) {
-        (0..32)
-            .map(|i| u8::from_str_radix(&text[i * 2..i * 2 + 2], 16).ok())
-            .collect::<Option<Vec<u8>>>()?
-    } else {
-        STANDARD.decode(text).ok()?
-    };
-    bytes.try_into().ok()
 }
 
 #[cfg(test)]
@@ -228,11 +184,7 @@ mod tests {
     }
 
     #[test]
-    fn keys_parse_from_hex_or_base64_and_the_file_is_made_only_when_connecting() {
-        assert_eq!(parse_key(&"ab".repeat(32)), Some([0xab; 32]));
-        assert_eq!(parse_key(&STANDARD.encode([3u8; 32])), Some([3; 32]));
-        assert_eq!(parse_key("too short"), None);
-
+    fn the_key_file_is_made_only_when_connecting() {
         let dir = std::env::temp_dir().join(format!("coach-key-{}", uuid::Uuid::new_v4()));
         let source = KeySource::file(dir.join("budget.key"));
         assert!(source.vault(false).unwrap().is_none());
@@ -251,6 +203,6 @@ mod tests {
         .err()
         .unwrap();
         assert!(!error.contains("not a key"), "errors never echo the key");
-        let _ = fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
