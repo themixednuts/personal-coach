@@ -37,7 +37,12 @@
 			() => workout
 		)
 	);
-	const bar = $derived(!workout && path !== '/train');
+	/** Today shows it itself: one that was left, or as its top card when nothing is planned before it. A rest needs its clock. */
+	const onToday = $derived(
+		path === '/' &&
+			(!!live.endedAt || (!live.stand?.rest && data.agenda?.ideas[0]?.id === 'workout' && !data.agenda.nextActionId && !data.agenda.evening?.blocks.length))
+	);
+	const bar = $derived(!workout && path !== '/train' && !onToday);
 	const lens = $derived(lensFor(path));
 	const area = $derived(lens ? tabById(lens) : undefined);
 	const subs = $derived((lens && subTabs[lens]) || []);
@@ -206,7 +211,7 @@
 				{#if dark}<Sun size={20} aria-hidden="true" />{:else}<Moon size={20} aria-hidden="true" />{/if}
 			</button>
 		</form>
-		<a class="pc-iconbtn is-filled" href="#customize" aria-label="Tab order"><SlidersHorizontal size={20} aria-hidden="true" /></a>
+		<a class="pc-iconbtn is-filled" href="/more" aria-label="Settings"><SlidersHorizontal size={20} aria-hidden="true" /></a>
 	</div>
 {/snippet}
 

@@ -30,12 +30,10 @@
 </script>
 
 <script lang="ts">
-	import { enhance, type ActionResult } from '$app/forms';
+	import { enhance } from '$app/forms';
 	import { Check } from '@lucide/svelte';
-	import { postAction, problemText } from '#lib/ui/action.js';
-	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
-	import { showToast } from '#lib/ui/toast.svelte.js';
 	import { areaMeta } from '#lib/workspaces.js';
+	import { checking } from './check.js';
 
 	/**
 	 * The day's schedule (v2 agenda): one row per block with the Now rule where the server's
@@ -74,30 +72,11 @@
 	});
 	const tone = (block: LineBlock) =>
 		block.done ? 'is-done' : block.state === 'past' ? 'is-past' : block.state === 'now' || block.state === 'next' ? 'is-soon' : '';
-	const check =
-		(block: LineBlock, done: boolean) =>
-		() =>
-			async ({ result }: { result: ActionResult }) => {
-				const fresh = await refreshQuietly('coach:agenda');
-				if (result.type !== 'success')
-					return showToast(problemText(result, fresh, done ? "Couldn't mark it done." : "Couldn't undo that."));
-				if (done)
-					showToast(`Done · ${splitTitle(block.title, block.area).title}`, {
-						label: 'Undo',
-						run: async () => {
-							// A finished career step is a new block, so the answer says which check to clear.
-							const id = String(result.data?.id ?? block.id);
-							const undone = await postAction('/?/done', { id, done: '0', time: block.start, ...(day ? { day } : {}) });
-							const back = await refreshQuietly('coach:agenda');
-							if (undone.type !== 'success') showToast(problemText(undone, back, "Couldn't undo that."));
-						}
-					});
-			};
 </script>
 
 {#snippet tick(block: LineBlock, title: string)}
 	{#if block.kind === 'block'}
-		<form class="tick" method="POST" action="/?/done" use:enhance={check(block, !block.done)}>
+		<form class="tick" method="POST" action="/?/done" use:enhance={checking({ id: block.id, start: block.start, title, day }, !block.done)}>
 			<input type="hidden" name="id" value={block.id} />
 			<input type="hidden" name="done" value={block.done ? '0' : '1'} />
 			<button class="pc-tick" class:is-on={block.done} aria-label="Mark {title} {block.done ? 'not done' : 'done'}"

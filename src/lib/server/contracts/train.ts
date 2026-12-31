@@ -533,6 +533,8 @@ export const DaySummary = Schema.Struct({
 			title: Schema.String,
 			startedAt: Schema.String,
 			pausedSec,
+			/** Working sets so far. */
+			sets: Schema.Number,
 			/** Null for one that is logged on a later day. */
 			live: Schema.NullOr(Live)
 		})

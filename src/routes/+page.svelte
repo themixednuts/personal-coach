@@ -1,18 +1,24 @@
 <script lang="ts">
+	import { enhance } from '$app/forms';
 	import { page } from '$app/state';
-	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
+	import { Check, ChevronLeft, ChevronRight } from '@lucide/svelte';
 	import { dayLabel, clockTime, weekdayName } from '#lib/dates.js';
 	import DayLine, { actionHref, dueText, splitTitle } from '#lib/schedule/DayLine.svelte';
+	import { checking } from '#lib/schedule/check.js';
 	import Due from '#lib/supplements/Due.svelte';
 	import AskCard from '#lib/ui/AskCard.svelte';
+	import { liveWorkout } from '#lib/workout/going.svelte.js';
+	import LeftCard from '#lib/workout/LeftCard.svelte';
 	import { areaMeta } from '#lib/workspaces.js';
 	import type { PageProps } from './$types.js';
 
 	/**
 	 * Today: what comes next, At a glance and the Schedule. With little planned, the server says what
 	 * else makes sense from what is stored (`ideas`). Phones show one picked item in place
-	 * of the day (`?item=`); wide screens keep the day on the left and the item on the right.
-	 * Everything comes from `/v1/schedule/day` and the shell's reads.
+	 * of the day (`?item=`); wide screens keep the day on the left and the item on the right, and
+	 * without one the day takes both sides.
+	 * Everything comes from `/v1/schedule/day` and the shell's reads. A thing is on the screen once:
+	 * what the top card shows isn't listed again under it, and a workout in progress is in the bar.
 	 */
 	let { data }: PageProps = $props();
 	const agenda = $derived(data.agenda);
@@ -32,8 +38,7 @@
 			stillOpen[0] ??
 			null
 	);
-	// Wide screens open on Up next when nothing is picked.
-	const item = $derived([...(agenda?.blocks ?? []), ...stillOpen].find((b) => b.id === picked) ?? upNext);
+	const item = $derived([...(agenda?.blocks ?? []), ...stillOpen].find((b) => b.id === picked) ?? null);
 	const meta = $derived(item ? areaMeta(item.area) : null);
 	const text = $derived(item ? splitTitle(item.title, item.area) : null);
 	const fromEvening = (id: string | undefined) => stillOpen.some((b) => b.id === id);
@@ -41,17 +46,22 @@
 	const whenOf = (block: NonNullable<typeof agenda>['blocks'][number] | null) =>
 		!block || !agenda ? '' : fromEvening(block.id) ? weekdayName(agenda.evening!.day) : dueText(block, agenda);
 	const when = $derived(whenOf(item));
-	const ideas = $derived(agenda?.ideas ?? []);
+	/** A workout that was left has its own card: when it really ended is known. */
+	const live = liveWorkout();
+	const left = $derived(data.primary.workout && live.endedAt ? { workout: data.primary.workout, endedAt: live.endedAt } : null);
+	const ideas = $derived((agenda?.ideas ?? []).filter((idea) => idea.id !== 'workout' || !left));
 	/** Under what comes next: the first idea takes that place itself when nothing is planned. */
-	const others = $derived(upNext ? ideas : ideas.slice(1));
+	const others = $derived((upNext || left ? ideas : ideas.slice(1)).filter((idea) => idea.id !== 'workout' || !data.primary.workout));
+	/** The rest of what is still open from the evening: the first one may be the top card. */
+	const alsoOpen = $derived(stillOpen.filter((block) => block.id !== upNext?.id));
+	/** The top card is all there is on the schedule. */
+	const only = $derived(agenda?.blocks.length === 1 && agenda.blocks[0].id === upNext?.id);
 	const scheduled = $derived(
-		!!agenda && !!(agenda.blocks.length || agenda.beforeBed.length || agenda.failedSources.length || data.overdueSteps)
+		!!agenda && !!((agenda.blocks.length && !only) || agenda.beforeBed.length || agenda.failedSources.length || data.overdueSteps)
 	);
 	const later = $derived(agenda?.ahead?.blocks[0] ?? null);
-	/** An open workout that comes next is right above. */
-	const glance = $derived(
-		data.glance.filter((card) => card.id !== 'workout' || !(upNext?.source === 'fitness' || (!upNext && ideas[0]?.id === 'workout')))
-	);
+	/** A workout in progress is in the bar, or right above. */
+	const glance = $derived(data.glance.filter((card) => card.id !== 'workout' || !data.primary.workout));
 
 	/** "17:30 · in 42 min"; "Overdue since 10:30" already says the time. */
 	const timed = (start: string, when: string) =>
@@ -86,9 +96,21 @@
 			{#if upNext.reason}<p class="pc-hero__sub reason">{upNext.reason}</p>{/if}
 			<div class="pc-actions">
 				{#if upNext.action}<a class="pc-btn pc-btn--sm" href={actionHref(upNext.action.href)}>{upNext.action.label}</a>{/if}
-				{#if m.href}<a class="pc-btn pc-btn--sm pc-btn--ghost" href={m.href}>Open {m.label}</a>{/if}
+				{#if upNext.kind === 'block'}
+					<form
+						method="POST"
+						action="/?/done"
+						use:enhance={checking({ id: upNext.id, start: upNext.start, title: t.title, day: fromEvening(upNext.id) ? agenda?.evening?.day : undefined }, true)}
+					>
+						<input type="hidden" name="id" value={upNext.id} />
+						<input type="hidden" name="done" value="1" />
+						<button class="pc-btn pc-btn--sm pc-btn--ghost" aria-label="Mark {t.title} done"><Check size={16} strokeWidth={2.5} aria-hidden="true" />Done</button>
+					</form>
+				{:else if m.href}<a class="pc-btn pc-btn--sm pc-btn--ghost" href={m.href}>Open {m.label}</a>{/if}
 			</div>
 		</section>
+	{:else if left}
+		<LeftCard {...left} now={live.now} top />
 	{:else if ideas.length}
 		{@const idea = ideas[0]}
 		<section class="pc-hero" aria-labelledby="up-h">
@@ -96,7 +118,9 @@
 			<h2 class="pc-hero__title" id="up-h">{idea.title}</h2>
 			<p class="pc-hero__sub">{idea.why}</p>
 			{#if idea.action}
-				<div class="pc-actions"><a class="pc-btn pc-btn--sm" href={idea.action.href}>{idea.action.label}</a></div>
+				<div class="pc-actions">
+					<a class="pc-btn pc-btn--sm" href={idea.action.href}>{idea.action.label}</a>
+				</div>
 			{/if}
 		</section>
 	{:else if agenda}
@@ -111,10 +135,16 @@
 	{/if}
 {/snippet}
 
-<div class="page today" class:picked={!!picked && !!item} class:alone={!item}>
+{#snippet week()}
+	<p class="more-links"><a href="/week">Your week</a></p>
+{/snippet}
+
+<div class="page today" class:picked={!!picked && !!item}>
 	<div class="day">
+	<div class="first">
 		{#if data.ask}<AskCard {...data.ask} />{/if}
 		{@render hero()}
+		{#if upNext && left}<LeftCard {...left} now={live.now} top={false} />{/if}
 		{#if data.due.length}<Due items={data.due} />{/if}
 
 		{#if others.length}
@@ -136,12 +166,12 @@
 			</section>
 		{/if}
 
-		{#if agenda && agenda.evening && stillOpen.length}
+		{#if agenda && agenda.evening && alsoOpen.length}
 			<section aria-labelledby="open-h">
-				<div class="pc-sh"><h2 class="pc-sh__title" id="open-h">Still open from {weekdayName(agenda.evening.day)}</h2></div>
+				<div class="pc-sh"><h2 class="pc-sh__title" id="open-h">{alsoOpen.length < stillOpen.length ? 'Also open' : 'Still open'} from {weekdayName(agenda.evening.day)}</h2></div>
 				<div class="pc-card is-flush">
 					<DayLine
-						agenda={{ ...agenda, blocks: stillOpen, hasCurrent: true, nextActionId: null, nextActionWhen: null }}
+						agenda={{ ...agenda, blocks: alsoOpen, hasCurrent: true, nextActionId: null, nextActionWhen: null }}
 						selected={picked}
 						label="Still open"
 						day={agenda.evening.day}
@@ -150,6 +180,9 @@
 			</section>
 		{/if}
 
+		{#if !scheduled && !glance.length}{@render week()}{/if}
+	</div>
+	<div class="rest">
 		{#if glance.length}
 			<section aria-labelledby="glance-h">
 				<div class="pc-sh">
@@ -181,7 +214,7 @@
 			<section aria-labelledby="line-h">
 				<div class="pc-sh">
 					<h2 class="pc-sh__title" id="line-h">Schedule</h2>
-					<span class="pc-sh__meta">{agenda.remaining} ahead</span>
+					<a href="/week">Week</a>
 				</div>
 				{#each agenda.beforeBed as due (due.id)}
 					<a class="pc-card overdue" href={due.action ? actionHref(due.action.href) : '/'}>
@@ -200,7 +233,7 @@
 						<ChevronRight size={16} aria-hidden="true" />
 					</a>
 				{/if}
-				{#if agenda.blocks.length}
+				{#if agenda.blocks.length && !only}
 					<div class="pc-card is-flush"><DayLine {agenda} selected={picked} /></div>
 				{/if}
 				{#if agenda.failedSources.length}
@@ -213,10 +246,11 @@
 				<p class="pc-empty__body">The schedule service didn't answer. Reload to try again.</p>
 			</div>
 		{/if}
-		<p class="more-links"><a href="/week">Week</a> · <a href="/more">Settings</a></p>
+		{#if !scheduled && glance.length}{@render week()}{/if}
+	</div>
 	</div>
 
-	{#if item && meta && text}
+	{#if picked && item && meta && text}
 		<article class="detail" aria-labelledby="detail-h">
 			<a class="pc-back phone-back" href="/"><ChevronLeft size={22} aria-hidden="true" />Today</a>
 			<div class="pc-head">
@@ -245,7 +279,7 @@
 </div>
 
 <style>
-	.today > .day > :first-child {
+	.first > :first-child {
 		margin-top: var(--space-2);
 	}
 	.about,
@@ -262,6 +296,21 @@
 	}
 	.glance .pc-glance {
 		height: 100%;
+	}
+	/* One or two fill the row, under each other once the words need it. From three on they scroll. */
+	@media (width < 60rem) {
+		.glance:not(:has(> :nth-child(3))) {
+			flex-wrap: wrap;
+			overflow: visible;
+		}
+		.glance:not(:has(> :nth-child(3))) > li {
+			flex: 1 1 7.5em;
+			max-width: 100%;
+		}
+		.glance:not(:has(> :nth-child(3))) .pc-glance {
+			width: auto;
+			overflow-wrap: break-word;
+		}
 	}
 	.is-word {
 		font-size: 18px;
@@ -330,19 +379,26 @@
 	}
 	@media (min-width: 60rem) {
 		.today {
-			display: grid;
-			grid-template-columns: minmax(320px, 352px) minmax(0, 1fr);
-			gap: 0 var(--space-6);
 			max-width: none;
 			padding-right: 0;
 		}
-		/* Nothing to open beside it. */
-		.today.alone {
-			grid-template-columns: minmax(0, 40rem);
+		.today.picked {
+			display: grid;
+			grid-template-columns: minmax(320px, 352px) minmax(0, 1fr);
+			gap: 0 var(--space-6);
 		}
-		.day,
 		.picked .day {
 			display: block;
+		}
+		.today:not(.picked) .day {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+			align-items: start;
+			gap: 0 var(--space-6);
+			max-width: 68rem;
+		}
+		.today:not(.picked) .rest > section:first-child > .pc-sh {
+			margin-top: 0;
 		}
 		.shelf-nav {
 			display: none;

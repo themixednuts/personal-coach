@@ -9,7 +9,7 @@ import { cueText } from '#lib/cues/templates.js';
 import { postAction } from '#lib/ui/action.js';
 import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 import { showToast } from '#lib/ui/toast.svelte.js';
-import { standAt, type Clock } from './live.js';
+import { endOf, standAt, type Clock } from './live.js';
 import LiveCard from './LiveCard.svelte';
 
 export type Going = Clock & { id: string; title: string };
@@ -27,6 +27,8 @@ export class LiveWorkout {
 	#ticked = $state<number | null>(null);
 	now = $derived.by(() => this.#ticked ?? this.#source().now);
 	stand = $derived(this.workout && standAt(this.workout, this.now));
+	/** It was left, and this is when it really ended. */
+	endedAt = $derived(endOf(this.workout, this.stand));
 	/** This browser can keep it on top of other windows. */
 	canPin = $state(false);
 	#pinned = $state.raw<Window | null>(null);

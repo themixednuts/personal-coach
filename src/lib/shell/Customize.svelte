@@ -39,8 +39,6 @@
 			{/each}
 		</form>
 	</section>
-
-	<a class="pc-btn pc-btn--lg settings" href="/more">All settings</a>
 </Sheet>
 
 <style>
@@ -49,8 +47,5 @@
 	}
 	.pc-iconbtn:disabled {
 		opacity: 0.3;
-	}
-	.settings {
-		margin-top: var(--space-2);
 	}
 </style>

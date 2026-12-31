@@ -29,6 +29,10 @@ export function standAt({ startedAt, pausedSec, live }: Clock, now: number) {
 }
 export type Stand = ReturnType<typeof standAt>;
 
+/** When one that was left really ended: with its last set. Null when it may go on, or has none. */
+export const endOf = (clock: Pick<Clock, 'live'> | null, stand: Stand | null) =>
+	stand?.pause?.left ? (clock?.live?.lastSetAt ?? null) : null;
+
 /** "4:05", "1:02:09". */
 export function timer(seconds: number) {
 	const two = (n: number) => String(n).padStart(2, '0');

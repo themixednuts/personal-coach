@@ -1434,6 +1434,8 @@ struct Active {
     title: String,
     started_at: String,
     paused_sec: i64,
+    /// Working sets so far.
+    sets: usize,
     /// Missing for one logged on a later day.
     live: Option<Live>,
 }
@@ -1448,6 +1450,7 @@ fn running_now(tx: &Tx<'_>, s: Schema) -> DbResult<Option<Active>> {
     Ok(Some(Active {
         started_at: clock::placed(&open.row.started_at, zone),
         paused_sec: running::paused_sec(&open.row, &open.pauses),
+        sets: working(&open.sets),
         live,
         id: open.row.id,
         title: open.row.title,

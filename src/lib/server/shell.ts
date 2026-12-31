@@ -7,7 +7,7 @@
  */
 import type { RequestEvent } from '@sveltejs/kit';
 import { Duration, Effect } from 'effect';
-import { dayName, plusDays } from '#lib/dates.js';
+import { dayName, isoDay, plusDays } from '#lib/dates.js';
 import { workoutsNow } from '#lib/fitness/today.js';
 import { workoutTimes } from '#lib/fitness/when.js';
 import { billsText, billsThrough, type BillsNow } from '#lib/money/bills.js';
@@ -172,7 +172,8 @@ function readGlance(input: {
 			]
 				.filter(Boolean)
 				.join(' · '),
-			href: '/train/body',
+			// Not weighed today: a tap goes on to typing it, with the trend behind it.
+			href: isoDay(latest.measuredAt) === today() ? '/train/body' : '/train/body#weigh',
 			known: true
 		});
 	else if (!weights)
@@ -191,7 +192,7 @@ function readGlance(input: {
 		cards.push({
 			id: 'workout',
 			label: 'Workout',
-			value: fitness.active.live?.pause ? 'Paused' : 'Live',
+			value: !fitness.active.live ? 'Open' : fitness.active.live.pause ? 'Paused' : 'Live',
 			note: fitness.active.title,
 			href: '/train/workout',
 			hot: true,
@@ -282,11 +283,13 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 	);
 
 	const status: Partial<Record<TabId, RailStatus>> = {};
-	if (agenda) status.today = { text: `${agenda.remaining} ahead` };
+	if (agenda?.remaining) status.today = { text: `${agenda.remaining} ahead` };
 
 	const done = fitness && workoutsNow(fitness, !!agenda?.evening);
 	if (fitness?.active)
-		status.train = { text: fitness.active.live?.pause ? 'paused' : 'live', hot: true };
+		status.train = !fitness.active.live
+			? { text: 'open' }
+			: { text: fitness.active.live.pause ? 'paused' : 'live', hot: true };
 	else if (done?.finished.length)
 		status.train = {
 			text: `done · ${done.sets} ${done.sets === 1 ? 'set' : 'sets'}`
@@ -322,14 +325,16 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 					(a.nextStep?.time ?? '99').localeCompare(b.nextStep?.time ?? '99')
 			)[0];
 		if (next?.nextStep) nextStep = { leadId: next.id, ...next.nextStep };
-		const due = career.counts.dueToday + career.counts.overdue;
-		// A time on its own reads as today's, so an overdue step says that it is.
-		if (career.counts.overdue)
-			status.career = { text: `${career.counts.overdue} overdue`, hot: true, badge: due };
-		else if (next?.dueInDays === 0 && next.nextStep?.time)
-			status.career = { text: next.nextStep.time, hot: true, badge: due };
-		else if (career.counts.dueToday)
-			status.career = { text: `${career.counts.dueToday} today`, badge: due };
+		const today = career.counts.dueToday;
+		const timed = career.stages
+			.flatMap((s) => s.leads)
+			.flatMap((l) => (l.dueInDays === 0 && l.nextStep?.time ? [l.nextStep.time] : []))
+			.sort()[0];
+		// The badge is on every screen, so it counts what is for today. Older ones wait in Career.
+		if (timed) status.career = { text: timed, hot: true, badge: today };
+		else if (today) status.career = { text: `${today} today`, badge: today };
+		else if (career.counts.overdue)
+			status.career = { text: `${career.counts.overdue} from earlier` };
 		else status.career = { text: career.counts.active ? `${career.counts.active} open` : 'clear' };
 	}
 

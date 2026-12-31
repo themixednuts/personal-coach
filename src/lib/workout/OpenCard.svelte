@@ -1,12 +1,10 @@
 <script lang="ts">
 	import { Check, Dumbbell } from '@lucide/svelte';
-	import { enhance, type SubmitFunction } from '$app/forms';
-	import { goto } from '$app/navigation';
+	import { enhance } from '$app/forms';
 	import { clockTime, dayLabel, isoDay } from '#lib/dates.js';
-	import { once } from '#lib/ui/action.js';
-	import { showToast } from '#lib/ui/toast.svelte.js';
+	import { toWorkout } from './back.js';
 	import { liveWorkout } from './going.svelte.js';
-	import { momentText, pauseReason, standAt, timer, type Clock } from './live.js';
+	import { endOf, momentText, pauseReason, standAt, timer, type Clock } from './live.js';
 
 	/**
 	 * The workout that is open, where the next one stands otherwise: how far it is, how it stands,
@@ -21,7 +19,7 @@
 	const same = $derived(live.workout?.id === open.id);
 	const at = $derived(same ? live.now : now);
 	const stand = $derived((same && live.stand) || standAt(open, at));
-	const endedAt = $derived(stand.pause?.left ? ((same ? live.workout : open)?.live?.lastSetAt ?? null) : null);
+	const endedAt = $derived(endOf(same ? live.workout : open, stand));
 	const href = $derived(`/train/workout?session=${open.id}`);
 
 	/** The card already says its day. */
@@ -30,15 +28,6 @@
 	const state = $derived(open.loggedAt ? 'Open' : stand.pause ? 'Paused' : stand.rest ? 'Resting' : 'In progress');
 	const done = $derived(open.moves.reduce((sum, move) => sum + Math.min(move.done, move.sets), 0));
 	const sets = $derived(open.moves.reduce((sum, move) => sum + move.sets, 0));
-
-	/** Both lead to the workout: finished, or going on. */
-	const toWorkout: SubmitFunction =
-		() =>
-		async ({ result, update }) => {
-			if (result.type === 'success') return goto(href, { invalidateAll: true });
-			if (result.type !== 'failure') return update();
-			showToast(String(result.data?.message ?? "Couldn't change the workout. Try again."));
-		};
 </script>
 
 <section class="pc-card" aria-labelledby="open-h">
@@ -64,20 +53,20 @@
 	</dl>
 	<div class="buttons">
 		{#if endedAt}
-			<form method="POST" action="/train/workout?/finish&session={open.id}" use:enhance={once(toWorkout)}>
+			<form method="POST" action="/train/workout?/finish&session={open.id}" use:enhance={toWorkout(open.id)}>
 				<input type="hidden" name="workoutSessionId" value={open.id} />
 				<button class="pc-btn pc-btn--lg pc-btn--primary">Finish as of {moment(endedAt)}</button>
 			</form>
 		{/if}
 		{#if stand.rest}
-			<form method="POST" action="/train/workout?/clock&session={open.id}" use:enhance={once(toWorkout)}>
+			<form method="POST" action="/train/workout?/clock&session={open.id}" use:enhance={toWorkout(open.id)}>
 				<input type="hidden" name="workoutSessionId" value={open.id} />
 				<input type="hidden" name="change" value="ready" />
 				<button class="pc-btn pc-btn--lg pc-btn--primary">Ready</button>
 			</form>
 		{/if}
 		{#if stand.pause}
-			<form method="POST" action="/train/workout?/clock&session={open.id}" use:enhance={once(toWorkout)}>
+			<form method="POST" action="/train/workout?/clock&session={open.id}" use:enhance={toWorkout(open.id)}>
 				<input type="hidden" name="workoutSessionId" value={open.id} />
 				<input type="hidden" name="change" value="goOn" />
 				<button class="pc-btn pc-btn--lg" class:pc-btn--primary={!endedAt} class:is-soft={endedAt}>Resume workout</button>

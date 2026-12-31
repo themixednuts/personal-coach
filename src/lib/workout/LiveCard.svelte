@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { PictureInPicture2 } from '@lucide/svelte';
+	import { dayLabel } from '#lib/dates.js';
 	import { restLabel } from '#lib/fitness/labels.js';
 	import { sendOnce } from '#lib/ui/action.js';
 	import type { LiveWorkout } from './going.svelte.js';
@@ -16,10 +17,13 @@
 	const href = $derived(`/train/workout?session=${workout?.id}`);
 
 	const next = $derived(workout?.live?.next ?? null);
-	const what = $derived([nextText(next), next?.superset ? next.names.join(' + ') : ''].filter(Boolean).join(' · '));
+	/** One logged for an earlier day goes on nowhere: it has no clock and no next set to name. */
+	const later = $derived(!!workout && !workout.live);
+	const what = $derived(later ? workout!.title : [nextText(next), next?.superset ? next.names.join(' + ') : ''].filter(Boolean).join(' · '));
 	const over = $derived(!!stand?.rest && stand.rest.passed >= stand.rest.seconds);
 	const how = $derived.by(() => {
 		if (!stand || !workout) return '';
+		if (later) return `For ${dayLabel(workout.startedAt)}, not finished yet`;
 		if (stand.pause) return `Paused at ${momentText(stand.pause.at, live.now)}`;
 		if (stand.rest) return over ? `Past the suggested ${restLabel(stand.rest.seconds)}` : `Rest about ${restLabel(stand.rest.seconds)}`;
 		return workout.title;
@@ -45,9 +49,9 @@
 {#if workout && stand}
 	<section class="live" class:pinned class:over aria-label="Workout in progress">
 		<a {href} onclick={open}>
-			<span class="time pc-num" class:still={stand.pause}
+			{#if !later}<span class="time pc-num" class:still={stand.pause}
 				><span class="pc-sr">{stand.rest ? 'Rest' : 'Elapsed'}</span> {timer(stand.rest ? stand.rest.passed : stand.elapsed)}</span
-			>
+			>{/if}
 			<span class="text"><b>{what}</b><small>{how}</small></span>
 		</a>
 		{#if button}
@@ -57,7 +61,7 @@
 				<button class="do">{button.label}</button>
 			</form>
 		{/if}
-		{#if live.canPin && !pinned && !live.pinned}
+		{#if live.canPin && !later && !pinned && !live.pinned}
 			<button class="pin" type="button" aria-label="Keep on top" title="Keep on top of other windows" onclick={() => live.pin()}
 				><PictureInPicture2 size={18} aria-hidden="true" /></button
 			>
