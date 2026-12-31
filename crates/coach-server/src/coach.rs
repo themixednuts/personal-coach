@@ -21,7 +21,7 @@ use coach_core::{
     exercises::{Exercise, Force},
     plan::Units,
     recipe_nutrition,
-    suggest::{compact_key, match_key},
+    suggest::{folded_key, match_key},
     supplements::Kind,
     units::Quantity,
 };
@@ -115,7 +115,7 @@ impl FoodResolver for StoredFoods<'_, '_> {
             .from(self.s.canonical_ingredient)
             .r#where(eq(
                 self.s.canonical_ingredient.compact_key,
-                compact_key(&key),
+                folded_key(&key),
             ))
             .get()
             .ok()??;

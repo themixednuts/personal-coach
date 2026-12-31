@@ -26,6 +26,7 @@ use serde::Serialize;
 
 use crate::{
     diet::Avoided,
+    foods,
     ingredient_line::{self, IngredientUsage},
     kitchen::{self, COUNT_UNIT, Stock, norm_unit},
     recipe_identity::{ingredient_name_key, without_descriptors},
@@ -74,11 +75,15 @@ pub fn normalize_pantry_staples(entries: &[String]) -> Result<Vec<String>, &'sta
     Ok(out)
 }
 
-/// Space-folded comparison key so compound spelling variants ("egg plant" vs "eggplant",
-/// "bread crumb" vs "breadcrumb", "chick pea" vs "chickpea") match identically while keeping
-/// the readable spaced `match_key` on `LineFact.key`.
-pub fn compact_key(key: &str) -> String {
+/// A key without spaces, so compound spellings ("egg plant" and "eggplant") are one.
+pub fn folded_key(key: &str) -> String {
     key.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+/// What foods are compared by: the folded key, and one for all names of the same food
+/// ("aubergine" is "eggplant"). `LineFact.key` keeps the readable `match_key`.
+pub fn compact_key(key: &str) -> String {
+    foods::goes_by(folded_key(key))
 }
 
 /// A compact key without the words for a cut, so thighs on the shelf are the recipe's "bone-in,
@@ -151,7 +156,14 @@ pub fn match_key(name: &str, brand: Option<&str>) -> Option<String> {
         .split_whitespace()
         .filter(|token| !brand_tokens.contains(token))
         .collect();
-    (!kept.is_empty()).then(|| without_descriptors(&kept.join(" ")))
+    let kept = kept.join(" ");
+    (!kept.is_empty()).then(|| {
+        if foods::is_name(&kept) {
+            kept
+        } else {
+            without_descriptors(&kept)
+        }
+    })
 }
 
 /// Pantry stock by food (`any_cut`).

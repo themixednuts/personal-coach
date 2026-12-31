@@ -1,0 +1,428 @@
+garlic|garlic bulb,garlic clove|pickled garlic,wild garlic leaf|veg|Garlic, raw|3-60|
+onion|yellow onion,white onion,brown onion,spanish onion||veg|Onions, raw||
+red onion|||veg|Onions, raw||
+scallion|spring onion,green onion,salad onion|pickled scallion head|veg|Onions, spring or scallions (includes tops and bulb), raw||
+shallot|challot||veg|Shallots, raw|10-40|
+leek|||veg|Leeks, (bulb and lower leaf-portion), raw|80-200|
+chive|||herb|Chives, raw||
+carrot||baby carrot|veg|Carrots, raw||
+celery|||veg|Celery, raw|35-450|
+celeriac|||veg|Celeriac, raw|400-900|
+potato|floury potato,russet potato,red potato,white potato,maris piper potato,king edward potato,waxy potato||veg|Potatoes, flesh and skin, raw;Potatoes, russet, flesh and skin, raw (Includes foods for USDA's Food Distribution Program)||
+new potato|baby new potato,jersey royal potato,charlotte potato,baby potato||veg|Potatoes, red, flesh and skin, raw|30-80|
+sweet potato|||veg|Sweet potato, raw, unprepared (Includes foods for USDA's Food Distribution Program)|130-300|
+tomato|vine tomato,beef tomato,beefsteak tomato||veg|Tomatoes, red, ripe, raw, year round average|80-190|
+cherry tomato|grape tomato,baby plum tomato||veg|Tomatoes, red, ripe, raw, year round average|10-20|
+plum tomato|roma tomato||veg|Tomatoes, red, ripe, raw, year round average|50-90|
+canned tomato|tinned tomato,canned diced tomato,canned chopped tomato,tinned chopped tomato||veg|Tomatoes, red, ripe, canned, packed in tomato juice, no salt added||
+crushed tomato|||veg|Tomatoes, crushed, canned||
+tomato puree|passata,strained tomato||veg|Tomato products, canned, puree, without salt added;Tomato products, canned, paste, without salt added (Includes foods for USDA's Food Distribution Program)||
+tomato paste|||veg|Tomato products, canned, paste, without salt added (Includes foods for USDA's Food Distribution Program)||
+tomato sauce|||veg|Tomato products, canned, sauce||
+sun dried tomato|||veg|Tomatoes, sun-dried|2-8|
+bell pepper|pepper bell,sweet pepper,mixed pepper||veg|Peppers, sweet, red, raw;Peppers, sweet, green, raw|110-200|
+red bell pepper|red pepper,sweet red pepper||veg|Peppers, sweet, red, raw|110-200|
+green bell pepper|green pepper||veg|Peppers, sweet, green, raw|110-200|
+yellow bell pepper|yellow pepper,orange pepper||veg|Peppers, sweet, yellow, raw|110-200|
+romano pepper||cubanelle pepper|veg|Peppers, sweet, red, raw|80-160|
+roasted red pepper|roasted pepper,roasted red bell pepper|sweet peppadew pepper|veg|Peppers, sweet, red, canned, solids and liquids|30-120|
+padron pepper|||veg|Peppers, sweet, green, raw|5-20|
+chili pepper|chilli,chili,chile,green chilli,green chili,red chilli,red chili,chilli pepper,hot pepper|scotch bonnet,bird eye chilli,birds eye chilli,thai chili,habanero,habanero pepper,banana pepper,serrano pepper|veg|Peppers, hot chili, red, raw;Peppers, hot chili, green, raw|2-45|
+jalapeno|jalapeno pepper||veg|Peppers, jalapeno, raw|10-25|
+dried chili|dried chilli,dried red chilli|ancho chilli,dried ancho chili|spice|Peppers, ancho, dried;Peppers, pasilla, dried|0.5-20|
+eggplant|egg plant,aubergine,baby aubergine||veg|Eggplant, raw|80-600|
+zucchini|courgette,summer squash||veg|Squash, summer, zucchini, includes skin, raw||
+butternut squash|squash|zapallo squash|veg|Squash, winter, butternut, raw|600-1500|
+pumpkin|||veg|Pumpkin, raw|1500-5000|0.6-0.85
+pumpkin puree|canned pumpkin||veg|Pumpkin, canned, without salt||
+cucumber|||veg|Cucumber, with peel, raw||
+broccoli||purple sprouting broccoli|veg|Broccoli, raw|300-600|
+chinese broccoli|||veg|Broccoli, chinese, raw||
+cauliflower||cauliflower rice,riced cauliflower|veg|Cauliflower, raw|500-900|
+cabbage|white cabbage,green cabbage,cabbage leaf|hispi cabbage|veg|Cabbage, raw|600-1300|
+red cabbage|||veg|Cabbage, red, raw|600-1200|
+savoy cabbage|||veg|Cabbage, savoy, raw|600-1300|
+napa cabbage|chinese cabbage,chinese leaf||veg|Cabbage, chinese (pe-tsai), raw|700-1500|
+bok choy|pak choi,bok choi,baby pak koi,pak choy||veg|Cabbage, chinese (pak-choi), raw|100-900|
+sauerkraut|white sauerkraut||veg|Sauerkraut, canned, solids and liquids||
+kale|||veg|Kale, raw|120-300|
+spinach|baby spinach||veg|Spinach, raw|150-350|
+arugula|rocket||veg|Arugula, raw||
+lettuce|iceberg lettuce,lettuce leaf|salad green,lettuce mix,bibb lettuce,little gem lettuce,baby lettuce leaf,romaine lettuce|veg|Lettuce, iceberg (includes crisphead types), raw;Lettuce, cos or romaine, raw|100-800|
+mushroom|chestnut mushroom,button mushroom,white mushroom,cremini mushroom|wild mushroom,portobello mushroom|veg|Mushrooms, white, raw;Mushrooms, brown, italian, or crimini, raw||
+shiitake mushroom|||veg|Mushrooms, shiitake, raw||
+oyster mushroom|||veg|Mushrooms, oyster, raw||
+wood ear mushroom|||veg|Fungi, Cloud ears, dried||
+green bean|string bean,haricot vert|runner bean,chinese long bean|veg|Beans, snap, green, raw||
+pea|green pea,garden pea,petit pois,frozen pea||veg|Peas, green, frozen, unprepared (Includes foods for USDA's Food Distribution Program);Peas, green, raw||
+snow pea|mangetout|sugar snap pea|veg|Peas, edible-podded, raw|2-5|
+corn|sweetcorn,sweet corn,corn kernel,whole kernel corn,corn on cob,corn cob||veg|Corn, sweet, yellow, raw|80-160|
+creamed corn|||veg|Corn, sweet, yellow, canned, cream style, regular pack||
+bean sprout|mung bean sprout,beansprout||veg|Mung beans, mature seeds, sprouted, raw||
+asparagus|white asparagus||veg|Asparagus, raw|12-24|
+fennel|fennel bulb||veg|Fennel, bulb, raw|180-350|
+beet|beetroot,cooked beetroot||veg|Beets, raw|70-160|
+turnip|||veg|Turnips, raw|90-200|
+rutabaga|swede||veg|Rutabagas, raw||
+parsnip|||veg|Parsnips, raw|60-200|
+radish|||veg|Radishes, raw|5-15|
+daikon|daikon radish,mooli||veg|Radishes, oriental, raw||
+okra|||veg|Okra, raw|8-16|
+artichoke|||veg|Artichokes, (globe or french), raw||
+sunchoke|jerusalem artichoke||veg|Jerusalem-artichokes, raw||
+avocado|||fruit|Avocados, raw, all commercial varieties|136-201|
+cassava|yuca,yucca,raw yucca,cassaba||veg|Cassava, raw|300-800|
+taro|yautia,malanga||veg|Yautia (tannier), raw;Taro, raw||
+yam|white yam||veg|Yam, raw||
+plantain|fried banana||fruit|Plantains, yellow, raw||
+water chestnut|||veg|Waterchestnuts, chinese, canned, solids and liquids||
+bamboo shoot|||veg|Bamboo shoots, canned, drained solids||
+stir fry vegetable|vegetable,raw vegetable,roasted vegetable,mixed vegetable||veg|Vegetables, mixed, frozen, unprepared;Broccoli, raw||
+morning glory|water spinach||veg|Spinach, raw||
+grape leaf|vine leaf|pickled grape leaf|veg|Grape leaves, raw|2-6|
+seaweed|nori||veg|Seaweed, laver, raw|2-4|
+parsley|||herb|Parsley, fresh|20-60|
+cilantro|coriander,coriander leaf,cilantro leaf,fresh coriander||herb|Coriander (cilantro) leaves, raw|20-60|
+basil|basil leaf||herb|Basil, fresh|0.3-40|
+mint|hot mint,mint leaf||herb|Spearmint, fresh|0.2-40|
+dill|||herb|Dill weed, fresh|10-40|
+thyme|sprig thyme||herb|Thyme, fresh|0.5-20|
+rosemary|||herb|Rosemary, fresh|1-20|
+sage|||herb|Spices, sage, ground|0.3-10|
+tarragon|tarragon leaf||herb|Spices, tarragon, dried|0.3-10|
+oregano|||herb|Spices, oregano, dried|0.3-10|
+marjoram|||herb|Spices, marjoram, dried|0.3-10|
+savory|summer savoury,dried leaf summer savoury||herb|Spices, savory, ground|0.3-10|
+lemongrass|lemongrass stalk,lemon grass||herb|Lemon grass (citronella), raw|10-40|
+lime leaf|makrut lime leaf,kaffir lime leaf||herb|Spices, bay leaf|0.1-1|
+bay leaf|bay leave||spice|Spices, bay leaf|0.1-1|
+bouquet garni|||herb|Parsley, fresh|5-20|
+galangal|galangal paste||herb|Ginger root, raw|10-60|
+ginger|fresh ginger,ginger root,ginger paste,root ginger|ginger garlic paste|veg|Ginger root, raw|5-60|
+fenugreek|||spice|Spices, fenugreek seed||
+dried basil|||spice|Spices, basil, dried||
+dried mint|||spice|Spearmint, dried||
+dried dill|||spice|Spices, dill weed, dried||
+dried oregano|||spice|Spices, oregano, dried||
+dried thyme|||spice|Spices, thyme, dried||
+black pepper|ground black pepper,peppercorn,whole black peppercorn,pepper|kampot pepper,sichuan pepper,szechuan peppercorn|spice|Spices, pepper, black|0.05-5|
+white pepper|||spice|Spices, pepper, white|0.05-5|
+salt||salt and pepper,salt and black pepper,salt and ground black pepper,salt and ground pepper,sea salt,kosher salt,celery salt,onion salt,garlic salt,coarse salt|salt|Salt, table||
+paprika|sweet paprika|smoked paprika,sweet smoked paprika,hot smoked paprika,smoky paprika|spice|Spices, paprika||
+cayenne pepper|cayenne||spice|Spices, pepper, red or cayenne||
+red pepper flake|chilli flake,chili flake,red chilli flake|pul biber,aleppo pepper|spice|Spices, pepper, red or cayenne||
+chili powder|chilli powder,hot chilli powder,red chilli powder||spice|Spices, chili powder||
+cumin|ground cumin|cumin seed|spice|Spices, cumin seed||
+ground coriander|coriander powder|coriander seed|spice|Spices, coriander seed||
+turmeric|ground turmeric,turmeric powder||spice|Spices, turmeric, ground||
+cinnamon|ground cinnamon|cinnamon stick|spice|Spices, cinnamon, ground|1-6|
+nutmeg|ground nutmeg||spice|Spices, nutmeg, ground|1-7|
+allspice|ground allspice|allspice berry|spice|Spices, allspice, ground|0.05-0.2|
+clove|ground clove||spice|Spices, cloves, ground|0.05-0.2|
+cardamom|ground cardomom,ground cardamom|cardamom pod|spice|Spices, cardamom|0.1-0.5|
+star anise|||spice|Spices, anise seed|1-3|
+fennel seed|||spice|Spices, fennel seed||
+caraway seed|caraway||spice|Spices, caraway seed||
+mustard seed|||spice|Spices, mustard seed, ground||
+mustard powder|ground mustard,english mustard powder||spice|Spices, mustard seed, ground||
+saffron|||spice|Spices, saffron|0.01-1|
+ground ginger|||spice|Spices, ginger, ground||
+garlic powder|garlic granule||spice|Spices, garlic powder||
+onion powder|ground onion||spice|Spices, onion powder||
+curry powder||jamaican curry powder,madras curry powder|spice|Spices, curry powder||
+garam masala||biryani masala,kabse spice,ras el hanout,five spice powder,chinese five spice powder,allspice mix|spice|Spices, curry powder;Spices, coriander seed||
+seasoning||all purpose seasoning,cajun,cajun seasoning,jerk,italian seasoning,fajita seasoning,taco seasoning,harissa spice|spice|Spices, poultry seasoning;Spices, chili powder||
+juniper berry|||spice|Spices, coriander seed|0.05-0.3|
+sumac|||spice|Spices, paprika||
+annatto|ground annatto|achiote paste|spice|Spices, paprika||
+poppy seed|khus khus||spice|Spices, poppy seed||
+tamarind paste|tamarind,tamarind pulp|tamarind ball|sauce|Tamarinds, raw||
+beef|stewing beef,stew beef,beef chuck,chuck roast,lean beef,beef stew meat,braising steak|veal,veal shank,beef shin,mixed beef cut,feather blade beef,hind shank,beef cutlet|beef|Beef, chuck for stew, separable lean and fat, all grades, raw;Beef, chuck, under blade pot roast or steak, boneless, separable lean and fat, trimmed to 0" fat, all grades, raw|100-250|0.85-1
+ground beef|beef mince,minced beef,lean minced beef,lean minced steak,lean ground beef,minced steak||beef|Beef, ground, 80% lean meat / 20% fat, raw;Beef, ground, 90% lean meat / 10% fat, raw||
+beef steak|steak,sirloin steak,lean steak,sirloin steak tip,rump steak,beef sirloin|fillet steak,beef fillet,beef tenderloin|beef|Beef, top sirloin, steak, separable lean only, trimmed to 1/8" fat, all grades, raw;Beef, top sirloin, steak, separable lean and fat, trimmed to 1/8" fat, all grades, raw|150-300|
+flank steak|beef flank steak|skirt steak,skirty steak|beef|Beef, flank, steak, separable lean and fat, trimmed to 0" fat, all grades, raw|400-900|
+beef brisket|brisket||beef|Beef, brisket, whole, separable lean and fat, trimmed to 1/8" fat, all grades, raw|900-2500|
+oxtail|||beef|Beef, chuck, short ribs, boneless, separable lean and fat, trimmed to 0" fat, all grades, raw||0.45-0.65
+corned beef|||beef|Beef, cured, corned beef, canned||
+beef kidney|ox kidney||beef|Beef, variety meats and by-products, kidneys, raw||
+lamb|lamb shoulder,diced lamb,stewing lamb|lamb leg,leg lamb,goat meat,goat,lamb neck|lamb|Lamb, New Zealand, imported, frozen, leg, whole (shank and sirloin), separable lean and fat, trimmed to 1/8" fat, raw;Lamb, Australian, imported, fresh, shoulder, whole (arm and blade), separable lean and fat, trimmed to 1/8" fat, raw|1200-2500|0.75-1
+ground lamb|lamb mince,minced lamb||lamb|Lamb, ground, raw||
+lamb chop|lamb loin chop||lamb|Lamb, Australian, imported, fresh, loin, separable lean and fat, trimmed to 1/8" fat, raw|80-150|0.65-0.85
+lamb shank|||lamb|Lamb, Australian, imported, fresh, foreshank, separable lean and fat, trimmed to 1/8" fat, raw|300-500|0.6-0.75
+lamb kidney|||lamb|Lamb, variety meats and by-products, kidneys, raw|60-120|
+pork|pork shoulder,pork shoulder steak,diced pork,pork butt|pork leg|pork|Pork, fresh, shoulder, whole, separable lean and fat, raw;Pork, fresh, leg (ham), whole, separable lean and fat, raw|100-250|
+ground pork|pork mince,minced pork||pork|Pork, fresh, ground, raw||
+pork chop|pork loin chop||pork|Pork, fresh, loin, center loin (chops), bone-in, separable lean and fat, raw|150-250|0.75-1
+pork tenderloin|pork fillet|pork loin|pork|Pork, fresh, loin, tenderloin, separable lean only, raw|350-600|
+pork belly|pork belly slice||pork|Pork, fresh, belly, raw|60-150|
+pork rib|pork back rib,spare rib,pork spare rib||pork|Pork, fresh, spareribs, separable lean and fat, raw|500-1100|0.6-0.75
+bacon|streaky bacon,bacon lardon,lardon,back bacon|pancetta|pork|Pork, cured, bacon, unprepared|15-40|
+ham|deli ham,cooked ham|smoked ham,turkey ham|pork|Ham, sliced, regular (approximately 11% fat);Ham, sliced, pre-packaged, deli meat (96%fat free, water added)|20-40|
+prosciutto|parma ham|serrano ham,jamon iberico,jamon serrano|pork|Ham, sliced, regular (approximately 11% fat);Pork, cured, ham, whole, separable lean only, unheated|10-25|
+sausage|pork sausage|german sausage,sour pork sausage,italian fennel sausage,italian sausage|pork|Sausage, Italian, pork, mild, raw;Pork sausage, link/patty, unprepared|50-110|
+kielbasa|smoked sausage,kabano sausage,polish kabano||pork|Kielbasa, fully cooked, unheated|25-90|
+chorizo|||pork|Sausage, pork, chorizo, link or ground, raw|50-110|
+black pudding|morcilla,blood sausage||pork|Blood sausage|50-150|
+pig foot|pig trotter,pork knuckle||pork|Pork, fresh, variety meats and by-products, feet, raw|300-900|0.4-0.65
+chicken|whole chicken||chicken|Chicken, broilers or fryers, meat and skin, raw|1100-1900|0.62-0.75
+chicken breast|chicken breast fillet||chicken|Chicken, broiler or fryers, breast, skinless, boneless, meat only, raw|150-280|
+chicken thigh|||chicken|Chicken, broilers or fryers, thigh, meat and skin, raw;Chicken, broilers or fryers, dark meat, thigh, meat only, raw|80-190|0.75-1
+chicken leg||chicken drumstick|chicken|Chicken, broilers or fryers, leg, meat and skin, raw;Chicken, broilers or fryers, drumstick, meat and skin, raw|90-260|0.65-0.75
+chicken wing|||chicken|Chicken, broilers or fryers, wing, meat and skin, raw|50-110|0.5-0.65
+ground chicken|chicken mince||chicken|Chicken, ground, raw||
+chicken liver|||chicken|Chicken, liver, all classes, raw||
+turkey||turkey breast|turkey|Turkey, whole, breast, meat only, raw;Turkey, whole, meat and skin, raw||
+ground turkey|turkey mince||turkey|Turkey, Ground, raw||
+duck||duck leg,duck breast|turkey|Duck, domesticated, meat and skin, raw;Duck, domesticated, meat only, raw|150-350|0.6-0.75
+meat|minced meat|doner meat|meat|Lamb, ground, raw;Beef, ground, 90% lean meat / 10% fat, raw||
+salmon|salmon fillet||fish|Fish, salmon, Atlantic, farmed, raw;Fish, salmon, Atlantic, wild, raw|110-200|0.9-1
+smoked salmon||hot smoked flaked salmon|fish|Fish, salmon, chinook, smoked|20-40|
+cod||cod fillet,tilapia fillet,walleye,walleye fillet,trout fillet,white fish fillet,fish fillet,haddock,hake,monkfish,barramundi,sea bass fillet,sea bass,red snapper,pollock,tilapia,fish|fish|Fish, cod, Atlantic, raw;Fish, snapper, mixed species, raw|110-250|0.8-1
+smoked haddock|||fish|Fish, haddock, smoked|110-250|
+salt cod|codfish,codfish bulljaw,saltfish,salted cod||fish|Fish, cod, Atlantic, dried and salted|200-600|
+tuna|canned tuna||fish|Fish, tuna, light, canned in water, drained solids;Fish, tuna, fresh, yellowfin, raw||
+mackerel|||fish|Fish, mackerel, Atlantic, raw|110-250|0.55-1
+sardine|pilchard||fish|Fish, sardine, Atlantic, canned in oil, drained solids with bone|12-100|0.8-1
+herring|||fish|Fish, herring, Atlantic, raw|100-190|0.6-1
+trout|rainbow trout||fish|Fish, trout, rainbow, farmed, raw|100-350|0.55-1
+anchovy|anchovy fillet||fish|Fish, anchovy, european, canned in oil, drained solids|3-5|
+prahok||fermented fish|fish|Fish, anchovy, european, canned in oil, drained solids||
+shrimp|prawn,king prawn,raw king prawn,tiger prawn,raw tiger prawn,raw frozen prawn,jumbo shrimp||shellfish|Crustaceans, shrimp, raw|8-40|0.6-1
+dried shrimp||shrimp paste|shellfish|Crustaceans, shrimp, cooked||
+crab|crab meat,crab meay,crabmeat||shellfish|Crustaceans, crab, blue, raw|200-800|0.25-1
+lobster|||shellfish|Crustaceans, lobster, northern, raw|400-700|0.25-0.5
+mussel|||shellfish|Mollusks, mussel, blue, raw||0.2-0.35
+clam|||shellfish|Mollusks, clam, mixed species, raw||0.15-0.3
+oyster|||shellfish|Mollusks, oyster, eastern, wild, raw|10-50|
+scallop|||shellfish|Mollusks, scallop, mixed species, raw|15-45|
+squid|baby squid,calamari||shellfish|Mollusks, squid, mixed species, raw|50-300|0.8-1
+conch|||shellfish|Mollusks, conch, baked or broiled;Mollusks, whelk, unspecified, raw|80-250|
+seafood mix|frozen seafood mix,mixed seafood||shellfish|Mollusks, squid, mixed species, raw;Crustaceans, shrimp, raw||
+egg|free range egg,whole egg,egg wash||egg|Egg, whole, raw, fresh|44-63|
+egg yolk|||egg|Egg, yolk, raw, fresh|15-19|
+egg white|||egg|Egg, white, raw, fresh|30-36|
+tofu|firm tofu|marinated tofu|tofu|Tofu, raw, firm, prepared with calcium sulfate;Tofu, raw, regular, prepared with calcium sulfate|200-400|
+silken tofu|||tofu|Tofu, soft, prepared with calcium sulfate and magnesium chloride (nigari)||
+tempeh|||tofu|Tempeh||
+black bean|canned black bean||bean|Beans, black turtle, mature seeds, canned||
+dried black bean|||bean|Beans, black, mature seeds, raw||
+kidney bean|red kidney bean,canned kidney bean|canned bean|bean|Beans, kidney, red, mature seeds, canned, drained solids;Beans, kidney, red, mature seeds, canned, solids and liquids||
+cannellini bean|white bean|butter bean,haricot bean,navy bean,great northern bean|bean|Beans, white, mature seeds, canned;Beans, navy, mature seeds, canned||
+dried white bean|dried white navy bean,dried navy bean|borlotti bean,soya bean|bean|Beans, white, mature seeds, raw;Beans, navy, mature seeds, raw||
+pinto bean|canned pinto bean||bean|Beans, pinto, mature seeds, canned, drained solids, rinsed in tap water;Beans, pinto, mature seeds, canned, solids and liquids||
+catfish|catfish fillet||fish|Fish, catfish, channel, farmed, raw;Fish, catfish, channel, wild, raw|110-250|0.8-1
+chickpea|garbanzo bean,canned chickpea,can chickpea||bean|Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, drained solids;Chickpeas (garbanzo beans, bengal gram), mature seeds, canned, solids and liquids||
+fava bean|broad bean||bean|Broadbeans, immature seeds, raw;Broadbeans (fava beans), mature seeds, canned||
+black eyed pea|black eye bean||bean|Cowpeas, common (blackeyes, crowder, southern), mature seeds, canned, plain||
+refried bean|||bean|Refried beans, canned, traditional style||
+lentil||brown lentil,french lentil,red lentil,green lentil,green red lentil,toor dal,yellow split pea,split pea|bean|Lentils, raw;Peas, green, split, mature seeds, raw||
+fermented black bean||doubanjiang,chilli bean paste,miso,miso paste|sauce|Miso||
+hummus|||bean|Hummus, commercial||
+falafel|||bean|Falafel, home-prepared|15-40|
+butter|unsalted butter,salted butter,chilled butter|vegan butter|fat|Butter, salted||
+ghee|||fat|Butter oil, anhydrous||
+lard|||fat|Lard||
+shortening|vegetable shortening||fat|Shortening, household, soybean (partially hydrogenated)-cottonseed (partially hydrogenated)||
+suet||lamb fat,goose fat|fat|Beef, variety meats and by-products, suet, raw||
+olive oil|extra virgin olive oil,virgin olive oil|truffle oil|oil|Oil, olive, salad or cooking||
+vegetable oil|oil,rapeseed oil,canola oil,neutral oil,sunflower oil,cooking oil,high heat cooking oil,corn oil|peanut oil,ground nut oil,groundnut oil|oil|Oil, canola||
+sesame oil|toasted sesame oil|sesame seed oil|oil|Oil, sesame, salad or cooking||
+coconut oil|||oil|Oil, coconut||
+milk|whole milk,semi skimmed milk||dairy|Milk, whole, 3.25% milkfat, with added vitamin D;Milk, reduced fat, fluid, 2% milkfat, with added vitamin A and vitamin D||
+buttermilk||sour milk|dairy|Milk, buttermilk, fluid, cultured, lowfat||
+evaporated milk|||dairy|Milk, canned, evaporated, with added vitamin A||
+almond milk|||drink|Beverages, almond milk, unsweetened, shelf stable||
+soy milk|soya milk||drink|Soymilk, original and vanilla, unfortified||
+heavy cream|double cream,whipping cream,cream,heavy whipping cream|clotted cream|dairy|Cream, fluid, heavy whipping||
+light cream|single cream,half and half||dairy|Cream, fluid, light (coffee cream or table cream)||
+sour cream|soured cream,full fat sour cream|creme fraiche,soured cream and chive dip|dairy|Cream, sour, cultured||
+yogurt|natural yoghurt,strained yoghurt,plain yogurt,full fat yogurt,natural yogurt||dairy|Yogurt, plain, whole milk||
+greek yogurt|greek yoghurt||dairy|Yogurt, Greek, plain, whole milk;Yogurt, Greek, plain, lowfat||
+parmesan|parmesan cheese,parmigiano reggiano|pecorino,pecorino romano,grana padano|dairy|Cheese, parmesan, hard;Cheese, romano||
+cheddar cheese|cheddar,mature cheddar|cheese,mexican cheese,vasterbottensost cheese,colby jack cheese,panquehue cheese,manchego,gouda cheese|dairy|Cheese, cheddar;Cheese, gouda|18-30|
+monterey jack cheese|||dairy|Cheese, monterey||
+mozzarella|mozzarella cheese||dairy|Cheese, mozzarella, whole milk;Cheese, mozzarella, part skim milk||
+mozzarella ball|fresh mozzarella||dairy|Cheese, mozzarella, whole milk|100-250|
+feta cheese|feta|bryndza cheese|dairy|Cheese, feta||
+goat cheese|goats cheese||dairy|Cheese, goat, soft type||
+gruyere cheese|gruyere|swiss cheese|dairy|Cheese, gruyere;Cheese, swiss||
+cream cheese||mascarpone|dairy|Cheese, cream||
+ricotta|ricotta cheese|farmer cheese|dairy|Cheese, ricotta, whole milk||
+cottage cheese||fromage frais,quark|dairy|Cheese, cottage, creamed, large or small curd||
+paneer||queso fresco|dairy|Cheese, white, queso blanco||
+coconut milk|unsweetened coconut milk||sauce|Nuts, coconut milk, canned (liquid expressed from grated meat and water)||
+coconut cream|||sauce|Nuts, coconut cream, raw (liquid expressed from grated meat)||
+coconut|||fruit|Nuts, coconut meat, raw|300-450|
+shredded coconut|desiccated coconut,dried coconut|coconut flake|nut|Nuts, coconut meat, dried (desiccated), not sweetened||
+rice|white rice,long grain white rice,long grain rice|glutinous rice,sticky rice,basmati rice,jasmine rice,sushi rice,paella rice,arborio rice,short grain rice|grain|Rice, white, long-grain, regular, raw, unenriched;Rice, white, short-grain, raw, unenriched||
+brown rice||whole grain rice|grain|Rice, brown, long-grain, raw (Includes foods for USDA's Food Distribution Program)||
+rice flour||sticky rice flour,rice flour pancake|grain|Rice flour, white, unenriched||
+quinoa|||grain|Quinoa, uncooked||
+couscous|||grain|Couscous, dry||
+bulgur|bulgur wheat|freekeh|grain|Bulgur, dry||
+oat|rolled oat,porridge oat,oatmeal,ground oat|mixed grain|grain|Cereals, oats, regular and quick, not fortified, dry||
+all purpose flour|flour,plain flour,wheat flour,white flour|self raising flour,self rising flour,whole wheat,tempura flour|grain|Wheat flour, white, all-purpose, enriched, bleached;Wheat flour, white, all-purpose, self-rising, enriched||
+bread flour|strong white bread flour|strong white flour,white bread mix,strong wholemeal flour|grain|Wheat flour, white, bread, enriched||
+cornstarch|corn starch,corn flour,cornflour|starch,potato starch|grain|Cornstarch||
+cornmeal|polenta,fine yellow cornmeal|white cornmeal,grit,yellow masarepa|grain|Cornmeal, degermed, enriched, yellow||
+pasta||spaghetti,macaroni,linguine,linguine pasta,fettuccine,penne,penne rigate,rigatoni,farfalle,bowtie pasta,paccheri pasta,vermicelli pasta,lasagne sheet,lasagna noodle,tagliatelle|grain|Pasta, dry, enriched|15-30|
+egg noodle|noodle|udon noodle|grain|Noodles, egg, dry, enriched|40-90|
+rice noodle|rice stick noodle,vermicelli rice noodle,rice vermicelli,brown rice noodle,flat rice noodle||grain|Rice noodles, dry|40-125|
+bread|crusty bread,white bread,stale bread,toast|wholegrain bread,cuban bread,sourdough bread,casabe|grain|Bread, white, commercially prepared (includes soft bread crumbs);Bread, whole-wheat, commercially prepared|25-60|
+rye bread|||grain|Bread, rye|25-50|
+baguette|french bread|ciabatta|grain|Bread, french or vienna (includes sourdough)|200-400|
+bun|burger bun,hamburger bun,bread roll|sesame seed burger bun,brioche bun|grain|Rolls, hamburger or hotdog, plain|45-90|
+pita bread|pita,pitta bread||grain|Bread, pita, white, enriched|28-85|
+naan bread|naan||grain|Bread, naan, plain, commercially prepared, refrigerated|80-130|
+flour tortilla|tortilla,wrap||grain|Tortillas, ready-to-bake or -fry, flour, refrigerated|30-70|
+corn tortilla|||grain|Tortillas, ready-to-bake or -fry, corn|20-30|
+taco shell|hard taco shell||grain|Taco shells, baked|10-16|
+breadcrumb|bread crumb,panko,panko breadcrumb||grain|Bread, crumbs, dry, grated, plain||
+puff pastry|||grain|Puff pastry, frozen, ready-to-bake, baked|200-500|
+pie crust|shortcrust pastry,ready rolled shortcrust pastry||grain|Pie crust, standard-type, frozen, ready-to-bake, enriched|200-500|
+phyllo dough|filo pastry,phyllo pastry||grain|Phyllo dough|15-30|
+wonton wrapper|wonton skin,egg roll wrapper|egg roll|grain|Wonton wrappers (includes egg roll wrappers)|7-35|
+rice paper|rice paper sheet,rice paper wrapper||grain|Rice noodles, dry|6-14|
+french fry|fry,chip||veg|Potatoes, french fried, all types, salt added in processing, frozen, unprepared||
+yeast|fast action yeast,dried yeast,active dry yeast||baking|Leavening agents, yeast, baker's, active dry|5-15|
+baking powder|||baking|Leavening agents, baking powder, double-acting, straight phosphate||
+baking soda|bicarbonate soda,bicarbonate of soda||baking|Leavening agents, baking soda||
+sugar|caster sugar,granulated sugar,golden caster sugar,white sugar,superfine sugar|palm sugar,coco sugar|sugar|Sugars, granulated|3-5|
+brown sugar|dark brown sugar,light brown sugar,muscovado sugar,dark soft brown sugar,dark brown soft sugar,light brown soft sugar,soft light brown sugar||sugar|Sugars, brown||
+powdered sugar|icing sugar,ground sugar,confectioner sugar||sugar|Sugars, powdered||
+honey|clear honey,runny honey||sugar|Honey||
+maple syrup|||sugar|Syrups, maple||
+molasses||black treacle,treacle,date molasses,pomegranate molasses,sirop de liege|sugar|Molasses||
+jam||raspberry jam,plum jam,apricot jam,red wine jelly,sorrel jam|sugar|Jams and preserves||
+cocoa powder|cocoa,cacao||baking|Cocoa, dry powder, unsweetened||
+vanilla extract|vanilla||baking|Vanilla extract|2-5|
+soy sauce|light soy sauce|dark soy sauce,tamari|sauce|Soy sauce made from soy and wheat (shoyu)||
+fish sauce|thai fish sauce||sauce|Sauce, fish, ready-to-serve||
+oyster sauce|||sauce|Sauce, oyster, ready-to-serve||
+worcestershire sauce|||sauce|Sauce, worcestershire||
+hoisin sauce||duck sauce,chinese sesame sauce|sauce|Sauce, hoisin, ready-to-serve||
+hot sauce|hotsauce,tabasco sauce,tobasco sauce,hot pepper sauce|sriracha,salsa lizano|sauce|Sauce, ready-to-serve, pepper or hot||
+sweet chili sauce|sweet chilli sauce|thai chilli jam,alino sauce|sauce|Sauce, ready-to-serve, pepper or hot;Sauce, sweet and sour, ready-to-serve||
+gochujang||harissa,red pepper paste|sauce|Miso;Sauce, ready-to-serve, pepper or hot||
+curry paste||thai red curry paste,red curry paste,thai green curry paste,massaman curry paste,panang curry paste,madra paste|sauce|Spices, curry powder;Sauce, ready-to-serve, pepper or hot||
+barbecue sauce|barbeque sauce,bbq sauce||sauce|Sauce, barbecue||
+ketchup|tomato ketchup||sauce|Catsup||
+mustard|yellow mustard|dijon mustard,english mustard,wholegrain mustard|sauce|Mustard, prepared, yellow||
+mayonnaise||garlic sauce,smoky aioli,aioli|sauce|Salad dressing, mayonnaise, regular||
+salsa|pico de gallo sauce,pico de gallo|green salsa|sauce|Sauce, salsa, ready-to-serve|200-300|
+enchilada sauce|||sauce|Sauce, enchilada, red, mild, ready to serve;Sauce, salsa, ready-to-serve||
+chimichurri sauce||vinaigrette dressing,pesto|sauce|Salad dressing, italian dressing, commercial, regular||
+tahini|tahini paste||nut|Seeds, sesame butter, tahini, from roasted and toasted kernels (most common type)||
+peanut butter|||nut|Peanut butter, smooth style, without salt||
+horseradish|||sauce|Horseradish, prepared||
+vinegar|white vinegar,distilled white vinegar,distilled vinegar|white wine vinegar,red vinegar,red wine vinegar,rice vinegar,seasoned rice vinegar,cider vinegar,apple cider vinegar,balsamic vinegar,sherry vinegar,malt vinegar,vegan white wine vinegar,pickle juice,pickled scallion head brine|vinegar|Vinegar, distilled;Vinegar, balsamic||
+chicken stock|chicken broth,hot chicken stock,stock,broth,chicken bone broth||stock|Soup, chicken broth, ready-to-serve;Soup, stock, chicken, home-prepared|4-12|
+beef stock|beef broth,unsalted beef stock,hot beef stock|lamb stock|stock|Soup, beef broth or bouillon canned, ready-to-serve;Soup, stock, beef, home-prepared|4-12|
+vegetable stock|vegetable broth||stock|Soup, vegetable broth, ready to serve|4-12|
+fish stock||seafood stock,shrimp stock|stock|Soup, stock, fish, home-prepared||
+bouillon cube|chicken stock cube,chicken bouillon,chicken bouillon powder,stock cube|beef stock cube,vegetable stock cube,beef stock concentrate|spice|Soup, chicken broth cubes, dry;Soup, beef broth, cubed, dry|3-11|
+white wine|dry white wine|cooking wine,shaoxing wine,rice wine,sake,mirin,dry sherry,sherry,vermouth|alcohol|Alcoholic beverage, wine, table, white||
+red wine|||alcohol|Alcoholic beverage, wine, table, red||
+beer|lager|stout,cider,dark beer|alcohol|Alcoholic beverage, beer, regular, all||
+brandy||cognac,rum,vodka,dark rum,whiskey,orange liqueur|alcohol|Alcoholic beverage, distilled, all (gin, rum, vodka, whiskey) 80 proof||
+water|cold water,boiling water,warm water,hot water,ice water||water|Beverages, water, tap, municipal||
+orange juice|||fruit|Orange juice, raw (Includes foods for USDA's Food Distribution Program)||
+pineapple juice|||fruit|Pineapple juice, canned or bottled, unsweetened, without added ascorbic acid||
+ginger cordial|||drink|Beverages, carbonated, ginger ale||
+lemon|unwaxed lemon||fruit|Lemons, raw, without peel||
+lemon juice|||fruit|Lemon juice, raw|25-55|
+lemon zest|lemon peel|orange zest,lime zest|fruit|Lemon peel, raw|1-10|
+lime|unwaxed lime||fruit|Limes, raw||
+lime juice|||fruit|Lime juice, raw|15-35|
+orange|||fruit|Oranges, raw, all commercial varieties||
+apple||cooking apple,bramley apple,granny smith apple,braeburn apple|fruit|Apples, raw, with skin (Includes foods for USDA's Food Distribution Program)||
+pineapple|pineapple chunk||fruit|Pineapple, raw, all varieties||
+banana||cocoy banana|fruit|Bananas, raw||
+green papaya||papaya|fruit|Papayas, raw||
+apricot|||fruit|Apricots, raw||
+dried apricot|||fruit|Apricots, dried, sulfured, uncooked|5-10|
+raisin|sultana|currant,light raisin,california raisin|fruit|Raisins, dark, seedless;Raisins, golden, seedless|0.4-0.7|
+prune|||fruit|Plums, dried (prunes), uncooked|8-12|
+cranberry|||fruit|Cranberries, raw||
+pomegranate|||fruit|Pomegranates, raw||
+grapefruit|||fruit|Grapefruit, raw, pink and red, all areas||
+black olive|olive|kalamata olive|veg|Olives, ripe, canned (small-extra large)|3-6|
+green olive|pimento stuffed olive||veg|Olives, pickled, canned or bottled, green|3-6|
+caper|||veg|Capers, canned||
+pickle|dill pickle,gherkin,pickled cucumber||veg|Pickles, cucumber, dill or kosher dill|30-140|
+almond|flaked almond|ground almond,chopped almond|nut|Nuts, almonds||
+peanut|roasted peanut,unsalted peanut||nut|Peanuts, all types, raw;Peanuts, all types, dry-roasted, without salt||
+cashew|cashew nut||nut|Nuts, cashew nuts, raw|1.3-1.8|
+walnut||ground walnut|nut|Nuts, walnuts, english|3-6|
+pine nut|||nut|Nuts, pine nuts, dried||
+hazelnut|shelled hazelnut,hazlenut||nut|Nuts, hazelnuts or filberts||
+chestnut|cooked chestnut||nut|Nuts, chestnuts, european, raw, peeled|8-15|
+sesame seed|||nut|Seeds, sesame seeds, whole, dried||
+flax egg|||egg|Seeds, flaxseed|5-10|
+ackee|||fruit|Avocados, raw, all commercial varieties||
+mulukhiyah|jute leaf||veg|Jute, potherb, raw||
+pretzel|||grain|Pretzels, soft|60-140|
+banana leaf|||water|Beverages, water, tap, municipal|0-0|
+sweetened condensed milk|condensed milk||sugar|Milk, canned, condensed, sweetened||
+dark chocolate|plain chocolate,chocolate|dark chocolate chip,chocolate chip|sugar|Chocolate, dark, 45- 59% cacao solids;Candies, semisweet chocolate||
+milk chocolate||mars bar,white chocolate,white chocolate chip|sugar|Candies, milk chocolate|15-51|
+pistachio|pistachio nut,unsalted pistachio|ground pistachio|nut|Nuts, pistachio nuts, raw||
+pecan|pecan nut||nut|Nuts, pecans||
+strawberry|||fruit|Strawberries, raw|8-25|
+raspberry||mixed berry,frozen mixed berry|fruit|Raspberries, raw|2-5|
+blackberry|||fruit|Blackberries, raw|4-9|
+blueberry|||fruit|Blueberries, raw||
+mango|||fruit|Mangos, raw||
+breadfruit|||fruit|Breadfruit, raw|350-1200|
+callaloo|||veg|Amaranth leaves, raw||
+ice cream|vanilla ice cream||dairy|Ice creams, vanilla||
+custard|||dairy|Puddings, vanilla, ready-to-eat||
+corn syrup||golden syrup,sugar syrup|sugar|Syrups, corn, light;Syrups, maple||
+candied fruit||candied peel,mixed peel,glace cherry|sugar|Candied fruit||
+dried fruit|mixed dried fruit||fruit|Raisins, dark, seedless;Apricots, dried, sulfured, uncooked||
+date|pitted date||fruit|Dates, medjool;Dates, deglet noor|7-24|
+fig|||fruit|Figs, raw|40-65|
+rye flour|||grain|Rye flour, medium||
+rye|rye grain||grain|Rye grain||
+chickpea flour|besan,gram flour||bean|Chickpea flour (besan)||
+buckwheat|||grain|Buckwheat||
+buckwheat flour|||grain|Buckwheat flour, whole-groat||
+semolina|semolina flour||grain|Semolina, enriched||
+tapioca||cassava flour,farine|grain|Tapioca, pearl, dry||
+blue cheese||stilton cheese,stilton|dairy|Cheese, blue||
+brie|||dairy|Cheese, brie||
+emmental cheese|emmentaler cheese||dairy|Cheese, swiss||
+marzipan||almond paste|sugar|Nuts, almond paste||
+dulce de leche||caramel|sugar|Toppings, butterscotch or caramel||
+cherry|||fruit|Cherries, sweet, raw|5-10|
+graham cracker|graham cracker crumb|digestive biscuit,maria cookie|grain|Cookies, graham crackers, plain or honey (includes cinnamon)|7-16|
+baked bean|||bean|Beans, baked, canned, plain or vegetarian||
+frog leg|||meat|Frog legs, raw||
+marshmallow|miniature marshmallow||sugar|Candies, marshmallows|5-9|
+ice cube|ice,crushed ice||water|Beverages, water, tap, municipal||
+peach|||fruit|Peaches, yellow, raw|130-180|
+pear|||fruit|Pears, raw|150-230|
+rhubarb|||fruit|Rhubarb, raw||
+dried cranberry||dried cherry|fruit|Cranberries, dried, sweetened (Includes foods for USDA's Food Distribution Program)||
+almond flour|||nut|Nuts, almonds||
+almond extract||almond essence|baking|Vanilla extract||
+beef gravy|gravy||sauce|Gravy, beef, canned, ready-to-serve||
+english muffin|||grain|English muffins, plain, unenriched, with calcium propionate (includes sourdough)|55-60|
+gelatin|gelatine leaf||baking|Gelatins, dry powder, unsweetened|1.7-3|
+chili sauce|chilli sauce||sauce|Sauce, ready-to-serve, pepper or hot;Sauce, tomato chili sauce, bottled, with salt||
+cooking spray|nonstick cooking spray,non stick cooking spray,vegetable oil spray,cooking oil spray||oil|Oil, canola|0.3-3|
+margarine||light butter|fat|Margarine, regular, 80% fat, composite, stick, with salt;Margarine Spread, 40-49% fat, tub||
+applesauce|apple sauce||fruit|Applesauce, canned, sweetened, without salt;Applesauce, canned, unsweetened, with added ascorbic acid||
+apple juice|||fruit|Apple juice, canned or bottled, unsweetened, with added ascorbic acid||
+grape juice|white grape juice||fruit|Grape juice, canned or bottled, unsweetened, with added ascorbic acid||
+tomato juice|||veg|Tomato juice, canned, without salt added||
+whole wheat flour|wholemeal flour,wholewheat flour,white whole wheat flour||grain|Wheat flour, whole-grain (Includes foods for USDA's Food Distribution Program)||
+wild rice|||grain|Wild rice, raw||
+melon|cantaloupe,honeydew melon,honeydew||fruit|Melons, honeydew, raw;Melons, cantaloupe, raw||
+watermelon|||fruit|Watermelon, raw||
+papaya|||fruit|Papayas, raw||
+collard green|collard||veg|Collards, raw||
+american cheese|process american cheese,pasteurized process american cheese||dairy|Cheese, American, restaurant|18-25|
+instant rice||instant brown rice,instant whole grain rice,minute rice|grain|Rice, white, long-grain, precooked or instant, enriched, dry||
+vanilla yogurt||strawberry yogurt,lemon yogurt,fruit yogurt|dairy|Yogurt, vanilla, low fat.;Yogurt, fruit, low fat, 11g protein/8 oz||
+lima bean|||bean|Lima beans, immature seeds, frozen, baby, unprepared||

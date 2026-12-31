@@ -19,7 +19,7 @@ use axum::{
 use coach_core::{
     fdc::{Candidate, Dataset, FoodRef, pick_auto, rank_candidates},
     recipe_identity::fold_text,
-    suggest::{compact_key, match_key},
+    suggest::{folded_key, match_key},
 };
 use drizzle::core::{
     asc,
@@ -49,7 +49,7 @@ fn slug(name_key: &str) -> String {
 
 /// The canonical ingredient for a match key, created (and auto-linked) on first use.
 pub fn ensure(tx: &Tx<'_>, s: Schema, key: &str) -> DbResult<Option<String>> {
-    let compact = compact_key(key);
+    let compact = folded_key(key);
     if compact.is_empty() {
         return Ok(None);
     }

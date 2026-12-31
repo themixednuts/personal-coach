@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     food::Nutrients,
     recipe_identity::{ingredient_name_key, without_descriptors},
-    suggest::compact_key,
+    suggest::folded_key,
     units::{Dimension, base_factor, canonical_unit},
 };
 
@@ -216,7 +216,7 @@ pub fn description_keys(description: &str) -> Option<DescriptionKeys> {
     let name_key = segments.join(" ");
     let mut match_keys = Vec::new();
     let mut push = |phrase: &str| {
-        let key = compact_key(&without_descriptors(phrase));
+        let key = folded_key(&without_descriptors(phrase));
         if !key.is_empty() && !match_keys.contains(&key) {
             match_keys.push(key);
         }
@@ -304,7 +304,7 @@ pub fn rank_candidates(
     limit: usize,
 ) -> Vec<i64> {
     let tokens: Vec<&str> = ingredient_key.split_whitespace().collect();
-    let Some(last) = tokens.last().map(|token| compact_key(token)) else {
+    let Some(last) = tokens.last().map(|token| folded_key(token)) else {
         return Vec::new();
     };
     let mut ranked: Vec<(bool, Reverse<usize>, usize, bool, bool, i64)> = foods
@@ -319,7 +319,7 @@ pub fn rank_candidates(
             let found = tokens.iter().filter(|token| words.contains(*token)).count();
             (found > 0).then(|| {
                 (
-                    compact_key(&food.head_key) != last,
+                    folded_key(&food.head_key) != last,
                     Reverse(found),
                     food.qualifiers.len(),
                     !food.qualifiers.iter().any(|q| q == "raw"),

@@ -75,7 +75,7 @@ const CHICKPEAS: &[&str] = &[
 ];
 const KIDNEY_BEANS: &[&str] = &["kidneybean", "redkidneybean", "cannedkidneybean"];
 const PINTO_BEANS: &[&str] = &["pintobean", "cannedpintobean"];
-const TOMATOES: &[&str] = &["tomato", "cannedtomato", "tinnedtomato"];
+const TOMATOES: &[&str] = &["tomato", "cannedtomato", "crushedtomato", "tinnedtomato"];
 const FETA: &[&str] = &["feta", "fetacheese", "crumbledfeta", "crumbledfetacheese"];
 
 /// FoodData Central numbers can be looked up at `fdc.nal.usda.gov/food-details/{number}`. The
@@ -387,7 +387,8 @@ mod tests {
             );
             let amount = one.amount().unwrap();
             for food in one.foods {
-                assert_eq!(compact_key(&match_key(food, None).unwrap()), *food);
+                let key = compact_key(&match_key(food, None).unwrap());
+                assert!(one.foods.contains(&key.as_str()), "{food} goes by {key}");
                 assert!(known(food, one.unit, amount, one.holds_unit).is_some());
             }
         }

@@ -451,7 +451,7 @@ async fn what_a_recipe_measures_is_bought_as_stores_sell_it_and_the_rest_stays_i
         "190 g long-grain rice",
     ];
     kitchen.recipe("shakshuka", lines).await;
-    let foods = json!({"foods": ["chickpea", "garlic", "egg", "longgrainrice"]});
+    let foods = json!({"foods": ["chickpea", "garlic", "egg", "rice"]});
     let buy = week(&kitchen).await["buy"].clone();
     let chickpeas = buy.as_array().unwrap().iter();
     let mut chickpeas = chickpeas.filter(|need| need["food"] == "chickpea");
@@ -490,7 +490,7 @@ async fn what_a_recipe_measures_is_bought_as_stores_sell_it_and_the_rest_stays_i
     assert_eq!(there("garlic"), head);
     assert_eq!(there("egg"), json!([12.0, "each", null, false]));
     // No source says what a bag of rice holds: what the recipe needs, and that is a guess.
-    assert_eq!(there("longgrainrice"), json!([190.0, "g", null, true]));
+    assert_eq!(there("rice"), json!([190.0, "g", null, true]));
 
     // Cooking leaves the rest, and says who says so.
     let garlic = pantry.iter().find(|item| item["foodKey"] == "garlic");

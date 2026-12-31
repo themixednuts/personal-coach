@@ -1,6 +1,7 @@
 //! Workspace domain types and ports. No web or persistence dependencies.
 
 pub mod actions;
+pub mod amounts;
 pub mod awake;
 pub mod barcode;
 pub mod body;
@@ -14,6 +15,7 @@ pub mod exercises;
 pub mod fdc;
 pub mod fitness;
 pub mod food;
+pub mod foods;
 pub mod glance;
 pub mod goals;
 pub mod groceries;

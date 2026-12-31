@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use coach_core::foods;
 use coach_core::groceries::FoodWeights;
 use coach_core::kitchen::{Size, SizeSource, Stock, Weights};
 use coach_core::packages;
@@ -117,7 +118,9 @@ fn weights(tx: &Tx<'_>, s: Schema, stocks: &[Stock]) -> DbResult<FoodWeights> {
 }
 
 /// The USDA portions of these foods, by compact key.
-pub fn food_weights(tx: &Tx<'_>, s: Schema, mut keys: Vec<String>) -> DbResult<FoodWeights> {
+pub fn food_weights(tx: &Tx<'_>, s: Schema, keys: Vec<String>) -> DbResult<FoodWeights> {
+    // An ingredient keeps the name it was first seen by.
+    let mut keys: Vec<String> = keys.iter().flat_map(|key| foods::names_of(key)).collect();
     keys.sort_unstable();
     keys.dedup();
     let mut rows: Vec<SelectCanonicalIngredient> = Vec::new();
@@ -142,7 +145,7 @@ pub fn food_weights(tx: &Tx<'_>, s: Schema, mut keys: Vec<String>) -> DbResult<F
                 key: row.name_key,
                 portions,
             };
-            Some((row.compact_key, Arc::new(weights)))
+            Some((compact_key(&row.compact_key), Arc::new(weights)))
         })
         .collect())
 }
