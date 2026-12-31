@@ -204,8 +204,8 @@ export const Workout = Schema.Struct({
 	easier: Schema.NullOr(Schema.Literals(['today', 'week'])),
 	exercises: Schema.Array(PlannedExercise),
 	changes: Schema.Array(PlanChange),
-	/** Muscles nothing at this place trains directly. */
-	gaps: Schema.Array(Schema.Struct({ area: Schema.String, helpedBy: text })),
+	/** Muscles nothing here trains directly, and the gear that would. */
+	gaps: Schema.Array(Schema.Struct({ area: Schema.String, helpedBy: text, addedBy: text })),
 	rationale: Schema.Struct({
 		policy: Schema.String,
 		inputs: Schema.Struct({

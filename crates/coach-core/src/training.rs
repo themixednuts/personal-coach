@@ -717,12 +717,22 @@ pub const LIMITATION_RULES: [LimitationRule; 6] = [
             "hyperextension",
             "back extension",
             "bent over",
+            "barbell squat",
+            "swing",
+            "clean",
+            "snatch",
+            "thruster",
         ],
         muscles: &[],
     },
     LimitationRule {
         region: LimitationRegion::Shoulder,
-        areas: &[MuscleArea::FrontDeltoids, MuscleArea::BackDeltoids],
+        // Whatever works the chest loads it as well.
+        areas: &[
+            MuscleArea::FrontDeltoids,
+            MuscleArea::BackDeltoids,
+            MuscleArea::Chest,
+        ],
         name_phrases: &[
             "overhead",
             "military press",
@@ -731,6 +741,15 @@ pub const LIMITATION_RULES: [LimitationRule; 6] = [
             "upright",
             "dip",
             "handstand",
+            "bench press",
+            "push up",
+            "pushup",
+            // Hanging or pulling from overhead loads it at the end of its reach. Rows stay.
+            "pullover",
+            "pull up",
+            "pullup",
+            "chin up",
+            "pulldown",
         ],
         muscles: &[],
     },
@@ -1167,6 +1186,9 @@ pub struct Gap {
     pub area: MuscleArea,
     /// An exercise that still helps with it.
     pub helped_by: Option<String>,
+    /// The one piece of gear that would add an exercise for it, the cheapest first. `None` when a
+    /// limitation is the reason.
+    pub added_by: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1702,6 +1724,11 @@ mod tests {
         assert!(loads("pushups", LimitationRegion::WristElbow));
         assert!(!loads("lying-leg-curls", LimitationRegion::WristElbow));
         assert!(loads("dumbbell-shoulder-press", LimitationRegion::Shoulder));
+        // Presses, push-ups and hanging load a shoulder too; rows don't.
+        for id in ["dumbbell-bench-press", "pushups", "pullups"] {
+            assert!(loads(id, LimitationRegion::Shoulder), "{id}");
+        }
+        assert!(!loads("one-arm-dumbbell-row", LimitationRegion::Shoulder));
         assert!(loads("barbell-shrug", LimitationRegion::Neck));
         assert!(loads("standing-calf-raises", LimitationRegion::HipAnkle));
         assert_eq!(LIMITATION_RULES.len(), 6);
@@ -1765,9 +1792,7 @@ mod tests {
                 .exercises
                 .iter()
                 .find(|e| e.exercise_id == "dumbbell-bench-press")
-                .unwrap()
-                .lighter_load_note
-                .is_none()
+                .is_none_or(|e| e.lighter_load_note.is_some())
         );
         assert_eq!(workout.rationale.inputs.active_limitations.len(), 2);
     }

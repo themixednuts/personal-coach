@@ -85,7 +85,7 @@
       "found": "5 weigh-ins in the last 6 weeks.",
       "from": "appleHealth",
       "id": "weight",
-      "more": null,
+      "more": "Creatine adds water in its first weeks, so the scale can't show fat until Apr 2. Keep weighing in.",
       "now": [],
       "title": "Weigh-ins",
       "uses": "nothing"
@@ -149,6 +149,16 @@
         }
       ],
       "text": "Light weights build as much muscle as heavy ones when the last reps are hard."
+    },
+    {
+      "backing": "studies",
+      "papers": [
+        {
+          "name": "Lasevicius 2018",
+          "url": "https://pubmed.ncbi.nlm.nih.gov/29564973/"
+        }
+      ],
+      "text": "A weight can be too light: at a fifth of the most they could lift once, muscles grew half as much. So the plan says when something heavier would help."
     },
     {
       "backing": "studies",
@@ -283,6 +293,16 @@
       "text": "HRV doesn't change a workout: it was tested for endurance."
     },
     {
+      "backing": "partly",
+      "papers": [
+        {
+          "name": "Fragala 2019",
+          "url": "https://pubmed.ncbi.nlm.nih.gov/31343601/"
+        }
+      ],
+      "text": "Your age isn't asked. Lifting is advised for older people too, and whoever is new starts with fewer sets."
+    },
+    {
       "backing": "practice",
       "papers": [
         {
@@ -291,6 +311,16 @@
         }
       ],
       "text": "The reps and rests for each goal."
+    },
+    {
+      "backing": "practice",
+      "papers": [],
+      "text": "Your first weight is one you could lift three more times. Your own feeling finds it sooner than working up from the lightest."
+    },
+    {
+      "backing": "practice",
+      "papers": [],
+      "text": "When something hurts, what loads it is left out or goes lighter, chosen by muscle and movement."
     },
     {
       "backing": "practice",

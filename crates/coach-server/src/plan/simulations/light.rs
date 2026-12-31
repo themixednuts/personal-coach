@@ -1,4 +1,4 @@
-//! Lifters whose weights are light for them, and lives that don't go to plan. Every set is judged by
+//! Someone whose weights are light for them, and lives that don't go to plan. Every set is judged by
 //! how many more reps the lifter had in them, which the plan itself never knows.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -6,12 +6,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use coach_core::exercises::{Exercise, ExerciseEquipment as Eq, MuscleArea as Area};
 use coach_core::plan::{
     Ability, AbilityMove, Experience, Limitation, LimitationRegion, PlanGoal, Severity,
-    TrainingPlan,
+    TrainingPlan, Units,
 };
-use coach_core::training::aim::ChangeKind;
+use coach_core::training::aim::{ChangeKind, Step};
 use coach_core::training::history::{History, PastSession, Version};
 use coach_core::training::pace::Took;
 use coach_core::training::progress::{DoneSet, Exposure};
+use coach_core::training::signals::{LegCardio, Signals};
 use coach_core::training::{
     self, GeneratedWorkout, MovementPattern, PlannedExercise, Prescription, Today,
 };
@@ -64,20 +65,90 @@ pub(super) struct Someone {
     pub plan: TrainingPlan,
     #[serde(default)]
     pub lose_fat: bool,
+    #[serde(default = "Someone::usual_weight")]
+    pub body_lb: f64,
+    /// 1 for someone who has lifted for a year or two.
+    #[serde(default = "Someone::usual_strength")]
+    pub strength: f64,
+    /// Runs this long the day before each workout.
+    #[serde(default)]
+    pub runs_min: Option<u16>,
     /// The most reps in a row at a weight in pounds, by exercise.
     #[serde(default)]
     pub can: BTreeMap<String, (f64, f64)>,
 }
 
-/// Part of the body that is lifted with the weight, in tenths of a pound.
-fn own_weight(exercise: &Exercise) -> f64 {
-    use MovementPattern::*;
-    match training::classify_pattern(exercise) {
-        Squat | Lunge => 1100.0,
-        Hinge => 700.0,
-        _ if exercise.equipment.contains(&Eq::PullUpBar) => 1700.0,
-        _ if training::is_unloaded(exercise) => 1000.0,
-        _ => 0.0,
+impl Someone {
+    fn usual_weight() -> f64 {
+        175.0
+    }
+
+    fn usual_strength() -> f64 {
+        1.0
+    }
+
+    /// Part of the body that is lifted with the weight, in tenths of a pound.
+    fn own_weight(&self, exercise: &Exercise) -> f64 {
+        use MovementPattern::*;
+        let share = match training::classify_pattern(exercise) {
+            Squat | Lunge => 0.63,
+            Hinge => 0.4,
+            _ if exercise.equipment.contains(&Eq::PullUpBar) => 0.97,
+            // A band pulls about as hard as part of the body weighs.
+            _ if exercise.equipment.contains(&Eq::Bands) => 0.2,
+            _ if training::is_unloaded(exercise) => 0.57,
+            _ => 0.0,
+        };
+        share * self.body_lb * 10.0
+    }
+
+    /// The most for one rep, the part of the body in it included. A guess where `can` says nothing.
+    fn most(&self, exercise: &Exercise) -> f64 {
+        use MovementPattern::*;
+        let own = self.own_weight(exercise);
+        if let Some((load, reps)) = self.can.get(&exercise.id) {
+            return (load * 10.0 + own) * (1.0 + reps / 30.0);
+        }
+        let body_only = training::is_unloaded(exercise) || exercise.equipment.contains(&Eq::Bands);
+        if body_only {
+            return own * (1.0 + 20.0 * self.strength / 30.0);
+        }
+        if exercise.equipment.contains(&Eq::PullUpBar) {
+            return own * (1.0 + 6.0 * (self.strength - 0.5) / 30.0);
+        }
+        let lift = match training::classify_pattern(exercise) {
+            Squat => 1.1,
+            Hinge => 1.3,
+            Lunge => 0.5,
+            HorizontalPush | HorizontalPull | VerticalPull => 0.8,
+            VerticalPush => 0.5,
+            Carry => 1.0,
+            Core | Accessory => 0.3,
+        };
+        // Logged for one of a pair, and a single one is lifted with one arm or leg.
+        let pieces = training::gear::lifted_with(exercise).map_or(1.0, |_| 0.42);
+        // Whoever does some squats with nothing in their hands does a few with little.
+        let alone = own * (1.0 + 20.0 * self.strength / 30.0);
+        (own + lift * pieces * self.strength * self.body_lb * 10.0).max(alone)
+    }
+
+    /// The weight someone would pick for these reps where the plan names none.
+    fn picks(&self, exercise: &Exercise, place: &str, reps: u16, most: f64) -> i32 {
+        let fits = most / (1.0 + f64::from(reps + 3) / 30.0) - self.own_weight(exercise);
+        let here = super::weights_at(&self.plan, place, exercise);
+        let light = here.iter().copied().filter(|load| f64::from(*load) <= fits);
+        light
+            .max()
+            .or(here.iter().copied().min())
+            .unwrap_or_else(|| {
+                let step = f64::from(self.step());
+                ((fits / step).floor().max(1.0) * step).round() as i32
+            })
+    }
+
+    /// From one weight in a gym to the next: 5 lb or 2.5 kg.
+    fn step(&self) -> i32 {
+        if self.plan.units == Units::Kg { 55 } else { 50 }
     }
 }
 
@@ -147,8 +218,16 @@ pub(super) fn live(who: &Someone, habit: Habit, weeks: i64) -> Life {
                 past.clone(),
                 BTreeMap::new(),
             );
+            let run = who.runs_min.map(|minutes| LegCardio {
+                day: jiff::tz::TimeZone::UTC.to_datetime(at).date(),
+                minutes,
+            });
             let today = Today {
                 lose_fat: who.lose_fat,
+                signals: Signals {
+                    leg_cardio: run,
+                    ..Signals::default()
+                },
                 ..Today::default()
             };
             let workout = training::generate(&plan, library(), &history, &today).unwrap();
@@ -168,26 +247,29 @@ pub(super) fn live(who: &Someone, habit: Habit, weeks: i64) -> Life {
                 .partition(|one| passes(one));
             for planned in &done {
                 let exercise = index[planned.exercise_id.as_str()];
-                let own = own_weight(exercise);
-                let strength = most.entry(exercise.id.clone()).or_insert_with(|| {
-                    let (load, reps) = who.can.get(&exercise.id).copied().unwrap_or(match () {
-                        () if training::is_unloaded(exercise) => (0.0, 22.0),
-                        () if exercise.equipment.contains(&Eq::PullUpBar) => (0.0, 5.0),
-                        () => (15.0, 35.0),
-                    });
-                    (load * 10.0 + own) * (1.0 + reps / 30.0)
-                });
+                let strength = most
+                    .entry(exercise.id.clone())
+                    .or_insert_with(|| who.most(exercise));
                 let mut best_left = f64::MAX;
-                let sets = perform(planned, exercise, *strength, own, habit, &mut |left| {
-                    best_left = best_left.min(left);
-                    life.sets.push((
-                        week,
-                        Set {
-                            exercise: exercise.id.clone(),
-                            left,
-                        },
-                    ));
-                });
+                let place = workout.location_id.as_str();
+                let sets = perform(
+                    who,
+                    planned,
+                    exercise,
+                    place,
+                    *strength,
+                    habit,
+                    &mut |left| {
+                        best_left = best_left.min(left);
+                        life.sets.push((
+                            week,
+                            Set {
+                                exercise: exercise.id.clone(),
+                                left,
+                            },
+                        ));
+                    },
+                );
                 // Only sets near the end of what someone can do make them stronger.
                 if habit != Habit::Stalled && best_left <= 5.0 {
                     *strength *= 1.006;
@@ -223,18 +305,36 @@ pub(super) fn live(who: &Someone, habit: Habit, weeks: i64) -> Life {
 }
 
 fn perform(
+    who: &Someone,
     planned: &PlannedExercise,
     exercise: &Exercise,
+    place: &str,
     strength: f64,
-    own: f64,
     habit: Habit,
     seen: &mut impl FnMut(f64),
 ) -> Vec<DoneSet> {
+    let own = who.own_weight(exercise);
     let aim = planned.aim.as_ref();
-    let pounds = aim.and_then(|aim| aim.load_lb).or(planned.start_lb);
-    let load = (training::takes_weight(exercise) || pounds.is_some())
-        .then(|| (pounds.unwrap_or(15.0) * 10.0).round() as i32);
-    let past_it = habit == Habit::UntilHard && planned.basis.contains("until 1 or 2 are left");
+    let high = match planned.prescription {
+        Prescription::Reps { high, .. } => high.into(),
+        Prescription::Seconds { .. } => 15,
+    };
+    let named = aim.and_then(|aim| aim.load_lb).or(planned.start_lb);
+    let named = named.map(|pounds| (pounds * 10.0).round() as i32);
+    let load = match (named, aim.and_then(|aim| aim.step)) {
+        (Some(load), Some(Step::Up)) => Some(load + who.step()),
+        (Some(load), Some(Step::Down)) => Some((load - who.step()).max(50)),
+        (Some(load), None) => Some(load),
+        (None, _) => {
+            training::takes_weight(exercise).then(|| who.picks(exercise, place, high, strength))
+        }
+    };
+    let more = [
+        "until 1 or 2 are left",
+        "or more if you can",
+        "one or two reps left",
+    ];
+    let past_it = habit == Habit::UntilHard && more.iter().any(|text| planned.basis.contains(text));
     let sets = if habit == Habit::BarelyLogs {
         1
     } else {
@@ -319,8 +419,12 @@ impl Life {
 fn report() {
     let path = std::env::var("COACH_SIM").expect("COACH_SIM names a file");
     let who: Someone = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    for habit in HABITS {
-        let life = live(&who, habit, 16);
+    tell(&who, &HABITS);
+}
+
+pub(super) fn tell(who: &Someone, habits: &[Habit]) {
+    for &habit in habits {
+        let life = live(who, habit, 16);
         println!("\n==== {habit:?}: {} sessions", life.sessions.len());
         println!(
             "  sets with 3 or fewer reps left: {:.0}%, 5 or fewer: {:.0}%; same session in a row: {}; sessions that differ: {}",
@@ -401,6 +505,9 @@ fn light_gear() -> Someone {
     Someone {
         plan,
         lose_fat: true,
+        body_lb: 200.0,
+        strength: 1.0,
+        runs_min: None,
         can: [
             ("pullups", (0.0, 2.0)),
             ("chin-up", (0.0, 3.0)),

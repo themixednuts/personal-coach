@@ -11,7 +11,7 @@
   ],
   "dayType": "fullBody",
   "easier": null,
-  "estimatedMinutes": 36,
+  "estimatedMinutes": 38,
   "exercises": [
     {
       "aim": {
@@ -47,17 +47,17 @@
     },
     {
       "aim": null,
-      "basis": "New here: start light and log it. The plan builds on what you lift.",
+      "basis": "New here: take a weight you could lift about 23 times, stop at 20, and log it. Not sure? Start with your lightest, 5 lb.",
       "exerciseId": "dumbbell-bench-press",
-      "lighterLoadNote": null,
+      "lighterLoadNote": "Easy on your shoulder: lighter, for more reps. Swap it if it hurts.",
       "mechanic": "compound",
       "name": "Dumbbell Bench Press",
       "pattern": "horizontalPush",
       "perSide": false,
       "prescription": {
-        "high": 12,
+        "high": 20,
         "kind": "reps",
-        "low": 6
+        "low": 12
       },
       "prescriptionRule": "primary",
       "primaryAreas": [
@@ -65,13 +65,13 @@
       ],
       "restSec": 120,
       "sets": 3,
-      "startLb": 5.0,
+      "startLb": null,
       "superset": null,
       "version": "full"
     },
     {
       "aim": null,
-      "basis": "New here: start light and log it. The plan builds on what you lift.",
+      "basis": "New here: take a weight you could lift about 15 times, stop at 12, and log it. Not sure? Start light.",
       "exerciseId": "bent-over-barbell-row",
       "lighterLoadNote": null,
       "mechanic": "compound",
@@ -95,7 +95,7 @@
     },
     {
       "aim": null,
-      "basis": "New here: start light and log it. The plan builds on what you lift.",
+      "basis": "New here: take a weight you could lift about 15 times, stop at 12, and log it. Not sure? Start light.",
       "exerciseId": "romanian-deadlift",
       "lighterLoadNote": null,
       "mechanic": "compound",
@@ -119,7 +119,7 @@
     },
     {
       "aim": null,
-      "basis": "New here: start light and log it. The plan builds on what you lift.",
+      "basis": "New here: take a weight you could lift about 15 times, stop at 12, and log it. Not sure? Start with your lightest, 5 lb.",
       "exerciseId": "one-arm-dumbbell-row",
       "lighterLoadNote": null,
       "mechanic": "compound",
@@ -137,7 +137,7 @@
       ],
       "restSec": 120,
       "sets": 2,
-      "startLb": 5.0,
+      "startLb": null,
       "superset": null,
       "version": "full"
     },

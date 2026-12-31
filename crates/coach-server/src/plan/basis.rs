@@ -23,7 +23,7 @@ use serde::Serialize;
 
 use super::{PlanState, progress, read_plan, sessions, unavailable};
 use crate::storage::{DbResult, Schema, SelectWorkoutSession, Tx, time_text};
-use crate::{clock, health};
+use crate::{clock, health, supplements};
 
 const WEEK_DAYS: i64 = 7;
 const WEIGH_IN_DAYS: i64 = 42;
@@ -102,6 +102,8 @@ pub(super) async fn read(State(state): State<Arc<PlanState>>) -> Response {
                     .iter()
                     .filter(|(at, _)| *at >= since(WEIGH_IN_DAYS))
                     .count(),
+                water: supplements::water(tx, s)?
+                    .filter(|water| water.is_in(clock::today(), clock::today())),
                 heart: heart(tx, s)?,
                 changes: &changes,
             };

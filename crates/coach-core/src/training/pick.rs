@@ -14,7 +14,7 @@ use super::{
     MovementPattern, SessionContext, UNILATERAL_PHRASES, classify_pattern, is_unloaded,
     name_has_word, staple_ranks, staples,
 };
-use crate::exercises::{Exercise, ExerciseEquipment, Force, Level, Mechanic, MediaKind, fold};
+use crate::exercises::{Exercise, Force, Level, Mechanic, MediaKind, fold};
 use crate::plan::Experience;
 
 /// Going past an exercise this often is no accident. The number is coaching practice.
@@ -401,12 +401,23 @@ impl<'c, 'a> Picker<'c, 'a> {
             };
         }
         if slower {
+            let last = self.history.of(&exercise.id).last();
+            let load = last.and_then(|last| last.sets.iter().filter_map(|set| set.load).max());
+            let next =
+                load.and_then(|load| aim::next_weight(exercise, self.context, self.history, load));
+            let and = match next {
+                Some(next) if outgrown => {
+                    let next = aim::load_text(next, self.context.units);
+                    format!("{next} is still a big jump")
+                }
+                _ => "nothing harder is here".to_owned(),
+            };
             let slower = change(
                 format!("slower:{}", exercise.id),
                 ChangeKind::Harder,
                 &exercise.id,
                 format!(
-                    "{}: lower for 3 seconds, because {why} and nothing harder is here.",
+                    "{}: lower for 3 seconds, because {why} and {and}.",
                     exercise.name
                 ),
             );
@@ -415,19 +426,7 @@ impl<'c, 'a> Picker<'c, 'a> {
                 ..stay(Some(slower))
             };
         }
-        let bands = exercise.equipment.contains(&ExerciseEquipment::Bands);
-        let gear = outgrown && !is_unloaded(exercise) && !bands;
-        stay(gear.then(|| {
-            change(
-                format!("gear:{}", exercise.id),
-                ChangeKind::Gear,
-                &exercise.id,
-                format!(
-                    "{}: you've outgrown the heaviest weight you logged. A heavier one would help.",
-                    exercise.name
-                ),
-            )
-        }))
+        stay(None)
     }
 
     /// Without anything to pull down or hang from, another row takes that place, so pulling keeps

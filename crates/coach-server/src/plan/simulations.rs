@@ -19,6 +19,7 @@ use coach_core::training::{
 use jiff::{SignedDuration, Timestamp};
 
 mod light;
+mod people;
 
 const GOALS: [PlanGoal; 4] = [
     PlanGoal::Strength,
@@ -85,8 +86,11 @@ fn weights_at(plan: &TrainingPlan, place: &str, exercise: &Exercise) -> Vec<i32>
             .map(|one| tenths(one.weight))
             .collect()
     } else if exercise.equipment.contains(&Eq::Dumbbells) {
-        let range = sizes.dumbbell_range.iter();
-        let racked = range.flat_map(|_| (1..=20).map(|n| n * 50));
+        let racked = sizes.dumbbell_range.iter().flat_map(|range| {
+            let steps = ((range.max - range.min) / range.step).round() as i32;
+            let all = (0..=steps).map(|n| range.min + f64::from(n) * range.step);
+            all.map(|weight| training::gear::tenths(weight, range.unit))
+        });
         let fixed = sizes.dumbbells.iter().map(|one| tenths(one.weight));
         racked.chain(fixed).collect()
     } else {

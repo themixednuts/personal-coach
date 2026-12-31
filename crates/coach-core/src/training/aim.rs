@@ -206,6 +206,9 @@ fn range(planned: &PlannedExercise, exercise: &Exercise, context: &SessionContex
             let most = if has(ExerciseEquipment::Bands) {
                 // Then a stronger band.
                 high.into()
+            } else if context.goal == PlanGoal::Strength && !super::is_unloaded(exercise) {
+                // Heavy weights do more for strength, so a light one is outgrown sooner.
+                12
             } else if context.goal == PlanGoal::Strength || has(ExerciseEquipment::PullUpBar) {
                 15
             } else {
@@ -288,15 +291,45 @@ pub(super) fn is_outgrown(
     target.change == Move::Outgrown && heavier_to_try(exercise, last.version, &target).is_none()
 }
 
-/// The next weight when the slow reps are done as well, or when it is too fast for slow ones: what the reps suggest is a guess, so
-/// after the last step before it only trying tells.
+/// The next weight when the slow reps are done as well, when it is too fast for slow ones, or when
+/// the last sets were clearly easy: what the reps suggest is a guess, so then only trying tells.
 fn heavier_to_try(exercise: &Exercise, version: Version, target: &Target) -> Option<i32> {
     match target.change {
-        Move::Outgrown if version == Version::Slow || is_ballistic(exercise) => target.next,
+        Move::Outgrown
+            if version == Version::Slow || is_ballistic(exercise) || target.room.is_some() =>
+        {
+            target.next
+        }
         _ if version != Version::Slow => None,
         Move::Heavier { .. } => target.load,
         _ => None,
     }
+}
+
+/// Whether what is here got too light for the goal: every set got all the reps worth doing
+/// (`range`), and nothing heavier is here. One rule for any gear, the body alone too.
+pub(super) fn is_too_light(
+    exercise: &Exercise,
+    context: &SessionContext,
+    history: &History,
+) -> bool {
+    let log = history.here(exercise, context.place.as_deref());
+    let have = weights(exercise, context, history);
+    let load = |one: &Exposure| one.sets.iter().filter_map(|set| set.load).max();
+    let Some(last) = log.last() else {
+        return false;
+    };
+    if matches!(have, Weights::Stack | Weights::Step(_))
+        || exercise.equipment.contains(&ExerciseEquipment::Bands)
+        || have.above(load(last).unwrap_or(0)).is_some()
+    {
+        return false;
+    }
+    let most = range(&context.plan(exercise), exercise, context).most;
+    let whole = log.iter().filter(|one| one.version == Version::Full);
+    whole
+        .filter(|one| load(one) == load(last) && !one.sets.is_empty())
+        .any(|one| one.sets.iter().all(|set| set.reps >= most))
 }
 
 /// The next weight above a load at this place, when it is known.
@@ -449,24 +482,41 @@ fn first_from_answer(planned: &mut PlannedExercise, exercise: &Exercise, said: S
 }
 
 /// The first time, with nothing said about it either.
-fn first_time(exercise: &Exercise, hold: bool, have: &Weights, units: Units) -> String {
-    // With a handful of weights the lightest is where to start. A bar's is the bar alone.
-    let bar = exercise.equipment.contains(&ExerciseEquipment::Barbell)
-        || exercise.equipment.contains(&ExerciseEquipment::EzBar);
-    match have {
-        Weights::Exact(all) if bar && !super::is_unloaded(exercise) => {
-            let bar = load_text(all[0], units);
+///
+/// Where there is a choice of weights the owner's own feeling finds the right one in a set or two;
+/// from the lightest one up it would take weeks. Coaching practice.
+fn first_time(
+    exercise: &Exercise,
+    prescription: Prescription,
+    have: &Weights,
+    units: Units,
+) -> String {
+    let hold = matches!(prescription, Prescription::Seconds { .. });
+    if let Prescription::Reps { high, .. } = prescription
+        && super::takes_weight(exercise)
+    {
+        let bar = exercise.equipment.contains(&ExerciseEquipment::Barbell)
+            || exercise.equipment.contains(&ExerciseEquipment::EzBar);
+        let lightest = match have {
+            Weights::Exact(all) => all.first().map(|load| load_text(*load, units)),
+            _ => None,
+        };
+        if let (Weights::Exact(all), Some(only)) = (have, &lightest)
+            && all.len() == 1
+        {
             return format!(
-                "New here: start light and log it. The bar alone is {bar}, and the plan builds on what you lift."
+                "New here: start with {only}, the one weight for it here. Stop with one or two reps left, and log what you did."
             );
         }
-        Weights::Exact(all) if all.len() <= 4 => {
-            let lightest = load_text(all[0], units);
-            return format!(
-                "New here: start with your lightest, {lightest}, and log it. The plan builds on that."
-            );
-        }
-        _ => {}
+        let unsure = match lightest {
+            Some(lightest) if bar => format!("The bar alone is {lightest}."),
+            Some(lightest) => format!("Not sure? Start with your lightest, {lightest}."),
+            None => "Not sure? Start light.".to_owned(),
+        };
+        return format!(
+            "New here: take a weight you could lift about {} times, stop at {high}, and log it. {unsure}",
+            high + 3
+        );
     }
     if exercise.equipment.contains(&ExerciseEquipment::PullUpBar) {
         "New here: stop one or two short of your most. If you can't do one yet, choose \"Only lower\"."
@@ -475,7 +525,7 @@ fn first_time(exercise: &Exercise, hold: bool, have: &Weights, units: Units) -> 
     } else if super::is_unloaded(exercise) {
         "New here: stop with one or two reps left, and log what you did."
     } else {
-        "New here: start light and log it. The plan builds on what you lift."
+        "New here: start with your lightest, stop with one or two reps left, and log it."
     }
     .to_owned()
 }
@@ -501,17 +551,17 @@ pub(super) fn aim(
 ) -> Option<Change> {
     let change = aim_from_log(planned, exercise, context, history, version);
     planned.start_lb = if planned.aim.is_none() && super::takes_weight(exercise) {
-        lightest(exercise, context, history).map(|load| f64::from(load) / 10.0)
+        only_weight(exercise, context, history).map(|load| f64::from(load) / 10.0)
     } else {
         None
     };
     change
 }
 
-/// The lightest weight here, when the place's weights are known.
-fn lightest(exercise: &Exercise, context: &SessionContext, history: &History) -> Option<i32> {
+/// The weight here, when there is just one.
+fn only_weight(exercise: &Exercise, context: &SessionContext, history: &History) -> Option<i32> {
     match weights(exercise, context, history) {
-        Weights::Exact(all) => all.first().copied(),
+        Weights::Exact(all) if all.len() == 1 => all.first().copied(),
         _ => None,
     }
 }
@@ -543,7 +593,7 @@ fn aim_from_log(
         if lowered.is_some_and(|last| last.version == Version::Lowering) {
             only_lower(planned);
         } else {
-            planned.basis = first_time(exercise, hold, &have, units);
+            planned.basis = first_time(exercise, planned.prescription, &have, units);
         }
         return None;
     };
@@ -765,6 +815,11 @@ fn aim_from_log(
     let next = match target.change {
         Move::Heavier { .. } if try_out.is_some() => format!(
             "That's strong enough to try more weight: {good_ones} good ones a set, or more if you can."
+        ),
+        // How much more the next one is isn't known, so neither is how many reps it takes.
+        Move::Heavier { .. } if step.is_some() => format!(
+            "Every set got there, so go heavier: {} good ones a set, or more if you can.",
+            target.reps.first().copied().unwrap_or(1)
         ),
         Move::Heavier { .. } => "Every set got there, so go heavier.".to_owned(),
         Move::Lighter { from } => match target.load.filter(|to| *to > 0 && from * 4 > *to * 5) {

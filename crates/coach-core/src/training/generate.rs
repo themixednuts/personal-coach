@@ -164,7 +164,7 @@ fn slower(history: &History, minutes: u16) -> Option<(Pace, Change)> {
 /// One note for everything today that a heavier weight would help, named by the heaviest one
 /// there is, so it comes back only when that changes. Another for what a vest would help.
 fn heavier_gear(
-    outgrown: &[PlannedExercise],
+    light: &[PlannedExercise],
     index: &HashMap<&str, &Exercise>,
     context: &SessionContext,
     history: &History,
@@ -174,11 +174,25 @@ fn heavier_gear(
         exercise.is_some_and(|exercise| exercise.equipment.contains(&item))
     };
     let names = |all: &[&PlannedExercise]| {
-        list(&all.iter().map(|one| one.name.as_str()).collect::<Vec<_>>())
+        let mut names: Vec<_> = all.iter().map(|one| one.name.as_str()).collect();
+        let rest = format!("{} more", names.len().saturating_sub(2));
+        if names.len() > 3 {
+            names.truncate(2);
+            names.push(&rest);
+        }
+        list(&names)
     };
-    let (on_a_bar, loaded): (Vec<_>, Vec<_>) = outgrown
-        .iter()
-        .partition(|one| needs(one, ExerciseEquipment::PullUpBar));
+    let which = |takes: fn(&Exercise) -> bool| -> Vec<&PlannedExercise> {
+        let all = light.iter();
+        all.filter(|one| {
+            index
+                .get(one.exercise_id.as_str())
+                .is_some_and(|it| takes(it))
+        })
+        .collect()
+    };
+    let (own_weight, loaded) = (which(gear::takes_a_vest), which(super::takes_weight));
+    let rule = super::goal_rule(context.goal);
     let mut notes = Vec::new();
     let heaviest = |one: &&PlannedExercise| {
         let sets = history.of(&one.exercise_id).last()?.sets.iter();
@@ -202,15 +216,17 @@ fn heavier_gear(
         notes.push((
             format!("gear:{what}:{load}"),
             format!(
-                "A {what} {which} would help now: {} can't get much harder without one.",
-                names(&loaded)
+                "A {what} {which} would help now: {} got light for your goal. Look for one you can lift {} to {} times.",
+                names(&loaded),
+                rule.reps_low,
+                rule.reps_high
             ),
         ));
     }
-    if !on_a_bar.is_empty() && !context.equipment.contains(&ExerciseEquipment::WeightedVest) {
+    if !own_weight.is_empty() && !context.equipment.contains(&ExerciseEquipment::WeightedVest) {
         let text = format!(
-            "A weighted vest would help now: {} can't get much harder without one. If you have one, add it to your gear.",
-            names(&on_a_bar)
+            "A weighted vest, or a backpack with books, would help now: {} got light for your goal. Weigh it and add it to your gear as a vest.",
+            names(&own_weight)
         );
         notes.push(("gear:vest".to_owned(), text));
     }
@@ -389,7 +405,33 @@ fn more_time(
     Some(Change::new(history, key, ChangeKind::MoreTime, None, text))
 }
 
-fn gaps(candidates: &[Candidate]) -> Vec<Gap> {
+/// Muscles nothing here trains by itself, and what would.
+fn gaps(
+    candidates: &[Candidate],
+    index: &HashMap<&str, &Exercise>,
+    context: &SessionContext,
+) -> Vec<Gap> {
+    /// What people buy for a home, the cheapest first.
+    const FOR_A_HOME: [ExerciseEquipment; 4] = [
+        ExerciseEquipment::Bands,
+        ExerciseEquipment::PullUpBar,
+        ExerciseEquipment::Kettlebell,
+        ExerciseEquipment::Dumbbells,
+    ];
+    let adds = |item: &ExerciseEquipment, area| {
+        let mut with = context.clone();
+        with.equipment.insert(*item);
+        let staples = super::staples().iter();
+        let mut staples = staples.filter_map(|staple| index.get(staple.exercise_id));
+        staples.any(|exercise| {
+            exercise.primary_areas.contains(&area)
+                && with.has_equipment(exercise)
+                && allowed_levels(context.experience).contains(&exercise.level)
+                && !context.limitations.iter().any(|limit| {
+                    limit.severity == Severity::AvoidLoading && loads_region(exercise, limit.region)
+                })
+        })
+    };
     let staples = || candidates.iter().filter(|c| c.staple_or_preferred());
     MAIN_AREAS
         .into_iter()
@@ -400,6 +442,10 @@ fn gaps(candidates: &[Candidate]) -> Vec<Gap> {
                 .filter(|c| c.exercise.secondary_areas.contains(&area))
                 .min_by_key(|c| c.rank)
                 .map(|c| c.exercise.name.clone()),
+            added_by: FOR_A_HOME
+                .iter()
+                .find(|item| adds(item, area))
+                .map(|item| gear::gear_name(*item)),
         })
         .collect()
 }
@@ -717,7 +763,7 @@ fn session(
     };
     changes.extend(left_out.into_iter().filter(lately));
     let mut exercises = Vec::new();
-    let mut outgrown = Vec::new();
+    let mut light = Vec::new();
     for fitted in &session {
         let (one, change) = &planned[fitted.option];
         let mut one = one.clone();
@@ -732,13 +778,14 @@ fn session(
         if let Some(aim) = &mut one.aim {
             aim.amounts.truncate(usize::from(fitted.sets));
         }
-        match change {
-            Some(change) if change.kind == ChangeKind::Gear => outgrown.push(one.clone()),
-            change => changes.extend(change.clone()),
+        let exercise = index.get(one.exercise_id.as_str());
+        if exercise.is_some_and(|exercise| aim::is_too_light(exercise, &context, history)) {
+            light.push(one.clone());
         }
+        changes.extend(change.clone());
         exercises.push(one);
     }
-    changes.extend(heavier_gear(&outgrown, index, &context, history));
+    changes.extend(heavier_gear(&light, index, &context, history));
     changes.extend(chair(&exercises, &context, history));
 
     let area_sets = ALL_AREAS
@@ -765,7 +812,7 @@ fn session(
         easier,
         exercises,
         changes,
-        gaps: gaps(&candidates),
+        gaps: gaps(&candidates, index, &context),
         rationale: Rationale {
             policy: POLICY,
             inputs: Inputs {

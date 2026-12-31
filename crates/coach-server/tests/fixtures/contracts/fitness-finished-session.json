@@ -65,7 +65,7 @@
     "exercises": [
       {
         "aim": null,
-        "basis": "New here: start light and log it. The plan builds on what you lift.",
+        "basis": "New here: take a weight you could lift about 9 times, stop at 6, and log it. Not sure? Start light.",
         "exerciseId": "barbell-squat",
         "lighterLoadNote": null,
         "mechanic": "compound",
@@ -89,7 +89,7 @@
       },
       {
         "aim": null,
-        "basis": "New here: start light and log it. The plan builds on what you lift.",
+        "basis": "New here: take a weight you could lift about 9 times, stop at 6, and log it. Not sure? Start light.",
         "exerciseId": "romanian-deadlift",
         "lighterLoadNote": null,
         "mechanic": "compound",

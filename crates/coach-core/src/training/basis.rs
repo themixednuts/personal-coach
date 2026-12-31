@@ -9,6 +9,7 @@ use super::history::{HABIT_DAYS, History};
 use super::pace::Pace;
 use crate::health_facts::{HealthDay, HealthFacts, UsualRange, days::ENOUGH_DAYS};
 use crate::plan::TrainingPlan;
+use crate::supplements::Water;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,6 +68,8 @@ pub struct Seen<'a> {
     pub cardio_minutes: Option<u16>,
     /// In the last six weeks.
     pub weigh_ins: usize,
+    /// The first weeks of creatine, while they last.
+    pub water: Option<Water>,
     /// Of the last finished workout that has any.
     pub heart: Option<WorkoutHeart>,
     /// Today's.
@@ -335,9 +338,14 @@ impl Seen<'_> {
             now: Vec::new(),
             does: "Says whether your weight goal comes in time, and when you lose too fast. Workouts stay the same."
                 .to_owned(),
-            more: (self.weigh_ins < TO_TELL).then(|| {
+            more: if let Some(water) = self.water {
+                Some(format!(
+                    "Creatine adds water in its first weeks, so the scale can't show fat until {}. Keep weighing in.",
+                    water.until.strftime("%b %-d")
+                ))
+            } else { (self.weigh_ins < TO_TELL).then(|| {
                 format!("Weigh in {TO_TELL} times over two weeks. Until then nobody can say whether the goal is within reach.")
-            }),
+            }) },
         }
     }
 
@@ -455,7 +463,7 @@ const ACSM: Paper = paper(
 const LOPEZ: Paper = paper("Lopez 2021", "https://pubmed.ncbi.nlm.nih.gov/33433148/");
 
 /// What the plan goes by. Each paper was opened and read, at least its abstract, on 2026-12-31.
-pub const RULES: [Rule; 18] = [
+pub const RULES: [Rule; 22] = [
     rule(
         "About 4 sets a week build a muscle. 5 to 10 give the most for the time, and more adds a little.",
         Backing::Studies,
@@ -471,6 +479,14 @@ pub const RULES: [Rule; 18] = [
                 "https://pubmed.ncbi.nlm.nih.gov/31895290/",
             ),
         ],
+    ),
+    rule(
+        "A weight can be too light: at a fifth of the most they could lift once, muscles grew half as much. So the plan says when something heavier would help.",
+        Backing::Studies,
+        &[paper(
+            "Lasevicius 2018",
+            "https://pubmed.ncbi.nlm.nih.gov/29564973/",
+        )],
     ),
     rule(
         "For strength, heavier weights are better.",
@@ -560,9 +576,27 @@ pub const RULES: [Rule; 18] = [
         )],
     ),
     rule(
+        "Your age isn't asked. Lifting is advised for older people too, and whoever is new starts with fewer sets.",
+        Backing::Partly,
+        &[paper(
+            "Fragala 2019",
+            "https://pubmed.ncbi.nlm.nih.gov/31343601/",
+        )],
+    ),
+    rule(
         "The reps and rests for each goal.",
         Backing::Practice,
         &[paper("ACSM 2009", super::ACSM_PROGRESSION)],
+    ),
+    rule(
+        "Your first weight is one you could lift three more times. Your own feeling finds it sooner than working up from the lightest.",
+        Backing::Practice,
+        &[],
+    ),
+    rule(
+        "When something hurts, what loads it is left out or goes lighter, chosen by muscle and movement.",
+        Backing::Practice,
+        &[],
     ),
     rule(
         "How many reps are added, when the weight goes up, and when another exercise takes over.",
@@ -603,6 +637,7 @@ mod tests {
             facts,
             cardio_minutes: None,
             weigh_ins: 0,
+            water: None,
             heart,
             changes: &[],
         };

@@ -34,6 +34,8 @@ const LEFT_WHEN_HARD: u16 = 2;
 /// What can't be done this often is heavy, such as a pull-up: even sets of it are paced, not easy.
 /// Coaching practice.
 const LIGHT_FROM: u16 = 8;
+/// The same while the next weight is near: then a wrong guess costs more than one more session.
+const LIGHT_FROM_WITH_HEAVIER: u16 = 12;
 
 /// One working set. A left and a right set are one, with the weaker side's reps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,9 +233,14 @@ fn left(sets: &[DoneSet]) -> Option<u16> {
     Some(u16::from(ALL_OUT_RPE.saturating_sub(hardest) / 10))
 }
 
-/// How many reps to add to every set, and why when that is more than usual. `light` says that no
+/// How many reps to add to every set, and why when that is more than usual. `last` says that no
 /// heavier weight is coming soon.
-fn more_reps(sets: &[DoneSet], range: RepRange, light: bool) -> (u16, Option<Room>) {
+fn more_reps(sets: &[DoneSet], range: RepRange, last: bool) -> (u16, Option<Room>) {
+    let light = if last {
+        LIGHT_FROM
+    } else {
+        LIGHT_FROM_WITH_HEAVIER
+    };
     let fewest = sets.iter().map(|set| set.reps).min().unwrap_or(0);
     let (more, room) = match left(sets) {
         // People guess too low when many are left, so half as many again is safe.
@@ -241,11 +248,7 @@ fn more_reps(sets: &[DoneSet], range: RepRange, light: bool) -> (u16, Option<Roo
             left.saturating_sub(LEFT_WHEN_HARD).min(fewest / 2),
             Room::Said(left),
         ),
-        None if light
-            && fewest >= LIGHT_FROM
-            && sets.len() > 1
-            && sets.iter().all(|set| set.reps == fewest) =>
-        {
+        None if fewest >= light && sets.len() > 1 && sets.iter().all(|set| set.reps == fewest) => {
             (fewest.div_ceil(4), Room::Even)
         }
         None => return (range.step, None),
@@ -360,7 +363,10 @@ pub fn next_target(log: &[Exposure], range: RepRange, sets: usize, weights: &Wei
             }
         }
         if fewest >= most {
+            // Clearly easy, and the next weight was never tried: worth trying at once.
+            let untried = next.is_some_and(|next| loads(log).all(|load| load < next));
             return Target {
+                room: more_reps(&last, range, true).1.filter(|_| untried),
                 reps: fill(last.iter().map(|set| set.reps.min(range.far)), sets),
                 ..same(Move::Outgrown)
             };
@@ -621,6 +627,14 @@ mod tests {
         assert_eq!(reps(&[5; 3], &Weights::None), (vec![6; 3], None));
         // The next weight is near, so there is no hurry.
         assert_eq!(reps(&[8; 3], &Weights::Step(50)), (vec![9; 3], None));
+        // In a range up to 20, twelve is light, near or not.
+        let long = RepRange {
+            low: 12,
+            high: 20,
+            ..GROWTH
+        };
+        let target = next_target(&[day(0, Some(150), &[12; 3])], long, 3, &Weights::Step(50));
+        assert_eq!((target.reps, target.room), (vec![15; 3], Some(Room::Even)));
         // One set says too little for a heavier weight, and enough for more reps.
         assert_eq!(reps(&[12], &only).0, [13; 3]);
         assert_eq!(reps(&[12], &Weights::Exact(vec![150, 175])).0, [12; 3]);

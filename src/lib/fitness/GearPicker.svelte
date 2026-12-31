@@ -14,7 +14,7 @@
 	 */
 	let { place, unit }: { place: Location; unit: Unit } = $props();
 
-	const usual = ['kettlebell', 'dumbbells', 'pullUpBar', 'yogaMat', 'bench', 'sturdyChair', 'bands', 'barbell', 'squatRack'];
+	const usual = ['dumbbells', 'kettlebell', 'bands', 'pullUpBar', 'bench', 'sturdyChair', 'yogaMat', 'barbell', 'squatRack'];
 	const rest = ['weightedVest', 'ezBar', 'plasticBarbell', 'medicineBall', 'exerciseBall', 'foamRoll', 'cableStation', 'machine'];
 	const bars: [SizedKind, string][] = [
 		['barbell', 'Barbell'],

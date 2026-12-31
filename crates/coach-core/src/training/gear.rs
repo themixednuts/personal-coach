@@ -79,7 +79,7 @@ pub(super) fn a_chair_will_do(exercise: &Exercise) -> bool {
 }
 
 /// Whether a vest makes the exercise harder: the big movements done with the body's own weight.
-fn takes_a_vest(exercise: &Exercise) -> bool {
+pub(super) fn takes_a_vest(exercise: &Exercise) -> bool {
     let pattern = classify_pattern(exercise);
     let own_weight = is_unloaded(exercise)
         || exercise
@@ -106,12 +106,17 @@ pub(super) fn held(exercise: &Exercise) -> Option<&'static str> {
 /// What can be held for such a move, both of a pair together too. Only weights somebody named.
 fn to_hold(sizes: &GearSizes) -> Vec<i32> {
     let pieces = sizes.kettlebells.iter().chain(&sizes.dumbbells);
-    let loads = pieces.flat_map(|piece| {
-        let one = tenths(piece.weight, piece.unit);
+    let pieces = pieces.map(|piece| {
         let pair = piece.count.is_some_and(|count| count >= 2);
-        [Some(one), pair.then_some(2 * one)].into_iter().flatten()
+        (tenths(piece.weight, piece.unit), pair)
     });
-    sorted(loads.collect())
+    let racked = sizes.dumbbell_range.iter().flat_map(|range| {
+        let pair = range.count != Some(1);
+        in_range(range).map(move |load| (load, pair))
+    });
+    let loads = pieces.chain(racked);
+    let loads = loads.flat_map(|(one, pair)| [Some(one), pair.then_some(2 * one)]);
+    sorted(loads.flatten().collect())
 }
 
 /// What the two heaviest equal kettlebells weigh together. 0 without a pair.
@@ -132,6 +137,15 @@ fn sorted(mut loads: Vec<i32>) -> Vec<i32> {
     loads
 }
 
+/// Every weight of adjustable dumbbells or a rack.
+fn in_range(range: &WeightRange) -> impl Iterator<Item = i32> + use<> {
+    let (min, step, unit) = (range.min, range.step, range.unit);
+    let steps = ((range.max - min) / step + 1e-9)
+        .floor()
+        .clamp(0.0, MOST_RANGE_STEPS) as i32;
+    (0..=steps).map(move |n| tenths(min + f64::from(n) * step, unit))
+}
+
 fn dumbbells(sizes: &GearSizes, pair: bool) -> Weights {
     let enough = |count: Option<u8>| !pair || count != Some(1);
     let of = |piece: &Piece| tenths(piece.weight, piece.unit);
@@ -146,11 +160,7 @@ fn dumbbells(sizes: &GearSizes, pair: bool) -> Weights {
         .as_ref()
         .filter(|range| enough(range.count))
     {
-        let steps = ((range.max - range.min) / range.step + 1e-9)
-            .floor()
-            .clamp(0.0, MOST_RANGE_STEPS) as i32;
-        let all = (0..=steps).map(|n| range.min + f64::from(n) * range.step);
-        loads.extend(all.map(|weight| tenths(weight, range.unit)));
+        loads.extend(in_range(range));
     }
     if loads.is_empty() {
         Weights::Stack
