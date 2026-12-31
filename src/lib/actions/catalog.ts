@@ -141,6 +141,16 @@ const SetFields = {
 	)
 };
 
+const WorkoutInProgress = Schema.optionalKey(
+	Schema.String.check(Schema.isUUID()).annotate({
+		description: 'Left out: the workout in progress.'
+	})
+);
+const InProgress = Schema.Struct({
+	workoutSessionId: WorkoutInProgress,
+	requestId: Schema.optionalKey(RequestId)
+});
+
 /** Every write answers with this. `ok: false` carries a code an agent can act on. */
 export const WriteResult = Schema.Struct({
 	ok: Schema.Boolean,
@@ -356,12 +366,70 @@ export const actions = {
 		name: 'log_training_set',
 		title: 'Log a set',
 		description:
-			'Logs one set: reps for a dynamic exercise or durationSec for a hold, and the load when there is one. Give rpe only when the owner states it; never estimate it. Pass workoutSessionId to log against the workout in progress.',
+			'Logs one set: reps for a dynamic exercise or durationSec for a hold, and the load when there is one. Give rpe only when the owner states it; never estimate it. Pass workoutSessionId to log against the workout in progress; there an exercise done with a weight needs one, and 0 says none.',
 		tier: 'log',
 		input: Schema.Struct({
 			exerciseId: Id('An exercise id, e.g. barbell-squat.'),
 			...SetFields,
 			workoutSessionId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	log_workout_round: action({
+		name: 'log_workout_round',
+		title: 'Log a round',
+		description:
+			"Logs the sets of one round of a superset in the workout in progress together: all of them or none, and the rest starts. Exercises done with a weight need a load; 0 says none. Never fill in a number the owner didn't give or confirm.",
+		tier: 'log',
+		input: Schema.Struct({
+			sets: Schema.Array(
+				Schema.Struct({
+					exerciseId: Id('An exercise id, e.g. barbell-squat.'),
+					...SetFields
+				})
+			).check(Schema.isMaxLength(16)),
+			workoutSessionId: WorkoutInProgress,
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	pause_workout: action({
+		name: 'pause_workout',
+		title: 'Pause the workout',
+		description: 'Pauses the workout in progress: until it goes on, no time counts as training.',
+		tier: 'log',
+		input: InProgress
+	}),
+	resume_workout: action({
+		name: 'resume_workout',
+		title: 'Go on with the workout',
+		description: 'Goes on with a paused workout. Logging a set does too.',
+		tier: 'log',
+		input: InProgress
+	}),
+	start_rest: action({
+		name: 'start_rest',
+		title: 'Start a rest',
+		description:
+			'Starts a rest in the workout in progress. After a set or a round it starts by itself.',
+		tier: 'log',
+		input: InProgress
+	}),
+	end_rest: action({
+		name: 'end_rest',
+		title: 'Ready',
+		description: 'Ends the rest: the owner is ready for the next set. It never ends by itself.',
+		tier: 'log',
+		input: InProgress
+	}),
+	set_rest_length: action({
+		name: 'set_rest_length',
+		title: 'Change the rest',
+		description:
+			'Changes how long to rest is suggested in the workout in progress: now, and after the sets of this exercise still to come.',
+		tier: 'log',
+		input: Schema.Struct({
+			seconds: Schema.Int.check(Schema.isBetween({ minimum: 10, maximum: 600 })),
+			workoutSessionId: WorkoutInProgress,
 			requestId: Schema.optionalKey(RequestId)
 		})
 	}),
@@ -868,6 +936,48 @@ export const actions = {
 		exposure: 'owner',
 		input: Schema.Struct({
 			id: Id('The set.'),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	undo_workout_round: action({
+		name: 'undo_workout_round',
+		title: 'Undo a round',
+		description:
+			'Takes back sets of a workout that were just logged together, with the rest after them.',
+		tier: 'log',
+		exposure: 'owner',
+		input: Schema.Struct({
+			id: Id('The workout.'),
+			sets: Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(120))).check(
+				Schema.isMaxLength(16)
+			),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	correct_logged_weights: action({
+		name: 'correct_logged_weights',
+		title: 'Correct logged weights',
+		description:
+			'After the weight of dumbbells or kettlebells was corrected: gives the sets logged with the old one the right weight, or none, all or nothing. With workout, the one in progress gets new targets.',
+		tier: 'log',
+		exposure: 'owner',
+		input: Schema.Struct({
+			place: Id('The place with that gear.'),
+			changes: Schema.Array(
+				Schema.Struct({
+					sets: Schema.Array(
+						Schema.Struct({
+							id: Id('The set.'),
+							version: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+						})
+					).check(Schema.isMaxLength(500)),
+					weight: Schema.NullOr(
+						Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1500 }))
+					).annotate({ description: 'Null is no weight.' }),
+					unit: Schema.Literals(weightUnits)
+				})
+			).check(Schema.isMaxLength(20)),
+			workout: Schema.Boolean,
 			requestId: Schema.optionalKey(RequestId)
 		})
 	}),

@@ -54,15 +54,26 @@ import {
 } from '#lib/server/shopping.js';
 import { linkIngredient, loadUsdaSource, rejectIngredientFood } from '#lib/server/ingredients.js';
 import {
+	activeSession,
+	changeRest,
+	correctGear,
 	correctSet,
+	endRest,
+	goOn,
+	pauseSession,
+	recordRound,
 	recordSet,
 	removeSession,
 	removeSet,
 	reopenSession,
 	restoreSession,
 	restoreSet,
+	startRest,
+	undoRound,
+	type Session,
 	type SetFields
 } from '#lib/server/plan.js';
+import { restLabel } from '#lib/fitness/labels.js';
 import { amountText } from '#lib/kitchen/amounts.js';
 import { suggest } from '#lib/server/recipes.js';
 import {
@@ -146,6 +157,34 @@ const setFields = (input: SetInput): SetFields => ({
 	...(input.side ? { side: input.side } : {}),
 	rpe: num(input.rpe)
 });
+
+/** The workout this is about: the one named, else the one in progress. */
+const workoutId = (input: { workoutSessionId?: string }) =>
+	input.workoutSessionId
+		? Effect.succeed(input.workoutSessionId)
+		: Effect.flatMap(activeSession, (active) =>
+				active ? Effect.succeed(active.id) : invalid('No workout is in progress.', {})
+			);
+const workoutHref = (id: string) => `/train/workout?session=${encodeURIComponent(id)}`;
+/** Changes the pause or the rest of the workout, and says so. */
+const inWorkout =
+	(
+		change: (id: string) => Effect.Effect<Session, CoachError, CoachApi>,
+		message: string,
+		undo?: ActionName
+	) =>
+	(input: { workoutSessionId?: string }) =>
+		Effect.gen(function* () {
+			const workoutSessionId = yield* workoutId(input);
+			yield* change(workoutSessionId);
+			return {
+				ok: true as const,
+				id: workoutSessionId,
+				message,
+				href: workoutHref(workoutSessionId),
+				...(undo ? { undo: { tool: undo, input: { workoutSessionId }, label: 'Undo' } } : {})
+			};
+		});
 
 /** What a change to the setup answers, with the way back. */
 const setupChange = <Tool extends string, Before extends object, E, R>(
@@ -259,6 +298,44 @@ const handlers = {
 			}
 		);
 	},
+
+	log_workout_round: (input: {
+		sets: readonly (SetInput & { exerciseId: string })[];
+		workoutSessionId?: string;
+		requestId?: string;
+	}) =>
+		Effect.gen(function* () {
+			const workout = yield* workoutId(input);
+			const base = input.requestId ?? id();
+			// Each set needs an id of its own, and the same one when the round is sent again.
+			const sets = input.sets.map((set, n) => ({
+				requestId: base.slice(0, -2) + n.toString(16).padStart(2, '0'),
+				exerciseId: set.exerciseId,
+				...setFields(set)
+			}));
+			yield* recordRound(workout, sets);
+			return {
+				ok: true as const,
+				id: workout,
+				message: `${sets.length === 1 ? '1 set' : `${sets.length} sets`} logged.`,
+				href: workoutHref(workout),
+				undo: {
+					tool: 'undo_workout_round' as const,
+					input: { id: workout, sets: sets.map((set) => set.requestId) },
+					label: 'Undo'
+				}
+			};
+		}),
+
+	pause_workout: inWorkout(pauseSession, 'Workout paused.', 'resume_workout'),
+	resume_workout: inWorkout(goOn, 'The workout goes on.'),
+	start_rest: inWorkout((id) => startRest(id), 'Resting.', 'end_rest'),
+	end_rest: inWorkout(endRest, 'Rest over.'),
+	set_rest_length: (input: { seconds: number; workoutSessionId?: string }) =>
+		inWorkout(
+			(id) => changeRest(id, input.seconds),
+			`Rest about ${restLabel(input.seconds)}.`
+		)(input),
 
 	log_body_weight: (input: { weightLb: number; note?: string; requestId?: string }) =>
 		Effect.map(
@@ -772,6 +849,39 @@ const handlers = {
 			message: 'Set restored.',
 			href: '/train'
 		}),
+
+	undo_workout_round: (input: { id: string; sets: readonly string[] }) =>
+		Effect.as(undoRound(input.id, input.sets), {
+			ok: true as const,
+			message: 'Taken back.',
+			href: workoutHref(input.id)
+		}),
+
+	correct_logged_weights: (input: {
+		place: string;
+		changes: readonly {
+			sets: readonly { id: string; version: number }[];
+			weight: number | null;
+			unit: 'lb' | 'kg';
+		}[];
+		workout: boolean;
+	}) =>
+		Effect.map(
+			correctGear({
+				place: input.place,
+				changes: input.changes.map(({ sets, weight, unit }) => ({
+					sets,
+					to: weight === null ? null : { weight, unit }
+				})),
+				workout: input.workout
+			}),
+			({ sets }) => ({
+				ok: true as const,
+				message: `${sets.length === 1 ? '1 set' : `${sets.length} sets`} corrected.`,
+				href: '/train/history',
+				sets
+			})
+		),
 
 	reopen_workout: (input: { id: string }) =>
 		Effect.as(reopenSession(input.id), {

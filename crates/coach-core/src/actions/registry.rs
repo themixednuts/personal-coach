@@ -367,6 +367,37 @@ fn set_fields() -> Vec<Field> {
     ]
 }
 
+fn workout_in_progress() -> Field {
+    opt("workoutSessionId", uuid()).describe("Left out: the workout in progress.")
+}
+
+/// A change to the clock of the workout in progress: its pause or its rest.
+fn clock(
+    name: &'static str,
+    title: &'static str,
+    description: &'static str,
+    method: &'static str,
+    what: &'static str,
+) -> ActionSpec {
+    let path = match what {
+        "pause" => "/v1/fitness/plan/sessions/{id}/pause",
+        "go-on" => "/v1/fitness/plan/sessions/{id}/go-on",
+        _ => "/v1/fitness/plan/sessions/{id}/rest",
+    };
+    ActionSpec {
+        name,
+        title,
+        description,
+        tier: Tier::Log,
+        exposure: Exposure::Agents,
+        untrusted: false,
+        route: None,
+        calls: vec![call("GET", "/v1/fitness/plan/sessions"), call(method, path)],
+        input: object(vec![workout_in_progress(), request_id()]),
+        output: write_result(),
+    }
+}
+
 fn build() -> Vec<ActionSpec> {
     use Exposure::{Agents, Owner};
     use Tier::{Confirm, Log, Read};
@@ -439,7 +470,7 @@ fn build() -> Vec<ActionSpec> {
         spec(
             "log_training_set",
             "Log a set",
-            "Logs one set: reps for a dynamic exercise or durationSec for a hold, and the load when there is one. Give rpe only when the owner states it; never estimate it. Pass workoutSessionId to log against the workout in progress.",
+            "Logs one set: reps for a dynamic exercise or durationSec for a hold, and the load when there is one. Give rpe only when the owner states it; never estimate it. Pass workoutSessionId to log against the workout in progress; there an exercise done with a weight needs one, and 0 says none.",
             Log,
             Agents,
             &[call("POST", "/v1/fitness/plan/sets")],
@@ -453,6 +484,77 @@ fn build() -> Vec<ActionSpec> {
                 .chain([opt("workoutSessionId", uuid()), request_id()])
                 .collect(),
             ),
+        ),
+        spec(
+            "log_workout_round",
+            "Log a round",
+            "Logs the sets of one round of a superset in the workout in progress together: all of them or none, and the rest starts. Exercises done with a weight need a load; 0 says none. Never fill in a number the owner didn't give or confirm.",
+            Log,
+            Agents,
+            &[
+                call("GET", "/v1/fitness/plan/sessions"),
+                call("POST", "/v1/fitness/plan/sessions/{id}/sets"),
+            ],
+            object(vec![
+                req(
+                    "sets",
+                    array(
+                        object(
+                            [id_field("exerciseId", "An exercise id, e.g. barbell-squat.")]
+                                .into_iter()
+                                .chain(set_fields())
+                                .collect(),
+                        ),
+                        Some(16),
+                    ),
+                ),
+                workout_in_progress(),
+                request_id(),
+            ]),
+        ),
+        clock(
+            "pause_workout",
+            "Pause the workout",
+            "Pauses the workout in progress: until it goes on, no time counts as training.",
+            "POST",
+            "pause",
+        ),
+        clock(
+            "resume_workout",
+            "Go on with the workout",
+            "Goes on with a paused workout. Logging a set does too.",
+            "POST",
+            "go-on",
+        ),
+        clock(
+            "start_rest",
+            "Start a rest",
+            "Starts a rest in the workout in progress. After a set or a round it starts by itself.",
+            "POST",
+            "rest",
+        ),
+        clock(
+            "end_rest",
+            "Ready",
+            "Ends the rest: the owner is ready for the next set. It never ends by itself.",
+            "DELETE",
+            "rest",
+        ),
+        spec(
+            "set_rest_length",
+            "Change the rest",
+            "Changes how long to rest is suggested in the workout in progress: now, and after the sets of this exercise still to come.",
+            Log,
+            Agents,
+            &[
+                call("GET", "/v1/fitness/plan/sessions"),
+                call("PUT", "/v1/fitness/plan/sessions/{id}/rest"),
+            ],
+            object(vec![
+                req("seconds", int(10, 600)),
+                workout_in_progress(),
+                request_id(),
+            ]),
         ),
         spec(
             "log_body_weight",
@@ -933,6 +1035,53 @@ fn build() -> Vec<ActionSpec> {
             Owner,
             &[call("POST", "/v1/fitness/plan/sets/{id}/restore")],
             object(vec![id_field("id", "The set."), request_id()]),
+        ),
+        spec(
+            "undo_workout_round",
+            "Undo a round",
+            "Takes back sets of a workout that were just logged together, with the rest after them.",
+            Log,
+            Owner,
+            &[call("POST", "/v1/fitness/plan/sessions/{id}/undo")],
+            object(vec![
+                id_field("id", "The workout."),
+                req("sets", array(id(), Some(16))),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "correct_logged_weights",
+            "Correct logged weights",
+            "After the weight of dumbbells or kettlebells was corrected: gives the sets logged with the old one the right weight, or none, all or nothing. With workout, the one in progress gets new targets.",
+            Log,
+            Owner,
+            &[call("POST", "/v1/fitness/plan/gear/correct")],
+            object(vec![
+                id_field("place", "The place with that gear."),
+                req(
+                    "changes",
+                    array(
+                        object(vec![
+                            req(
+                                "sets",
+                                array(
+                                    object(vec![
+                                        id_field("id", "The set."),
+                                        req("version", int_at_least(1)),
+                                    ]),
+                                    Some(500),
+                                ),
+                            ),
+                            req("weight", nullable(number(0.0, 1500.0)))
+                                .describe("Null is no weight."),
+                            req("unit", Ty::Enum(WEIGHT_UNITS)),
+                        ]),
+                        Some(20),
+                    ),
+                ),
+                req("workout", Ty::Boolean),
+                request_id(),
+            ]),
         ),
         spec(
             "reopen_workout",

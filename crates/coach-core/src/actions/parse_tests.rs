@@ -301,6 +301,20 @@ fn numbers_are_never_guessed_and_ambiguity_is_never_resolved_silently() {
         "Picked Dumbbell Curl: it's in your workout."
     );
 
+    // K1: the workout's own commands, only while there is one.
+    for (said, tool) in [
+        ("pause", "pause_workout"),
+        ("pause the workout", "pause_workout"),
+        ("go on", "resume_workout"),
+        ("I'm ready", "end_rest"),
+        ("skip rest", "end_rest"),
+        ("start a rest", "start_rest"),
+    ] {
+        let command = w.parse(said);
+        assert_eq!(one(&command).0, tool, "{said}");
+        assert_eq!(World::new().parse(said).status, Status::NoMatch, "{said}");
+    }
+
     // S5: a bare number only means something with an exercise on screen.
     let bare = w.parse_with("12 at 25", Some("goblet-squat"), None, WeightUnit::Lb);
     assert_eq!(bare.rule, Some("S5"));

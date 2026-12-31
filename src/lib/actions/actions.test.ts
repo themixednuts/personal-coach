@@ -62,6 +62,32 @@ const samples: Record<
 		path: /^\/v1\/fitness\/plan\/sets$/,
 		body: ['requestId', 'exerciseId', 'reps', 'loadLb', 'rpe']
 	},
+	log_workout_round: {
+		input: {
+			sets: [
+				{ exerciseId: 'goblet-squat', reps: 10, loadLb: 15 },
+				{ exerciseId: 'dead-bug', reps: 10 }
+			],
+			workoutSessionId: uuid
+		},
+		method: 'POST',
+		path: new RegExp(`^/v1/fitness/plan/sessions/${uuid}/sets$`),
+		body: ['sets']
+	},
+	pause_workout: { input: {}, method: 'POST', path: /^\/v1\/fitness\/plan\/sessions\/w1\/pause$/ },
+	resume_workout: {
+		input: {},
+		method: 'POST',
+		path: /^\/v1\/fitness\/plan\/sessions\/w1\/go-on$/
+	},
+	start_rest: { input: {}, method: 'POST', path: /^\/v1\/fitness\/plan\/sessions\/w1\/rest$/ },
+	end_rest: { input: {}, method: 'DELETE', path: /^\/v1\/fitness\/plan\/sessions\/w1\/rest$/ },
+	set_rest_length: {
+		input: { seconds: 90 },
+		method: 'PUT',
+		path: /^\/v1\/fitness\/plan\/sessions\/w1\/rest$/,
+		body: ['seconds']
+	},
 	log_body_weight: {
 		input: { weightLb: 181.44 },
 		method: 'POST',
@@ -219,6 +245,22 @@ const samples: Record<
 		input: { id: uuid },
 		method: 'POST',
 		path: new RegExp(`^/v1/fitness/plan/sets/${uuid}/restore$`)
+	},
+	undo_workout_round: {
+		input: { id: 'w1', sets: [uuid] },
+		method: 'POST',
+		path: /^\/v1\/fitness\/plan\/sessions\/w1\/undo$/,
+		body: ['sets']
+	},
+	correct_logged_weights: {
+		input: {
+			place: 'home',
+			changes: [{ sets: [{ id: uuid, version: 1 }], weight: 15, unit: 'lb' }],
+			workout: true
+		},
+		method: 'POST',
+		path: /^\/v1\/fitness\/plan\/gear\/correct$/,
+		body: ['place', 'changes', 'workout']
 	},
 	reopen_workout: {
 		input: { id: 'w1' },
@@ -459,6 +501,9 @@ const session = {
 const answer = (seen: Seen) => {
 	const path = new URL(seen.url).pathname;
 	if (path === '/v1/schedule/day') return json(agenda);
+	if (path === '/v1/fitness/plan/sessions') return json(session);
+	if (/\/sessions\/[^/]+\/(reopen|restore|pause|go-on|rest|sets|undo)$/.test(path))
+		return json(session);
 	if (path === '/v1/fitness/plan' && seen.method === 'GET') return json(planFixture);
 	if (path === '/v1/goals' && seen.method === 'GET') return json(goalFixture);
 	if (path === '/v1/setup' || path === '/v1/setup/marks') return json(setupFixture);
@@ -498,7 +543,7 @@ const answer = (seen: Seen) => {
 		return json({ lines: [line], added: 1, already: 0 });
 	if (path === '/v1/shopping' || path.endsWith('/tick')) return json(line, 201);
 	if (path.startsWith('/v1/fitness/plan/sets/') && seen.method === 'PUT') return json(set);
-	if (/\/sessions\/w1\/(reopen|restore)$/.test(path)) return json(session);
+	if (path === '/v1/fitness/plan/gear/correct') return json({ sets: [{ id: uuid, version: 2 }] });
 	if (path === '/v1/money/cash') return json({ outcome: 'needsDetails', change }, 201);
 	if (path.endsWith('/details'))
 		return json(
@@ -617,6 +662,7 @@ describe('action JSON Schemas', () => {
 			'add_shopping_item',
 			'complete_recipe_cook',
 			'eat_leftovers',
+			'end_rest',
 			'get_setup',
 			'get_shopping_list',
 			'get_today_agenda',
@@ -624,13 +670,18 @@ describe('action JSON Schemas', () => {
 			'log_body_weight',
 			'log_food',
 			'log_training_set',
+			'log_workout_round',
 			'mark_schedule_block_done',
+			'pause_workout',
+			'resume_workout',
 			'set_avoided_foods',
 			'set_body_limit',
 			'set_exercise_target',
 			'set_gear',
 			'set_pantry_amount',
+			'set_rest_length',
 			'set_training_profile',
+			'start_rest',
 			'suggest_recipes',
 			'tick_shopping_item',
 			'use_pantry_item'

@@ -9,7 +9,7 @@
 //!
 //! Rules, first full match wins: W1 body weight · M1 cash expense · P1 pantry · P2 shopping
 //! list · D1 a
-//! scheduled item done · S5 a number for the open exercise · S3 sets × reps · S2 set with
+//! scheduled item done · K1 pause, rest and ready in a workout · S5 a number for the open exercise · S3 sets × reps · S2 set with
 //! load · S4 hold · S1 set · F1 food. Text that no rule reads as a whole is split into parts
 //! (",", ";", "and", "then"); it is proposed only if every part matches fully.
 //!
@@ -20,6 +20,7 @@
 
 mod setup;
 mod when;
+mod workout;
 
 use std::collections::BTreeSet;
 
@@ -248,6 +249,7 @@ fn rule_label(rule: &str) -> &'static str {
         "P1" => "+ number + item",
         "P2" => "Item + shopping list",
         "D1" => "Did + a scheduled item",
+        "K1" => "Pause, rest or ready",
         "S1" => "Move + number",
         "S2" => "Move + number + load",
         "S3" => "Move + sets × reps",
@@ -1786,7 +1788,9 @@ fn single(t: &[String], transcript: &str, ctx: &ParseContext<'_>) -> Option<Pars
         said => {
             let rest = said.map(|(rest, _)| rest);
             let blocks: Vec<&BlockRef> = ctx.blocks.iter().collect();
-            let found = rules(rest.as_deref().unwrap_or(t), &blocks)?;
+            let rest = rest.as_deref().unwrap_or(t);
+            // A command is about now, so it is only looked for here.
+            let found = workout::rule(rest, transcript, ctx).or_else(|| rules(rest, &blocks))?;
             Some(when::as_of_now(found, ctx))
         }
     }
