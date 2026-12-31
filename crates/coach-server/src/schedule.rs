@@ -36,12 +36,16 @@ struct Source {
     read: ReadDay,
 }
 
+/// A source that takes longer than this for a day is named instead of waited for. Tests wait as
+/// long as a busy PC needs.
+const ANSWER_WITHIN: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 2 });
+
 /// Explicit startup registration. Type erasure is local to HTTP composition;
 /// sources don't need shared errors, a catch-all workspace trait, or UI code.
-#[derive(Default)]
 pub struct ScheduleSources {
     sources: Vec<Source>,
     db: Option<CoachDb>,
+    answer_within: Duration,
 }
 
 impl ScheduleSources {
@@ -49,6 +53,7 @@ impl ScheduleSources {
         Self {
             sources: Vec::new(),
             db: Some(db),
+            answer_within: ANSWER_WITHIN,
         }
     }
 
@@ -142,7 +147,7 @@ async fn read_day(
     done_ids: &HashSet<String>,
 ) -> (Items, Vec<&'static str>) {
     let reads = sources.sources.iter().map(|source| async {
-        let read = tokio::time::timeout(Duration::from_secs(2), (source.read)(day)).await;
+        let read = tokio::time::timeout(sources.answer_within, (source.read)(day)).await;
         (source.id, read)
     });
     let mut items = Vec::new();
@@ -572,6 +577,7 @@ mod tests {
     use coach_core::calendar::{
         CalendarReader, CalendarSource, DeviceEvent, NativeAccess, NativeReadError,
     };
+    use coach_core::schedule::ItemKind;
 
     struct WriteOnlyCalendar;
     impl CalendarReader for WriteOnlyCalendar {
@@ -617,6 +623,54 @@ mod tests {
             .map(|block| block.area.as_str())
             .collect();
         assert_eq!(areas, ["cooking"]);
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Answers with one thing for the day, or never.
+    struct Answers(&'static str, bool);
+    impl ScheduleSource for Answers {
+        type Error = std::convert::Infallible;
+
+        fn id(&self) -> &'static str {
+            self.0
+        }
+
+        async fn read(&self, day: &ScheduleDay) -> Result<Vec<ScheduleItem>, Self::Error> {
+            if !self.1 {
+                std::future::pending::<()>().await;
+            }
+            Ok(vec![ScheduleItem {
+                id: "one".into(),
+                workspace: self.0.into(),
+                title: "Something".into(),
+                reason: None,
+                time: ScheduleTime::AllDay {
+                    start: day.date,
+                    end_exclusive: day.tomorrow,
+                },
+                kind: ItemKind::Reminder,
+                done: false,
+                action: None,
+            }])
+        }
+    }
+
+    #[tokio::test]
+    async fn a_source_that_takes_too_long_is_named_and_the_others_still_show() {
+        let (db, path) = crate::foods::tests::temp_db("schedule-slow");
+        let mut sources = ScheduleSources::with_db(db.clone());
+        sources.answer_within = Duration::from_millis(20);
+        sources.add(Answers("slow", false));
+        sources.add(Answers("quick", true));
+        let day = Some(jiff::civil::date(2026, 12, 2));
+        let (_, Json(TodaysAgenda { agenda, .. })) =
+            super::agenda(State(Arc::new(sources)), Query(AgendaQuery { day }))
+                .await
+                .unwrap();
+        assert_eq!(agenda.failed_sources, ["slow"]);
+        let ids: Vec<_> = agenda.blocks.iter().map(|block| &*block.id).collect();
+        assert_eq!(ids, ["quick:one"]);
         drop(db);
         let _ = std::fs::remove_file(path);
     }
