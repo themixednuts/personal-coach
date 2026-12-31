@@ -136,7 +136,7 @@
 					<li>An iPhone and a Watch count the same steps, so only one of them counts at any moment: the one you wore. The other fills the time in between.</li>
 					<li>Sleep belongs to the morning it ends on, and naps are apart. Time in bed isn't counted as sleep.</li>
 					<li>Heart rate variability is the average of the day (SDNN). The average heart rate is over the day, so a workout doesn't outweigh the rest.</li>
-					<li>Days go from midnight to midnight at home. On a trip that can move a night or some steps to another day.</li>
+					<li>Days go from midnight to midnight where you are, so a day with a flight is longer or shorter.</li>
 					<li>A gap means nothing was recorded. It never means zero.</li>
 				</ul>
 			</details>

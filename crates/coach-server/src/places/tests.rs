@@ -573,3 +573,21 @@ fn records_from_before_zones_were_kept_stay_on_their_days_at_home() {
         assert!(text.contains("2027-03-05T09:30:00.000+09:00"), "{text}");
     });
 }
+
+#[test]
+fn a_night_abroad_belongs_to_the_morning_there() {
+    on_a_trip(async |trip| {
+        it_is("2027-03-03T12:00", LISBON);
+        trip.arrive(LISBON).await;
+        // Up at 4:00 in Lisbon, when it is still 22:00 the day before in Chicago.
+        trip.slept("2027-03-04T23:00", "2027-03-05T04:00", LISBON)
+            .await;
+        it_is("2027-03-06T12:00", LISBON);
+        for zone in [LISBON, CHICAGO] {
+            let path = "/v1/health/facts?from=2027-03-04&to=2027-03-05";
+            let facts = trip.get(zone, path).await;
+            assert_eq!(facts["days"][0]["sleep"], Value::Null, "{zone}");
+            assert_eq!(facts["days"][1]["sleep"]["asleepMin"], 300, "{zone}");
+        }
+    });
+}

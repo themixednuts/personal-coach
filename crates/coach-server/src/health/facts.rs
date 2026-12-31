@@ -13,7 +13,8 @@ use coach_core::{
     health_facts::{
         HealthDay, HealthFacts, Usual,
         days::{
-            Arrivals, Day, KINDS, Recorded, Sample, Stage, Stretch, USUAL_DAYS, usual, work_out,
+            Arrivals, Day, KINDS, Recorded, Sample, Stage, Stretch, USUAL_DAYS, span, usual,
+            work_out,
         },
     },
     health_import::Kind,
@@ -28,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use super::{arrival, invalid, no_store, readings, unavailable};
 use crate::{
     clock,
+    places::Places,
     storage::{CoachDb, DbResult, Schema, SelectHealthSource, Tx},
 };
 
@@ -72,18 +74,12 @@ fn latest(tx: &Tx<'_>, s: Schema, days: usize) -> DbResult<Found> {
 
 /// The facts of each day from `first` to `last`, and what they come from.
 fn between(tx: &Tx<'_>, s: Schema, first: Date, last: Date) -> DbResult<(Vec<Day>, Recorded)> {
-    let zone = clock::zone();
-    // Midnight, a day early for what began before it. A date without one is off jiff's calendar.
-    let second = |day: Date| {
-        day.to_zoned_datetime(zone.clone())
-            .map(|at| at.timestamp().as_second())
-    };
-    let (Ok(from), Ok(until)) = (
-        second(first.saturating_sub(1.day())),
-        second(last.saturating_add(1.day())),
-    ) else {
+    let stays = Places::load(tx, s)?.stays();
+    let Some((start, until)) = span((first, last), &stays) else {
         return Ok((Vec::new(), Recorded::default()));
     };
+    // A day early for what began before midnight.
+    let from = start - 24 * 60 * 60;
     let samples = |kind: Kind| -> DbResult<Vec<Sample>> {
         let table = s.health_reading;
         let Some(code) = readings::code(kind) else {
@@ -147,7 +143,7 @@ fn between(tx: &Tx<'_>, s: Schema, first: Date, last: Date) -> DbResult<(Vec<Day
     for kind in KINDS {
         arrivals.insert(kind, arrival::of(tx, s, kind)?);
     }
-    let days = work_out((first, last), &zone, clock::now(), &recorded, &arrivals);
+    let days = work_out((first, last), &stays, clock::now(), &recorded, &arrivals);
     Ok((days, recorded))
 }
 

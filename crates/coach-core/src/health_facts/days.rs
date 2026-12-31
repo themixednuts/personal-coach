@@ -5,9 +5,9 @@
 //! day goes first, because it was worn; then the one that recorded more. Another source only fills
 //! the time the first one has nothing for, and a sample that lies half in such a gap counts half.
 //!
-//! **Days** are the owner's, from midnight to midnight, so one can have 23 or 25 hours. A sample
-//! across midnight is divided between both. Apple Health doesn't say in which time zone something
-//! was measured, so days on a trip are still those at home.
+//! **Days** are the owner's, from midnight to midnight where they were (`Stay`), so one can have
+//! 23 or 25 hours, and one with a flight more or fewer. A sample across midnight is divided between
+//! both. Flying west after midnight brings the day before back: then a day has two parts.
 //!
 //! **Sleep** belongs to the day it ends on. What one source recorded with less than an hour in
 //! between is one sleep, with the time awake in it. Where two sources recorded the same sleep, one
@@ -135,62 +135,103 @@ pub struct Day {
     pub unfinished: Vec<Kind>,
 }
 
-struct Bounds {
-    day: Date,
+/// Where the owner was from a moment on, until the next stay. The first has no beginning:
+/// `i64::MIN`.
+#[derive(Clone, Debug)]
+pub struct Stay {
+    pub since: i64,
+    pub zone: TimeZone,
+}
+
+/// The time of a day that the owner spent in one time zone.
+struct Part {
+    /// Its place among the days asked for.
+    at: usize,
     start: i64,
+    /// 6:00 there, also when that was before or after this part.
     six: i64,
     end: i64,
 }
 
-impl Bounds {
-    fn of(day: Date, zone: &TimeZone) -> Option<Self> {
-        let second = |at: jiff::civil::DateTime| {
-            let at = at.to_zoned_datetime(zone.clone()).ok()?;
-            Some(at.timestamp().as_second())
+fn all_days((first, last): (Date, Date)) -> Vec<Date> {
+    let days = first.series(jiff::Span::new().days(1));
+    days.take_while(|day| *day <= last).collect()
+}
+
+/// In order of time, and no moment is in two of them. A day the owner skipped has none.
+fn parts(days: &[Date], stays: &[Stay]) -> Vec<Part> {
+    let mut parts = Vec::new();
+    for (at, stay) in stays.iter().enumerate() {
+        let until = stays.get(at + 1).map_or(i64::MAX, |next| next.since);
+        let second = |day: Date, hour: i8| {
+            let local = day.at(hour, 0, 0, 0).to_zoned_datetime(stay.zone.clone());
+            Some(local.ok()?.timestamp().as_second())
         };
-        Some(Self {
-            day,
-            start: second(day.at(0, 0, 0, 0))?,
-            six: second(day.at(6, 0, 0, 0))?,
-            end: second(day.tomorrow().ok()?.at(0, 0, 0, 0))?,
-        })
+        let day_of = |second: i64| {
+            let at = Timestamp::from_second(second).ok()?;
+            Some(at.to_zoned_datetime(stay.zone.clone()).date())
+        };
+        let (first, last) = (day_of(stay.since), day_of(until));
+        let there = |day: Date| {
+            first.is_none_or(|first| first <= day) && last.is_none_or(|last| day <= last)
+        };
+        let days = days.iter().enumerate().filter(|(_, day)| there(**day));
+        parts.extend(days.filter_map(|(at, day)| {
+            let part = Part {
+                at,
+                start: second(*day, 0)?.max(stay.since),
+                six: second(*day, 6)?,
+                end: second(day.tomorrow().ok()?, 0)?.min(until),
+            };
+            (part.start < part.end).then_some(part)
+        }));
     }
+    parts
+}
+
+/// When the days from `first` to `last` begin and end, in seconds. `None` when the owner had none
+/// of them.
+pub fn span(days: (Date, Date), stays: &[Stay]) -> Option<(i64, i64)> {
+    let parts = parts(&all_days(days), stays);
+    Some((parts.first()?.start, parts.last()?.end))
 }
 
 /// The facts of each day from `first` to `last`.
 pub fn work_out(
-    (first, last): (Date, Date),
-    zone: &TimeZone,
+    days: (Date, Date),
+    stays: &[Stay],
     now: Timestamp,
     recorded: &Recorded,
     arrivals: &Arrivals,
 ) -> Vec<Day> {
-    let bounds: Vec<Bounds> = first
-        .series(jiff::Span::new().days(1))
-        .take_while(|day| *day <= last)
-        .filter_map(|day| Bounds::of(day, zone))
-        .collect();
+    let days = all_days(days);
+    let parts = parts(&days, stays);
     let now = now.as_second();
-    let beats = by_middle(&recorded.heart_rate, &bounds);
-    let resting = by_middle(&recorded.resting_heart_rate, &bounds);
-    let hrv = by_middle(&recorded.hrv, &bounds);
-    let steps = divided(&recorded.steps, &bounds);
-    let energy = divided(&recorded.active_energy, &bounds);
-    let exercise = divided(&recorded.exercise, &bounds);
+    let beats = by_middle(&recorded.heart_rate, &parts, days.len());
+    let resting = by_middle(&recorded.resting_heart_rate, &parts, days.len());
+    let hrv = by_middle(&recorded.hrv, &parts, days.len());
+    let steps = divided(&recorded.steps, &parts, days.len());
+    let energy = divided(&recorded.active_energy, &parts, days.len());
+    let exercise = divided(&recorded.exercise, &parts, days.len());
     let sleeps = sleeps(&recorded.sleep);
-    bounds
-        .iter()
+    days.into_iter()
         .enumerate()
-        .map(|(at, bounds)| {
+        .map(|(at, day)| {
+            let mine: Vec<&Part> = parts.iter().filter(|part| part.at == at).collect();
+            // A day the owner skipped is over, with nothing in it.
+            let (start, end) = match (mine.first(), mine.last()) {
+                (Some(first), Some(last)) => (first.start, last.end),
+                _ => (i64::MAX, i64::MIN),
+            };
             let worn = Worn::on(&beats[at]);
             let of = |kind: Kind| arrivals.get(&kind).copied().unwrap_or_default();
             let waits = |kind: Kind| {
                 let arrival = of(kind);
-                arrival.up_to.is_some_and(|at| at < bounds.end)
-                    || arrival.dropped_until.is_some_and(|at| at > bounds.start)
+                arrival.up_to.is_some_and(|at| at < end)
+                    || arrival.dropped_until.is_some_and(|at| at > start)
             };
-            let nothing_later = |kind: Kind| of(kind).newest.is_none_or(|at| at < bounds.end);
-            let still_on = now < bounds.end || KINDS.into_iter().all(nothing_later);
+            let nothing_later = |kind: Kind| of(kind).newest.is_none_or(|at| at < end);
+            let still_on = now < end || !mine.is_empty() && KINDS.into_iter().all(nothing_later);
             let has = |kind: Kind| match kind {
                 Kind::HeartRate => !beats[at].is_empty(),
                 Kind::Steps => !steps[at].is_empty(),
@@ -202,11 +243,11 @@ pub fn work_out(
                 .filter(|kind| still_on || waits(*kind) || (has(*kind) && nothing_later(*kind)))
                 .collect();
             let facts = HealthDay {
-                day: bounds.day,
+                day,
                 partial: !unfinished.is_empty(),
                 // Half a night would look like a short one.
                 sleep: (!waits(Kind::Sleep))
-                    .then(|| night(&sleeps, bounds, now))
+                    .then(|| night(&sleeps, &mine, now))
                     .flatten(),
                 resting_bpm: worn.of(&resting[at]).and_then(|mine| {
                     // Apple Health works it out again as the day goes on.
@@ -296,18 +337,18 @@ fn average(values: impl Iterator<Item = i64>) -> Option<i64> {
 }
 
 /// The day a moment is in.
-fn day_of(second: i64, bounds: &[Bounds]) -> Option<usize> {
-    let after = bounds.partition_point(|day| day.start <= second);
-    let at = after.checked_sub(1)?;
-    (second < bounds[at].end).then_some(at)
+fn day_of(second: i64, parts: &[Part]) -> Option<usize> {
+    let after = parts.partition_point(|part| part.start <= second);
+    let part = &parts[after.checked_sub(1)?];
+    (second < part.end).then_some(part.at)
 }
 
 /// Each sample on the day its middle is in. One that stands for a day may start a little before it.
-fn by_middle(samples: &[Sample], bounds: &[Bounds]) -> Vec<Vec<Sample>> {
-    let mut days = vec![Vec::new(); bounds.len()];
+fn by_middle(samples: &[Sample], parts: &[Part], days: usize) -> Vec<Vec<Sample>> {
+    let mut days = vec![Vec::new(); days];
     for sample in samples {
         let middle = sample.start + sample.end.map_or(0, |end| (end - sample.start) / 2);
-        if let Some(at) = day_of(middle, bounds) {
+        if let Some(at) = day_of(middle, parts) {
             days[at].push(*sample);
         }
     }
@@ -315,22 +356,22 @@ fn by_middle(samples: &[Sample], bounds: &[Bounds]) -> Vec<Vec<Sample>> {
 }
 
 /// Each sample on its day, or divided between the days it lies in by the time in each.
-fn divided(samples: &[Sample], bounds: &[Bounds]) -> Vec<Vec<Sample>> {
-    let mut days = vec![Vec::new(); bounds.len()];
+fn divided(samples: &[Sample], parts: &[Part], days: usize) -> Vec<Vec<Sample>> {
+    let mut days = vec![Vec::new(); days];
     for sample in samples {
         let Some(end) = sample.end else {
-            if let Some(at) = day_of(sample.start, bounds) {
+            if let Some(at) = day_of(sample.start, parts) {
                 days[at].push(*sample);
             }
             continue;
         };
-        let first = bounds.partition_point(|day| day.end <= sample.start);
-        for (at, day) in bounds.iter().enumerate().skip(first) {
-            if day.start >= end {
+        let first = parts.partition_point(|part| part.end <= sample.start);
+        for part in &parts[first..] {
+            if part.start >= end {
                 break;
             }
-            let (from, to) = (sample.start.max(day.start), end.min(day.end));
-            days[at].push(Sample {
+            let (from, to) = (sample.start.max(part.start), end.min(part.end));
+            days[part.at].push(Sample {
                 start: from,
                 end: Some(to),
                 thousandths: sample.thousandths * (to - from) / (end - sample.start),
@@ -540,16 +581,19 @@ fn sleeps(stretches: &[Stretch]) -> Vec<Sleep> {
 
 /// The night that ended on this day. One that ended less than an hour ago may go on, so it isn't
 /// told yet.
-fn night(sleeps: &[Sleep], day: &Bounds, now: i64) -> Option<Night> {
+fn night(sleeps: &[Sleep], day: &[&Part], now: i64) -> Option<Night> {
     let ended_here = || {
-        sleeps.iter().filter(|sleep| {
-            sleep.woke > day.start && sleep.woke <= day.end && sleep.woke + SLEEP_ENDS <= now
+        let over = sleeps.iter().filter(|sleep| sleep.woke + SLEEP_ENDS <= now);
+        over.filter_map(|sleep| {
+            let mut parts = day.iter();
+            let part = parts.find(|part| sleep.woke > part.start && sleep.woke <= part.end)?;
+            Some((sleep, part.six))
         })
     };
-    let night = ended_here()
-        .filter(|sleep| sleep.fell_asleep < day.six || sleep.asleep >= LONG_SLEEP)
-        .max_by_key(|sleep| (sleep.asleep, sleep.woke))?;
-    let all: i64 = ended_here().map(|sleep| sleep.asleep).sum();
+    let (night, _) = ended_here()
+        .filter(|(sleep, six)| sleep.fell_asleep < *six || sleep.asleep >= LONG_SLEEP)
+        .max_by_key(|(sleep, _)| (sleep.asleep, sleep.woke))?;
+    let all: i64 = ended_here().map(|(sleep, _)| sleep.asleep).sum();
     let minutes = |seconds: i64| u32::try_from((seconds + 30) / 60).unwrap_or(0);
     Some(Night {
         fell_asleep_at: Timestamp::from_second(night.fell_asleep).ok()?,
@@ -574,6 +618,13 @@ mod tests {
 
     fn zone() -> TimeZone {
         TimeZone::get("America/Chicago").unwrap()
+    }
+
+    fn at_home() -> Vec<Stay> {
+        vec![Stay {
+            since: i64::MIN,
+            zone: zone(),
+        }]
     }
 
     fn day(text: &str) -> Date {
@@ -627,7 +678,8 @@ mod tests {
 
     fn worked_out(first: &str, last: &str, recorded: &Recorded, arrivals: &Arrivals) -> Vec<Day> {
         let now = Timestamp::from_second(at("2030-01-01 00:00")).unwrap();
-        work_out((day(first), day(last)), &zone(), now, recorded, arrivals)
+        let days = (day(first), day(last));
+        work_out(days, &at_home(), now, recorded, arrivals)
     }
 
     fn one(recorded: &Recorded) -> HealthDay {
@@ -734,6 +786,115 @@ mod tests {
         assert_eq!(day.sleep.unwrap().asleep_min, 9 * 60);
     }
 
+    /// At home, then in `zone` from a moment told by its own clock.
+    fn flown(landed: &str, to: &str) -> Vec<Stay> {
+        let mut stays = at_home();
+        stays.push(Stay {
+            since: there(landed, to),
+            zone: TimeZone::get(to).unwrap(),
+        });
+        stays
+    }
+
+    fn there(local: &str, zone: &str) -> i64 {
+        let local: jiff::civil::DateTime = local.parse().unwrap();
+        let at = local.to_zoned_datetime(TimeZone::get(zone).unwrap());
+        at.unwrap().timestamp().as_second()
+    }
+
+    /// A step a minute, all the time from one moment to another.
+    fn walked(from: i64, until: i64) -> Recorded {
+        Recorded {
+            steps: vec![Sample {
+                start: from,
+                end: Some(until),
+                thousandths: (until - from) / 60 * 1000,
+                source: WATCH,
+            }],
+            ..Recorded::default()
+        }
+    }
+
+    fn on_trip(first: &str, last: &str, stays: &[Stay], recorded: &Recorded) -> Vec<HealthDay> {
+        let now = Timestamp::from_second(at("2030-01-01 00:00")).unwrap();
+        let days = (day(first), day(last));
+        let found = work_out(days, stays, now, recorded, &arrived("2030-01-01 00:00"));
+        found.into_iter().map(|day| day.facts).collect()
+    }
+
+    #[test]
+    fn days_on_a_trip_are_those_of_the_place() {
+        // Landed at 9:00 in Lisbon, six hours ahead: that day has 18 hours.
+        let lisbon = "Europe/Lisbon";
+        let stays = flown("2026-12-20 09:00", lisbon);
+        let from = at("2026-12-19 00:00");
+        let until = there("2026-12-22 00:00", lisbon);
+        let steps: Vec<_> = on_trip("2026-12-19", "2026-12-21", &stays, &walked(from, until))
+            .iter()
+            .map(|day| day.steps)
+            .collect();
+        assert_eq!(steps, [Some(24 * 60), Some(18 * 60), Some(24 * 60)]);
+        assert_eq!(
+            steps.iter().flatten().sum::<u32>() as i64,
+            (until - from) / 60
+        );
+
+        // 23:30 to 7:30 there is one night, of the 21st. At home it would end on it at 1:30.
+        let slept = |from: &str, to: &str| Recorded {
+            sleep: vec![Stretch {
+                start: there(from, lisbon),
+                end: there(to, lisbon),
+                stage: Stage::Core,
+                source: WATCH,
+            }],
+            ..Recorded::default()
+        };
+        let nights = |recorded: &Recorded| -> Vec<Option<u32>> {
+            let days = on_trip("2026-12-20", "2026-12-22", &stays, recorded);
+            let asleep = |day: HealthDay| day.sleep.map(|night| night.asleep_min);
+            days.into_iter().map(asleep).collect()
+        };
+        assert_eq!(
+            nights(&slept("2026-12-20 23:30", "2026-12-21 07:30")),
+            [None, Some(480), None]
+        );
+        // One that ends at 4:00 there would still be the day before at home.
+        assert_eq!(
+            nights(&slept("2026-12-21 23:00", "2026-12-22 04:00")),
+            [None, None, Some(300)]
+        );
+        // Asleep at 5:00 there is before the morning.
+        assert_eq!(
+            nights(&slept("2026-12-21 05:00", "2026-12-21 07:00")),
+            [None, Some(120), None]
+        );
+    }
+
+    #[test]
+    fn a_day_that_comes_twice_has_all_of_it_and_one_skipped_nothing() {
+        // Up at 1:00 on the 20th in Chicago, which is 21:00 on the 19th in Honolulu.
+        let honolulu = "Pacific/Honolulu";
+        let stays = flown("2026-12-19 21:00", honolulu);
+        let (from, until) = (at("2026-12-19 00:00"), there("2026-12-21 00:00", honolulu));
+        let days = on_trip("2026-12-19", "2026-12-20", &stays, &walked(from, until));
+        let steps: Vec<_> = days.iter().map(|day| day.steps).collect();
+        assert_eq!(steps, [Some(27 * 60), Some(25 * 60)]);
+
+        // 23:30 on the 19th in Midway is 0:30 on the 21st in Kiritimati: there was no 20th.
+        let mut stays = flown("2026-12-21 00:30", "Pacific/Kiritimati");
+        stays[0].zone = TimeZone::get("Pacific/Midway").unwrap();
+        let landed = stays[1].since;
+        let days = on_trip(
+            "2026-12-19",
+            "2026-12-21",
+            &stays,
+            &walked(landed - 60 * 60, landed + 600),
+        );
+        let steps: Vec<_> = days.iter().map(|day| (day.steps, day.partial)).collect();
+        let expected = [(Some(60), false), (None, false), (Some(10), false)];
+        assert_eq!(steps, expected);
+    }
+
     #[test]
     fn a_night_belongs_to_the_morning_and_has_its_stages() {
         let recorded = Recorded {
@@ -812,7 +973,7 @@ mod tests {
         let night_at = |now: &str| {
             let now = Timestamp::from_second(at(now)).unwrap();
             let days = (day("2026-12-20"), day("2026-12-20"));
-            let mut found = work_out(days, &zone(), now, &recorded, &Arrivals::new());
+            let mut found = work_out(days, &at_home(), now, &recorded, &Arrivals::new());
             found.remove(0).facts.sleep
         };
         assert_eq!(night_at("2026-12-20 06:30"), None);
@@ -876,7 +1037,7 @@ mod tests {
             arrivals.get_mut(&Kind::Steps).unwrap().newest = Some(at(steps));
             let now = Timestamp::from_second(at("2026-12-20 12:00")).unwrap();
             let days = (day("2026-12-18"), day("2026-12-20"));
-            work_out(days, &zone(), now, &recorded, &arrivals)
+            work_out(days, &at_home(), now, &recorded, &arrivals)
                 .iter()
                 .map(|day| day.facts.partial)
                 .collect()

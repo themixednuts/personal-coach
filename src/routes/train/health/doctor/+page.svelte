@@ -284,7 +284,7 @@
 
 		<footer class="quiet">
 			Made with Personal Coach on {dayTime(data.now)} from Apple Health data and entries by hand. Where a watch and a phone recorded the same
-			steps or sleep, one of them counts. Days run from midnight to midnight at home. Today counts only once it's over.
+			steps or sleep, one of them counts. Days run from midnight to midnight, local time. Today counts only once it's over.
 		</footer>
 	</article>
 </div>

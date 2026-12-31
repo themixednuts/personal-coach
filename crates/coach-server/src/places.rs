@@ -26,6 +26,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use coach_core::health_facts::days::Stay;
 use drizzle::core::{asc, desc};
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
 use serde::{Deserialize, Serialize};
@@ -156,6 +157,19 @@ impl Places {
     pub fn at(&self, moment: Timestamp) -> TimeZone {
         let earlier = self.moves.iter().rev().find(|(since, _)| *since <= moment);
         earlier.map_or(&self.home, |(_, zone)| zone).clone()
+    }
+
+    /// All of it, in order.
+    pub fn stays(&self) -> Vec<Stay> {
+        let home = Stay {
+            since: i64::MIN,
+            zone: self.home.clone(),
+        };
+        let moves = self.moves.iter().map(|(since, zone)| Stay {
+            since: since.as_second(),
+            zone: zone.clone(),
+        });
+        std::iter::once(home).chain(moves).collect()
     }
 
     /// `clock::placed` for a moment that may come without a zone: Apple Health's.

@@ -19,7 +19,7 @@ pub struct HealthFacts {
     pub usual: Usual,
 }
 
-/// One day in the owner's own time zone.
+/// One day, from midnight to midnight where the owner was.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthDay {

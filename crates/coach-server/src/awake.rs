@@ -178,39 +178,25 @@ fn nights(
     if recorded.sleep.is_empty() {
         return Ok(Vec::new());
     }
-    // Days in one place at a time.
-    let mut found = Vec::new();
-    let mut day = first;
-    while day <= last {
-        let zone = zone_on(places, day);
-        let mut end = day;
-        while end < last && zone_on(places, end.saturating_add(1.day())) == zone {
-            end = end.saturating_add(1.day());
-        }
-        let days = work_out(
-            (day, end),
-            &zone,
-            clock::now(),
-            &recorded,
-            &Arrivals::default(),
-        );
-        let nights = days.into_iter().filter_map(|day| day.facts.sleep);
-        found.extend(nights.map(|night| Sleep {
+    let days = work_out(
+        (first, last),
+        &places.stays(),
+        clock::now(),
+        &recorded,
+        &Arrivals::default(),
+    );
+    let nights = days.into_iter().filter_map(|day| day.facts.sleep);
+    Ok(nights
+        .map(|night| Sleep {
             fell_asleep: night.fell_asleep_at,
             woke: night.woke_at,
-        }));
-        day = end.saturating_add(1.day());
-    }
-    Ok(found)
+        })
+        .collect())
 }
 
 fn noon(day: Date) -> Option<Timestamp> {
     let noon = day.at(12, 0, 0, 0).to_zoned_datetime(TimeZone::UTC).ok()?;
     Some(noon.timestamp())
-}
-
-fn zone_on(places: &Places, day: Date) -> TimeZone {
-    noon(day).map_or_else(clock::zone, |noon| places.at(noon))
 }
 
 /// When the owner logged something: they were awake.
