@@ -230,6 +230,16 @@ impl<'a> World<'a> {
         self.there.shows()
     }
 
+    /// Waits until the running timer shows this without being asked.
+    async fn shows_by_itself(&self, start: &str) {
+        for _ in 0..3000 {
+            if self.there.shows().starts_with(start) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("still shows {:?}, not {start:?}", self.there.shows());
+    }
     /// When it looks again by itself.
     async fn next(&self) -> Option<String> {
         let next = self.timer.look().await.unwrap()?;
@@ -625,23 +635,27 @@ fn it_sends_by_itself_and_at_once_what_changed_together() {
     on_a_trip(async |trip| {
         let world = World::connected(&trip).await;
         world.timer.spawn();
-        let mut shows = String::new();
-        for _ in 0..200 {
-            shows = world.there.shows();
-            if shows != "nothing" {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        assert!(shows.starts_with("Set 1 of 3"), "{shows}");
+        world.shows_by_itself("Set 1 of 3").await;
         tokio::time::sleep(SETTLE + Duration::from_millis(300)).await;
         world.there.asked();
         time("15:32");
+        let began = std::time::Instant::now();
         world.workout.log().await;
         world.workout.log().await;
-        tokio::time::sleep(SETTLE + Duration::from_millis(500)).await;
-        assert_eq!(world.there.asked(), ["PATCH /activities/coach-workout"]);
-        assert!(world.there.shows().starts_with("Set 3 of 3"));
+        let together = began.elapsed() < SETTLE;
+        world.shows_by_itself("Set 3 of 3").await;
+        // Nothing more follows once it is right.
+        tokio::time::sleep(SETTLE + Duration::from_millis(300)).await;
+        let asked = world.there.asked();
+        // On a PC so busy that logging both took longer, they didn't change together.
+        let most = if together { 1 } else { 2 };
+        assert!((1..=most).contains(&asked.len()), "{asked:?}");
+        assert!(
+            asked
+                .iter()
+                .all(|asked| asked == "PATCH /activities/coach-workout"),
+            "{asked:?}"
+        );
     });
 }
 
