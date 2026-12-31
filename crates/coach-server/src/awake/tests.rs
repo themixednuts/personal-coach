@@ -245,6 +245,41 @@ fn a_workout_after_midnight_is_mondays_and_leaves_tuesdays_open() {
 }
 
 #[test]
+fn a_workout_left_after_midnight_is_still_mondays_when_it_is_finished_the_next_day() {
+    on_a_trip(async |trip| {
+        plan(&trip, &["mon", "tue"]).await;
+        says(&trip, "03:00", "11:00").await;
+        it_is("2027-03-02T00:40", CHICAGO);
+        let sessions = "/v1/fitness/plan/sessions";
+        let start = json!({ "requestId": Uuid::new_v4() });
+        let session = trip.send(CHICAGO, "POST", sessions, start).await;
+        let path = format!("{sessions}/{}", session["id"].as_str().unwrap());
+        it_is("2027-03-02T00:45", CHICAGO);
+        let set = json!({ "sets": [{
+            "requestId": Uuid::new_v4(), "reps": "10", "loadLb": "0", "rpe": "",
+            "exerciseId": session["workout"]["exercises"][0]["exerciseId"]
+        }] });
+        trip.send(CHICAGO, "POST", &format!("{path}/sets"), set)
+            .await;
+
+        // After sleeping it is still open. It ended with its last set, not now.
+        it_is("2027-03-02T15:00", CHICAGO);
+        let left = trip.get(CHICAGO, &path).await;
+        assert_eq!(left["live"]["pause"]["left"], true);
+        let finish = format!("{path}/finish");
+        let finished = trip.send(CHICAGO, "POST", &finish, Value::Null).await;
+        assert_eq!(finished["finishedAt"], "2027-03-02T00:45:00.000-06:00");
+        assert_eq!(workouts(&trip).await, ["02 All day due", "02 00:40 past"]);
+        let summary = trip
+            .get(CHICAGO, "/v1/fitness/summary?date=2027-03-02")
+            .await;
+        let done = &summary["finishedSessions"][0];
+        assert_eq!(done["ofEveningBefore"], true);
+        assert_eq!(done["pausedSec"], 0);
+    });
+}
+
+#[test]
 fn a_second_workout_of_the_evening_is_the_new_days() {
     on_a_trip(async |trip| {
         plan(&trip, &["mon", "tue"]).await;

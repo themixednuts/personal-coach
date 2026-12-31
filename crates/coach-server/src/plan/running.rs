@@ -399,13 +399,18 @@ impl Open {
         self.rest(tx, s, None)
     }
 
-    /// When it ended, for one that is finished now: at its last set when it is paused, because
-    /// nothing was done after that.
+    /// When it ended, for one that is finished now: at its last set when it is paused, or when it
+    /// only went on again after it was left, because nothing was done after that.
     pub(super) fn finish(&self, tx: &Tx<'_>, s: Schema) -> DbResult<Timestamp> {
         let state = self.state(tx, s)?;
-        let end = match state.paused {
-            Some(_) => state.last_set,
-            None => state.now,
+        let left_since = self.pauses.iter().any(|pause| {
+            let times = moment(&pause.started_at).zip(pause.ended_at.as_deref().and_then(moment));
+            times.is_some_and(|(from, to)| to > state.last_set && live::is_left(from, to))
+        });
+        let end = if state.paused.is_some() || left_since {
+            state.last_set
+        } else {
+            state.now
         };
         let table = s.workout_pause;
         for pause in &self.pauses {
