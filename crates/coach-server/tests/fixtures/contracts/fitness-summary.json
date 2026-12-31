@@ -36,5 +36,13 @@
       "title": "Legs · Example Gym"
     }
   ],
+  "openSession": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "loggedAt": null,
+    "ofEveningBefore": false,
+    "sets": 4,
+    "startedAt": "2031-03-12T11:50:06.000-05:00",
+    "title": "Full body · Example Gym"
+  },
   "setsLogged": 6
 }

@@ -41,30 +41,37 @@
 		detail: string | null;
 		note: string | null;
 		done: boolean;
+		/** A workout that isn't finished yet. */
+		open?: boolean;
 		sample: boolean;
 		href?: string;
 	};
 	type Day = (typeof week.days)[number];
-	type Finished = NonNullable<(typeof data.trained)[string]>[number];
-	const finished = (w: Finished): Row => ({
+	type Workout = NonNullable<(typeof data.trained)[string]>[number];
+	const isOpen = (w: Workout) => !('finishedAt' in w);
+	const trainedRow = (w: Workout): Row => ({
 		key: w.id,
 		time: w.loggedAt ? '' : clockTime(w.startedAt),
 		area: 'Train',
 		title: w.title,
-		detail: `${w.sets} ${w.sets === 1 ? 'set' : 'sets'}`,
+		detail: `${w.sets} ${w.sets === 1 ? 'set' : 'sets'}${isOpen(w) ? ' so far' : ''}`,
 		// Done after midnight, before sleep. It stays on the day it was done.
 		note: w.ofEveningBefore ? `${weekdayName(plusDays(isoDay(w.startedAt), -1))}'s workout` : null,
-		done: true,
+		done: !isOpen(w),
+		open: isOpen(w),
 		sample: false,
-		href: `/train/history?session=${w.id}`
+		href: isOpen(w) ? `/train/workout?session=${w.id}` : `/train/history?session=${w.id}`
 	});
+	/** The plan's block that this open workout is: the day's own, or the one of the evening before. */
+	const isBlockOf = (block: Day['blocks'][number], workouts: readonly Workout[]) =>
+		block.source === 'fitness' && workouts.some((w) => isOpen(w) && w.ofEveningBefore === block.id.endsWith(':late-workout'));
 	/** The day's blocks, with the workout done in place of the one planned. */
 	function planned(day: Day): Row[] {
 		const trained = data.trained[day.date] ?? [];
-		const rows = day.blocks.filter((block) => !(trained.length && block.done && block.source === 'fitness')).map(row);
+		const rows = day.blocks.filter((block) => !(trained.length && block.done && block.source === 'fitness') && !isBlockOf(block, trained)).map(row);
 		if (!trained.length) return rows;
 		const at = (r: Row) => (/^\d/.test(r.time) ? r.time : '');
-		return [...rows, ...trained.map(finished)].sort((a, b) => at(a).localeCompare(at(b)));
+		return [...rows, ...trained.map(trainedRow)].sort((a, b) => at(a).localeCompare(at(b)));
 	}
 	const row = (block: Day['blocks'][number]): Row => {
 			const text = splitTitle(block.title, block.area);
@@ -82,9 +89,9 @@
 	};
 	const sheetOf = (day: string) => `not-logged-${day}`;
 	/** What the plan's workout of a day gone by adds to what was logged on it. */
-	function leftOver(day: Day, trained: boolean): Row[] {
+	function leftOver(day: Day, workouts: readonly Workout[], trained: boolean): Row[] {
 		return day.blocks
-			.filter((block) => block.source === 'fitness')
+			.filter((block) => block.source === 'fitness' && !isBlockOf(block, workouts))
 			.flatMap((block): Row[] => {
 				if (block.state === 'unlogged')
 					return [{ ...row(block), time: '', detail: 'Not logged', href: `#${sheetOf(day.date)}` }];
@@ -97,7 +104,7 @@
 	const sessions = $derived(Object.values(data.logged).flatMap((log) => log?.workouts ?? []));
 	function logged(day: Day): Row[] {
 		const log = data.logged[day.date];
-		const rows: Row[] = (log?.workouts ?? []).map(finished);
+		const rows: Row[] = (log?.workouts ?? []).map(trainedRow);
 		for (const w of besideSessions(log?.health ?? [], sessions).alone)
 			rows.push({
 				key: w.id,
@@ -111,7 +118,7 @@
 				href: '/train/history'
 			});
 		rows.sort((a, b) => a.time.localeCompare(b.time));
-		if (log) rows.push(...leftOver(day, rows.length > 0));
+		if (log) rows.push(...leftOver(day, log.workouts, rows.length > 0));
 		if (log && log.weightLb !== null)
 			rows.push({
 				key: `${day.date}-weight`,
@@ -219,8 +226,9 @@
 										<span class="pc-row__title">{row.title}</span>
 										{#if row.detail}<span class="pc-row__sub">{row.detail}</span>{/if}
 										{#if row.note}<span class="pc-row__meta">{row.note}</span>{/if}
-										{#if row.sample || (row.done && !day.past)}
+										{#if row.open || row.sample || (row.done && !day.past)}
 											<span class="pc-tags">
+												{#if row.open}<span class="pc-pill pc-pill--soon">Open</span>{/if}
 												{#if row.done && !day.past}<span class="pc-pill pc-pill--done">Done</span>{/if}
 												{#if row.sample}<span class="pc-tag">Sample</span>{/if}
 											</span>

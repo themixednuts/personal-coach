@@ -72,7 +72,11 @@ export const load: PageServerLoad = async (event) => {
 						logged: open.logged
 					}
 				: null,
+		/** The one that isn't finished: its sets so far count, on the day it was done. */
 		active: active ? { id: active.id, title: active.workout.title } : null,
+		going:
+			summaries.flatMap((s) => (s?.openSession ? [{ ...s.openSession, date: s.date }] : []))[0] ??
+			null,
 		// Days whose read failed stay unknown rather than looking like rest days.
 		missing: summaries.slice(1).filter((s) => !s).length,
 		/** Null when they didn't load. */

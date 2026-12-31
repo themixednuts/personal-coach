@@ -21,7 +21,8 @@
 	/** Phones show the list or one workout; wide screens show both. */
 	const picked = $derived(page.url.searchParams.has('session'));
 	const sessions = $derived(data.history.flatMap((d) => d.sessions.map((s) => ({ ...s, date: d.date }))));
-	const beside = $derived(besideSessions(data.health ?? [], sessions));
+	const going = $derived(data.going);
+	const beside = $derived(besideSessions(data.health ?? [], going ? [...sessions, going] : sessions));
 	type Alone = HealthWorkout & { date: string };
 	const list = $derived(
 		[
@@ -29,9 +30,11 @@
 			...(beside.alone as Alone[]).map((w) => ({ kind: 'health' as const, at: w.endedAt, id: w.id, workout: w }))
 		].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
 	);
-	const days = $derived(new Set([...sessions.map((s) => s.date), ...(beside.alone as Alone[]).map((w) => w.date)]));
+	/** The open one is a workout of its day once it has a set. */
+	const begun = $derived(going?.sets ? [going] : []);
+	const days = $derived(new Set([...[...sessions, ...begun].map((s) => s.date), ...(beside.alone as Alone[]).map((w) => w.date)]));
 	const trainedDays = $derived(days.size);
-	const totalSets = $derived(sessions.reduce((n, s) => n + s.sets, 0));
+	const totalSets = $derived([...sessions, ...begun].reduce((n, s) => n + s.sets, 0));
 	// Oldest first for the strip, so it reads left to right.
 	const strip = $derived([...data.history].reverse());
 
@@ -66,22 +69,37 @@
 	Measured by Apple Health{workout.sourceName ? ` · ${workout.sourceName}` : ''}
 {/snippet}
 
+{#snippet measuredWith(session: string)}
+	{#each beside.withSession.get(session) ?? [] as w (w.id)}
+		<div class="measured">
+			<div>
+				<p class="pc-row__sub pc-num">{w.activity} · {measures(w)}</p>
+				<p class="pc-row__meta">{@render source(w)}</p>
+			</div>
+			{@render removeButton(w)}
+		</div>
+	{/each}
+{/snippet}
+
 <div class="page history" class:picked>
 <div class="overview">
 	{#if data.active}
 		<div class="pc-card is-flush live">
 		<a class="pc-row" href="/train/workout?session={data.active.id}">
 			<span class="pc-dot pc-dot--soon"></span>
-			<span class="pc-row__body"><span class="pc-row__title">{data.active.title}</span><span class="pc-row__sub">In progress</span></span>
+			<span class="pc-row__body"><span class="pc-row__title">{data.active.title}</span><span class="pc-row__sub"
+					>{going ? `Open · ${dayName(going.date)}${going.loggedAt ? '' : ` · ${time(going.startedAt)}`} · ${going.sets} ${going.sets === 1 ? 'set' : 'sets'} so far` : 'In progress'}</span
+				></span>
 			<span class="pc-btn pc-btn--sm pc-btn--accent">Resume</span>
 		</a>
+		{#if going}{@render measuredWith(going.id)}{/if}
 		</div>
 	{/if}
 
 	<section class="pc-card" aria-labelledby="span-h">
 		<h2 class="pc-caption" id="span-h">Last {data.days} days</h2>
 		<dl class="pc-triad">
-			<div><dt class="pc-stat__label">Workouts</dt><dd class="pc-stat__value">{list.length}</dd></div>
+			<div><dt class="pc-stat__label">Workouts</dt><dd class="pc-stat__value">{list.length + begun.length}</dd></div>
 			<div><dt class="pc-stat__label">Sets</dt><dd class="pc-stat__value">{totalSets}</dd></div>
 			<div><dt class="pc-stat__label">Days trained</dt><dd class="pc-stat__value">{trainedDays}</dd></div>
 		</dl>
@@ -127,15 +145,7 @@
 							<span class="pc-row__trail pc-num">{s.sets} {s.sets === 1 ? 'set' : 'sets'}</span>
 							<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
 						</a>
-						{#each beside.withSession.get(s.id) ?? [] as w (w.id)}
-							<div class="measured">
-								<div>
-									<p class="pc-row__sub pc-num">{w.activity} · {measures(w)}</p>
-									<p class="pc-row__meta">{@render source(w)}</p>
-								</div>
-								{@render removeButton(w)}
-							</div>
-						{/each}
+						{@render measuredWith(s.id)}
 					</li>
 					{/if}
 				{/each}

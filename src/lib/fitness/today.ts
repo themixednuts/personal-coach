@@ -9,6 +9,12 @@ type Summary = {
 	}[];
 };
 
+/** All workouts of a day: the one still open counts for it as much as a finished one. */
+export const workoutsOf = <F, O>(day: {
+	readonly finishedSessions: readonly F[];
+	readonly openSession: O | null;
+}): (F | O)[] => [...day.finishedSessions, ...(day.openSession ? [day.openSession] : [])];
+
 /**
  * The finished workouts that count for now, and their sets. One done after midnight was the
  * evening's: it counts until the owner has slept (`stillUp`), and then today's is open again.

@@ -22,7 +22,7 @@ use coach_core::health_import::WorkoutReading;
 use coach_core::training::signals::Activity;
 use drizzle::core::{
     asc, desc,
-    expr::{coalesce, eq, gt, gte, is_not_null, is_null, lt},
+    expr::{coalesce, eq, gt, gte, is_not_null, is_null, lt, or},
 };
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::TimeZone};
 use serde::{Deserialize, Serialize};
@@ -204,8 +204,8 @@ impl Session {
     }
 }
 
-/// Finished sessions that could overlap `from..to`, each until its last set. "Finish" may be
-/// pressed hours later, and what happened in between isn't part of it.
+/// Sessions that could overlap `from..to`, each until its last set. "Finish" may be pressed hours
+/// later or not yet, and what happened in between isn't part of it.
 fn sessions(tx: &Tx<'_>, s: Schema, from: &str, to: &str) -> DbResult<Vec<Session>> {
     let (table, sets) = (s.workout_session, s.training_set);
     let rows: Vec<SelectWorkoutSession> = tx
@@ -215,8 +215,7 @@ fn sessions(tx: &Tx<'_>, s: Schema, from: &str, to: &str) -> DbResult<Vec<Sessio
             is_null(table.deleted_at),
             // Of one logged on a later day only the day is known.
             is_null(table.logged_at),
-            is_not_null(table.finished_at),
-            gt(table.finished_at, from),
+            or(is_null(table.finished_at), gt(table.finished_at, from)),
             lt(table.started_at, to),
         ))
         .all()?;

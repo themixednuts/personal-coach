@@ -1,6 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { Effect, Schema } from 'effect';
 import { isCalendarDay, isoDay, plusDays } from '#lib/dates.js';
+import { workoutsOf } from '#lib/fitness/today.js';
 import { whenAvailable } from '#lib/server/effect/errors.js';
 import { decodeRequest, textField } from '#lib/server/effect/form.js';
 import { runAction, runLoad, type ActionProblem } from '#lib/server/effect/sveltekit.js';
@@ -18,7 +19,7 @@ const readMeasured = (first: string, last: string) =>
 		concurrency: 'unbounded'
 	});
 
-/** What a day gone by has on record: its finished workouts and its food diary. */
+/** What a day gone by has on record: its workouts, also one still open, and its food diary. */
 const readDay = (date: string) =>
 	Effect.all([whenAvailable(daySummary(date)), whenAvailable(readDiary(date))], {
 		concurrency: 'unbounded'
@@ -30,7 +31,7 @@ const readDay = (date: string) =>
 			const foods = diary.entries.length;
 			const known = energy !== undefined && energy.missing < foods;
 			return {
-				workouts: summary.finishedSessions,
+				workouts: workoutsOf(summary),
 				foods,
 				kcal: known ? energy.known : null,
 				kcalPartial: known && energy.missing > 0
@@ -56,7 +57,7 @@ export const load: PageServerLoad = async (event) => {
 				{ concurrency: 'unbounded' }
 			).pipe(
 				Effect.map((days) =>
-					Object.fromEntries(next.map((date, i) => [date, days[i]?.finishedSessions ?? []]))
+					Object.fromEntries(next.map((date, i) => [date, days[i] ? workoutsOf(days[i]) : []]))
 				)
 			);
 			const asked = {

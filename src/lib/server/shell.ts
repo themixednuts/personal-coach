@@ -172,8 +172,8 @@ function readGlance(input: {
 		cards.push({
 			id: 'workout',
 			label: 'Workout',
-			value: 'Live',
-			note: 'Back to your session',
+			value: fitness.active.live?.pause ? 'Paused' : 'Live',
+			note: fitness.active.title,
 			href: '/train/workout',
 			hot: true,
 			known: true

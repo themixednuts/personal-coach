@@ -400,8 +400,8 @@ impl ScheduleSource for PlannedSessions {
                     };
                     (done.title, time, true, reason)
                 }
-                Became::Active { sets } => {
-                    (planned.clone(), open, false, progress("In progress", sets))
+                Became::Active { title, sets } => {
+                    (title, open, false, progress("In progress", sets))
                 }
                 Became::Ahead => {
                     let goal = goal_label(doc.plan.goal);

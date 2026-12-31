@@ -45,6 +45,7 @@ test('a run over midnight is on the evening it began', async () => {
 			setsLogged: 0,
 			exercises: 0,
 			active: null,
+			openSession: null,
 			finishedSessions: []
 		});
 	};
@@ -80,6 +81,7 @@ test("a workout done further east shows on its own day, also when that day hasn'
 			setsLogged: 0,
 			exercises: 0,
 			active: null,
+			openSession: null,
 			finishedSessions: date === second ? [done] : []
 		});
 	};
@@ -94,4 +96,47 @@ test("a workout done further east shows on its own day, also when that day hasn'
 	expect(trained[first]).toEqual([]);
 	expect(trained[second]?.map((w) => w.id)).toEqual(['tokyo']);
 	expect(trained[third]).toBeUndefined();
+});
+
+test('a workout that is still open is on the day it was done, with its sets so far', async () => {
+	const [first, second] = week.days.map((day) => day.date);
+	const open = {
+		id: 'open',
+		title: 'Lower body',
+		startedAt: `${first}T15:32:00.000-06:00`,
+		loggedAt: null,
+		ofEveningBefore: false,
+		sets: 7
+	};
+	const coach = async (input: RequestInfo | URL, init?: RequestInit) => {
+		const url = new URL(new Request(input, init).url);
+		const path = url.pathname;
+		if (path.includes('week')) return Response.json({ ...week, today: second });
+		if (path.includes('diary')) return Response.json(diary);
+		if (path.includes('goals')) return Response.json(goals);
+		if (path.includes('weight')) return Response.json(weights);
+		if (path.includes('health')) return Response.json({ workouts: [], sessions: [] });
+		const date = url.searchParams.get('date');
+		return Response.json({
+			date,
+			setsLogged: 7,
+			exercises: 3,
+			active: null,
+			openSession: date === first ? open : null,
+			finishedSessions: []
+		});
+	};
+	vi.stubGlobal('fetch', coach);
+	const data = await load({
+		depends: () => {},
+		url: new URL('http://web.test/week'),
+		request: new Request('http://web.test/week'),
+		fetch: coach
+	} as never);
+	const { logged, trained } = data as {
+		logged: Record<string, { workouts: object[] } | null>;
+		trained: Record<string, object[]>;
+	};
+	expect(logged[first]?.workouts).toEqual([open]);
+	expect(trained[second]).toEqual([]);
 });

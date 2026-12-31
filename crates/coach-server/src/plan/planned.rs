@@ -127,7 +127,7 @@ pub(super) struct Done {
 
 pub(super) enum Became {
     Ahead,
-    Active { sets: usize },
+    Active { title: String, sets: usize },
     Done(Done),
     Unlogged,
 }
@@ -219,9 +219,11 @@ impl Days {
                 sets: Some(logged(&finished)?),
             })));
         }
-        if !active.is_empty() {
-            let sets = logged(&active)?;
-            return Ok(Some(Became::Active { sets }));
+        if let Some(first) = active.first() {
+            return Ok(Some(Became::Active {
+                title: first.title.clone(),
+                sets: logged(&active)?,
+            }));
         }
         let measured = self.measured.iter().find(|workout| which(&workout.when()));
         Ok(measured.map(|workout| {

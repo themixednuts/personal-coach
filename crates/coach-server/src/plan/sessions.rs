@@ -1343,6 +1343,20 @@ struct FinishedSession {
     sets: usize,
 }
 
+/// The workout of a day that isn't finished yet, with its sets so far.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OpenSession {
+    id: String,
+    title: String,
+    started_at: String,
+    /// `None`: it is being done, not logged on a later day.
+    logged_at: Option<String>,
+    of_evening_before: bool,
+    /// Working sets.
+    sets: usize,
+}
+
 /// The workout in progress, for every screen that isn't its own.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1379,7 +1393,10 @@ struct DaySummary {
     sets_logged: usize,
     /// Distinct exercises with a set that day.
     exercises: usize,
+    /// The one in progress now, also when it began on another day.
     active: Option<Active>,
+    /// This day's own that isn't finished yet.
+    open_session: Option<OpenSession>,
     finished_sessions: Vec<FinishedSession>,
 }
 
@@ -1453,15 +1470,24 @@ async fn day_summary(State(db): State<CoachDb>, Query(query): Query<SummaryQuery
                 at.is_some_and(|at| clock::day_of(at, set.zone.as_deref()) == day.date)
             });
             let mut finished_sessions = Vec::new();
+            let mut open_session = None;
             for row in started {
                 let of_workout = session_sets(tx, s, &row.id)?;
                 let sets = working(&of_workout);
                 logged.extend(of_workout);
+                let zone = row.context.zone.as_deref();
                 if row.finished_at.is_none() {
+                    open_session = Some(OpenSession {
+                        sets,
+                        started_at: clock::placed(&row.started_at, zone),
+                        logged_at: row.logged_at,
+                        of_evening_before: before.contains(&row.id),
+                        id: row.id,
+                        title: row.title,
+                    });
                     continue;
                 }
                 let paused_sec = running::paused_sec(&row, &running::pauses(tx, s, &row.id)?);
-                let zone = row.context.zone.as_deref();
                 finished_sessions.push(FinishedSession {
                     sets,
                     started_at: clock::placed(&row.started_at, zone),
@@ -1480,6 +1506,7 @@ async fn day_summary(State(db): State<CoachDb>, Query(query): Query<SummaryQuery
                 sets_logged: working(&logged),
                 exercises: exercises.len(),
                 active: running_now(tx, s)?,
+                open_session,
                 finished_sessions,
             })
         })

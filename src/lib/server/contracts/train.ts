@@ -496,7 +496,7 @@ export const DaySummary = Schema.Struct({
 	date: Schema.String,
 	setsLogged: Schema.Number,
 	exercises: Schema.Number,
-	/** The workout in progress. */
+	/** The workout in progress, also when it began on another day. */
 	active: Schema.NullOr(
 		Schema.Struct({
 			id: Schema.String,
@@ -505,6 +505,17 @@ export const DaySummary = Schema.Struct({
 			pausedSec,
 			/** Null for one that is logged on a later day. */
 			live: Schema.NullOr(Live)
+		})
+	),
+	/** The one of this day that isn't finished yet, with its sets so far. */
+	openSession: Schema.NullOr(
+		Schema.Struct({
+			id: Schema.String,
+			title: Schema.String,
+			startedAt: Schema.String,
+			loggedAt: text,
+			ofEveningBefore: Schema.Boolean,
+			sets: Schema.Number
 		})
 	),
 	finishedSessions: Schema.Array(

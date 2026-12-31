@@ -218,6 +218,53 @@ fn one_that_was_left_ends_at_its_last_set() {
         assert_eq!(done["finishedAt"], "2027-03-03T15:51:00.000-06:00");
         // The first set came 21 minutes in, 6 of them before it paused.
         assert_eq!(done["pausedSec"], 15 * 60);
+
+        // Opened again to look, or to go on after all: without another set it ends there too.
+        workout.send("POST", "reopen", Value::Null).await;
+        it_is("2027-03-04T09:04", CHICAGO);
+        let done = workout.send("POST", "finish", Value::Null).await;
+        assert_eq!(done["finishedAt"], "2027-03-03T15:51:00.000-06:00");
+        assert_eq!(done["pausedSec"], 15 * 60);
+    });
+}
+
+#[test]
+fn a_day_shows_its_open_workout_with_the_sets_so_far() {
+    on_a_trip(async |trip| {
+        let workout = Workout::start(&trip, &[GOBLET]).await;
+        time("15:32");
+        workout.log(vec![set(GOBLET)]).await;
+        time("15:40");
+        workout.log(vec![set(GOBLET)]).await;
+        // The watch recorded it too. It is the same workout, also while that is open.
+        let clock = |minute: &str| format!("2027-03-03T{minute} {CHICAGO}");
+        trip.measured(
+            "Traditional Strength Training",
+            &clock("15:30"),
+            &clock("15:41"),
+        )
+        .await;
+
+        it_is("2027-03-04T00:39", CHICAGO);
+        let day = "/v1/fitness/summary?date=2027-03-03";
+        let summary = trip.get(CHICAGO, day).await;
+        let open = &summary["openSession"];
+        let id = workout.now().await["id"].clone();
+        assert_eq!((&open["id"], &open["sets"]), (&id, &json!(2)));
+        assert_eq!(at(&open["startedAt"]), "15:30");
+        assert_eq!(summary["finishedSessions"], json!([]));
+        // It is of the day it was done, though it is the one in progress today as well.
+        let next = trip.get(CHICAGO, "/v1/fitness/summary").await;
+        assert_eq!(next["openSession"], Value::Null);
+        assert_eq!(next["active"]["id"], id);
+        let health = "/v1/health/workouts?from=2027-03-03T00:00:00Z&to=2027-03-05T00:00:00Z";
+        let health = trip.get(CHICAGO, health).await;
+        assert_eq!(health["workouts"][0]["sessionId"], id);
+
+        workout.send("POST", "finish", Value::Null).await;
+        let summary = trip.get(CHICAGO, day).await;
+        assert_eq!(summary["openSession"], Value::Null);
+        assert_eq!(at(&summary["finishedSessions"][0]["finishedAt"]), "15:40");
     });
 }
 
