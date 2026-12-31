@@ -148,8 +148,40 @@ struct DishView {
     image_url: Option<String>,
     total_minutes: Option<u32>,
     servings: Option<u32>,
+    /// The owner said how many it feeds; the recipe doesn't.
+    servings_said: bool,
+    /// What it takes most of by weight, to say how many it feeds from. Empty when the recipe
+    /// says that itself.
+    takes: Vec<Takes>,
     protein_g: Option<u32>,
     kcal: Option<u32>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+struct Takes {
+    name: String,
+    amount: Amount,
+}
+
+/// At most two foods, the heaviest first, as the recipe has them.
+fn takes(candidate: &Candidate) -> Vec<Takes> {
+    let mut weighed: Vec<(Quantity, Takes)> = candidate
+        .lines
+        .iter()
+        .filter_map(|line| {
+            let (quantity, unit) = (line.quantity?, line.unit.clone()?);
+            let grams = quantity.convert(&unit, "g")?;
+            let name = line.item.clone()?;
+            let amount = Amount { quantity, unit };
+            (!grams.is_zero()).then_some((grams, Takes { name, amount }))
+        })
+        .collect();
+    weighed.sort_by_key(|(grams, _)| std::cmp::Reverse(*grams));
+    weighed
+        .into_iter()
+        .map(|(_, takes)| takes)
+        .take(2)
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -288,6 +320,7 @@ fn dish_view(loaded: &Loaded, candidate: &Candidate) -> DishView {
     let row = loaded.rows.get(&candidate.recipe_id).map(|(row, _)| row);
     let whole = |value: Option<f64>| value.map(|value| value.round() as u32);
     let per = candidate.per_serving;
+    let recipe_says = row.is_some_and(|row| row.servings.is_some());
     DishView {
         dish_id: candidate.dish_id.clone(),
         recipe_id: candidate.recipe_id.clone(),
@@ -297,6 +330,12 @@ fn dish_view(loaded: &Loaded, candidate: &Candidate) -> DishView {
             .map(|row| image_url(&row.id)),
         total_minutes: candidate.total_minutes.filter(|minutes| *minutes > 0),
         servings: candidate.servings,
+        servings_said: row.is_some_and(|row| row.servings_owner.is_some()),
+        takes: if recipe_says {
+            Vec::new()
+        } else {
+            takes(candidate)
+        },
         protein_g: per.and_then(|per| whole(per.protein_g)),
         kcal: per.and_then(|per| whole(per.kcal)),
     }

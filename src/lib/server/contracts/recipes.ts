@@ -179,6 +179,8 @@ export const RecipeDetail = Schema.Struct({
 	sourceUrl: text,
 	imageUrl: text,
 	servings: num,
+	/** The owner said so; the recipe doesn't. */
+	servingsSaid: Schema.Boolean,
 	totalMinutes: num,
 	cuisine: text,
 	area: text,

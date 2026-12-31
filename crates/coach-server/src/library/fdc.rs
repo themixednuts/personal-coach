@@ -743,7 +743,7 @@ pub(crate) mod fixtures {
     pub const SR_LEGACY_JSON: &str =
         include_str!("../../tests/fixtures/library/fdc/sr_legacy.json");
 
-    struct NoNetwork;
+    pub struct NoNetwork;
 
     impl PageFetcher for NoNetwork {
         fn get(&self, url: String, _max: u64) -> BoxFuture<'static, Result<Page, FetchError>> {

@@ -63,8 +63,8 @@ const recipePath = (id: string, suffix = '') => `/v1/recipes/${segment(id)}${suf
 export const readRecipe = (id: string) =>
 	get(recipePath(id), RecipeDetail).pipe(Effect.map(proxied));
 
-/** How many it feeds, as the owner says. 409 when the recipe changed meanwhile. */
-export const setServings = (id: string, version: number, servings: number) =>
+/** How many it feeds, as the owner says; null is not known. 409 when the recipe changed meanwhile. */
+export const setServings = (id: string, version: number, servings: number | null) =>
 	exec('PATCH', recipePath(id), { version, servings });
 
 /** Built-in recipes answer 403. */

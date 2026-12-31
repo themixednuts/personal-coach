@@ -140,6 +140,87 @@ async fn a_list_is_made_only_when_asked_and_only_once() {
     );
 }
 
+/// As TheMealDB has them: how many it feeds isn't said.
+async fn without_servings(kitchen: &Kitchen, id: &'static str, lines: &'static [&'static str]) {
+    use crate::recipes::{nutrition::test_support::draft, store::ingest_draft};
+    let recipe = move |tx: &Tx<'_>, s| ingest_draft(tx, s, draft(id, id, None, lines)).map(|_| ());
+    kitchen.db.write(recipe).await.unwrap();
+}
+
+#[tokio::test]
+async fn how_many_a_dish_feeds_is_the_owners_to_say_and_makes_leftovers() {
+    let mut kitchen = with_dinners("dinners-servings").await;
+    let recipes = crate::recipes::routes(
+        kitchen.db.clone(),
+        std::env::temp_dir(),
+        crate::library::fdc::fixtures::NoNetwork,
+    );
+    kitchen.app = std::mem::take(&mut kitchen.app).nest("/v1/recipes", recipes.unwrap());
+    let lines = &["1 kg beef", "400 g potatoes", "1 tbsp oil", "50 g butter"];
+    without_servings(&kitchen, "goulash", lines).await;
+    without_servings(&kitchen, "soup", &["1 onion"]).await;
+    // The built-in ones say how many they feed.
+    for day in week(&kitchen).await["days"].as_array().unwrap() {
+        if !day["dish"]["servings"].is_null() {
+            let path = format!(
+                "/v1/dinners/refused/{}",
+                day["dish"]["dishId"].as_str().unwrap()
+            );
+            kitchen.send("PUT", &path, Value::Null).await;
+        }
+    }
+    let dish = |week: &Value, id: &str| {
+        let days = week["days"].as_array().unwrap();
+        let day = days.iter().find(|day| day["dish"]["recipeId"] == id);
+        day.unwrap()["dish"].clone()
+    };
+    let leftovers = |week: &Value| {
+        let kinds = dinners(week);
+        kinds.iter().filter(|(kind, _)| kind == "leftovers").count()
+    };
+
+    let before = week(&kitchen).await;
+    assert_eq!(leftovers(&before), 0, "none are counted on");
+    let goulash = dish(&before, "goulash");
+    assert_eq!(
+        (&goulash["servings"], &goulash["servingsSaid"]),
+        (&Value::Null, &json!(false))
+    );
+    assert_eq!(
+        goulash["takes"],
+        json!([
+            {"name": "beef", "amount": {"quantity": 1.0, "unit": "kg"}},
+            {"name": "potatoes", "amount": {"quantity": 400.0, "unit": "g"}},
+        ]),
+        "what one can say it from"
+    );
+    assert_eq!(dish(&before, "soup")["takes"], json!([]));
+
+    let say = async |version: u32, servings: Value| {
+        let path = "/v1/recipes/goulash";
+        let input = json!({"version": version, "servings": servings});
+        let (status, recipe) = kitchen.send("PATCH", path, input).await;
+        assert_eq!(status, 200, "{recipe}");
+        recipe
+    };
+    let said = say(1, json!(4)).await;
+    assert_eq!(
+        (&said["servings"], &said["servingsSaid"]),
+        (&json!(4), &json!(true))
+    );
+    let after = week(&kitchen).await;
+    assert_eq!(leftovers(&after), 1);
+    assert_eq!(
+        dish(&after, "goulash")["servingsSaid"],
+        true,
+        "and can be put right"
+    );
+
+    let undone = say(2, Value::Null).await;
+    assert_eq!(undone["servings"], Value::Null);
+    assert_eq!(dinners(&week(&kitchen).await), dinners(&before));
+}
+
 #[tokio::test]
 async fn swapping_and_refusing_are_remembered_and_can_be_taken_back() {
     let kitchen = with_dinners("dinners-swap").await;

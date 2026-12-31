@@ -90,6 +90,7 @@
   "sample": false,
   "servingSize": null,
   "servings": null,
+  "servingsSaid": false,
   "sourceName": "recipes.example.com",
   "sourceUrl": "https://recipes.example.com/mystery-stew",
   "sources": [

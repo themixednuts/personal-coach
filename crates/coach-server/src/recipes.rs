@@ -1309,7 +1309,9 @@ async fn update(
                 return Ok(Edited::ReadOnly);
             }
 
-            if library_only {
+            // What a recipe doesn't say stays the owner's word, whoever's recipe it is.
+            let owners_word = servings.is_some() && !non_servings_edit;
+            if library_only || (owners_word && current.source_servings.is_none()) {
                 let next_servings_owner = servings.unwrap_or(current.servings_owner);
                 if next_servings_owner == current.servings_owner {
                     return Ok(Edited::Saved(Box::new(current)));

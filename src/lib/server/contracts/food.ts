@@ -211,6 +211,15 @@ export const Dinners = Schema.Struct({
 					imageUrl: Schema.NullOr(Schema.String),
 					totalMinutes: num,
 					servings: num,
+					/** The owner said how many it feeds; the recipe doesn't. */
+					servingsSaid: Schema.Boolean,
+					/** What it takes most of by weight, to say how many it feeds from. */
+					takes: Schema.Array(
+						Schema.Struct({
+							name: Schema.String,
+							amount: Schema.Struct({ quantity: Schema.Number, unit: Schema.String })
+						})
+					),
 					proteinG: num,
 					kcal: num
 				})

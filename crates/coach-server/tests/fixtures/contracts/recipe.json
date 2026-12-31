@@ -192,6 +192,7 @@
   "sample": false,
   "servingSize": "1 bowl",
   "servings": 4,
+  "servingsSaid": false,
   "sourceName": "recipes.example.com",
   "sourceUrl": "https://recipes.example.com/bean-bowl",
   "sources": [

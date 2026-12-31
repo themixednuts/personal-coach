@@ -193,6 +193,8 @@ pub struct RecipeRecord {
     pub image_path: Option<String>,
     #[serde(skip)]
     pub source_servings: Option<u32>,
+    /// The owner said how many it feeds.
+    pub servings_said: bool,
     #[serde(skip)]
     pub servings_owner: Option<u32>,
     #[serde(skip)]
@@ -1463,6 +1465,7 @@ pub fn sync_record(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<serde_js
         "imageSourceUrl": row.image_source_url,
         "videoUrl": row.video_url,
         "servings": row.servings_owner.or(row.servings),
+        "servingsSaid": row.servings_owner.is_some(),
         "yieldText": row.yield_text,
         "servingSize": row.serving_size,
         "totalMinutes": row.total_minutes,
@@ -1581,6 +1584,7 @@ pub fn hydrate_recipe(
         image_url: row.image_path.as_ref().map(|_| image_url(&row.id)),
         servings: row.servings_owner.or(row.servings),
         source_servings: row.servings,
+        servings_said: row.servings_owner.is_some(),
         servings_owner: row.servings_owner,
         id: row.id,
         dish_id: row.dish_id,

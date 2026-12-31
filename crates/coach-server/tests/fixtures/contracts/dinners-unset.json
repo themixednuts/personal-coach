@@ -396,6 +396,8 @@
         "proteinG": null,
         "recipeId": "chickpea-shakshuka",
         "servings": 4,
+        "servingsSaid": false,
+        "takes": [],
         "totalMinutes": 35
       },
       "done": false,
@@ -414,6 +416,8 @@
         "proteinG": null,
         "recipeId": "chicken-rice-skillet",
         "servings": 4,
+        "servingsSaid": false,
+        "takes": [],
         "totalMinutes": 45
       },
       "done": false,
@@ -432,6 +436,8 @@
         "proteinG": null,
         "recipeId": "chickpea-shakshuka",
         "servings": 4,
+        "servingsSaid": false,
+        "takes": [],
         "totalMinutes": 35
       },
       "done": false,
@@ -450,6 +456,8 @@
         "proteinG": null,
         "recipeId": "chicken-rice-skillet",
         "servings": 4,
+        "servingsSaid": false,
+        "takes": [],
         "totalMinutes": 45
       },
       "done": false,
@@ -468,6 +476,8 @@
         "proteinG": null,
         "recipeId": "pollo-guisado",
         "servings": 4,
+        "servingsSaid": false,
+        "takes": [],
         "totalMinutes": 45
       },
       "done": false,
@@ -495,6 +505,8 @@
         "proteinG": null,
         "recipeId": "pollo-guisado",
         "servings": 4,
+        "servingsSaid": false,
+        "takes": [],
         "totalMinutes": 45
       },
       "done": false,
