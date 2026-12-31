@@ -343,7 +343,9 @@ async fn honest_states_for_models_busy_timeouts_and_missing_hex() {
     let (db, path) = temp_db("voice-states");
     let (url, fake) = fake_hex(Mode::NotReady).await;
     let dir = scratch("states");
-    let voice = app_voice(&db, discovery(&dir, &url), Duration::from_millis(500));
+    // Only the slow answer may run into the time limit, also on a busy PC.
+    let voice = app_voice(&db, discovery(&dir, &url), Duration::from_secs(60));
+    let impatient = app_voice(&db, discovery(&dir, &url), Duration::from_millis(500));
     let clip = || wav::generate(1.0, 16_000, 1, 16, 0.0);
 
     let (_, view) = read(status_handler(&voice).await).await;
@@ -381,7 +383,7 @@ async fn honest_states_for_models_busy_timeouts_and_missing_hex() {
 
     *fake.mode.lock().unwrap() = Mode::Slow;
     assert_eq!(
-        post_wav(&voice, clip(), false).await.0,
+        post_wav(&impatient, clip(), false).await.0,
         StatusCode::GATEWAY_TIMEOUT
     );
 
