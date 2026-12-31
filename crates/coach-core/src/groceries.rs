@@ -489,11 +489,26 @@ const NAMED: &[(&str, Aisle)] = &[
     ("green bean", Aisle::Produce),
     ("string bean", Aisle::Produce),
     ("egg noodle", Aisle::Shelves),
+    ("egg plant", Aisle::Produce),
+    ("lemon juice", Aisle::Produce),
+    ("lime juice", Aisle::Produce),
 ];
 
-/// Fresh with the vegetables, dried with the spices.
+/// Fresh with the vegetables, dried or ground with the spices.
 const HERBS: &[&str] = &[
-    "basil", "cilantro", "dill", "herb", "herbs", "mint", "oregano", "parsley", "rosemary", "sage",
+    "basil",
+    "cilantro",
+    "coriander",
+    "dill",
+    "ginger",
+    "herb",
+    "herbs",
+    "mint",
+    "oregano",
+    "parsley",
+    "pepper",
+    "rosemary",
+    "sage",
     "thyme",
 ];
 
@@ -512,7 +527,8 @@ const WORDS: &[(Aisle, &str)] = &[
          lime apple banana avocado cilantro parsley basil ginger cabbage mushroom zucchini squash \
          pea corn berry peach orange scallion leek kale herb plantain mango eggplant cauliflower \
          thyme mint chili jalapeno radish beet yam yuca grape pear pineapple melon blueberry \
-         strawberry raspberry shallot asparagus okra",
+         strawberry raspberry shallot asparagus okra chilli aubergine courgette coriander \
+         beetroot",
     ),
     (
         Aisle::Bakery,
@@ -539,7 +555,7 @@ const WORDS: &[(Aisle, &str)] = &[
     (
         Aisle::Meat,
         "chicken beef pork turkey steak lamb bacon sausage ham salmon fish shrimp tilapia cod \
-         prawn veal goat chorizo",
+         prawn veal goat chorizo mince duck mussel clam squid",
     ),
     (
         Aisle::Dairy,
@@ -561,7 +577,8 @@ pub fn aisle(name: &str, unit: Option<&str>) -> Aisle {
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .collect();
-    if words.contains(&"dried") && words.iter().any(|word| HERBS.contains(word)) {
+    let dry = words.iter().any(|word| matches!(*word, "dried" | "ground"));
+    if dry && words.iter().any(|word| HERBS.contains(word)) {
         return Aisle::Spices;
     }
     let sold_as = |word: &&str| SOLD_AS.iter().find(|(known, _)| known == word);
@@ -884,6 +901,13 @@ mod tests {
             ("black bean", None, Aisle::Shelves),
             ("Paper towels", None, Aisle::Household),
             ("egg", None, Aisle::Dairy),
+            ("Egg Plants", None, Aisle::Produce),
+            ("Lemon Juice", None, Aisle::Produce),
+            ("Red Chilli", None, Aisle::Produce),
+            ("chilli powder", None, Aisle::Spices),
+            ("ground coriander", None, Aisle::Spices),
+            ("fresh coriander", None, Aisle::Produce),
+            ("ground beef", None, Aisle::Meat),
             ("eggplant", None, Aisle::Produce),
         ] {
             assert_eq!(aisle(name, unit), expected, "{name}");
