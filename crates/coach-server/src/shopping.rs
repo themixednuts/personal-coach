@@ -13,6 +13,9 @@
 //! - `POST /{id}/untick` → not bought after all. What ticking put in the kitchen comes out
 //!   again, unless some of it was used since.
 //! - `DELETE /{id}`, `POST /{id}/restore`.
+//!
+//! A line that comes back, unticked or restored, takes the place of what was put on the list for
+//! it meanwhile ([`put_back`]), so a food is never there twice because of it.
 
 use axum::{
     Json, Router,
@@ -479,23 +482,25 @@ async fn add_missing(
         if recipe.is_none() {
             return Ok(None);
         }
-        let open: Vec<SelectShoppingItem> = open_lines(tx, s)?
-            .into_iter()
-            .filter(|row| row.recipe_id.as_ref() == Some(&recipe_id))
-            .collect();
-        // What the dinners ahead need of it is on the list with them.
-        let planned: Vec<SelectShoppingItem> = open_lines(tx, s)?
-            .into_iter()
-            .filter(|row| planned_for(row, &recipe_id))
-            .collect();
+        let open = open_lines(tx, s)?;
         let (mut lines, mut added, mut already) = (Vec::new(), 0, 0);
         for Wanted { name, key, amount } in lacking(tx, s, &recipe_id)? {
-            if let Some(row) = planned.iter().find(|row| row.key == key) {
-                already += 1;
-                lines.push(line(tx, s, &row.id)?);
-                continue;
-            }
-            let id = match open.iter().find(|row| row.key == key) {
+            let same: Vec<&SelectShoppingItem> = open.iter().filter(|row| row.key == key).collect();
+            // What the dinners ahead need of it is on the list with them.
+            let planned = same.iter().find(|row| planned_for(row, &recipe_id));
+            let amount = match planned.map_or_else(|| beside_owners(&same, amount), |row| Err(row))
+            {
+                Ok(amount) => amount,
+                Err(row) => {
+                    already += 1;
+                    lines.push(line(tx, s, &row.id)?);
+                    continue;
+                }
+            };
+            let mine = same
+                .iter()
+                .find(|row| row.reason == RECIPE && row.recipe_id.as_ref() == Some(&recipe_id));
+            let id = match mine {
                 Some(row) => {
                     already += 1;
                     let (quantity, unit) = amount.unzip();
@@ -550,37 +555,40 @@ pub fn open_foods(tx: &Tx<'_>, s: Schema) -> DbResult<HashSet<String>> {
     Ok(open.into_iter().map(|row| row.key).collect())
 }
 
+fn amount_of(row: &SelectShoppingItem) -> Option<(Quantity, String)> {
+    let quantity = row.quantity_milli.and_then(Quantity::from_milli)?;
+    Some((quantity, row.unit.clone()?))
+}
+
+/// What is needed of a food beside the owner's own lines for it, or the line that covers it: one
+/// that says no amount, or enough.
+fn beside_owners<'r>(
+    lines: &[&'r SelectShoppingItem],
+    mut amount: Option<(Quantity, String)>,
+) -> Result<Option<(Quantity, String)>, &'r SelectShoppingItem> {
+    for row in lines.iter().filter(|row| row.reason != RECIPE) {
+        let ((has, unit), (need, need_unit)) = amount_of(row).zip(amount).ok_or(*row)?;
+        // Units that don't meet: one line is better than the same food twice.
+        let has = has.convert(&unit, &need_unit).ok_or(*row)?;
+        if has >= need {
+            return Err(row);
+        }
+        amount = Some((need.saturating_sub(has), need_unit));
+    }
+    Ok(amount)
+}
+
 /// Puts what the dinners ahead need on the list, and says whether it is new there. A line one of
 /// their recipes added before becomes this one. A line the owner typed stays as it is, and counts
 /// as this when it says no amount or enough.
 pub fn add_for_dinners(tx: &Tx<'_>, s: Schema, need: Need) -> DbResult<bool> {
     let recipes = need.recipes.clone();
     let mut wanted = Wanted::from(need);
-    let open: Vec<SelectShoppingItem> = open_lines(tx, s)?
-        .into_iter()
-        .filter(|row| row.key == wanted.key)
-        .collect();
-    for row in open.iter().filter(|row| row.reason != RECIPE) {
-        let Some((has, unit)) = row
-            .quantity_milli
-            .and_then(Quantity::from_milli)
-            .zip(row.unit.as_deref())
-        else {
-            return Ok(false);
-        };
-        let Some((need, need_unit)) = &wanted.amount else {
-            return Ok(false);
-        };
-        // Units that don't meet: one line is better than the same food twice.
-        let Some(has) = has.convert(unit, need_unit) else {
-            return Ok(false);
-        };
-        let Some(rest) = Quantity::from_milli(need.milli() - has.milli())
-            .filter(|rest| !rest.is_zero() && need.milli() > has.milli())
-        else {
-            return Ok(false);
-        };
-        wanted.amount = Some((rest, need_unit.clone()));
+    let open = open_lines(tx, s)?;
+    let open: Vec<&SelectShoppingItem> = open.iter().filter(|row| row.key == wanted.key).collect();
+    match beside_owners(&open, wanted.amount) {
+        Ok(rest) => wanted.amount = rest,
+        Err(_) => return Ok(false),
     }
     let (quantity, unit) = wanted.amount.clone().unzip();
     let quantity = quantity.map(Quantity::milli);
@@ -623,6 +631,114 @@ pub fn add_for_dinners(tx: &Tx<'_>, s: Schema, need: Need) -> DbResult<bool> {
         NeededBy::Dinners(recipes),
     )?;
     Ok(true)
+}
+
+// ---- Putting back ----
+
+/// Whether an open line is there in place of one that has been away since `since`: the list was
+/// remade meanwhile, or the owner typed it again. Lines of two recipes that have nothing to do
+/// with each other stand side by side.
+fn stands_in(other: &SelectShoppingItem, row: &SelectShoppingItem, since: &str) -> bool {
+    let planned =
+        |row: &SelectShoppingItem| row.recipes.as_ref().is_some_and(|all| !all.is_empty());
+    let of = |a: &SelectShoppingItem, b: &SelectShoppingItem| {
+        a.recipe_id.as_ref().is_some_and(|id| planned_for(b, id))
+    };
+    other.key == row.key
+        && match (row.reason == RECIPE, other.reason == RECIPE) {
+            (_, false) => other.created_at.as_str() >= since,
+            (false, true) => other.updated_at.as_str() >= since,
+            (true, true) => {
+                other.updated_at.as_str() >= since
+                    && ((planned(row) && planned(other))
+                        || (row.recipe_id.is_some() && row.recipe_id == other.recipe_id)
+                        || of(row, other)
+                        || of(other, row))
+            }
+        }
+}
+
+/// What one line asks for in place of two. The remade list says what is needed now, counting on
+/// what had been put in the kitchen, which left it again (`out`). The owner's own amount stands
+/// when it is enough.
+fn together(
+    row: &SelectShoppingItem,
+    other: &SelectShoppingItem,
+    out: Option<&groceries::Amount>,
+) -> Option<(Quantity, String)> {
+    let (mine, theirs) = (amount_of(row), amount_of(other));
+    if other.reason == RECIPE {
+        if let Some(out) = out {
+            let (needed, unit) = theirs?;
+            let out = (out.quantity.convert(&out.unit, &unit))
+                .or_else(|| mine.and_then(|(quantity, from)| quantity.convert(&from, &unit)))?;
+            return Some((Quantity::from_milli(needed.milli() + out.milli())?, unit));
+        }
+        if row.reason == RECIPE {
+            return theirs;
+        }
+        // "Eggs", without a number, is as many as it takes.
+        let ((has, unit), (needed, theirs)) = (mine?, theirs.unwrap_or_default());
+        let enough = needed
+            .convert(&theirs, &unit)
+            .is_none_or(|needed| has >= needed);
+        return Some(if enough {
+            (has, unit)
+        } else {
+            (needed, theirs)
+        });
+    }
+    let more = mine
+        .as_ref()
+        .zip(theirs.as_ref())
+        .is_some_and(|(mine, theirs)| {
+            (mine.0.convert(&mine.1, &theirs.1)).is_some_and(|mine| mine > theirs.0)
+        });
+    if more { mine } else { theirs.or(mine) }
+}
+
+/// Puts a line that was ticked or removed at `since` back on the list, in place of those that
+/// stand in for it. The line itself comes back, so doing it twice is doing it once. `out` is what
+/// left the kitchen with the tick.
+fn put_back(
+    tx: &Tx<'_>,
+    s: Schema,
+    mut row: SelectShoppingItem,
+    since: &str,
+    out: Option<&groceries::Amount>,
+) -> DbResult<()> {
+    for other in open_lines(tx, s)? {
+        if other.id == row.id || !stands_in(&other, &row, since) {
+            continue;
+        }
+        let (quantity, unit) = together(&row, &other, out).unzip();
+        row.quantity_milli = quantity.map(Quantity::milli);
+        row.unit = unit;
+        let gone = UpdateShoppingItem::default().with_deleted_at(set_nullable(Some(now())));
+        change(tx, s, &other, gone)?;
+        if row.reason == RECIPE {
+            // The remade list knows which dishes it is for now.
+            row.recipe_id = other.recipe_id;
+            row.recipes = other.recipes;
+            row.name = other.name;
+            row.reason = other.reason;
+        }
+    }
+    change(
+        tx,
+        s,
+        &row,
+        UpdateShoppingItem::default()
+            .with_name(&row.name)
+            .with_reason(&row.reason)
+            .with_quantity_milli(set_nullable(row.quantity_milli))
+            .with_unit(set_nullable(row.unit.as_deref()))
+            .with_recipe_id(set_nullable(row.recipe_id.as_deref()))
+            .with_recipes(row.recipes.clone().unwrap_or_default())
+            .with_ticked_at(set_nullable(None::<&str>))
+            .with_item_id(set_nullable(None::<&str>))
+            .with_deleted_at(set_nullable(None::<&str>)),
+    )
 }
 
 // ---- Changing ----
@@ -817,18 +933,8 @@ async fn untick(
         let Some(row) = find_row(tx, s, &id)?.filter(|row| row.deleted_at.is_none()) else {
             return Ok(Err(not_found()));
         };
-        if row.ticked_at.is_some() {
-            let twin = open_lines(tx, s)?.into_iter().any(|other| {
-                other.recipe_id.is_some()
-                    && other.recipe_id == row.recipe_id
-                    && other.key == row.key
-            });
-            if twin {
-                return Ok(Err((
-                    StatusCode::CONFLICT,
-                    format!("“{}” is already on the list again.", row.name),
-                )));
-            }
+        if let Some(since) = row.ticked_at.clone() {
+            let mut out = None;
             if let Some(item) = &row.item_id
                 && let Some(item) = pantry::find_row(tx, s, item)?
                 && item.deleted_at.is_none()
@@ -841,15 +947,12 @@ async fn untick(
                 let request_id = format!("untick:{id}:{}", row.version);
                 let removed = ledger::Line::new(&request_id, EventKind::Removed);
                 ledger::write(tx, s, &item, &next, &removed)?;
+                out = next.quantity.map(|quantity| groceries::Amount {
+                    quantity,
+                    unit: next.unit,
+                });
             }
-            change(
-                tx,
-                s,
-                &row,
-                UpdateShoppingItem::default()
-                    .with_ticked_at(set_nullable(None::<&str>))
-                    .with_item_id(set_nullable(None::<&str>)),
-            )?;
+            put_back(tx, s, row, &since, out.as_ref())?;
         }
         Ok(Ok(line(tx, s, &id)?))
     })
@@ -863,23 +966,20 @@ async fn set_deleted(db: CoachDb, id: String, deleted: bool) -> Result<StatusCod
         let Some(row) = find_row(tx, s, &id)? else {
             return Ok(Err(not_found()));
         };
-        if row.deleted_at.is_some() != deleted {
-            if !deleted && row.ticked_at.is_none() && row.recipe_id.is_some() {
-                let twin = open_lines(tx, s)?
-                    .into_iter()
-                    .any(|other| other.recipe_id == row.recipe_id && other.key == row.key);
-                // The recipe put it back on the list already.
-                if twin {
-                    return Ok(Ok(StatusCode::NO_CONTENT));
-                }
+        match row.deleted_at.clone() {
+            Some(since) if !deleted && row.ticked_at.is_none() => {
+                put_back(tx, s, row, &since, None)?;
             }
-            let at = deleted.then(now);
-            change(
-                tx,
-                s,
-                &row,
-                UpdateShoppingItem::default().with_deleted_at(set_nullable(at.as_deref())),
-            )?;
+            before if before.is_some() != deleted => {
+                let at = deleted.then(now);
+                change(
+                    tx,
+                    s,
+                    &row,
+                    UpdateShoppingItem::default().with_deleted_at(set_nullable(at.as_deref())),
+                )?;
+            }
+            _ => {}
         }
         Ok(Ok(StatusCode::NO_CONTENT))
     })

@@ -230,3 +230,131 @@ async fn a_package_is_known_once_it_was_bought_and_goes_in_the_kitchen_whole() {
         "{pantry:?}"
     );
 }
+
+/// The open lines for a food, as the owner sees them: name, amount, unit and why it is there.
+async fn asked_for(kitchen: &Kitchen, food: &str) -> Vec<Value> {
+    let (_, list) = kitchen.send("GET", "/v1/shopping", Value::Null).await;
+    let lines = list.as_array().unwrap().iter();
+    lines
+        .filter(|line| line["foodKey"] == food && line["tickedAt"] == Value::Null)
+        .map(|line| json!([line["quantity"], line["unit"], line["reason"]]))
+        .collect()
+}
+
+async fn put_on_the_list(kitchen: &Kitchen, food: &str) -> String {
+    let foods = json!({ "foods": [food] });
+    let (status, _) = kitchen.send("POST", "/v1/dinners/list", foods).await;
+    assert_eq!(status, 200);
+    line_of(kitchen, food).await
+}
+
+async fn line_of(kitchen: &Kitchen, food: &str) -> String {
+    let (_, list) = kitchen.send("GET", "/v1/shopping", Value::Null).await;
+    let mut lines = list.as_array().unwrap().iter();
+    let open = lines.find(|line| line["foodKey"] == food && line["tickedAt"] == Value::Null);
+    format!("/v1/shopping/{}", open.unwrap()["id"].as_str().unwrap())
+}
+
+#[tokio::test]
+async fn a_removed_line_put_back_after_the_list_was_remade_is_there_once() {
+    let kitchen = with_dinners("dinners-restore").await;
+    kitchen.recipe("stew", &["2 lb beef"]).await;
+    let line = put_on_the_list(&kitchen, "beef").await;
+    kitchen.send("DELETE", &line, Value::Null).await;
+    put_on_the_list(&kitchen, "beef").await;
+    for _ in 0..2 {
+        let (status, _) = kitchen
+            .send("POST", &format!("{line}/restore"), json!({}))
+            .await;
+        assert_eq!(status, 204);
+        assert_eq!(
+            asked_for(&kitchen, "beef").await,
+            [json!([2.0, "lb", "recipe"])]
+        );
+    }
+    // Making it once more still adds nothing.
+    put_on_the_list(&kitchen, "beef").await;
+    assert_eq!(asked_for(&kitchen, "beef").await.len(), 1);
+}
+
+#[tokio::test]
+async fn an_unticked_line_is_there_once_and_asks_for_what_left_the_kitchen_with_it() {
+    let kitchen = with_dinners("dinners-untick").await;
+    kitchen.recipe("stew", &["2 lb beef"]).await;
+    let line = put_on_the_list(&kitchen, "beef").await;
+    let untick = format!("{line}/untick");
+
+    // Only ticked: the list still wants all of it.
+    kitchen
+        .send("POST", &format!("{line}/tick"), json!({}))
+        .await;
+    put_on_the_list(&kitchen, "beef").await;
+    let (status, back) = kitchen.send("POST", &untick, json!({})).await;
+    assert_eq!(status, 200, "{back}");
+    assert_eq!(
+        asked_for(&kitchen, "beef").await,
+        [json!([2.0, "lb", "recipe"])]
+    );
+
+    // In the kitchen: the list, remade for one more dish, counted on it.
+    let line = line_of(&kitchen, "beef").await;
+    let fridge = json!({"location": "fridge"});
+    kitchen.send("POST", &format!("{line}/tick"), fridge).await;
+    assert_eq!(kitchen.pantry().await.len(), 1);
+    kitchen.recipe("chili", &["1 lb beef"]).await;
+    put_on_the_list(&kitchen, "beef").await;
+    assert_eq!(
+        asked_for(&kitchen, "beef").await,
+        [json!([1.0, "lb", "recipe"])]
+    );
+    let (status, _) = kitchen
+        .send("POST", &format!("{line}/untick"), json!({}))
+        .await;
+    assert_eq!(status, 200);
+    assert!(kitchen.pantry().await.is_empty(), "it wasn't bought");
+    assert_eq!(
+        asked_for(&kitchen, "beef").await,
+        [json!([3.0, "lb", "recipe"])]
+    );
+}
+
+#[tokio::test]
+async fn the_owners_own_line_put_back_takes_the_place_of_the_lists() {
+    let kitchen = with_dinners("dinners-restore-own").await;
+    kitchen.recipe("stew", &["2 lb beef"]).await;
+    let typed = json!({"requestId": "typed-beef-1", "name": "Beef", "quantity": 3, "unit": "lb",
+        "reason": "manual"});
+    kitchen.send("POST", "/v1/shopping", typed).await;
+    let line = line_of(&kitchen, "beef").await;
+    kitchen.send("DELETE", &line, Value::Null).await;
+    put_on_the_list(&kitchen, "beef").await;
+    kitchen
+        .send("POST", &format!("{line}/restore"), json!({}))
+        .await;
+    let own = [json!([3.0, "lb", "manual"])];
+    assert_eq!(asked_for(&kitchen, "beef").await, own);
+    // The recipe's own button counts on it too.
+    let (_, stew) = kitchen
+        .send("POST", "/v1/shopping/recipes/stew", json!({}))
+        .await;
+    assert_eq!((&stew["added"], &stew["already"]), (&json!(0), &json!(1)));
+    assert_eq!(asked_for(&kitchen, "beef").await, own);
+}
+
+/// Two lines that stood side by side do so again: nothing took the place of the one removed.
+#[tokio::test]
+async fn undoing_a_removal_changes_nothing_when_nothing_happened_since() {
+    let kitchen = with_dinners("dinners-restore-both").await;
+    for (id, quantity) in [("typed-milk-1", 1), ("typed-milk-2", 2)] {
+        let typed = json!({"requestId": id, "name": "Milk", "quantity": quantity, "unit": "l",
+            "reason": "manual"});
+        kitchen.send("POST", "/v1/shopping", typed).await;
+    }
+    let before = asked_for(&kitchen, "milk").await;
+    let line = line_of(&kitchen, "milk").await;
+    kitchen.send("DELETE", &line, Value::Null).await;
+    kitchen
+        .send("POST", &format!("{line}/restore"), json!({}))
+        .await;
+    assert_eq!(asked_for(&kitchen, "milk").await, before);
+}
