@@ -9,7 +9,7 @@
 	 * what became of it.
 	 */
 	import { enhance, type SubmitFunction } from '$app/forms';
-	import { Check, HeartPulse, Monitor, MonitorSmartphone, Smartphone, Watch } from '@lucide/svelte';
+	import { Bell, Check, HeartPulse, Monitor, MonitorSmartphone, Smartphone, Watch } from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
 	import {
 		codeState,
@@ -22,10 +22,11 @@
 		type DeviceList
 	} from '#lib/devices.js';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
-	import { clockTime } from '#lib/dates.js';
+	import { clockTime, dayTime, fullDate } from '#lib/dates.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import { unfolded } from '#lib/ui/unfolded.js';
+	import { turnedOff } from '#lib/workout/notify.svelte.js';
 	import type { PageProps } from './$types.js';
 
 	let { data, form }: PageProps = $props();
@@ -71,8 +72,9 @@
 
 	let heading = $state<HTMLElement>();
 	let devicesHeading = $state<HTMLElement>();
+	let notifyHeading = $state<HTMLElement>();
 	let busy = $state(false);
-	type Failure = { form: 'code' | 'remove'; id?: string; message: string };
+	type Failure = { form: 'code' | 'remove' | 'notify'; id?: string; message: string };
 	let failure = $state<Failure | null>(untrack(() => (form?.message ? { form: form.form, id: 'id' in form ? form.id : undefined, message: form.message } : null)));
 
 	// ---- Waiting for the device ----
@@ -169,6 +171,15 @@
 			showToast(`Removed ${device.name}.`);
 			await tick();
 			devicesHeading?.focus();
+		});
+
+	const silencing = (id: string, name: string) =>
+		press({ form: 'notify', id }, async () => {
+			void turnedOff(id);
+			await refreshQuietly('coach:devices');
+			showToast(`Notifications are off on ${name}.`);
+			await tick();
+			notifyHeading?.focus();
 		});
 
 	const spoken = $derived.by(() => {
@@ -334,6 +345,34 @@
 					<h3 class="pc-empty__title">No devices paired</h3>
 					<p class="pc-empty__body">The iPhone, Watch and Windows apps aren't ready yet. Once you have one, it shows here after you pair it.</p>
 				</div>
+			{/if}
+		</section>
+	{/if}
+
+	{#if data.notified}
+		<section aria-labelledby="notify-h">
+			<div class="pc-sh"><h2 class="pc-sh__title" id="notify-h" tabindex="-1" bind:this={notifyHeading}>Workout notifications</h2></div>
+			{#if data.notified.length}
+				<ul class="pc-card is-flush pc-list">
+					{#each data.notified as { id, name, addedAt, lastSentAt } (id)}
+						<li>
+							<form class="pc-row" method="POST" action="?/notifyOff" use:enhance={silencing(id, name)}>
+								<input type="hidden" name="id" value={id} />
+								<span class="pc-row__lead"><Bell size={20} aria-hidden="true" /></span>
+								<span class="pc-row__body">
+									<span class="pc-row__title">{name}</span>
+									<span class="pc-row__meta">On since {fullDate(addedAt)}</span>
+									<span class="pc-row__meta">{lastSentAt ? `Last sent ${dayTime(lastSentAt)}` : 'None sent yet'}</span>
+									{#if failure?.form === 'notify' && failure.id === id}<span class="pc-error" role="alert">{failure.message}</span>{/if}
+								</span>
+								<button class="pc-btn pc-btn--sm" disabled={busy}>Turn off<span class="pc-sr"> for {name}</span></button>
+							</form>
+						</li>
+					{/each}
+				</ul>
+				<p class="pc-section-note">None come while your PC is off or offline.</p>
+			{:else}
+				<p class="pc-callout">Off on every device. Turn them on at the end of the workout screen, on the device that should get them.</p>
 			{/if}
 		</section>
 	{/if}

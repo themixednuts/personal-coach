@@ -23,6 +23,7 @@ import {
 } from './food.js';
 import { HealthFacts, HealthNotes, HealthReceived, HealthWorkouts } from './health.js';
 import { MediaList } from './media.js';
+import { NotifiedList } from '../notifications.js';
 import { Cook, CookRecipe, Dishes, RecipeDetail, SuggestPage } from './recipes.js';
 import { Setup } from './setup.js';
 import { UsualSleep } from './sleep.js';
@@ -72,6 +73,7 @@ const contracts: [Schema.Codec<unknown, unknown>, ...string[]][] = [
 	[CookRecipe, 'cooking-recipe.json', 'cooking-recipe-sparse.json'],
 	[Cook, 'cooking-cook.json'],
 	[MediaList, 'media.json'],
+	[NotifiedList, 'notifications.json', 'notifications-none.json'],
 	[CareerSummary, 'career-summary.json', 'career-summary-night.json'],
 	[Lead, 'career-lead.json', 'career-lead-sparse.json'],
 	[Pantry, 'pantry.json'],

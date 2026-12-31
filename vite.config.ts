@@ -8,7 +8,14 @@ import { configDefaults } from 'vite-plus/test/config';
 const worktrees = ['.claude/worktrees/**', '.opencode/worktrees/**'];
 
 export default defineConfig({
-	plugins: [sveltekit({ adapter: adapter(), preprocess: vitePreprocess() })],
+	plugins: [
+		sveltekit({
+			adapter: adapter(),
+			preprocess: vitePreprocess(),
+			// Only for notifications, so only once they are turned on (`notify.svelte.ts`).
+			serviceWorker: { register: false }
+		})
+	],
 	// Builds and other checkouts change constantly, and none of it is part of this app.
 	server: { watch: { ignored: ['**/target/**', '**/.coach-data/**', '**/.*/worktrees/**'] } },
 	test: { exclude: [...configDefaults.exclude, ...worktrees] },

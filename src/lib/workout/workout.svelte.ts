@@ -169,7 +169,8 @@ export class Workout {
 			this.now
 		)
 	);
-	lastSetAt = $derived(this.#clock.live?.lastSetAt ?? null);
+	live = $derived(this.#clock.live);
+	lastSetAt = $derived(this.live?.lastSetAt ?? null);
 
 	/** Pause, going on and the rest. The screen changes at once, and back when it didn't work. */
 	async clock(change: 'pause' | 'goOn' | 'ready' | 'rest' | 'length', seconds?: number) {

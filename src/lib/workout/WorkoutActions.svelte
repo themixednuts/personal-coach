@@ -2,6 +2,7 @@
 	import { Plus } from '@lucide/svelte';
 	import LoggedSets from '#lib/fitness/LoggedSets.svelte';
 	import StopNote from '#lib/fitness/StopNote.svelte';
+	import NotifyRow from './NotifyRow.svelte';
 	import type { Workout } from './workout.svelte.js';
 
 	/** Under the sets: what changes the workout itself, and what was done outside its plan. */
@@ -21,6 +22,7 @@
 	<div class="pc-sh"><h2 class="pc-sh__title">Also done</h2></div>
 	<LoggedSets moves={w.data.takenOut} unit={w.unit} edit={{ href: w.setHref, open: w.openLogged }} />
 {/if}
+{#if w.running}<NotifyRow {w} />{/if}
 
 <style>
 	.flow {

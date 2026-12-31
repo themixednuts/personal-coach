@@ -1,0 +1,8 @@
+{
+	"extends": "$app/tsconfig/service-worker",
+	"include": ["."],
+	"compilerOptions": {
+		"strict": true,
+		"noEmit": true
+	}
+}
