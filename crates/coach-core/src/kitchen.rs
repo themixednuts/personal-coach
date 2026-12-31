@@ -118,8 +118,9 @@ impl Stock {
     }
 
     /// "4 thighs" of chicken thighs are 4 of them: a unit that is the food's own name only counts.
+    /// So do heads: a head of cabbage is a cabbage.
     fn counted<'u>(&self, unit: &'u str) -> &'u str {
-        if self.key.split_whitespace().last() == Some(unit) {
+        if ["head", "bulb"].contains(&unit) || self.key.split_whitespace().last() == Some(unit) {
             COUNT_UNIT
         } else {
             unit

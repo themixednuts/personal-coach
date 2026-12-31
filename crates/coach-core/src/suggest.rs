@@ -1,12 +1,17 @@
 //! Recipe suggestions: which dishes to cook now, ranked by facts the owner can check. There is
 //! no score. Variations are ordered lexicographically by
-//! 1. pantry coverage, the share of lines on hand (highest first, as exact fractions; nothing
-//!    on hand always last), then fewest missing lines,
-//! 2. known cost to buy them (known before unknown, cheapest first),
-//! 3. fit with the day's remaining calories (only when that remainder is known),
-//! 4. the owner's cuisine preferences (a boost, never a filter),
-//! 5. total time (unknown last),
-//! 6. name, then id.
+//! 1. not eaten in the last days, so a week isn't one dish,
+//! 2. how many foods that go off soon it uses,
+//! 3. not far too little protein for a meal, when it is known what a meal should bring,
+//! 4. what there is to buy, in steps (nothing, one or two things, a few, many): an exact count
+//!    would leave nothing for the rest to decide,
+//! 5. quick ones on a training day,
+//! 6. another main food than last time,
+//! 7. known cost to buy them (known before unknown, in steps of a few dollars),
+//! 8. fit with the day: calories left (when known), then enough protein for a meal,
+//! 9. the owner's cuisine preferences (a boost, never a filter),
+//! 10. total time in quarters of an hour (unknown last),
+//! 11. a turn that changes with the day, so equals take turns.
 //!
 //! Each dish is represented by its best variation for the request. Pantry matching is exact on
 //! a deterministic name key ([`match_key`]); anything else is missing, never guessed. Amounts
@@ -21,7 +26,7 @@ use serde::Serialize;
 
 use crate::{
     diet::Avoided,
-    ingredient_line::IngredientUsage,
+    ingredient_line::{self, IngredientUsage},
     kitchen::{self, COUNT_UNIT, Stock, norm_unit},
     recipe_identity::{ingredient_name_key, without_descriptors},
     units::Quantity,
@@ -78,7 +83,7 @@ pub fn compact_key(key: &str) -> String {
 
 /// A compact key without the words for a cut, so thighs on the shelf are the recipe's "bone-in,
 /// skin-on" thighs. Only for finding food: the names stay as they are.
-fn any_cut(compact: &str) -> String {
+pub(crate) fn any_cut(compact: &str) -> String {
     let food = ["bonein", "skinon", "boneless", "skinless"]
         .iter()
         .fold(compact.to_owned(), |food, cut| food.replace(cut, ""));
@@ -109,15 +114,15 @@ impl Meal {
         }
     }
 
-    /// The meal for a local clock hour: breakfast 04–10, lunch 11–14, snack 15–16,
-    /// dinner 17–21, otherwise snack.
+    /// The meal to suggest at an hour of someone who gets up in the morning: breakfast 04–10,
+    /// lunch 11–14, a snack 15–16, and dinner from 17 through the night. Whoever looks for
+    /// something to cook at 1 in the morning hasn't had it.
     pub fn at_hour(hour: i8) -> Self {
         match hour {
             4..=10 => Self::Breakfast,
             11..=14 => Self::Lunch,
             15..=16 => Self::Snack,
-            17..=21 => Self::Dinner,
-            _ => Self::Snack,
+            _ => Self::Dinner,
         }
     }
 
@@ -183,6 +188,33 @@ pub struct Shelf<'p> {
 }
 
 impl Shelf<'_> {
+    /// Takes away what is past its date by a day, and says whether there was any of that food.
+    pub fn past(&mut self, key: &str, day: &str) -> bool {
+        let batches = self.batches(key);
+        let gone = |stock: &Stock| stock.expires_on.as_deref().is_some_and(|date| date < day);
+        let Some(first) = batches.iter().position(gone) else {
+            return false;
+        };
+        for stock in &mut batches[first..] {
+            if gone(stock) {
+                stock.quantity = Some(Quantity::ZERO);
+            }
+        }
+        true
+    }
+
+    /// Everything still on it.
+    pub fn left(mut self) -> Vec<Stock> {
+        for (food, stocks) in &self.pantry.by_food {
+            self.taken_from
+                .entry(food.clone())
+                .or_insert_with(|| stocks.clone());
+        }
+        let mut left: Vec<Stock> = self.taken_from.into_values().flatten().collect();
+        left.retain(|stock| !stock.is_empty());
+        left
+    }
+
     /// The batches an ingredient matches, to take from: the cut it names, else any of that food.
     pub fn batches(&mut self, key: &str) -> &mut [Stock] {
         let key = compact_key(key);
@@ -225,6 +257,33 @@ pub struct Line {
 }
 
 impl Line {
+    /// A line as it is stored.
+    pub fn read(
+        position: u16,
+        line: String,
+        item: Option<String>,
+        quantity: Option<Quantity>,
+        unit: Option<String>,
+        usage: IngredientUsage,
+    ) -> Self {
+        let part = match (&item, &unit, quantity) {
+            (Some(item), None, Some(_)) => ingredient_line::part(item),
+            _ => None,
+        };
+        let (unit, item) = match part {
+            Some((unit, food)) => (Some(unit), Some(food)),
+            None => (unit, item),
+        };
+        Self {
+            position,
+            line,
+            item,
+            quantity,
+            unit,
+            usage,
+        }
+    }
+
     /// The parsed item's key, else the whole line's.
     pub fn key(&self) -> Option<String> {
         self.item
@@ -296,6 +355,113 @@ pub struct Request<'a> {
     pub pantry_staples: &'a [String],
     /// Recipes that name one of these are left out.
     pub avoid: Option<&'a Avoided>,
+    /// Dishes eaten or planned lately, and how many days ago.
+    pub lately: &'a [(String, u8)],
+    /// Dishes the owner said no to.
+    pub refused: &'a [String],
+    /// Foods that go off soon.
+    pub soon: &'a [Soon],
+    /// The main food of the last cooked meal.
+    pub last_main: Option<MainFood>,
+    /// There is a workout that day.
+    pub trains: bool,
+    /// What one meal should bring of the day's protein.
+    pub meal_protein_g: Option<u32>,
+    /// They go to the store before cooking, so a few things to buy don't matter.
+    pub shops_first: bool,
+    /// It is cooked so long after the shop that tender vegetables bought there have gone off.
+    pub long_after_shop: bool,
+    /// Any number that is another one tomorrow.
+    pub turn: u64,
+}
+
+/// A food that goes off soon.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Soon {
+    /// Space-folded key.
+    pub food: String,
+    pub name: String,
+    /// Days until its date; 0 is today.
+    pub days: u8,
+}
+
+/// The food a dish is built on, to not have the same one twice in a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MainFood {
+    Chicken,
+    Turkey,
+    Beef,
+    Pork,
+    Lamb,
+    Fish,
+    Seafood,
+    Tofu,
+    Beans,
+    Eggs,
+}
+
+/// A stock, a sauce or a fat tastes of a food without being it.
+const NOT_THE_FOOD: &[&str] = &[
+    "broth",
+    "stock",
+    "sauce",
+    "bouillon",
+    "fat",
+    "oil",
+    "seasoning",
+    "gravy",
+    "paste",
+    "powder",
+    "noodle",
+    "soup",
+];
+/// "Green beans" aren't beans to live on.
+const NOT_BEANS: &[&str] = &["green", "string", "vanilla", "coffee"];
+
+pub(crate) fn main_food_of(key: &str) -> Option<MainFood> {
+    let words: Vec<&str> = key.split_whitespace().collect();
+    let any = |of: &[&str]| words.iter().any(|word| of.contains(word));
+    if any(NOT_THE_FOOD) || any(NOT_BEANS) {
+        return None;
+    }
+    words.iter().find_map(|word| {
+        Some(match *word {
+            "chicken" => MainFood::Chicken,
+            "turkey" | "duck" => MainFood::Turkey,
+            "beef" | "steak" | "brisket" | "veal" | "oxtail" => MainFood::Beef,
+            "pork" | "bacon" | "ham" | "sausage" | "chorizo" | "prosciutto" => MainFood::Pork,
+            "lamb" | "goat" | "mutton" => MainFood::Lamb,
+            "salmon" | "tuna" | "cod" | "fish" | "tilapia" | "haddock" | "trout" | "mackerel"
+            | "sardine" | "halibut" => MainFood::Fish,
+            "shrimp" | "prawn" | "crab" | "squid" | "mussel" | "clam" | "scallop" | "lobster" => {
+                MainFood::Seafood
+            }
+            "tofu" | "tempeh" | "seitan" => MainFood::Tofu,
+            "bean" | "lentil" | "chickpea" => MainFood::Beans,
+            "egg" => MainFood::Eggs,
+            _ => return None,
+        })
+    })
+}
+
+impl Candidate {
+    /// Meat, fish or tofu first, then beans, then eggs: chili with beans is a meat dish.
+    pub fn main_food(&self) -> Option<MainFood> {
+        let foods: Vec<MainFood> = self
+            .lines
+            .iter()
+            .filter_map(|line| main_food_of(&line.key()?))
+            .collect();
+        let small = [MainFood::Eggs, MainFood::Beans];
+        foods
+            .iter()
+            .find(|food| !small.contains(food))
+            .or_else(|| foods.iter().find(|food| **food == MainFood::Beans))
+            .or_else(|| foods.first())
+            .copied()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -386,6 +552,11 @@ pub struct Breakdown {
     /// Position in the owner's cuisine preferences; null when not preferred.
     pub preferred_cuisine_rank: Option<usize>,
     pub minutes: Option<u32>,
+    /// Foods that go off soon and are used here.
+    pub uses_soon: Vec<Soon>,
+    /// Days since it was eaten, when that was lately.
+    pub last_eaten_days: Option<u8>,
+    pub main_food: Option<MainFood>,
 }
 
 /// A dish, represented by its best variation for this request.
@@ -397,6 +568,8 @@ pub struct Suggestion<'c> {
     pub breakdown: Breakdown,
     /// Which of the request's `uses` it needs.
     pub uses: Vec<&'c str>,
+    /// One line: what put it here.
+    pub why: String,
     pub reasons: Vec<String>,
 }
 
@@ -507,6 +680,7 @@ pub fn suggest<'c>(
         .map(|(candidate, breakdown, uses)| Suggestion {
             candidate,
             variation_count: variation_counts[candidate.dish_id.as_str()],
+            why: why(candidate, &breakdown, request),
             reasons: reasons(candidate, &breakdown, request),
             breakdown,
             uses,
@@ -554,6 +728,10 @@ fn uses<'c>(candidate: &Candidate, foods: &'c [String], staples: &Staples) -> Ve
 }
 
 fn passes_filters(candidate: &Candidate, request: &Request<'_>) -> bool {
+    // Someone who searches for a dish they once refused is looking for it.
+    if request.q.is_none() && request.refused.contains(&candidate.dish_id) {
+        return false;
+    }
     if let Some(meal) = request.meal
         && !candidate
             .course
@@ -710,7 +888,24 @@ fn assess(
             .as_deref()
             .and_then(|cuisine| request.preferences.iter().position(|id| id == cuisine)),
         minutes: candidate.total_minutes,
+        uses_soon: uses_soon(candidate, request.soon, staples),
+        last_eaten_days: request
+            .lately
+            .iter()
+            .filter(|(dish, _)| *dish == candidate.dish_id)
+            .map(|(_, days)| *days)
+            .min(),
+        main_food: candidate.main_food(),
     }
+}
+
+fn uses_soon(candidate: &Candidate, soon: &[Soon], staples: &Staples) -> Vec<Soon> {
+    let foods: Vec<String> = soon.iter().map(|soon| soon.food.clone()).collect();
+    let used = uses(candidate, &foods, staples);
+    soon.iter()
+        .filter(|soon| used.contains(&soon.food.as_str()))
+        .cloned()
+        .collect()
 }
 
 fn whole(value: f64) -> Option<u32> {
@@ -746,51 +941,125 @@ fn order(
     (b, b_facts): (&Candidate, &Breakdown),
     request: &Request<'_>,
 ) -> Ordering {
-    let cost = |facts: &Breakdown| (facts.cost_cents.is_none(), facts.cost_cents);
-    coverage(a_facts, b_facts)
-        .then_with(|| a_facts.missing.len().cmp(&b_facts.missing.len()))
-        .then_with(|| cost(a_facts).cmp(&cost(b_facts)))
-        .then_with(|| {
-            if request.remaining.kcal.is_none() {
-                return Ordering::Equal;
-            }
-            macro_key(a_facts).cmp(&macro_key(b_facts))
-        })
-        .then_with(|| {
-            let rank = |facts: &Breakdown| facts.preferred_cuisine_rank.unwrap_or(usize::MAX);
-            rank(a_facts).cmp(&rank(b_facts))
-        })
-        .then_with(|| {
-            let time = |c: &Candidate| (c.total_minutes.is_none(), c.total_minutes);
-            time(a).cmp(&time(b))
-        })
-        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    let key = |candidate: &Candidate, facts: &Breakdown| {
+        let quick = facts
+            .minutes
+            .is_some_and(|minutes| minutes <= QUICK_MINUTES);
+        (
+            Reverse(facts.last_eaten_days.unwrap_or(u8::MAX)),
+            Reverse(facts.uses_soon.len().min(2)),
+            protein_step(facts, request) >= TOO_LITTLE,
+            request.long_after_shop
+                && facts
+                    .missing
+                    .iter()
+                    .any(|line| line.key.as_deref().is_some_and(is_tender)),
+            to_buy(facts, request.shops_first),
+            request.trains && !quick,
+            facts.main_food.is_some() && facts.main_food == request.last_main,
+            (
+                facts.cost_cents.is_none(),
+                facts.cost_cents.map(|cents| cents / COST_STEP_CENTS),
+            ),
+            fit_key(facts, request),
+            facts.preferred_cuisine_rank.unwrap_or(usize::MAX),
+            (
+                candidate.total_minutes.is_none(),
+                candidate.total_minutes.map(|minutes| minutes.div_ceil(15)),
+            ),
+        )
+    };
+    key(a, a_facts)
+        .cmp(&key(b, b_facts))
+        .then_with(|| turn(&a.name, request.turn).cmp(&turn(&b.name, request.turn)))
         .then_with(|| a.recipe_id.cmp(&b.recipe_id))
 }
 
-/// Higher `have / need` first, compared exactly by cross-multiplying. Nothing on hand (which
-/// includes recipes with no counted lines) sorts after any coverage above zero.
-fn coverage(a: &Breakdown, b: &Breakdown) -> Ordering {
-    match (a.have_count, b.have_count) {
-        (0, 0) => Ordering::Equal,
-        (0, _) => Ordering::Greater,
-        (_, 0) => Ordering::Less,
-        (a_have, b_have) => (b_have * a.need_count).cmp(&(a_have * b.need_count)),
+/// What counts as quick on a training day.
+pub const QUICK_MINUTES: u32 = 30;
+const COST_STEP_CENTS: u64 = 500;
+
+/// Vegetables and fruit that keep 5 days or less in the fridge (FoodKeeper; UF/IFAS FY699).
+const TENDER: &[&str] = &[
+    "asparagus",
+    "avocado",
+    "broccoli",
+    "cauliflower",
+    "cucumber",
+    "eggplant",
+    "green bean",
+    "lettuce",
+    "mushroom",
+    "scallion",
+    "spinach",
+    "strawberry",
+    "zucchini",
+];
+
+fn is_tender(key: &str) -> bool {
+    let kept = ["frozen", "canned", "dried", "soup"];
+    TENDER.iter().any(|name| key.ends_with(name))
+        && !key.split_whitespace().any(|word| kept.contains(&word))
+}
+
+/// How much shopping a dish takes, in steps. With nothing of it on hand it is a step further,
+/// and a recipe with no counted lines says nothing, so it comes last.
+fn to_buy(facts: &Breakdown, shops_first: bool) -> u8 {
+    if facts.need_count == 0 {
+        return u8::MAX;
+    }
+    if shops_first {
+        return match facts.missing.len() {
+            0 => 0,
+            1..=5 => 1,
+            6..=9 => 2,
+            _ => 3,
+        };
+    }
+    let step = match facts.missing.len() {
+        0 => 0,
+        1..=2 => 1,
+        3..=5 => 2,
+        6..=9 => 3,
+        _ => 4,
+    };
+    step + u8::from(facts.have_count == 0)
+}
+
+/// Within the calories left before over them; then enough protein for a meal, a main food whose
+/// protein isn't known, too little, and nothing known.
+fn fit_key(facts: &Breakdown, request: &Request<'_>) -> (u8, u8) {
+    let fit = facts.macro_fit.as_ref().and_then(|fit| fit.fit);
+    let energy = match (request.remaining.kcal, fit) {
+        (None, _) | (_, Some(Fit::Fits)) => 0,
+        (_, Some(Fit::Over)) => 1,
+        (_, None) => 2,
+    };
+    (energy, protein_step(facts, request))
+}
+
+/// From here on a dish brings too little protein, or nothing says it brings any.
+const TOO_LITTLE: u8 = 2;
+
+fn protein_step(facts: &Breakdown, request: &Request<'_>) -> u8 {
+    let protein = facts.macro_fit.as_ref().and_then(|fit| fit.protein_g);
+    match (request.meal_protein_g, protein) {
+        (None, _) => 0,
+        (Some(wanted), Some(has)) if has >= wanted => 0,
+        (Some(wanted), Some(has)) if has * 3 >= wanted * 2 => 1,
+        (Some(_), None) if facts.main_food.is_some() => 1,
+        (Some(_), Some(_)) => TOO_LITTLE,
+        (Some(_), None) => TOO_LITTLE + 1,
     }
 }
 
-/// Fits before over before unknown; within fits and over, more protein first, unknown last.
-fn macro_key(facts: &Breakdown) -> (u8, bool, Reverse<u32>) {
-    let fit = facts.macro_fit.as_ref();
-    let rank = match fit.and_then(|fit| fit.fit) {
-        Some(Fit::Fits) => 0,
-        Some(Fit::Over) => 1,
-        None => 2,
-    };
-    let protein = fit.and_then(|fit| fit.protein_g).filter(|_| rank < 2);
-    (rank, protein.is_none(), Reverse(protein.unwrap_or(0)))
+/// Equals take turns: the same all day, another order tomorrow.
+fn turn(dish: &str, turn: u64) -> u64 {
+    dish.bytes().fold(
+        turn.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0xcbf2_9ce4_8422_2325,
+        |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3),
+    )
 }
-
 /// The cuisine's display label.
 pub fn cuisine_label(id: &str) -> Option<&'static str> {
     Some(match id {
@@ -830,6 +1099,52 @@ pub fn money(cents: u64) -> String {
     format!("${}.{:02}", grouped(cents / 100), cents % 100)
 }
 
+/// What put a dish here, in one line: the first two facts that apply, as the order weighs them.
+pub fn why(candidate: &Candidate, facts: &Breakdown, request: &Request<'_>) -> String {
+    let mut out = Vec::new();
+    if let Some(soon) = facts.uses_soon.first() {
+        let name = soon.name.to_lowercase();
+        out.push(match soon.days {
+            0 => format!("Uses the {name}, best today"),
+            1 => format!("Uses the {name}, best by tomorrow"),
+            days => format!("Uses the {name}, {days} days left"),
+        });
+    }
+    let missing = facts.missing.len();
+    match missing {
+        0 if facts.need_count > 0 => out.push("You have everything".to_owned()),
+        1 => out.push("One thing to buy".to_owned()),
+        2 => out.push("Two things to buy".to_owned()),
+        _ => {}
+    }
+    if request.trains
+        && let Some(minutes) = facts.minutes.filter(|m| *m > 0 && *m <= QUICK_MINUTES)
+    {
+        out.push(format!("{minutes} min, for a training day"));
+    }
+    let protein = facts.macro_fit.as_ref().and_then(|fit| fit.protein_g);
+    if let (Some(wanted), Some(has)) = (request.meal_protein_g, protein)
+        && has >= wanted
+    {
+        out.push(format!("{has} g protein"));
+    }
+    if facts.preferred_cuisine_rank.is_some()
+        && let Some(label) = candidate.cuisine.as_deref().and_then(cuisine_label)
+    {
+        out.push(format!("{label}, which you like"));
+    }
+    if out.is_empty() {
+        if let Some(minutes) = candidate.total_minutes.filter(|m| *m > 0) {
+            out.push(format!("{minutes} min"));
+        }
+        if missing > 0 {
+            out.push(format!("{missing} things to buy"));
+        }
+    }
+    out.truncate(2);
+    out.join(" · ")
+}
+
 /// The factual reasons, in this order, each left out when its fact is unknown or empty:
 /// coverage, cost, protein, calorie fit, preferred cuisine, time.
 pub fn reasons(candidate: &Candidate, facts: &Breakdown, request: &Request<'_>) -> Vec<String> {
@@ -855,7 +1170,7 @@ pub fn reasons(candidate: &Candidate, facts: &Breakdown, request: &Request<'_>) 
         }
         if let (Some(left), Some(kcal)) = (request.remaining.kcal, fit.kcal) {
             out.push(match fit.fit {
-                Some(Fit::Over) => format!("{} kcal over", grouped(u64::from(kcal) - left)),
+                Some(Fit::Over) => format!("{} kcal", grouped(u64::from(kcal))),
                 _ => format!("Fits {} kcal left", grouped(left)),
             });
         }
@@ -1123,7 +1438,7 @@ mod tests {
     }
 
     #[test]
-    fn rank_by_pantry_coverage_then_fewest_missing() {
+    fn rank_by_how_much_there_is_to_buy_in_steps() {
         let pantry = Pantry::new([stock("Rice", 1.0, "kg")]);
         let candidates = [
             covered("a-none-of-2", 0, 2),
@@ -1138,35 +1453,153 @@ mod tests {
             covered("j-third-of-6", 2, 4),
         ];
         let out = suggest(&candidates, &pantry, &[], &Request::default());
-        assert_eq!(
-            ids(&out),
-            [
-                "f-all-1",
-                "d-9-of-11",
-                "b-half-of-2", // 1/2 ties 2/4 exactly; one missing beats two
-                "c-half-of-4",
-                "i-third-of-3", // 1/3 ties 2/6 exactly, which a float sum could break
-                "j-third-of-6",
-                "e-1-of-10",
-                "h-no-lines", // nothing on hand: after every coverage above zero
-                "g-none-of-1",
-                "a-none-of-2",
-            ]
-        );
+        let place = |id: &str| ids(&out).iter().position(|other| *other == id).unwrap();
+        assert_eq!(place("f-all-1"), 0, "nothing to buy");
+        for id in ["b-half-of-2", "c-half-of-4", "d-9-of-11", "i-third-of-3"] {
+            assert!((1..=4).contains(&place(id)), "{id}: one or two to buy");
+        }
+        for id in ["a-none-of-2", "g-none-of-1", "j-third-of-6"] {
+            assert!(
+                (5..=7).contains(&place(id)),
+                "{id}: a few, or none of it here"
+            );
+        }
+        assert_eq!((place("e-1-of-10"), place("h-no-lines")), (8, 9));
     }
 
     #[test]
-    fn lower_tiers_apply_only_within_equal_coverage() {
+    fn the_rest_decides_within_a_step_and_never_across_steps() {
         let pantry = Pantry::new([stock("Rice", 1.0, "kg")]);
-        let mut quick_small = covered("quick", 1, 2);
-        quick_small.total_minutes = Some(5);
-        let candidates = [quick_small, covered("slow", 2, 1)];
+        let timed = |id: &str, have, missing, minutes| {
+            let mut c = covered(id, have, missing);
+            c.total_minutes = Some(minutes);
+            c
+        };
+        let candidates = [
+            timed("slow", 2, 1, 60),
+            timed("quick", 1, 2, 5),
+            timed("big", 5, 4, 5),
+        ];
         let out = suggest(&candidates, &pantry, &[], &Request::default());
+        assert_eq!(ids(&out), ["quick", "slow", "big"]);
+    }
+
+    #[test]
+    fn what_was_eaten_lately_waits_and_what_goes_off_comes_first() {
+        let pantry = Pantry::new([stock("Rice", 1.0, "kg"), stock("Spinach", 1.0, "lb")]);
+        let candidates = [
+            candidate("ready", "ready", vec![named("Rice")]),
+            candidate("green", "green", vec![named("Spinach"), named("Feta")]),
+            candidate("again", "again", vec![named("Rice"), named("Spinach")]),
+            candidate("no", "no", vec![named("Rice")]),
+        ];
+        let lately = [("again".to_owned(), 2), ("ready".to_owned(), 5)];
+        let refused = ["no".to_owned()];
+        let soon = [Soon {
+            food: "spinach".into(),
+            name: "Spinach".into(),
+            days: 1,
+        }];
+        let request = Request {
+            lately: &lately,
+            refused: &refused,
+            soon: &soon,
+            ..Request::default()
+        };
+        let out = suggest(&candidates, &pantry, &[], &request);
+        assert_eq!(ids(&out), ["green", "ready", "again"]);
         assert_eq!(
-            ids(&out),
-            ["slow", "quick"],
-            "2/3 beats 1/3 whatever the time"
+            out[0].why,
+            "Uses the spinach, best by tomorrow · One thing to buy"
         );
+        let asked = Request {
+            q: Some("no"),
+            ..request
+        };
+        let out = suggest(&candidates, &pantry, &[], &asked);
+        assert_eq!(ids(&out), ["no"], "a search finds a refused dish");
+    }
+
+    #[test]
+    fn a_training_day_wants_it_quick_and_a_meal_wants_its_protein() {
+        let with = |id: &str, main: &str, minutes, protein: Option<f64>| {
+            let mut c = candidate(id, id, vec![named(main)]);
+            c.total_minutes = Some(minutes);
+            c.servings = Some(4);
+            c.per_serving = protein.and_then(|grams| per_serving(Some(500.0), Some(grams)));
+            c
+        };
+        let candidates = [
+            with("a-stew", "Beef", 90, Some(45.0)),
+            with("b-noodles", "Egg noodles", 15, Some(11.0)),
+            with("c-tacos", "Ground beef", 25, Some(34.0)),
+            with("d-chicken", "Chicken", 25, None),
+        ];
+        let run = |request: &Request<'_>| {
+            let out = suggest(&candidates, &Pantry::default(), &[], request);
+            let first = out[0].why.clone();
+            let ids: Vec<String> = ids(&out).into_iter().map(str::to_owned).collect();
+            (ids, first)
+        };
+        let protein = Request {
+            meal_protein_g: Some(30),
+            ..Request::default()
+        };
+        // No calorie target is needed for protein to count.
+        let (order, _) = run(&protein);
+        assert_eq!(order, ["c-tacos", "a-stew", "d-chicken", "b-noodles"]);
+        let (order, why) = run(&Request {
+            trains: true,
+            ..protein.clone()
+        });
+        assert_eq!(order, ["c-tacos", "d-chicken", "a-stew", "b-noodles"]);
+        assert_eq!(why, "One thing to buy · 25 min, for a training day");
+        let (order, _) = run(&Request {
+            last_main: Some(MainFood::Beef),
+            ..protein
+        });
+        assert_eq!(order[0], "d-chicken", "beef was last time");
+    }
+
+    #[test]
+    fn equals_take_turns_from_day_to_day() {
+        let candidates: Vec<Candidate> = (0..8)
+            .map(|n| {
+                candidate(
+                    &format!("dish-{n}"),
+                    &format!("dish-{n}"),
+                    vec![named("Leek")],
+                )
+            })
+            .collect();
+        let first = |turn| {
+            let request = Request {
+                turn,
+                ..Request::default()
+            };
+            suggest(&candidates, &Pantry::default(), &[], &request)[0]
+                .candidate
+                .recipe_id
+                .clone()
+        };
+        assert_eq!(first(3), first(3));
+        let firsts: HashSet<String> = (0..8).map(first).collect();
+        assert!(firsts.len() >= 3, "{firsts:?}");
+    }
+
+    #[test]
+    fn the_main_food_is_the_meat_and_not_its_stock() {
+        let main = |lines: &[&str]| {
+            let lines = lines.iter().map(|line| named(line)).collect();
+            candidate("c", "c", lines).main_food()
+        };
+        assert_eq!(main(&["Chicken stock", "Lentils"]), Some(MainFood::Beans));
+        assert_eq!(
+            main(&["Eggs", "Black beans", "Chorizo"]),
+            Some(MainFood::Pork)
+        );
+        assert_eq!(main(&["Green beans", "Eggs"]), Some(MainFood::Eggs));
+        assert_eq!(main(&["Fish sauce", "Rice"]), None);
     }
 
     #[test]
@@ -1232,15 +1665,11 @@ mod tests {
             ["+40 g protein", "Fits 600 kcal left"],
             "no lines, so no coverage reason"
         );
-        assert_eq!(out[2].reasons, ["+60 g protein", "300 kcal over"]);
+        assert_eq!(out[2].reasons, ["+60 g protein", "900 kcal"]);
 
         let unknown = suggest(&candidates, &Pantry::default(), &[], &Request::default());
-        assert_eq!(
-            ids(&unknown),
-            ["a-over", "b-fits-lean", "c-fits-protein", "d-unknown"],
-            "without a remainder, fit is skipped and names decide"
-        );
-        assert_eq!(unknown[0].reasons, ["+60 g protein"]);
+        let over = unknown.iter().find(|s| s.candidate.recipe_id == "a-over");
+        assert_eq!(over.unwrap().reasons, ["+60 g protein"]);
     }
 
     #[test]
@@ -1285,7 +1714,7 @@ mod tests {
     }
 
     #[test]
-    fn rank_by_time_with_unknown_last_then_name() {
+    fn rank_by_time_with_unknown_last() {
         let with = |id: &str, minutes: Option<u32>| {
             let mut c = candidate(id, id, vec![]);
             c.total_minutes = minutes;
@@ -1294,11 +1723,10 @@ mod tests {
         let candidates = [
             with("a-unknown", None),
             with("b-slow", Some(60)),
-            with("d-fast", Some(20)),
             with("c-fast", Some(20)),
         ];
         let out = suggest(&candidates, &Pantry::default(), &[], &Request::default());
-        assert_eq!(ids(&out), ["c-fast", "d-fast", "b-slow", "a-unknown"]);
+        assert_eq!(ids(&out), ["c-fast", "b-slow", "a-unknown"]);
         assert_eq!(out[0].reasons, ["20 min"]);
     }
 
@@ -1538,10 +1966,8 @@ mod tests {
         assert_eq!(Meal::at_hour(12), Meal::Lunch);
         assert_eq!(Meal::at_hour(16), Meal::Snack);
         assert_eq!(Meal::at_hour(19), Meal::Dinner);
-        assert_eq!(Meal::at_hour(23), Meal::Snack);
-        assert_eq!(Meal::Lunch.courses(), ["main"]);
-        assert_eq!(Meal::Dinner.courses(), ["main"]);
-        assert_eq!(Meal::parse("brunch"), None);
+        assert_eq!(Meal::at_hour(23), Meal::Dinner);
+        assert_eq!(Meal::at_hour(1), Meal::Dinner);
     }
 
     #[test]

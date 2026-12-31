@@ -1,0 +1,252 @@
+# Invented recipes for the food simulations: name | course | cuisine | minutes | servings | kcal | protein g
+# (per serving; "-" is unknown), then one ingredient per line.
+
+Buttered noodles | main | american | 12 | 2 | 430 | 11
+8 oz egg noodles
+2 tbsp butter
+
+Cheese quesadilla | main | mexican | 10 | 1 | 520 | 22
+2 flour tortillas
+4 oz cheddar cheese
+
+Garlic toast supper | main | italian | 10 | 2 | 310 | 8
+4 slices bread
+2 tbsp butter
+2 cloves garlic
+
+Tomato soup | main | american | 25 | 4 | 180 | 4
+2 (14 oz) cans diced tomatoes
+1 onion
+2 cups chicken broth
+
+Beans on rice | main | caribbean | 25 | 4 | 390 | 14
+1 1/2 cups rice
+2 (15 oz) cans black beans
+1 onion
+2 cloves garlic
+
+Turkey chili | main | american | 50 | 6 | 380 | 34
+2 lb ground turkey
+2 (15 oz) cans kidney beans
+2 (14 oz) cans diced tomatoes
+1 onion
+2 bell peppers
+3 cloves garlic
+2 tbsp chili powder
+
+Chicken and rice stew | main | dominican | 45 | 4 | 520 | 38
+2 lb chicken thighs
+1 1/2 cups rice
+1 onion
+1 bell pepper
+4 cloves garlic
+2 tbsp tomato paste
+1/2 cup cilantro
+
+Pepper steak | main | dominican | 35 | 4 | 430 | 36
+1 1/2 lb flank steak
+2 bell peppers
+1 onion
+3 cloves garlic
+2 tbsp soy sauce
+1 lime
+
+Sheet pan chicken and potatoes | main | american | 45 | 4 | 490 | 40
+2 lb chicken thighs
+2 lb potatoes
+1 lb broccoli
+2 tbsp olive oil
+3 cloves garlic
+
+Lemon chicken with green beans | main | mediterranean | 30 | 4 | 410 | 44
+2 lb chicken breast
+1 lb green beans
+1 lemon
+2 tbsp olive oil
+3 cloves garlic
+
+Beef and broccoli | main | chinese | 25 | 4 | 420 | 35
+1 1/2 lb flank steak
+1 lb broccoli
+1/4 cup soy sauce
+3 cloves garlic
+1 1/2 cups rice
+
+Chicken fried rice | main | chinese | 25 | 4 | 510 | 33
+1 lb chicken breast
+2 cups rice
+3 eggs
+1 cup frozen peas
+2 carrots
+3 tbsp soy sauce
+
+Egg fried rice | main | chinese | 15 | 2 | 480 | 17
+1 cup rice
+3 eggs
+1/2 cup frozen peas
+1 tbsp soy sauce
+
+Beef tacos | main | mexican | 25 | 4 | 480 | 30
+1 lb ground beef
+8 corn tortillas
+1 onion
+1/2 cup cilantro
+1 lime
+4 oz cheddar cheese
+
+Black bean tacos | main | mexican | 20 | 3 | 430 | 17
+1 (15 oz) can black beans
+6 corn tortillas
+1 avocado
+1 lime
+1/2 cup cilantro
+
+Chicken burrito bowls | main | mexican | 35 | 4 | 560 | 42
+1 1/2 lb chicken breast
+1 1/2 cups rice
+1 (15 oz) can black beans
+1 avocado
+1 lime
+1 bell pepper
+
+Spaghetti with meat sauce | main | italian | 35 | 6 | 520 | 29
+1 lb spaghetti
+1 lb ground beef
+1 (28 oz) can crushed tomatoes
+1 onion
+3 cloves garlic
+2 oz parmesan cheese
+
+Pasta with tuna and peas | main | italian | 20 | 4 | 470 | 28
+12 oz spaghetti
+2 (5 oz) cans tuna
+1 cup frozen peas
+2 cloves garlic
+2 tbsp olive oil
+
+Lentil soup | main | mediterranean | 45 | 6 | 290 | 18
+1 lb lentils
+1 onion
+3 carrots
+2 stalks celery
+1 (14 oz) can diced tomatoes
+6 cups chicken broth
+
+Baked salmon and potatoes | main | american | 35 | 2 | 540 | 39
+12 oz salmon
+1 lb potatoes
+1/2 lb green beans
+1 lemon
+1 tbsp olive oil
+
+Shrimp stir-fry | main | chinese | 20 | 3 | 330 | 31
+1 lb shrimp
+1 lb broccoli
+1 bell pepper
+3 tbsp soy sauce
+2 cloves garlic
+
+Chickpea curry | main | indian | 30 | 4 | 440 | 15
+2 (15 oz) cans chickpeas
+1 (13 oz) can coconut milk
+1 onion
+3 cloves garlic
+2 tbsp curry powder
+1 1/2 cups rice
+
+Chicken curry | main | indian | 40 | 4 | 560 | 41
+2 lb chicken thighs
+1 (13 oz) can coconut milk
+1 onion
+3 cloves garlic
+2 tbsp curry powder
+1 1/2 cups rice
+
+Pork chops with cabbage | main | american | 30 | 2 | 460 | 42
+2 pork chops
+1/2 head cabbage
+1 apple
+1 tbsp olive oil
+
+Tofu and vegetable stir-fry | main | chinese | 25 | 3 | 340 | 21
+14 oz tofu
+1 lb broccoli
+2 carrots
+3 tbsp soy sauce
+2 cloves garlic
+
+Turkey burgers | main | american | 25 | 4 | 420 | 32
+1 lb ground turkey
+4 hamburger buns
+1 onion
+1 tomato
+4 leaves lettuce
+
+Vegetable omelette | main | french | 15 | 1 | 390 | 26
+3 eggs
+1/2 bell pepper
+1/4 onion
+1 oz cheddar cheese
+
+Greek chicken bowls | main | mediterranean | 30 | 4 | 510 | 45
+1 1/2 lb chicken breast
+1 cucumber
+2 tomatoes
+4 oz feta cheese
+1 cup Greek yogurt
+1 1/2 cups rice
+
+Slow pulled pork | main | american | 240 | 8 | 430 | 38
+4 lb pork shoulder
+1 cup barbecue sauce
+1 onion
+2 tbsp brown sugar
+
+Peanut noodles | main | thai | 20 | 3 | 540 | 18
+12 oz spaghetti
+1/3 cup peanut butter
+3 tbsp soy sauce
+1 lime
+1 cucumber
+
+Bean and cheese burritos | main | mexican | 20 | 4 | 510 | 21
+2 (15 oz) cans black beans
+4 flour tortillas
+4 oz cheddar cheese
+1 onion
+
+Mystery casserole | main | american | - | - | - | -
+1 lb ground beef
+1 (10 oz) can cream of mushroom soup
+8 oz egg noodles
+
+Oatmeal with banana | breakfast | american | 10 | 1 | 340 | 11
+1/2 cup rolled oats
+1 cup milk
+1 banana
+
+Scrambled eggs on toast | breakfast | american | 10 | 1 | 410 | 24
+3 eggs
+2 slices bread
+1 tbsp butter
+
+Yogurt with berries | breakfast | mediterranean | 5 | 1 | 260 | 24
+1 cup Greek yogurt
+1/2 cup blueberries
+
+Mangu with eggs | breakfast | dominican | 30 | 2 | 460 | 17
+3 plantains
+4 eggs
+1 onion
+
+Peanut butter toast | snack | american | 5 | 1 | 330 | 13
+2 slices bread
+2 tbsp peanut butter
+
+Tuna on crackers | snack | american | 5 | 1 | 240 | 25
+1 (5 oz) can tuna
+12 crackers
+
+Cottage cheese and fruit | snack | american | 5 | 1 | 220 | 24
+1 cup cottage cheese
+1 peach

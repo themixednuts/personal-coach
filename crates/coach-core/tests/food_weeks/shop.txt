@@ -1,0 +1,69 @@
+# The invented shop: food | package | cents | days it keeps once home (0 is months)
+egg noodles | 12 oz | 249 | 0
+butter | 32 tbsp | 499 | 60
+flour tortillas | 10 each | 329 | 21
+corn tortillas | 30 each | 299 | 21
+cheddar cheese | 8 oz | 349 | 30
+bread | 20 slice | 329 | 7
+garlic | 10 clove | 79 | 60
+diced tomatoes | 1 can | 119 | 0
+crushed tomatoes | 1 can | 189 | 0
+onion | 1 each | 89 | 30
+chicken broth | 4 cup | 249 | 7
+rice | 5 cup | 329 | 0
+black beans | 1 can | 109 | 0
+kidney beans | 1 can | 109 | 0
+chickpeas | 1 can | 109 | 0
+ground turkey | 1 lb | 549 | 2
+ground beef | 1 lb | 649 | 2
+bell pepper | 1 each | 119 | 10
+chili powder | 10 tbsp | 249 | 0
+chicken thighs | 3 lb | 897 | 2
+chicken breast | 2.5 lb | 1099 | 2
+tomato paste | 1 can | 109 | 0
+tomato paste | 10 tbsp | 109 | 0
+cilantro | 2 cup | 99 | 7
+flank steak | 1.5 lb | 1649 | 4
+soy sauce | 20 tbsp | 299 | 0
+lime | 1 each | 50 | 21
+lemon | 1 each | 79 | 21
+potatoes | 5 lb | 449 | 30
+broccoli | 1 lb | 249 | 5
+olive oil | 34 tbsp | 899 | 0
+green beans | 1 lb | 299 | 5
+eggs | 12 each | 399 | 28
+frozen peas | 3 cup | 189 | 0
+carrots | 10 each | 149 | 28
+avocado | 1 each | 149 | 4
+spaghetti | 16 oz | 179 | 0
+parmesan cheese | 8 oz | 599 | 60
+tuna | 1 can | 149 | 0
+lentils | 1 lb | 199 | 0
+celery | 9 stalk | 199 | 14
+salmon | 12 oz | 1199 | 2
+shrimp | 1 lb | 999 | 2
+coconut milk | 1 can | 219 | 0
+curry powder | 8 tbsp | 399 | 0
+pork chops | 4 each | 899 | 3
+cabbage | 1 head | 299 | 21
+apple | 1 each | 99 | 28
+tofu | 14 oz | 249 | 10
+hamburger buns | 8 each | 349 | 7
+tomato | 1 each | 89 | 7
+lettuce | 12 leaf | 249 | 7
+cucumber | 1 each | 89 | 7
+feta cheese | 6 oz | 449 | 14
+Greek yogurt | 4 cup | 599 | 14
+pork shoulder | 4 lb | 1199 | 3
+barbecue sauce | 2 cup | 249 | 0
+brown sugar | 60 tbsp | 249 | 0
+peanut butter | 2 cup | 349 | 0
+cream of mushroom soup | 1 can | 149 | 0
+rolled oats | 13 cup | 449 | 0
+milk | 8 cup | 299 | 7
+banana | 1 each | 25 | 5
+blueberries | 2 cup | 449 | 7
+plantains | 1 each | 79 | 6
+crackers | 60 each | 349 | 0
+cottage cheese | 2 cup | 349 | 7
+peach | 1 each | 99 | 5

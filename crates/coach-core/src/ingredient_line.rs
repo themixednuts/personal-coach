@@ -139,6 +139,36 @@ const HOLDERS: &[&str] = &[
     "bunch", "head", "bulb", "slice", "stick", "piece",
 ];
 
+/// What a recipe takes from a food, besides holders: "2 stalks celery" is stalks of celery.
+const PARTS: &[&str] = &[
+    "slice", "stalk", "leaf", "sprig", "head", "bulb", "loaf", "package",
+];
+
+/// The unit and food of a stored line whose item starts or ends with a part: "slices bread",
+/// "large celery stalks". The line keeps its text, so only matching it to food reads it this way.
+pub fn part(item: &str) -> Option<(String, String)> {
+    let unit_of = |word: &str| canonical_unit(word).filter(|unit| PARTS.contains(&unit.as_str()));
+    let sized = |word: &&str| {
+        ["small", "medium", "large", "thick", "thin"].contains(&word.to_lowercase().as_str())
+    };
+    let words: Vec<&str> = item.split_whitespace().skip_while(sized).collect();
+    let (first, last) = (words.first()?, words.last()?);
+    let (unit, mut food) = if let Some(unit) = unit_of(first) {
+        (unit, &words[1..])
+    } else {
+        // "Bay leaves" and "garlic bulb" are foods by that name.
+        let unit = unit_of(last).filter(|unit| ["slice", "stalk", "sprig"].contains(&&**unit))?;
+        (unit, &words[..words.len() - 1])
+    };
+    if food
+        .first()
+        .is_some_and(|word| word.eq_ignore_ascii_case("of"))
+    {
+        food = &food[1..];
+    }
+    (!food.is_empty()).then(|| (unit, food.join(" ")))
+}
+
 /// "cartons of milk" as cartons and milk.
 fn held(item: &str) -> Option<(String, &str)> {
     let (word, food) = item.split_once(' ')?;
@@ -459,6 +489,27 @@ fn unit_prefix(s: &str) -> Option<(String, &str)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn parts_of_a_food_are_counted_in_that_part() {
+        for (item, expected) in [
+            ("slices bread", Some(("slice", "bread"))),
+            (
+                "thick slices of sourdough bread",
+                Some(("slice", "sourdough bread")),
+            ),
+            ("large celery stalks", Some(("stalk", "celery"))),
+            ("head cabbage", Some(("head", "cabbage"))),
+            ("leaves lettuce", Some(("leaf", "lettuce"))),
+            ("bay leaves", None),
+            ("slices", None),
+            ("onion", None),
+        ] {
+            let found = super::part(item);
+            let found = found.as_ref().map(|(unit, food)| (&**unit, &**food));
+            assert_eq!(found, expected, "{item}");
+        }
+    }
+
     use super::*;
 
     fn q(value: f64) -> Option<Quantity> {
