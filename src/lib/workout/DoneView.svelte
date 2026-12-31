@@ -53,6 +53,7 @@
 			{#each w.data.shakes as item (item.id)}<TakeRow {item} from={w.url} />{/each}
 		</ul>
 	{/if}
+	{#if w.data.justNow}<a class="eat" href="/food/now">What can I eat now?</a>{/if}
 	{#if message}<p class="pc-error" role="alert">{message}</p>{/if}
 	<h2 class="pc-sr">Sets</h2>
 	<div class="logged">
@@ -97,6 +98,16 @@
 	}
 	.stats dd {
 		margin: 0;
+	}
+	.eat {
+		display: block;
+		width: fit-content;
+		min-height: var(--tap);
+		margin: var(--space-2) auto 0;
+		align-content: center;
+		color: var(--done);
+		font-weight: 600;
+		text-decoration: none;
 	}
 	.shakes,
 	.pc-error,

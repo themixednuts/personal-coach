@@ -11,6 +11,7 @@ pub mod cooking;
 pub mod devices;
 pub mod diet;
 pub mod dinners;
+pub mod eat_now;
 pub mod exercises;
 pub mod fdc;
 pub mod fitness;

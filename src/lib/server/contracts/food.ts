@@ -584,7 +584,43 @@ export const AddedLines = Schema.Struct({
 	already: Schema.Number
 });
 
-/** `POST /v1/pantry/{id}/eat`. */
+/** `GET /v1/eat-now`: what can be eaten right now. Nothing is logged by reading it. */
+export const EatNow = Schema.Struct({
+	/** The day the owner got up on: where what they eat now counts. */
+	day: Schema.String,
+	/** After midnight, before they slept. */
+	late: Schema.Boolean,
+	afterWorkout: Schema.Boolean,
+	/** Of that day. Null when it isn't known, or there is nothing left of it. */
+	left: Schema.Struct({
+		kcal: num,
+		proteinG: num,
+		/** Some of what was eaten is only estimated, so what is left is too. */
+		kcalAbout: Schema.Boolean,
+		proteinAbout: Schema.Boolean
+	}),
+	offers: Schema.Array(
+		Schema.Struct({
+			kind: Schema.Literals(['leftovers', 'ready', 'shake', 'cook']),
+			/** Of the batch in the kitchen, the shake or the recipe. */
+			id: Schema.String,
+			name: Schema.String,
+			portion: Schema.NullOr(Schema.String),
+			proteinG: num,
+			kcal: num,
+			/** Those numbers are worked out, not from a label or the owner. */
+			about: Schema.Boolean,
+			why: Schema.String,
+			imageUrl: Schema.NullOr(Schema.String),
+			/** What isn't in the kitchen, for a dish. */
+			needs: Schema.Array(Schema.String)
+		})
+	)
+});
+export type EatNow = typeof EatNow.Type;
+export type EatOffer = EatNow['offers'][number];
+
+/** `POST /v1/pantry/{id}/eat`: a serving of leftovers, or of food that is ready to eat. */
 export const EatenLeftovers = Schema.Struct({ item: PantryItem, foodLogged: Schema.Boolean });
 
 /** `GET /v1/preferences`. `tabOrder` holds API tab ids (fitness, nutrition, finance…). */

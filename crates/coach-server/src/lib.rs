@@ -16,6 +16,7 @@ mod contract_fixtures;
 mod cooking;
 mod devices;
 mod dinners;
+mod eat_now;
 mod exercises;
 mod foods;
 mod glance;
@@ -213,6 +214,7 @@ async fn router(
         .nest("/v1/foods", foods::routes(foods.clone()))
         .nest("/v1/pantry", pantry::routes(foods))
         .nest("/v1/dinners", dinners::routes(db.clone(), money.clone()))
+        .nest("/v1/eat-now", eat_now::routes(db.clone()))
         .nest("/v1/shopping", shopping::routes(db.clone()))
         .nest("/v1/supplements", supplements::routes(db.clone()))
         .nest("/v1/prices", prices::routes(db.clone()))

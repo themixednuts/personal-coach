@@ -1295,6 +1295,44 @@ enum Consumed {
     NoConversion { item: String, asked: String },
 }
 
+/// How some was taken from a batch.
+#[derive(Default)]
+pub struct Took {
+    pub approximate: bool,
+    /// How the units met, when it took more than arithmetic.
+    pub basis: Option<String>,
+}
+
+/// Lowers `next` by an amount, stopping at zero. `None` when its unit can't be compared.
+pub fn take_from(
+    tx: &Tx<'_>,
+    s: Schema,
+    row: &SelectPantryItem,
+    next: &mut Snapshot,
+    amount: Quantity,
+    unit: &str,
+) -> DbResult<Option<Took>> {
+    let mut stocks = stock::of(tx, s, vec![row.clone()])?;
+    let taken = kitchen::take(amount, unit, &row.name, &mut stocks);
+    if let Some(take) = taken.takes.into_iter().next() {
+        next.quantity = Some(take.left);
+        next.approximate |= take.approximate;
+        next.approximate &= !take.left.is_zero();
+        return Ok(Some(Took {
+            approximate: take.approximate,
+            basis: take.basis,
+        }));
+    }
+    // Without a stock it is empty, or its name says no food.
+    if !taken.other_unit.is_empty() || stocks.is_empty() {
+        let Some(used) = amount.convert(unit, &row.unit) else {
+            return Ok(None);
+        };
+        next.quantity = next.quantity.map(|have| have.saturating_sub(used));
+    }
+    Ok(Some(Took::default()))
+}
+
 /// Takes `amount` and stops at zero. An item with an unknown amount stays unknown, unless all
 /// of it is gone.
 async fn consume(
@@ -1343,24 +1381,14 @@ async fn consume(
                 }
                 Some(amount) => {
                     line.asked = Some((amount, &asked));
-                    let mut stocks = stock::of(tx, s, vec![row.clone()])?;
-                    let taken = kitchen::take(amount, &asked, &row.name, &mut stocks);
-                    if let Some(take) = taken.takes.into_iter().next() {
-                        next.quantity = Some(take.left);
-                        next.approximate |= take.approximate;
-                        next.approximate &= !take.left.is_zero();
-                        line.approximate = take.approximate;
-                        basis = take.basis;
-                    } else if !taken.other_unit.is_empty() || stocks.is_empty() {
-                        // Without a stock it is empty, or its name says no food.
-                        let Some(used) = amount.convert(&asked, &row.unit) else {
-                            return Ok(Consumed::NoConversion {
-                                item: row.unit,
-                                asked,
-                            });
-                        };
-                        next.quantity = next.quantity.map(|have| have.saturating_sub(used));
-                    }
+                    let Some(took) = take_from(tx, s, &row, &mut next, amount, &asked)? else {
+                        return Ok(Consumed::NoConversion {
+                            item: row.unit,
+                            asked,
+                        });
+                    };
+                    line.approximate = took.approximate;
+                    basis = took.basis;
                 }
             }
             line.basis = basis.as_deref();

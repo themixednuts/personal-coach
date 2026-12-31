@@ -3296,6 +3296,150 @@
     },
     {
       "annotations": {
+        "consequentialHint": false,
+        "readOnlyHint": true,
+        "untrustedContentHint": true
+      },
+      "calls": [
+        {
+          "method": "GET",
+          "path": "/v1/eat-now"
+        }
+      ],
+      "description": "Reads what can be eaten right now, the best fit first: leftovers and ready food in the kitchen, saved shakes, and quick dishes, each with why, and what is left of the day. Null is unknown.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "what_can_i_eat",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "afterWorkout": {
+            "type": "boolean"
+          },
+          "kcalLeft": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Since the owner got up. null: unknown, or nothing left."
+          },
+          "offers": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "description": "For eat_leftovers (leftovers and ready), log_supplement (shake) or preview_recipe_cook (cook).",
+                  "type": "string"
+                },
+                "kcal": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "kind": {
+                  "enum": [
+                    "leftovers",
+                    "ready",
+                    "shake",
+                    "cook"
+                  ],
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "needs": {
+                  "description": "Not in the kitchen.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 8,
+                  "type": "array"
+                },
+                "portion": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "proteinG": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "why": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "id",
+                "name",
+                "portion",
+                "proteinG",
+                "kcal",
+                "why",
+                "needs"
+              ],
+              "type": "object"
+            },
+            "maxItems": 12,
+            "type": "array"
+          },
+          "ok": {
+            "const": true
+          },
+          "proteinLeftG": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "afterWorkout",
+          "kcalLeft",
+          "proteinLeftG",
+          "offers"
+        ],
+        "type": "object"
+      },
+      "requestId": "none",
+      "route": null,
+      "tier": 1,
+      "tierName": "read",
+      "title": "What to eat now"
+    },
+    {
+      "annotations": {
         "consequentialHint": true,
         "readOnlyHint": false,
         "untrustedContentHint": false

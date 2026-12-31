@@ -325,6 +325,31 @@ export const DinnersOutput = Schema.Struct({
 	cost: Schema.Array(Schema.String).check(Schema.isMaxLength(2))
 });
 
+export const EatNowOutput = Schema.Struct({
+	ok: Schema.Literal(true),
+	afterWorkout: Schema.Boolean,
+	/** Since the owner got up. Null: unknown, or nothing left. */
+	kcalLeft: Schema.NullOr(Schema.Number),
+	proteinLeftG: Schema.NullOr(Schema.Number),
+	/** Some of what was eaten is only estimated: say "about". */
+	leftAbout: Schema.Boolean,
+	offers: Schema.Array(
+		Schema.Struct({
+			kind: Schema.Literals(['leftovers', 'ready', 'shake', 'cook']),
+			/** For eat_leftovers, log_supplement or preview_recipe_cook. */
+			id: Schema.String,
+			name: Schema.String,
+			portion: Schema.NullOr(Schema.String),
+			proteinG: Schema.NullOr(Schema.Number),
+			kcal: Schema.NullOr(Schema.Number),
+			/** Those two are only estimated: say "about". */
+			about: Schema.Boolean,
+			why: Schema.String,
+			needs: Schema.Array(Schema.String).check(Schema.isMaxLength(8))
+		})
+	).check(Schema.isMaxLength(12))
+});
+
 /**
  * `read`, `log` and `confirm` are the design's tiers 1, 2 and 3 (tech-design-voice §2.1).
  * Tier 4 (draft only) waits for the actions that need it.
@@ -877,6 +902,16 @@ export const actions = {
 		untrusted: true,
 		input: Schema.Struct({ maxMinutes: MaxMinutes('Only dishes that take no longer.') }),
 		output: DinnersOutput
+	}),
+	what_can_i_eat: action({
+		name: 'what_can_i_eat',
+		title: 'What to eat now',
+		description:
+			'Reads what can be eaten right now, the best fit first: leftovers and ready food in the kitchen, saved shakes, and quick dishes, each with why, and what is left of the day. Null is unknown.',
+		tier: 'read',
+		untrusted: true,
+		input: Schema.Record(Schema.String, Schema.Never),
+		output: EatNowOutput
 	}),
 	swap_dinner: action({
 		name: 'swap_dinner',

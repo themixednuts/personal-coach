@@ -475,6 +475,20 @@ fn the_shopping_list_takes_what_was_said() {
 }
 
 #[test]
+fn someone_hungry_is_shown_what_there_is() {
+    let w = World::new();
+    for text in [
+        "What can I eat right now?",
+        "I'm hungry",
+        "something to eat",
+    ] {
+        let out = w.parse(text);
+        assert_eq!(out.screen.unwrap().href, "/food/now", "{text}");
+    }
+    assert!(w.parse("what can I eat for 5").screen.is_none());
+}
+
+#[test]
 fn dinners_are_seen_swapped_and_skipped_by_their_day() {
     let w = World::new();
     for (text, says) in [

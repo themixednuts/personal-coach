@@ -1,6 +1,7 @@
 //! Cooked meals kept in the kitchen. A leftover is a batch of servings that names the cook it
 //! came from (`POST /v1/cooking/cooks/{id}/leftovers`). Eating some takes them from the batch
-//! and logs the cook's own nutrition for them, when it was known.
+//! and logs the cook's own nutrition for them, when it was known. Food that is eaten as it is, like
+//! yogurt, is eaten the same way, by the usual serving (`coach_core::eat_now`).
 
 use axum::{
     Json,
@@ -16,9 +17,14 @@ use drizzle::core::expr::eq;
 use serde::{Deserialize, Serialize};
 
 use super::ledger::{self, Line};
-use super::{Item, Reply, find, find_row, invalid, not_found, unavailable, valid_date};
+use super::stock::{PACKAGES, Products};
+use super::{
+    Item, Reply, Took, find, find_row, invalid, not_found, take_from, unavailable, valid_date,
+};
 use crate::clock;
+use crate::eat_now::Serving;
 use crate::foods::{Foods, today, valid_request_id};
+use crate::recipes::nutrition;
 use crate::storage::{
     DbResult, InsertFoodLog, Schema, SelectCook, SelectFoodLog, Tx, now, vanished,
 };
@@ -102,7 +108,7 @@ pub struct Eaten {
 enum Outcome {
     Saved(Box<Eaten>),
     Missing,
-    NotLeftovers,
+    NotReady,
     TooMany(Quantity),
     Conflict,
 }
@@ -151,9 +157,6 @@ pub async fn eat(
             let Some(row) = find_row(tx, s, &id)?.filter(|row| row.deleted_at.is_none()) else {
                 return Ok(Outcome::Missing);
             };
-            let Some(cook_id) = row.cook_id.clone() else {
-                return Ok(Outcome::NotLeftovers);
-            };
             let log = |tx: &Tx<'_>, entry: FoodEntry| -> DbResult<()> {
                 tx.insert(s.food_log)
                     .values([InsertFoodLog::new(&meal, &day, entry)
@@ -163,6 +166,39 @@ pub async fn eat(
                 touch(tx, s, EntityType::FoodLog, &meal)
             };
             let mut next = ledger::snapshot(&row);
+            let Some(cook_id) = row.cook_id.clone() else {
+                let products = Products::load(tx, s)?;
+                let product = products.of(&row).map(|product| &product.payload);
+                let usda = nutrition::usda(tx, s)?;
+                let Some(serving) = Serving::of(&row.name, product, &usda) else {
+                    return Ok(Outcome::NotReady);
+                };
+                if next.quantity.is_some_and(Quantity::is_zero) {
+                    return Ok(Outcome::TooMany(Quantity::ZERO));
+                }
+                let grams = f64::from(serving.ready.grams) * input.servings.as_f64();
+                let grams = Quantity::from_f64(grams).unwrap_or_default();
+                // Without a way to compare, there is less of it, and nobody knows how much.
+                let took = take_from(tx, s, &row, &mut next, grams, "g")?.unwrap_or_else(|| {
+                    next.approximate = true;
+                    Took {
+                        approximate: true,
+                        basis: None,
+                    }
+                });
+                if next.opened_on.is_none() && PACKAGES.contains(&row.unit.as_str()) {
+                    next.opened_on = Some(today().to_string());
+                }
+                let line = Line {
+                    asked: Some((input.servings, SERVING)),
+                    approximate: took.approximate,
+                    basis: took.basis.as_deref(),
+                    ..Line::new(&input.request_id, EventKind::Used)
+                };
+                ledger::write(tx, s, &row, &next, &line)?;
+                log(tx, serving.entry(&row.name, input.servings.as_f64()))?;
+                return saved(tx);
+            };
             if let Some(have) = next.quantity {
                 if input.servings > have {
                     return Ok(Outcome::TooMany(have));
@@ -201,7 +237,9 @@ pub async fn eat(
     match outcome {
         Outcome::Saved(eaten) => Ok(Json(*eaten)),
         Outcome::Missing => Err(not_found()),
-        Outcome::NotLeftovers => Err(invalid("Only leftovers are kept in servings.")),
+        Outcome::NotReady => Err(invalid(
+            "Only leftovers and food that is ready to eat are eaten by the serving.",
+        )),
         Outcome::TooMany(have) if have.is_zero() => Err(invalid("There are no servings left.")),
         Outcome::TooMany(have) => Err(invalid(format!("Only {have} left."))),
         Outcome::Conflict => Err((

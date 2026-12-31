@@ -4,6 +4,7 @@
 //! - N2 "something else for dinner on Friday", "swap the chicken stew";
 //! - N3 "skip dinner tomorrow", "we're eating out on Friday", "cooking after all tomorrow";
 //! - N4 "put the dinners on my shopping list";
+//! - N5 "what can I eat right now", "I'm hungry";
 //! - T1 "tick off milk", "got the milk and eggs".
 //!
 //! Without a day it is about today. A dish or a line that isn't there is said, not made up.
@@ -72,7 +73,33 @@ fn list_screen() -> Screen {
 }
 
 pub(super) fn rule(t: &[String], transcript: &str, ctx: &ParseContext<'_>) -> Option<ParseOutcome> {
-    tick(t, transcript, ctx).or_else(|| dinner(t, transcript, ctx))
+    tick(t, transcript, ctx)
+        .or_else(|| eat_now(t, transcript))
+        .or_else(|| dinner(t, transcript, ctx))
+}
+
+// ---- Eating now ----
+
+const HUNGRY: &[&[&str]] = &[
+    &["hungry"],
+    &["what", "can", "eat"],
+    &["what", "could", "eat"],
+    &["what", "should", "eat"],
+    &["what", "there", "eat"],
+    &["something", "eat"],
+];
+
+/// What there is depends on the kitchen at that moment, so it is only opened.
+fn eat_now(t: &[String], transcript: &str) -> Option<ParseOutcome> {
+    let words = || {
+        let word = t.iter().map(String::as_str);
+        word.filter(|word| !NOISE.contains(word) && !["now", "right"].contains(word))
+    };
+    let asks = |phrase: &&&[&str]| words().eq(phrase.iter().copied());
+    HUNGRY.iter().find(asks)?;
+    let why = "What is ready in your kitchen, your shakes and quick dishes, the best fit first.";
+    let to = screen("Eat now", "/food/now");
+    Some(when::elsewhere(transcript, "N5", why, Some(to)))
 }
 
 // ---- Dinners ----

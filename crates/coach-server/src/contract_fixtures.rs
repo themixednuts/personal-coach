@@ -892,6 +892,7 @@ async fn recipes(world: &World) {
         world.keep(name, 200, &path).await;
     }
     dinners(world, &stew).await;
+    world.keep("eat-now.json", 200, "/v1/eat-now").await;
     let cook = request_id(23);
     world
         .send(

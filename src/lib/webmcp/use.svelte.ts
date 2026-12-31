@@ -41,6 +41,7 @@ export const globalToolNames = [
 	'add_shopping_item',
 	'tick_shopping_item',
 	'get_dinners',
+	'what_can_i_eat',
 	'swap_dinner',
 	'skip_dinner',
 	'shop_for_dinners',

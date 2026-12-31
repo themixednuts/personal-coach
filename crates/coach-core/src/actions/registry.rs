@@ -26,6 +26,7 @@ use super::schema::{
 pub const PANTRY_LOCATIONS: &[&str] = &["fridge", "freezer", "pantry"];
 pub const TAKING: &[&str] = &["used", "threwOut"];
 pub const DINNER_KINDS: &[&str] = &["cook", "leftovers", "out"];
+const EAT_NOW_KINDS: &[&str] = &["leftovers", "ready", "shake", "cook"];
 pub const SET_KINDS: &[&str] = &["work", "warmup"];
 pub const SIDES: &[&str] = &["left", "right"];
 pub const LOAD_MODES: &[&str] = &["added", "assisted"];
@@ -408,6 +409,34 @@ fn dinners_output() -> Ty {
         req("buy", dinner_foods()),
         req("check", dinner_foods()).describe("In the kitchen, but maybe not enough of it."),
         req("cost", array(string(), Some(2))),
+    ])
+}
+
+fn eat_now_output() -> Ty {
+    object(vec![
+        req("ok", Ty::True),
+        req("afterWorkout", Ty::Boolean),
+        req("kcalLeft", nullable(any_number()))
+            .describe("Since the owner got up. null: unknown, or nothing left."),
+        req("proteinLeftG", nullable(any_number())),
+        req(
+            "offers",
+            array(
+                object(vec![
+                    req("kind", Ty::Enum(EAT_NOW_KINDS)),
+                    req("id", string()).describe(
+                        "For eat_leftovers (leftovers and ready), log_supplement (shake) or preview_recipe_cook (cook).",
+                    ),
+                    req("name", string()),
+                    req("portion", nullable(string())),
+                    req("proteinG", nullable(any_number())),
+                    req("kcal", nullable(any_number())),
+                    req("why", string()),
+                    req("needs", array(string(), Some(8))).describe("Not in the kitchen."),
+                ]),
+                Some(12),
+            ),
+        ),
     ])
 }
 
@@ -1008,6 +1037,19 @@ fn build() -> Vec<ActionSpec> {
                 Agents,
                 &[call("GET", "/v1/dinners")],
                 object(vec![max_minutes()]),
+            )
+        },
+        ActionSpec {
+            untrusted: true,
+            output: eat_now_output(),
+            ..spec(
+                "what_can_i_eat",
+                "What to eat now",
+                "Reads what can be eaten right now, the best fit first: leftovers and ready food in the kitchen, saved shakes, and quick dishes, each with why, and what is left of the day. Null is unknown.",
+                Read,
+                Agents,
+                &[call("GET", "/v1/eat-now")],
+                object(vec![]),
             )
         },
         spec(

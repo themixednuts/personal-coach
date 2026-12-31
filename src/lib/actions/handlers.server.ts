@@ -78,6 +78,7 @@ import {
 import { restLabel } from '#lib/fitness/labels.js';
 import { amountText } from '#lib/kitchen/amounts.js';
 import { costLines, shopText } from '#lib/kitchen/groceries.js';
+import { readEatNow } from '#lib/server/eat-now.js';
 import {
 	chooseDinner,
 	listForDinners,
@@ -768,6 +769,26 @@ const handlers = {
 				cost: costLines(week)
 			};
 		}),
+
+	what_can_i_eat: () =>
+		Effect.map(readEatNow, ({ afterWorkout, left, offers }) => ({
+			ok: true as const,
+			afterWorkout,
+			kcalLeft: left.kcal,
+			proteinLeftG: left.proteinG,
+			leftAbout: left.kcalAbout || left.proteinAbout,
+			offers: offers.slice(0, 12).map((offer) => ({
+				kind: offer.kind,
+				id: offer.id,
+				name: clip(offer.name, 120),
+				portion: offer.portion,
+				proteinG: offer.proteinG,
+				kcal: offer.kcal,
+				about: offer.about,
+				why: clip(offer.why),
+				needs: offer.needs.slice(0, 8).map((food) => clip(food, 80))
+			}))
+		})),
 
 	swap_dinner: (input: { day: string; recipeId: string; to?: string }) =>
 		Effect.gen(function* () {

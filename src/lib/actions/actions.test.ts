@@ -34,6 +34,7 @@ import {
 import { createExecutor, type ActionReply, type ExecutorDeps } from './executor.js';
 import { invokeAction } from './handlers.server.js';
 import diaryFixture from '../../../crates/coach-server/tests/fixtures/contracts/nutrition-diary.json';
+import eatNowFixture from '../../../crates/coach-server/tests/fixtures/contracts/eat-now.json';
 import exerciseFixture from '../../../crates/coach-server/tests/fixtures/contracts/fitness-exercise.json';
 import dinnersFixture from '../../../crates/coach-server/tests/fixtures/contracts/dinners.json';
 import planFixture from '../../../crates/coach-server/tests/fixtures/contracts/fitness-plan.json';
@@ -216,6 +217,7 @@ const samples: Record<
 		method: 'GET',
 		path: /^\/v1\/dinners\?minutes=30$/
 	},
+	what_can_i_eat: { input: {}, method: 'GET', path: /^\/v1\/eat-now$/ },
 	swap_dinner: {
 		input: { day: '2026-12-31', recipeId: 'stew' },
 		method: 'POST',
@@ -596,6 +598,7 @@ const answer = (seen: Seen) => {
 		const [meal] = diaryFixture.entries;
 		return json({ ...diaryFixture, entries: [{ ...meal, requestId: 'cook:pretend', ofDish }] });
 	}
+	if (path === '/v1/eat-now') return json(eatNowFixture);
 	if (path === '/v1/supplements') return json(supplementsFixture);
 	if (path.endsWith('/taken'))
 		return json({
@@ -792,7 +795,8 @@ describe('action JSON Schemas', () => {
 			'swap_dinner',
 			'tick_shopping_item',
 			'undo_supplement',
-			'use_pantry_item'
+			'use_pantry_item',
+			'what_can_i_eat'
 		]);
 	});
 });

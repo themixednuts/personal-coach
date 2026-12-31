@@ -8,7 +8,7 @@
 //! (a food quantity of 1), or stored data (USDA nutrition, a scheduled step). Nothing else.
 //!
 //! Rules, first full match wins: K1 pause, rest and ready in a workout · T1 bought from the
-//! shopping list · N1 to N4 dinners · W1 body weight · M1 cash expense · P1 pantry · P2 shopping
+//! shopping list · N1 to N5 dinners and eating now · W1 body weight · M1 cash expense · P1 pantry · P2 shopping
 //! list · D1 a scheduled item done · S5 a number for the open exercise · S3 sets × reps · S2 set
 //! with load · S4 hold · S1 set · V1 a shake or supplement of theirs · F1 food. Text that no
 //! rule reads as a whole is split into parts
@@ -277,6 +277,7 @@ fn rule_label(rule: &str) -> &'static str {
         "N2" => "Something else for dinner",
         "N3" => "Not cooking + day",
         "N4" => "Dinners + shopping list",
+        "N5" => "What can I eat now",
         "T1" => "Got + something on the list",
         "S1" => "Move + number",
         "S2" => "Move + number + load",

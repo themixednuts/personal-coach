@@ -191,6 +191,8 @@ export const load: PageServerLoad = async (event) => {
 		selected,
 		extra,
 		correcting: correcting ?? null,
+		/** It just ended: something to eat is one tap away. */
+		justNow,
 		shakes: taking ? takeable(taking).items.filter((item) => item.kind === 'shake') : [],
 		/** For a set added on the finished workout, so sending the form twice adds one. */
 		requestId: crypto.randomUUID()

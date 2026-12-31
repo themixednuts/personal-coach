@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { tick } from 'svelte';
-	import { Apple, ChevronLeft, ChevronRight, CookingPot, ScanBarcode, Search, X } from '@lucide/svelte';
+	import { Apple, ChevronLeft, ChevronRight, CookingPot, ScanBarcode, Search, Utensils, X } from '@lucide/svelte';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import { clockTime, dayLabel as dayName, weekdayName } from '#lib/dates.js';
 	import AgainRow from '#lib/food/AgainRow.svelte';
@@ -370,6 +370,7 @@
 		{/if}
 	</section>{/if}
 
+	{#if isToday}<a class="eat-now" href="/food/now"><Utensils size={18} aria-hidden="true" /><span>What can I eat now?</span><ChevronRight size={18} aria-hidden="true" /></a>{/if}
 	<div class="pc-searchrow log-row">
 		<a class="pc-search" href="#log-food" onclick={() => compose(start)}><Search size={18} aria-hidden="true" /><span>Log a food</span></a>
 		<a class="pc-iconbtn is-filled" href="#log-food" onclick={() => compose('scan')} aria-label="Scan a barcode"><ScanBarcode size={20} aria-hidden="true" /></a>
@@ -704,7 +705,7 @@
 			top: var(--space-6);
 			grid-row: 1 / 5;
 		}
-		.day .log-row {
+		.day :is(.log-row, .eat-now) {
 			margin-top: 0;
 		}
 		.day.is-plain {
@@ -975,5 +976,25 @@
 	}
 	.found a {
 		color: inherit;
+	}
+	.eat-now {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		min-height: 48px;
+		margin-block: var(--space-3);
+		padding: 0 var(--space-4);
+		border-radius: var(--radius-md);
+		background: var(--surface);
+		color: inherit;
+		font-weight: 600;
+		text-decoration: none;
+	}
+	.eat-now span {
+		flex: 1;
+	}
+	.eat-now :global(svg) {
+		flex: none;
+		color: var(--ink-3);
 	}
 </style>

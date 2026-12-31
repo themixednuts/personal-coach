@@ -166,6 +166,7 @@ pub(crate) struct Loaded {
     happened: Happened,
     /// The USDA foods recipes need. Empty until the owner turns them on.
     pub usda: Usda,
+    pub numbers_off: bool,
     meal_protein_g: Option<u32>,
     /// Shakes bring some of a day's protein, so its meals bring less.
     supplements: Vec<Supplement>,
@@ -205,6 +206,11 @@ impl Loaded {
         let past = self.happened.past.get(&recipe.dish_id);
         let evenings = past.copied().unwrap_or_default().evenings();
         made(recipe, self.eaters, evenings)
+    }
+
+    /// Whether a food is one the owner never wants.
+    pub fn avoids(&self, name: &str) -> bool {
+        !self.avoid.found_in([name]).is_empty()
     }
 
     /// Protein from shakes on a day, in grams.
@@ -447,6 +453,7 @@ pub(crate) fn load(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Loaded> {
         library: Library::of(&candidates),
         happened: Happened::load(tx, s, today, &candidates, &refused)?,
         usda,
+        numbers_off: goal.food_numbers_off,
         rows,
         dish_names,
         prices,

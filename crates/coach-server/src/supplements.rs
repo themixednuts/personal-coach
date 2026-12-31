@@ -175,6 +175,36 @@ impl Up {
     }
 }
 
+/// A shake the owner keeps, to offer when they are hungry.
+pub(crate) struct Shake {
+    pub id: String,
+    pub name: String,
+    /// One serving, in words.
+    pub amount: Option<String>,
+    /// Of one serving.
+    pub values: Values,
+    /// Since they got up.
+    pub had: bool,
+}
+
+pub(crate) fn shakes(tx: &Tx<'_>, s: Schema) -> DbResult<Vec<Shake>> {
+    let up = Up::load(tx, s)?;
+    Ok(kept(tx, s)?
+        .into_iter()
+        .filter(|row| row.payload.kind == rules::Kind::Shake)
+        .map(|row| Shake {
+            had: up
+                .taken
+                .iter()
+                .any(|(taken, _)| taken.supplement_id == row.id),
+            amount: row.payload.amount_text(1.0),
+            values: row.payload.values(),
+            name: row.payload.name,
+            id: row.id,
+        })
+        .collect())
+}
+
 /// Everything the owner takes, and when it was last taken since they got up ("14:05").
 pub(crate) fn last_taken(
     tx: &Tx<'_>,
