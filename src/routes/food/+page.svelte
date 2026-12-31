@@ -1,19 +1,24 @@
 <script lang="ts">
-	import { enhance, type ActionResult, type SubmitFunction } from '$app/forms';
+	import { applyAction, enhance, type ActionResult, type SubmitFunction } from '$app/forms';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { tick } from 'svelte';
 	import { Apple, ChevronLeft, ChevronRight, CookingPot, ScanBarcode, Search, X } from '@lucide/svelte';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import { clockTime, dayLabel as dayName, weekdayName } from '#lib/dates.js';
+	import AgainRow from '#lib/food/AgainRow.svelte';
+	import FoodFields from '#lib/food/FoodFields.svelte';
+	import { eatingLeftovers, isUnknown, matching, sayLogged } from '#lib/food/log.js';
 	import { rangeText } from '#lib/intake.js';
+	import { due } from '#lib/kitchen/shelf.js';
+	import { amountText } from '#lib/kitchen/amounts.js';
 	import { overText } from '#lib/supplements/known.js';
 	import TakeRow from '#lib/supplements/TakeRow.svelte';
 	import { once, postAction } from '#lib/ui/action.js';
 	import AskCard from '#lib/ui/AskCard.svelte';
 	import BarcodeScanner from '#lib/ui/BarcodeScanner.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
-	import { closeSheet, openSheet } from '#lib/ui/sheet.svelte.js';
+	import { closeSheet, openSheet, sheetAbout } from '#lib/ui/sheet.svelte.js';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
 
@@ -36,12 +41,6 @@
 		foodDatabase: 'Database',
 		estimate: 'Estimate'
 	} as const;
-	const fields = [
-		{ id: 'calories', label: 'Energy', unit: 'kcal' },
-		{ id: 'proteinG', label: 'Protein', unit: 'g' },
-		{ id: 'fatG', label: 'Fat', unit: 'g' },
-		{ id: 'carbsG', label: 'Carbs', unit: 'g' }
-	] as const;
 
 	// Day navigation is plain date arithmetic on the URL parameter; the server owns the diary.
 	function shift(day: string, by: number) {
@@ -73,8 +72,6 @@
 	const lookupMessage = $derived(
 		data.lookup && 'notFound' in data.lookup ? data.lookup.notFound : data.lookup && 'failed' in data.lookup ? data.lookup.failed : null
 	);
-	const value = (key: 'name' | 'portion' | 'calories' | 'proteinG' | 'carbsG' | 'fatG') =>
-		draft?.[key] ?? String((prefill ?? (data.byHand as Partial<Record<typeof key, string>> | null))?.[key] ?? '');
 	let logForm = $state<HTMLFormElement>();
 	function scanned(code: string) {
 		// What the barcode says replaces what was typed.
@@ -144,14 +141,89 @@
 		return late.length && late.every((entry) => entry.calories !== null) ? late.reduce((sum, entry) => sum + (entry.calories ?? 0), 0) : null;
 	});
 
+	// ---- Log food: a barcode, what was eaten before, a cooked dish, or by hand ----
 	let nameInput = $state<HTMLInputElement>();
-	// The sheet opens on Scan when a barcode was looked up (also on the server, for no-JS).
-	let picked = $state<'scan' | 'hand' | 'dish' | null>(null);
-	const tab = $derived(picked ?? (data.lookup ? 'scan' : 'hand'));
-	function compose(to: 'scan' | 'hand' | 'dish') {
+	let searchInput = $state<HTMLInputElement>();
+	const thatDay = $derived(isToday ? undefined : data.day);
+	/** How many are listed before anything is typed. */
+	const FIRST = 12;
+	let typed = $state<string | null>(null);
+	const query = $derived((typed ?? data.q).trim());
+	const known = $derived(matching(data.again, query));
+	const usual = $derived(query || !isToday ? [] : known.filter((food) => food.usualNow));
+	/** The next search starts empty. */
+	const searched = () => (typed = '');
+	/** Something new: its name is enough to log it. */
+	const named = $derived({ name: query, portion: '', source: 'estimate' as const, calories: null, proteinG: null, carbsG: null, fatG: null, times: 0, usualNow: false });
+	const others = $derived(known.filter((food) => !usual.includes(food)).slice(0, query ? 30 : FIRST));
+	type Tab = 'scan' | 'search' | 'hand' | 'dish';
+	/** With nothing eaten before there is nothing to search. */
+	const start = $derived<Tab>(data.again.length ? 'search' : 'hand');
+	// Opens where the server's answer belongs (also for no-JS).
+	let picked = $state<Tab | null>(null);
+	const tab = $derived(picked ?? (data.lookup ? 'scan' : message || data.byHand ? 'hand' : start));
+	const tabs = $derived([
+		['scan', 'Scan'],
+		start === 'search' ? ['search', 'Search'] : ['hand', 'By hand'],
+		['dish', 'Cooked dish']
+	] as const satisfies [Tab, string][]);
+	/** With a keyboard the field is ready to type in; on a phone it would cover the list. */
+	const focusSearch = () => matchMedia('(pointer: fine)').matches && searchInput?.focus();
+	function compose(to: Tab) {
 		picked = to;
+		if (to === 'search') requestAnimationFrame(focusSearch);
 		if (to === 'hand') requestAnimationFrame(() => nameInput?.focus());
 	}
+	/** By hand goes on with what was typed in the search. */
+	function byHand() {
+		compose('hand');
+		if (nameInput && query && !nameInput.value) nameInput.value = query;
+	}
+	/** What the targets still leave, when every entry's energy is known. */
+	const left = $derived.by(() => {
+		if (!on || !isToday) return '';
+		const energyLeft = energy?.missing ? null : (energy?.remaining ?? null);
+		const protein = find('Protein');
+		const proteinLeft = protein && !protein.missing ? (protein.remaining ?? null) : null;
+		return [!energyLeft ? null : `${fmt(energyLeft)} kcal`, proteinLeft ? `${fmt(proteinLeft)} g protein` : null].filter(Boolean).join(' and ');
+	});
+
+	// ---- Correcting an entry ----
+	/** A cooked meal, leftovers and shakes are corrected where they were logged. */
+	const byOwner = (requestId: string) => !requestId.includes(':');
+	const refused = $derived(form && 'notChanged' in form ? form : null);
+	const changing = $derived.by(() => {
+		const id = sheetAbout('change-food') ?? refused?.changing?.requestId ?? page.url.searchParams.get('change');
+		return data.diary.entries.find((entry) => entry.requestId === id && byOwner(entry.requestId)) ?? null;
+	});
+	const seen = ({ name, portion, source, calories, proteinG, carbsG, fatG }: (typeof data.diary.entries)[number]) =>
+		({ name, portion, source, calories, proteinG, carbsG, fatG });
+	const change: SubmitFunction = () => {
+		const day = data.day;
+		const before = changing;
+		return async ({ result, update }) => {
+			if (result.type === 'failure') {
+				// Fresh first: saving again then goes by what the entry is now. The address stays, and so does the sheet.
+				await refreshQuietly('all');
+				return applyAction({ ...result, location: location.href });
+			}
+			if (result.type !== 'success' || !before) return update({ reset: false });
+			await closeSheet();
+			await refreshQuietly('all');
+			const now = data.diary.entries.find((entry) => entry.requestId === before.requestId);
+			if (!now) return;
+			showToast(`Changed ${now.name}.`, {
+				label: 'Undo',
+				run: async () => {
+					const old = Object.fromEntries(Object.entries(seen(before)).map(([key, value]) => [key, value ?? '']));
+					const undone = await postAction(`/food?/change&day=${day}`, { ...old, requestId: before.requestId, was: JSON.stringify(seen(now)) });
+					await refreshQuietly('all');
+					showToast(undone.type === 'success' ? `${before.name} is as it was.` : "Couldn't undo. Try again.");
+				}
+			});
+		};
+	};
+
 	// ---- Remove, with Undo ----
 	let list = $state<HTMLElement>();
 	/** The Remove button at a place in the list, or the heading when the list is empty. */
@@ -287,7 +359,7 @@
 	</section>{/if}
 
 	<div class="pc-searchrow log-row">
-		<a class="pc-search" href="#log-food" onclick={() => compose('hand')}><Search size={18} aria-hidden="true" /><span>Log a food</span></a>
+		<a class="pc-search" href="#log-food" onclick={() => compose(start)}><Search size={18} aria-hidden="true" /><span>Log a food</span></a>
 		<a class="pc-iconbtn is-filled" href="#log-food" onclick={() => compose('scan')} aria-label="Scan a barcode"><ScanBarcode size={20} aria-hidden="true" /></a>
 		<a class="pc-iconbtn is-filled" href="#log-food" onclick={() => compose('dish')} aria-label="Log a cooked dish"><CookingPot size={20} aria-hidden="true" /></a>
 	</div>
@@ -343,12 +415,21 @@
 		{#if entries}
 			<ul class="pc-card is-flush pc-list" bind:this={list}>
 				{#each data.diary.entries as entry, index (entry.requestId)}
-					{@const none = entry.calories === null && entry.proteinG === null && entry.carbsG === null && entry.fatG === null}
+					{@const none = isUnknown(entry)}
 					<li class="pc-row entry">
 						<span class="pc-thumb"><Apple size={20} aria-hidden="true" /></span>
 						<span class="pc-row__body">
-							<span class="pc-row__title">{entry.name}</span>
-							<span class="pc-row__sub">{[entry.at && clockTime(entry.at), entry.portion, sourceLabels[entry.source]].filter(Boolean).join(' · ')}</span>
+							{#if byOwner(entry.requestId)}
+								<a
+									class="pc-row__title open"
+									href={`?day=${data.day}&change=${entry.requestId}#change-food`}
+									data-about={entry.requestId}
+									aria-label="{entry.name}, change">{entry.name}</a
+								>
+							{:else}
+								<span class="pc-row__title">{entry.name}</span>
+							{/if}
+							<span class="pc-row__sub">{[entry.at && clockTime(entry.at), entry.portion, none ? null : sourceLabels[entry.source]].filter(Boolean).join(' · ')}</span>
 							{#if on || entry.afterMidnight}<span class="pc-tags">
 								{#if entry.afterMidnight}<span class="pc-pill">After midnight</span>{/if}
 								{#if on}
@@ -365,7 +446,7 @@
 						{#if on}<span class="pc-row__trail">{entry.calories === null ? '? kcal' : `${fmt(entry.calories)} kcal`}</span>{/if}
 						<form method="POST" action={`?/remove&day=${data.day}`} use:enhance={once(remove(entry.requestId, entry.name, index))}>
 							<input type="hidden" name="requestId" value={entry.requestId} />
-							<button class="pc-iconbtn remove" aria-label="Remove {entry.name}, {entry.portion}"><X size={16} aria-hidden="true" /></button>
+							<button class="pc-iconbtn remove" aria-label="Remove {[entry.name, entry.portion].filter(Boolean).join(', ')}"><X size={16} aria-hidden="true" /></button>
 						</form>
 					</li>
 				{/each}
@@ -375,7 +456,7 @@
 				<span class="pc-empty__icon"><Apple size={24} aria-hidden="true" /></span>
 				<p class="pc-empty__title">Nothing logged{isToday ? ' yet' : ''}</p>
 				<p class="pc-empty__body">Scan a barcode or enter a food by hand. Leave unknown values blank.</p>
-				<div class="pc-actions"><a class="pc-btn pc-btn--primary" href="#log-food" onclick={() => compose('hand')}>Log food</a></div>
+				<div class="pc-actions"><a class="pc-btn pc-btn--primary" href="#log-food" onclick={() => compose(start)}>Log food</a></div>
 			</div>
 		{/if}
 	</section>
@@ -396,12 +477,95 @@
 	{/if}
 </Sheet>
 
-<Sheet id="log-food" title="Log food" initiallyOpen={!!message || !!data.lookup || !!data.byHand}>
+<Sheet id="change-food" title="Change food" reopens={false} initiallyOpen={!!refused || (!!changing && page.url.searchParams.has('change'))}>
+	{#if changing}
+		{#key changing.requestId}
+			<form class="composer" method="POST" action={`?/change&day=${data.day}`} use:enhance={once(change)}>
+				<input type="hidden" name="requestId" value={changing.requestId} />
+				<input type="hidden" name="was" value={JSON.stringify(seen(changing))} />
+				<FoodFields values={refused?.changing ?? changing} numbers={on} />
+				{#if refused}<p class="pc-error" role="alert">{refused.notChanged}</p>{/if}
+				<button class="pc-btn pc-btn--lg pc-btn--primary">Save</button>
+			</form>
+		{/key}
+	{:else}
+		<p class="pc-callout">This food isn't in your diary any more.</p>
+	{/if}
+</Sheet>
+
+<Sheet id="log-food" title="Log food" initiallyOpen={!!message || !!data.lookup || !!data.byHand || !!data.q}>
 <div class="logger">
 	<div class="pc-seg tabs" role="radiogroup" aria-label="How to log">
-		{#each [['scan', 'Scan'], ['hand', 'By hand'], ['dish', 'Cooked dish']] as const as [value, label] (value)}
-			<label><input type="radio" name="log-tab" {value} checked={tab === value} onchange={() => (picked = value)} />{label}</label>
+		{#each tabs as [value, label] (value)}
+			<label><input type="radio" name="log-tab" {value} checked={tab === value} onchange={() => compose(value)} />{label}</label>
 		{/each}
+	</div>
+
+	{#if start === 'search'}
+		<div class="panel search">
+			<form class="pc-search" role="search" method="GET" action="#log-food" onsubmit={(event) => event.preventDefault()}>
+				<input type="hidden" name="day" value={data.day} />
+				<Search size={18} aria-hidden="true" />
+				<input
+					bind:this={searchInput}
+					type="search"
+					name="q"
+					aria-label="Search what you ate before"
+					placeholder="Search what you ate before"
+					autocomplete="off"
+					enterkeyhint="search"
+					value={typed ?? data.q}
+					oninput={(event) => (typed = event.currentTarget.value)}
+				/>
+			</form>
+			{#if left}<p class="pc-section-note">Left today: {left}.</p>{/if}
+			{#if usual.length}
+				<section aria-labelledby="usual-h">
+					<h3 class="pc-caption" id="usual-h">Often around now</h3>
+					<ul class="pc-card is-flush pc-list">
+						{#each usual as food (food.name)}<AgainRow {food} day={thatDay} numbers={on} logged={searched} />{/each}
+					</ul>
+				</section>
+			{/if}
+			{#if others.length}
+				<section aria-labelledby="before-h">
+					<h3 class={usual.length ? 'pc-caption' : 'pc-sr'} id="before-h">Eaten before</h3>
+					<ul class="pc-card is-flush pc-list">
+						{#each others as food (food.name)}<AgainRow {food} day={thatDay} numbers={on} logged={searched} />{/each}
+					</ul>
+				</section>
+			{:else if query}
+				<p class="pc-section-note" role="status">You haven't logged this before. Its name is enough.</p>
+				<ul class="pc-card is-flush pc-list"><AgainRow food={named} day={thatDay} logged={searched} /></ul>
+			{/if}
+			<label class="pc-btn pc-btn--lg by-hand"
+				><input type="radio" name="log-tab" value="hand" checked={tab === 'hand'} onchange={byHand} />{!query ? 'Something new, by hand' : known.length ? `Log “${query}” by hand` : 'Log it with details'}</label
+			>
+		</div>
+	{/if}
+
+	<div class="panel dish">
+		{#if data.leftovers.length}
+			<ul class="pc-card is-flush pc-list">
+				{#each data.leftovers as item (item.id)}
+					{@const keeps = due(item, data.today)}
+					<li class="pc-row">
+						<span class="pc-row__body">
+							<span class="pc-row__title">{item.name}</span>
+							<span class="pc-row__sub">{[item.quantity === null ? null : `${amountText({ ...item, quantity: item.quantity })} left`, keeps?.text].filter(Boolean).join(' · ')}</span>
+						</span>
+						<form method="POST" action={`/food?/eat&day=${data.day}`} use:enhance={eatingLeftovers(item.name, data.day)}>
+							<input type="hidden" name="id" value={item.id} />
+							<input type="hidden" name="name" value={item.name} />
+							<input type="hidden" name="requestId" value={crypto.randomUUID()} />
+							<button class="pc-btn" aria-label="Log one serving of {item.name}">Log one</button>
+						</form>
+					</li>
+				{/each}
+			</ul>
+		{:else}
+			<p class="pc-callout">No leftovers in your kitchen. A dish you cook in <a href="/food/cook">Cook</a> is logged at the end, and what is left of it is listed here.</p>
+		{/if}
 	</div>
 
 	<!-- One form. "Look up" is a GET submit of the same form (the server reads `day` and `barcode`), so it works without JavaScript. -->
@@ -419,19 +583,10 @@
 				try {
 					if (result.type !== 'redirect') await update();
 					else {
-						// The day it was saved on: another one after midnight or a flight.
-						const saved = new URL(result.location, location.href).searchParams.get('day');
-						const undo = `/food?/remove&day=${saved}`;
 						await closeSheet();
 						await update();
-						showToast(`Logged ${name}.`, {
-							label: 'Undo',
-							run: async () => {
-								const undone = await postAction(undo, { requestId });
-								await refreshQuietly('all');
-								showToast(undone.type === 'success' ? `Removed ${name}.` : "Couldn't undo. Try again.");
-							}
-						});
+						picked = typed = null;
+						sayLogged(name, requestId, result.location);
 					}
 				} finally {
 					saving = false;
@@ -459,65 +614,11 @@
 				</p>
 			{/if}
 		</div>
-		<div class="panel dish">
-			<div class="pc-card note">
-				<span class="pc-thumb is-sm"><CookingPot size={20} aria-hidden="true" /></span>
-				<p class="pc-callout">
-					Cook a dish from <a href="/food/cook">Cook</a> and tap “I cooked this” at the end: it lands here when the recipe states its nutrition. For
-					anything else, enter it by hand below.
-				</p>
-			</div>
-		</div>
-		<p class="pc-section-note search-gap">No food database search yet. Type what you ate; scan a barcode to fill it in.</p>
-
 		<input type="hidden" name="requestId" value={draft?.requestId ?? data.requestId} />
 		<input type="hidden" name="day" value={data.day} />
-		<div class="pc-fields">
-			<label class="pc-field">
-				<span>Food</span>
-				<input bind:this={nameInput} name="name" required maxlength={120} placeholder="Greek yogurt" autocomplete="off" defaultValue={value('name')} />
-			</label>
-			<label class="pc-field">
-				<span>Portion</span>
-				<input name="portion" required maxlength={120} placeholder="e.g. 170 g, 1 cup" defaultValue={value('portion')} />
-			</label>
-		</div>
-
-		<fieldset class="pc-labelled">
-			<legend>Source</legend>
-			<div class="pc-seg">
-				{#each Object.entries(sourceLabels) as [id, label] (id)}
-					<label>
-						<input type="radio" name="source" value={id} required defaultChecked={(draft?.source ?? prefill?.source ?? 'estimate') === id} />
-						{label}
-					</label>
-				{/each}
-			</div>
-		</fieldset>
-
-		<fieldset class="pc-labelled" hidden={!on}>
-			<legend>Per portion</legend>
-			<div class="pc-fields">
-				{#each fields as field (field.id)}
-					<label class="pc-field">
-						<span>{field.label}</span>
-						<input
-							class="pc-num"
-							name={field.id}
-							type="number"
-							inputmode="numeric"
-							min="0"
-							max="65535"
-							step="1"
-							placeholder="—"
-							defaultValue={value(field.id)}
-						/>
-						<span class="pc-field__affix unit" aria-hidden="true">{field.unit}</span>
-					</label>
-				{/each}
-			</div>
-			<p class="pc-section-note">Leave unknown blank. Enter 0 only if stated.</p>
-		</fieldset>
+		{#key prefill?.code ?? data.byHand?.name}
+			<FoodFields bind:name={nameInput} values={draft ?? prefill ?? data.byHand ?? {}} numbers={on} />
+		{/key}
 
 		{#if message}<p class="pc-error" role="alert">{message}</p>{/if}
 		<button class="pc-btn pc-btn--lg pc-btn--primary" type="submit" disabled={saving}>{saving ? 'Adding…' : 'Add'}</button>
@@ -761,52 +862,74 @@
 		gap: var(--space-3);
 	}
 	.logger:has(input[value='scan']:checked) .panel.scan,
+	.logger:has(input[value='search']:checked) .panel.search,
 	.logger:has(input[value='dish']:checked) .panel.dish {
 		display: grid;
 	}
-	.search-gap {
+	/* A food from the list or a leftover is one tap: the form is for something new. */
+	.logger:has(input:is([value='search'], [value='dish']):checked) > .composer {
 		display: none;
+	}
+	/* The sheet keeps its height while the list gets shorter with every letter. */
+	.search {
+		align-content: start;
+		min-height: min(60dvh, 28rem);
+	}
+	.search .pc-search {
+		height: 48px;
+		margin: 0;
+	}
+	.search .pc-search input {
+		appearance: none;
+	}
+	.search .pc-section-note {
 		padding-top: 0;
 	}
-	.logger:has(input[value='hand']:checked) .search-gap {
-		display: block;
+	.search h3 {
+		margin: 0 var(--space-1) var(--space-2);
 	}
-	.note {
-		display: flex;
-		align-items: center;
-		gap: var(--space-3);
+	.by-hand {
+		width: 100%;
+		cursor: pointer;
 	}
-	.note a {
+	.by-hand input {
+		position: absolute;
+		opacity: 0;
+		pointer-events: none;
+	}
+	.by-hand:has(input:focus-visible) {
+		outline: 2.5px solid var(--done);
+		outline-offset: 2px;
+	}
+	/* The whole row opens it; Remove stays on top. */
+	.open {
+		color: inherit;
+		text-decoration: none;
+	}
+	.open::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+	}
+	.open:focus-visible {
+		outline: none;
+	}
+	.open:focus-visible::after {
+		outline: 2.5px solid var(--done);
+		outline-offset: -3px;
+		border-radius: var(--radius-md);
+	}
+	.entry form {
+		position: relative;
+		z-index: 1;
+	}
+	.dish a {
 		color: var(--done);
 		font-weight: 600;
 	}
 	.composer {
 		display: grid;
 		gap: var(--space-4);
-	}
-	fieldset.pc-labelled {
-		margin: 0;
-		padding: 0;
-		border: 0;
-		min-width: 0;
-	}
-	.pc-labelled .pc-seg {
-		display: flex;
-	}
-	.pc-labelled .pc-seg > label {
-		flex: 1;
-	}
-	.composer input[type='number'] {
-		appearance: textfield;
-		-moz-appearance: textfield;
-	}
-	.composer input[type='number']::-webkit-inner-spin-button,
-	.composer input[type='number']::-webkit-outer-spin-button {
-		appearance: none;
-		margin: 0;
-	}
-	.composer .unit {
-		min-width: 2rem;
 	}
 	.found a {
 		color: inherit;

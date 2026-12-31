@@ -1,7 +1,7 @@
 import { error } from '@sveltejs/kit';
 import { Effect, Schema } from 'effect';
 import { invokeAction, owner } from '#lib/actions/handlers.server.js';
-import { decodeRequest, textField } from '#lib/server/effect/form.js';
+import { decodeRequest, requestIdOf, textField } from '#lib/server/effect/form.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
 import { clockTime, plusDays } from '#lib/dates.js';
 import { whenAvailable } from '#lib/server/effect/errors.js';
@@ -13,6 +13,8 @@ import { readSupplements, takeable } from '#lib/server/supplements.js';
 import { RemovedFood } from '#lib/server/contracts/food.js';
 import {
 	answerDay,
+	changeFood,
+	readAgain,
 	readDiary,
 	readIntake,
 	removeFood,
@@ -37,7 +39,7 @@ export const load: PageServerLoad = async (event) => {
 	const [name = '', portion = ''] = ['name', 'portion'].map((key) =>
 		(url.searchParams.get(key) ?? '').trim().slice(0, 120)
 	);
-	const [diary, intake, lookup, taking] = await runLoad(
+	const [diary, intake, lookup, taking, again] = await runLoad(
 		event,
 		Effect.all(
 			[
@@ -45,7 +47,8 @@ export const load: PageServerLoad = async (event) => {
 				whenAvailable(readIntake),
 				code && code.length <= 200 ? lookupBarcode(code) : Effect.succeed(null),
 				// One is logged when it is taken, so another day has none to log.
-				day === today() ? whenAvailable(readSupplements) : Effect.succeed(null)
+				day === today() ? whenAvailable(readSupplements) : Effect.succeed(null),
+				whenAvailable(readAgain)
 			],
 			{
 				concurrency: 'unbounded'
@@ -73,6 +76,9 @@ export const load: PageServerLoad = async (event) => {
 		whole: whole && (whole.whole === null || asked === day) ? whole : null,
 		lookup,
 		byHand,
+		again: again ?? [],
+		/** Typed in the search, without JavaScript. */
+		q: (url.searchParams.get('q') ?? '').slice(0, 120),
 		taking: taking && takeable(taking),
 		ask,
 		requestId: crypto.randomUUID()
@@ -91,6 +97,12 @@ const LogFoodForm = Schema.Struct({
 	proteinG: textField,
 	carbsG: textField,
 	fatG: textField
+});
+
+/** A correction has the entry as it was on screen. */
+const ChangeForm = Schema.Struct({
+	...LogFoodForm.fields,
+	was: Schema.fromJsonString(RemovedFood.fields.entry)
 });
 
 const RemoveForm = Schema.Struct({
@@ -150,6 +162,71 @@ export const actions: Actions = {
 				failure: () => ({ problem: "Couldn't save that. Try again." })
 			}
 		),
+	/** Corrects an entry logged by hand. It keeps its time and its place. */
+	change: (event) => {
+		const day = dayParam(event.url);
+		let input: DiaryEntryInput | null = null;
+		return runAction(
+			event,
+			Effect.gen(function* () {
+				const { was, ...typed } = yield* decodeRequest(ChangeForm)(event.request);
+				input = typed;
+				const whole = (raw: string) => {
+					const value = amount(raw);
+					return value === undefined
+						? ''
+						: Number.isFinite(value)
+							? String(Math.round(value))
+							: raw;
+				};
+				yield* changeFood(day, was, {
+					...typed,
+					calories: whole(typed.calories),
+					proteinG: whole(typed.proteinG),
+					carbsG: whole(typed.carbsG),
+					fatG: whole(typed.fatG)
+				});
+				return { changed: true as const };
+			}),
+			{
+				redirectTo: () => `/food?day=${day}#diary`,
+				failure: (problem) => ({
+					changing: input,
+					notChanged:
+						problem.status === 409
+							? 'This was changed somewhere else in the meantime. Save again to use yours.'
+							: problem.status < 500
+								? problem.message
+								: "Couldn't save the change. Try again."
+				})
+			}
+		);
+	},
+	/** One serving of leftovers. */
+	eat: async (event) => {
+		const day = dayParam(event.url);
+		const form = await event.request.formData();
+		return runAction(
+			event,
+			Effect.map(
+				invokeAction(
+					'eat_leftovers',
+					{ id: String(form.get('id') ?? ''), servings: 1, day, ...requestIdOf(form) },
+					{ context: owner }
+				),
+				(result) => ({ foodLogged: !!result.foodLogged })
+			),
+			{
+				redirectTo: ({ foodLogged }) =>
+					foodLogged
+						? `/food?day=${day}#diary`
+						: `/food?day=${day}&name=${encodeURIComponent(String(form.get('name') ?? ''))}&portion=1+serving#log-food`,
+				failure: (problem) => ({
+					problem: problem.status < 500 ? problem.message : "Couldn't log it. Try again."
+				})
+			}
+		);
+	},
 	/** Removes an entry; also the Undo of logging one. The page offers to put it back. */
 	remove: (event) =>
 		runAction(
@@ -226,7 +303,7 @@ export const actions: Actions = {
 					{
 						day,
 						name: typed.name.trim(),
-						portion: typed.portion.trim(),
+						...(typed.portion.trim() ? { portion: typed.portion.trim() } : {}),
 						source: typed.source,
 						...numbers,
 						...(/^[0-9a-f-]{36}$/i.test(typed.requestId) ? { requestId: typed.requestId } : {})

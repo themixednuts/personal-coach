@@ -394,7 +394,7 @@ const handlers = {
 	log_food: (input: {
 		day?: string;
 		name: string;
-		portion: string;
+		portion?: string;
 		source: string;
 		calories?: number;
 		proteinG?: number;
@@ -407,7 +407,7 @@ const handlers = {
 			logFood(day, {
 				requestId: input.requestId ?? id(),
 				name: input.name,
-				portion: input.portion,
+				portion: input.portion ?? '',
 				source: input.source,
 				calories: num(input.calories),
 				proteinG: num(input.proteinG),
@@ -799,7 +799,7 @@ const handlers = {
 			ok: true as const,
 			added,
 			message: added
-				? `${added} ${added === 1 ? 'thing is' : 'things are'} on your shopping list.`
+				? `Added ${added} ${added === 1 ? 'thing' : 'things'} to your shopping list.`
 				: 'All of it was on your list already.',
 			href: shoppingHref
 		})),

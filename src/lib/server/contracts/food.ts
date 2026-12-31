@@ -7,7 +7,8 @@ export const foodSources = ['packageLabel', 'foodDatabase', 'estimate'] as const
 
 const FoodEntry = Schema.Struct({
 	name: Schema.NonEmptyString,
-	portion: Schema.NonEmptyString,
+	/** Blank when the owner didn't say how much. */
+	portion: Schema.String,
 	source: Schema.Literals(foodSources),
 	calories: num,
 	proteinG: num,
@@ -27,6 +28,17 @@ export const RemovedFood = Schema.Struct({
 	zone: Schema.NullOr(Schema.String)
 });
 export type RemovedFood = typeof RemovedFood.Type;
+
+/** `GET /v1/nutrition/again`: foods from the diary, what is usual around this hour first. */
+export const EatenBefore = Schema.Struct({
+	...FoodEntry.fields,
+	/** How often in the last 28 days. */
+	times: Schema.Number,
+	/** Had around this hour on several days, and not in the last hours. */
+	usualNow: Schema.Boolean
+});
+export type EatenBefore = typeof EatenBefore.Type;
+export const Again = Schema.Struct({ foods: Schema.Array(EatenBefore) });
 
 const Nutrient = Schema.Struct({
 	label: Schema.NonEmptyString,

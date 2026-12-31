@@ -1798,7 +1798,7 @@
             "type": "string"
           },
           "portion": {
-            "description": "How much, e.g. \"1 cup\" or \"150 g\".",
+            "description": "How much, e.g. \"1 cup\" or \"150 g\". Leave it out when the owner didn't say.",
             "maxLength": 80,
             "minLength": 1,
             "type": "string"
@@ -1826,7 +1826,6 @@
         },
         "required": [
           "name",
-          "portion",
           "source"
         ],
         "type": "object"

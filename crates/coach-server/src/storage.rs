@@ -35,6 +35,15 @@ pub type StorageError = Box<dyn Error + Send + Sync>;
 pub type Tx<'a> = Transaction<'a, Schema>;
 pub type DbResult<T> = Result<T, DrizzleError>;
 
+/// What became of a correction.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Changed {
+    Done,
+    Gone,
+    /// It is no longer as it was seen.
+    Differs,
+}
+
 /// The migrations `build.rs` generated into `drizzle/`, oldest first.
 pub fn migrations() -> Vec<Migration> {
     drizzle::include_migrations!("./drizzle").to_vec()
@@ -278,6 +287,40 @@ impl CoachDb {
             Ok(receipt.is_some_and(|receipt| {
                 serde_json::to_value(&receipt.payload).ok() == Some(payload)
             }))
+        })
+        .await
+    }
+
+    /// Corrects an entry that is still as `was`; one that already is as `entry` is done.
+    pub async fn change_food(
+        &self,
+        request_id: String,
+        day: String,
+        was: FoodEntry,
+        entry: FoodEntry,
+    ) -> Result<Changed, StorageError> {
+        self.write(move |tx, s| {
+            let food = s.food_log;
+            let row: Option<SelectFoodLog> = tx
+                .select(())
+                .from(food)
+                .r#where(and(eq(food.request_id, &request_id), eq(food.day, &day)))
+                .get()?;
+            let Some(row) = row else {
+                return Ok(Changed::Gone);
+            };
+            if row.payload == entry {
+                return Ok(Changed::Done);
+            }
+            if row.payload != was {
+                return Ok(Changed::Differs);
+            }
+            tx.update(food)
+                .set(UpdateFoodLog::default().with_payload(entry))
+                .r#where(eq(food.id, row.id))
+                .execute()?;
+            touch(tx, s, EntityType::FoodLog, &request_id)?;
+            Ok(Changed::Done)
         })
         .await
     }

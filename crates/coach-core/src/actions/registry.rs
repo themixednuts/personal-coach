@@ -772,7 +772,9 @@ fn build() -> Vec<ActionSpec> {
             object(vec![
                 opt("day", day()).describe("A date, YYYY-MM-DD."),
                 req("name", text(1, 120)).describe("What was eaten."),
-                req("portion", text(1, 80)).describe("How much, e.g. \"1 cup\" or \"150 g\"."),
+                opt("portion", text(1, 80)).describe(
+                    "How much, e.g. \"1 cup\" or \"150 g\". Leave it out when the owner didn't say.",
+                ),
                 req("source", Ty::Enum(FOOD_SOURCES)).describe(
                     "packageLabel, foodDatabase, or estimate (a guess the owner should check).",
                 ),

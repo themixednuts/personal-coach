@@ -8,6 +8,7 @@ import { Effect, Schema, SchemaAST } from 'effect';
 import { HealthStatus, Weights } from './body.js';
 import { CareerSummary, Lead } from './career.js';
 import {
+	Again,
 	BarcodeLookup,
 	Diary,
 	Dinners,
@@ -58,6 +59,7 @@ const contracts: [Schema.Codec<unknown, unknown>, ...string[]][] = [
 	[Agenda, 'schedule-day.json', 'schedule-day-night.json'],
 	[Week, 'schedule-week.json'],
 	[Diary, 'nutrition-diary.json', 'nutrition-diary-night.json'],
+	[Again, 'nutrition-again.json'],
 	[Goal, 'goals.json', 'goals-unset.json'],
 	[Intake, 'nutrition-intake.json', 'nutrition-intake-unset.json'],
 	[Dinners, 'dinners.json', 'dinners-unset.json'],

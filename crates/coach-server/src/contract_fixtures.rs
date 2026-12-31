@@ -689,6 +689,9 @@ async fn food(world: &World) {
     }
     world.keep("nutrition-diary.json", 200, &diary).await;
     world
+        .keep("nutrition-again.json", 200, "/v1/nutrition/again")
+        .await;
+    world
         .send(
             "PUT",
             "/v1/nutrition/days/2031-03-11",

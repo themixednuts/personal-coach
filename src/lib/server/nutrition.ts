@@ -1,9 +1,9 @@
-import { Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 import { isoDay } from '#lib/dates.js';
-import { Diary, Intake, RemovedFood } from './contracts/food.js';
+import { Again, Diary, Intake, RemovedFood } from './contracts/food.js';
 import { exec, get, segment, send } from './effect/http.js';
 
-export { foodSources, type Diary } from './contracts/food.js';
+export { foodSources, type Diary, type EatenBefore } from './contracts/food.js';
 
 export const today = () => isoDay(Date.now());
 
@@ -11,6 +11,9 @@ const diaryPath = (day: string) => `/v1/nutrition/diary/${day}`;
 
 /** One day's food diary. An unknown day is a 404 `CoachHttpError`. */
 export const readDiary = (day: string) => get(diaryPath(day), Diary);
+
+/** What the owner logged before, to log again. */
+export const readAgain = Effect.map(get('/v1/nutrition/again', Again), ({ foods }) => foods);
 
 /** How much to eat, from the owner's own weight and log, and what is missing to say. */
 export const readIntake = get('/v1/nutrition/intake', Intake);
@@ -34,6 +37,10 @@ export type DiaryEntryInput = {
 
 /** Logs food as typed; the server parses and validates the numbers (422 with a message). */
 export const logFood = (day: string, input: DiaryEntryInput) => exec('POST', diaryPath(day), input);
+
+/** Corrects an entry that is still as `was`; 409 when it isn't. */
+export const changeFood = (day: string, was: RemovedFood['entry'], input: DiaryEntryInput) =>
+	exec('PATCH', `${diaryPath(day)}/${segment(input.requestId)}`, { was, ...input });
 
 /** Removes one entry; the answer is what `restoreFood` needs (null when it was already gone). */
 export const removeFood = (day: string, requestId: string) =>

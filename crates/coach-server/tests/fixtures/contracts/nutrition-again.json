@@ -1,0 +1,26 @@
+{
+  "foods": [
+    {
+      "calories": null,
+      "carbsG": null,
+      "fatG": null,
+      "name": "Something at a party",
+      "portion": "1 bowl",
+      "proteinG": null,
+      "source": "estimate",
+      "times": 1,
+      "usualNow": false
+    },
+    {
+      "calories": 310,
+      "carbsG": 54,
+      "fatG": 6,
+      "name": "Sample porridge",
+      "portion": "1 bowl",
+      "proteinG": 0,
+      "source": "packageLabel",
+      "times": 1,
+      "usualNow": false
+    }
+  ]
+}

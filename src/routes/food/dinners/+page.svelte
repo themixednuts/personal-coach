@@ -124,7 +124,7 @@
 				<a class="pc-sh__link" href="/food/shopping">Shopping list</a>
 			</div>
 			{#if listed}
-				<p class="pc-card on-list"><Check size={18} aria-hidden="true" /> {listed} {listed === 1 ? 'thing is' : 'things are'} on your shopping list.</p>
+				<p class="pc-card on-list"><Check size={18} aria-hidden="true" /> {listed} {listed === 1 ? 'thing' : 'things'} for these dinners {listed === 1 ? 'is' : 'are'} on your shopping list.</p>
 			{/if}
 			{#if groups.length || toCheck.length}
 				<form class="buy" method="POST" action="?/list{query}" use:enhance={changes.submit(({ message }) => showToast(message || 'Saved.'))}>

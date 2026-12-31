@@ -4,26 +4,31 @@ use axum::{
     http::StatusCode,
     routing::get,
 };
-use coach_core::nutrition::{FoodEntry, FoodInput, Nutrient, RemovedFood, totals};
+use coach_core::nutrition::{
+    self, EatenBefore, FoodEntry, FoodInput, LATELY_DAYS, Nutrient, RemovedFood, totals,
+};
 use drizzle::core::{
     desc,
-    expr::{eq, in_array},
+    expr::{eq, gte, in_array},
 };
-use jiff::{Timestamp, civil, tz::TimeZone};
-use serde::Serialize;
+use jiff::{Timestamp, ToSpan, civil, tz::TimeZone};
+use serde::{Deserialize, Serialize};
 use time::{Date, macros::format_description};
 
 use crate::awake::Awake;
 use crate::clock;
-use crate::storage::{CoachDb, DbResult, Schema, SelectFoodLog, SelectPersonalGoal, Tx};
+use crate::storage::{Changed, CoachDb, DbResult, Schema, SelectFoodLog, SelectPersonalGoal, Tx};
 
 pub fn routes(db: CoachDb) -> Router {
     Router::new()
         .route("/diary/{day}", get(diary).post(log_food))
         .route(
             "/diary/{day}/{request_id}",
-            axum::routing::delete(remove_food).put(restore_food),
+            axum::routing::delete(remove_food)
+                .put(restore_food)
+                .patch(change_food),
         )
+        .route("/again", get(again))
         .route("/intake", get(crate::intake::read))
         .route(
             "/days/{day}",
@@ -107,6 +112,56 @@ pub(crate) fn sync_record(
 
 fn valid_day(day: &str) -> bool {
     Date::parse(day, format_description!("[year]-[month]-[day]")).is_ok()
+}
+
+/// Longer ago than this, a food is no longer offered.
+const AGAIN_DAYS: i32 = 365;
+/// More than anyone scrolls through; the search looks in all of them.
+const AGAIN_FOODS: usize = 150;
+
+#[derive(Serialize)]
+struct Again {
+    foods: Vec<EatenBefore>,
+}
+
+/// `GET /again`: the foods the owner logged before, to log once more. Cooked meals, leftovers and
+/// shakes have ways of their own, which also take from the kitchen.
+fn eaten_before(tx: &Tx<'_>, s: Schema) -> DbResult<Vec<EatenBefore>> {
+    let today = clock::today();
+    let since = |days: i32| today.saturating_sub(days.days());
+    let lately = since(LATELY_DAYS).to_string();
+    let rows: Vec<SelectFoodLog> = tx
+        .select(())
+        .from(s.food_log)
+        .r#where(gte(s.food_log.day, since(AGAIN_DAYS).to_string()))
+        .order_by((desc(s.food_log.day), desc(s.food_log.id)))
+        .all()?;
+    let eaten = (rows.iter().filter(|row| !row.request_id.contains(':'))).map(|row| {
+        let zone = clock::zone_of(row.zone.as_deref());
+        let logged = (row.logged_at.as_deref()).and_then(|at| at.parse::<Timestamp>().ok());
+        nutrition::Eaten {
+            entry: &row.payload,
+            // Logged on another day, its hour isn't when it was eaten.
+            at: logged
+                .map(|at| at.to_zoned_datetime(zone).datetime())
+                .filter(|at| at.date().to_string() == row.day),
+            lately: row.day >= lately,
+        }
+    });
+    let now = clock::now().to_zoned_datetime(clock::zone()).datetime();
+    let mut foods = nutrition::eaten_before(eaten, now);
+    foods.truncate(AGAIN_FOODS);
+    Ok(foods)
+}
+
+async fn again(State(db): State<CoachDb>) -> Result<Json<Again>, StatusCode> {
+    db.read(eaten_before)
+        .await
+        .map(|foods| Json(Again { foods }))
+        .map_err(|error| {
+            eprintln!("Unable to read foods eaten before: {error}");
+            StatusCode::SERVICE_UNAVAILABLE
+        })
 }
 
 /// The food around one day, newest first, and the time up each was eaten in.
@@ -304,6 +359,46 @@ async fn restore_food(
     }
 }
 
+/// A correction: the entry as the owner saw it, and as it should be.
+#[derive(Deserialize)]
+struct Correction {
+    was: FoodEntry,
+    #[serde(flatten)]
+    now: FoodInput,
+}
+
+/// Corrects an entry the owner logged: it keeps its ID, its time and its place in the day. One that
+/// a cook, leftovers or a shake logged is theirs to correct.
+async fn change_food(
+    State(db): State<CoachDb>,
+    Path((day, request_id)): Path<(String, String)>,
+    Json(input): Json<Correction>,
+) -> Result<StatusCode, (StatusCode, &'static str)> {
+    if input.now.request_id.to_string() != request_id {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, "Reload and try again."));
+    }
+    let entry =
+        (input.now.entry()).map_err(|message| (StatusCode::UNPROCESSABLE_ENTITY, message))?;
+    match db.change_food(request_id, day, input.was, entry).await {
+        Ok(Changed::Done) => Ok(StatusCode::NO_CONTENT),
+        Ok(Changed::Gone) => Err((
+            StatusCode::NOT_FOUND,
+            "This food isn't in your diary any more.",
+        )),
+        Ok(Changed::Differs) => Err((
+            StatusCode::CONFLICT,
+            "This entry changed since you opened it. Reload to see it.",
+        )),
+        Err(error) => {
+            eprintln!("Unable to change diary entry: {error}");
+            Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Couldn't save the change. Try again.",
+            ))
+        }
+    }
+}
+
 async fn log_food(
     State(db): State<CoachDb>,
     Path(day): Path<String>,
@@ -329,5 +424,108 @@ async fn log_food(
                 "Couldn’t confirm the food was logged. Try again.",
             ))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use coach_core::nutrition::FoodSource;
+
+    use super::*;
+    use crate::foods::tests::temp_db;
+
+    const DAY: &str = "2031-03-12";
+    const ID: &str = "0197a000-0000-7000-8000-000000000001";
+
+    fn food(name: &str, portion: &str, calories: Option<u16>) -> FoodEntry {
+        FoodEntry {
+            name: name.into(),
+            portion: portion.into(),
+            source: FoodSource::Estimate,
+            calories,
+            protein_g: None,
+            carbs_g: None,
+            fat_g: None,
+        }
+    }
+
+    async fn correct(
+        db: &CoachDb,
+        id: &str,
+        was: FoodEntry,
+        name: &str,
+        calories: &str,
+    ) -> StatusCode {
+        let now = serde_json::from_value(serde_json::json!({
+            "was": was, "requestId": ID, "name": name, "portion": "2 slices", "source": "estimate",
+            "calories": calories, "proteinG": "", "carbsG": "", "fatG": ""
+        }));
+        let path = Path((DAY.to_owned(), id.to_owned()));
+        change_food(State(db.clone()), path, Json(now.unwrap()))
+            .await
+            .unwrap_or_else(|(status, _)| status)
+    }
+
+    #[tokio::test]
+    async fn a_correction_keeps_the_time_and_the_place_and_never_undoes_another_one() {
+        let (db, path) = temp_db("correct");
+        let day = || DAY.to_owned();
+        let toast = food("Toast", "1 slice", Some(90));
+        db.log_food(ID.into(), day(), toast.clone()).await.unwrap();
+        (db.log_food("later".into(), day(), food("Tea", "", None))
+            .await)
+            .unwrap();
+        let rows = |db: CoachDb| async move {
+            db.read(|tx, s| -> DbResult<Vec<SelectFoodLog>> {
+                tx.select(()).from(s.food_log).all()
+            })
+            .await
+            .unwrap()
+        };
+        let before = rows(db.clone()).await;
+
+        assert_eq!(correct(&db, ID, toast.clone(), "Toast", "180").await, 204);
+        // The answer got lost and it is sent again.
+        assert_eq!(correct(&db, ID, toast.clone(), "Toast", "180").await, 204);
+        // Another screen still shows the first one.
+        assert_eq!(correct(&db, ID, toast.clone(), "Toast", "95").await, 409);
+        assert_eq!(correct(&db, ID, toast.clone(), " ", "").await, 422);
+        assert_eq!(correct(&db, "later", toast.clone(), "Toast", "").await, 422);
+
+        let after = rows(db.clone()).await;
+        assert_eq!(after[0].payload, food("Toast", "2 slices", Some(180)));
+        assert_eq!(
+            (after[0].id, &after[0].logged_at, &after[0].zone),
+            (before[0].id, &before[0].logged_at, &before[0].zone)
+        );
+        assert_eq!(after[1].payload, before[1].payload);
+        db.remove_food(ID.into(), day()).await.unwrap();
+        assert_eq!(correct(&db, ID, toast, "Toast", "95").await, 404);
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn what_was_logged_by_hand_is_offered_again_and_a_cooked_meal_is_not() {
+        let (db, path) = temp_db("again");
+        let today = clock::today();
+        let ago = |days: i32| today.saturating_sub(days.days()).to_string();
+        for (id, day, entry) in [
+            ("a", ago(400), food("Long ago", "1", None)),
+            ("b", ago(2), food("Toast", "1 slice", None)),
+            ("cook:c", ago(1), food("Stew", "1 serving", Some(500))),
+            ("d", ago(1), food("toast", "2 slices", Some(180))),
+            ("e", ago(0), food("Tea", "", None)),
+        ] {
+            db.log_food(id.into(), day, entry).await.unwrap();
+        }
+        let Json(Again { foods }) = again(State(db.clone())).await.unwrap();
+        let listed: Vec<_> = (foods.iter())
+            .map(|food| (food.entry.name.as_str(), food.times, food.usual_now))
+            .collect();
+        assert_eq!(listed, [("toast", 2, false), ("Tea", 1, false)]);
+        assert_eq!(foods[0].entry.portion, "2 slices");
+        drop(db);
+        let _ = std::fs::remove_file(path);
     }
 }

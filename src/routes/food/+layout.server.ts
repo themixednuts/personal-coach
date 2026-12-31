@@ -1,5 +1,5 @@
 import { Effect } from 'effect';
-import { foods } from '#lib/kitchen/shelf.js';
+import { foods, isGone } from '#lib/kitchen/shelf.js';
 import { whenAvailable } from '#lib/server/effect/errors.js';
 import { runLoad } from '#lib/server/effect/sveltekit.js';
 import { readGoal } from '#lib/server/goals.js';
@@ -19,6 +19,10 @@ export const load: LayoutServerLoad = async (event) => {
 		})
 	);
 	return {
+		/** Cooked dishes in the kitchen, soonest first. */
+		leftovers: (pantry ? foods(pantry) : []).flatMap(({ batches }) =>
+			batches.filter((item) => item.cookId !== null && !isGone(item))
+		),
 		subCounts: pantry ? { '/food/pantry': foods(pantry).length } : null,
 		/** The owner wants no calorie or protein numbers. */
 		numbersOff: profile?.goal.foodNumbersOff ?? false

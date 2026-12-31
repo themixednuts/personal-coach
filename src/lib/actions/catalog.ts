@@ -639,7 +639,9 @@ export const actions = {
 		input: Schema.Struct({
 			day: Schema.optionalKey(Day),
 			name: Text(120, 'What was eaten.'),
-			portion: Text(80, 'How much, e.g. "1 cup" or "150 g".'),
+			portion: Schema.optionalKey(
+				Text(80, 'How much, e.g. "1 cup" or "150 g". Leave it out when the owner didn\'t say.')
+			),
 			source: Schema.Literals(foodSources).annotate({
 				description: 'packageLabel, foodDatabase, or estimate (a guess the owner should check).'
 			}),
