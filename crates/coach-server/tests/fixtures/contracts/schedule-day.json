@@ -21,7 +21,7 @@
     {
       "action": {
         "href": "/fitness",
-        "label": "Open today's workout"
+        "label": "Open workout"
       },
       "area": "fitness",
       "done": true,

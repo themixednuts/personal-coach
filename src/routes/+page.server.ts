@@ -1,23 +1,36 @@
 import { fail } from '@sveltejs/kit';
 import { Effect, Schema } from 'effect';
 import { invokeAction, owner } from '#lib/actions/handlers.server.js';
+import { clockTime, isCalendarDay } from '#lib/dates.js';
 import { whenAvailable } from '#lib/server/effect/errors.js';
 import { decodeForm, requestIdOf } from '#lib/server/effect/form.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
 import { suggest } from '#lib/server/recipes.js';
+import { askSleep, isLate } from '#lib/server/sleep.js';
 import type { Actions, PageServerLoad } from './$types.js';
 
 /** Today's line comes from the layout; Today adds the dinner suggestions for its Kitchen item. */
 export const load: PageServerLoad = async (event) => {
 	event.depends('coach:agenda');
 	// Dinner ideas are optional on Today: unreachable recipes read as "no suggestions".
-	return { dinner: await runLoad(event, whenAvailable(suggest({ meal: 'dinner', limit: 3 }))) };
+	const [dinner, ask] = await runLoad(
+		event,
+		Effect.all(
+			[
+				whenAvailable(suggest({ meal: 'dinner', limit: 3 })),
+				askSleep('/', isLate(clockTime(Date.now())))
+			],
+			{ concurrency: 'unbounded' }
+		)
+	);
+	return { dinner, ask };
 };
 
 const DoneForm = Schema.Struct({
 	id: Schema.NonEmptyString,
 	done: Schema.Literals(['0', '1']),
 	/** With `done=0`: when a career step was due, to bring it back. */
+	day: Schema.optionalKey(Schema.String),
 	time: Schema.optionalKey(Schema.String),
 	/** Where a plain post goes back to ("What happened?" opens on any screen). */
 	from: Schema.optionalKey(Schema.String)
@@ -82,6 +95,7 @@ export const actions: Actions = {
 					{
 						id: input.id,
 						done,
+						...(!done && isCalendarDay(input.day ?? '') ? { day: input.day } : {}),
 						...(!done && /^\d{2}:\d{2}$/.test(input.time ?? '') ? { time: input.time } : {}),
 						...requestIdOf(form)
 					},

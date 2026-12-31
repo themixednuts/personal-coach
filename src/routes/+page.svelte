@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
+	import { dayLabel, clockTime, weekdayName } from '#lib/dates.js';
 	import DayLine, { actionHref, dueText, splitTitle } from '#lib/schedule/DayLine.svelte';
+	import AskCard from '#lib/ui/AskCard.svelte';
 	import { areaMeta } from '#lib/workspaces.js';
 	import type { PageProps } from './$types.js';
 
@@ -12,9 +14,13 @@
 	 */
 	let { data }: PageProps = $props();
 	const agenda = $derived(data.agenda);
+	/** After midnight, before the owner slept: what is open from the day before. Its times are that day's. */
+	const stillOpen = $derived(
+		(agenda?.evening?.blocks ?? []).map((b) => ({ ...b, start: b.start.replace(/^\D+/, ''), state: 'later' as const }))
+	);
 	const asked = $derived(page.url.searchParams.get('item'));
 	// A finished step has a new id, so an old link to it opens the day, not some other item.
-	const picked = $derived(agenda?.blocks.some((b) => b.id === asked) ? asked : null);
+	const picked = $derived([...(agenda?.blocks ?? []), ...stillOpen].some((b) => b.id === asked) ? asked : null);
 	// Done blocks never come up next (the server also leaves them out of nextActionId).
 	const open = $derived(agenda?.blocks.filter((b) => !b.done) ?? []);
 	const upNext = $derived(
@@ -24,10 +30,11 @@
 			null
 	);
 	// Wide screens open on Up next when nothing is picked.
-	const item = $derived(agenda?.blocks.find((b) => b.id === picked) ?? upNext);
+	const item = $derived([...(agenda?.blocks ?? []), ...stillOpen].find((b) => b.id === picked) ?? upNext);
 	const meta = $derived(item ? areaMeta(item.area) : null);
 	const text = $derived(item ? splitTitle(item.title, item.area) : null);
-	const when = $derived(item && agenda ? dueText(item, agenda) : '');
+	const ofEvening = $derived(!!item && stillOpen.some((b) => b.id === item.id));
+	const when = $derived(!item || !agenda ? '' : ofEvening ? weekdayName(agenda.evening!.day) : dueText(item, agenda));
 	const kindText = { block: 'Planned block', calendarEvent: 'Calendar event (read-only)', reminder: 'Reminder (read-only)' } as const;
 	const sourceText = (source: string) =>
 		source.endsWith('-preview') ? 'Preview from the schedule' : `${areaMeta(source).label} schedule`;
@@ -79,7 +86,22 @@
 
 <div class="page today" class:picked={!!picked && !!item}>
 	<div class="day">
+		{#if data.ask}<AskCard {...data.ask} />{/if}
 		{@render hero()}
+
+		{#if agenda && agenda.evening && stillOpen.length}
+			<section aria-labelledby="open-h">
+				<div class="pc-sh"><h2 class="pc-sh__title" id="open-h">Still open from {weekdayName(agenda.evening.day)}</h2></div>
+				<div class="pc-card is-flush">
+					<DayLine
+						agenda={{ ...agenda, blocks: stillOpen, hasCurrent: true, nextActionId: null, nextActionWhen: null }}
+						selected={picked}
+						label="Still open"
+						day={agenda.evening.day}
+					/>
+				</div>
+			</section>
+		{/if}
 
 		{#if data.glance.length}
 			<section aria-labelledby="glance-h">
@@ -114,6 +136,16 @@
 					<h2 class="pc-sh__title" id="line-h">Schedule</h2>
 					<span class="pc-sh__meta">{agenda.remaining} ahead</span>
 				</div>
+				{#each agenda.beforeBed as due (due.id)}
+					<a class="pc-card overdue" href={due.action ? actionHref(due.action.href) : '/'}>
+						<span class="pc-dot pc-dot--soon" aria-hidden="true"></span>
+						<span>
+							{due.title}
+							<small>{dayLabel(due.at)}, {clockTime(due.at)}, when you're usually asleep</small>
+						</span>
+						<ChevronRight size={16} aria-hidden="true" />
+					</a>
+				{/each}
 				{#if data.overdueSteps}
 					<a class="pc-card overdue" href="/career">
 						<span class="pc-dot pc-dot--soon" aria-hidden="true"></span>
@@ -157,7 +189,7 @@
 				{#if meta.href}<a class="pc-btn" href={meta.href}>Open {meta.label}</a>{/if}
 			</div>
 			<section aria-labelledby="why-h">
-				<div class="pc-sh"><h3 class="pc-sh__title" id="why-h">Why it is on today</h3></div>
+				<div class="pc-sh"><h3 class="pc-sh__title" id="why-h">{ofEvening ? "Why it's still open" : 'Why it is on today'}</h3></div>
 								<dl class="pc-card is-flush">
 					{#if item.reason}
 						<div class="pc-row is-fact"><dt class="pc-row__meta">Reason</dt><dd>{item.reason}</dd></div>
@@ -240,6 +272,12 @@
 		font-size: 15px;
 		font-weight: 600;
 		text-decoration: none;
+	}
+	.overdue small {
+		display: block;
+		color: var(--ink-2);
+		font-size: 13px;
+		font-weight: 500;
 	}
 	.overdue > :global(svg) {
 		flex: none;

@@ -5,8 +5,9 @@
 	import { tick } from 'svelte';
 	import { Apple, ChevronLeft, ChevronRight, CookingPot, ScanBarcode, Search, X } from '@lucide/svelte';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
-	import { dayLabel as dayName } from '#lib/dates.js';
+	import { clockTime, dayLabel as dayName, weekdayName } from '#lib/dates.js';
 	import { once, postAction } from '#lib/ui/action.js';
+	import AskCard from '#lib/ui/AskCard.svelte';
 	import BarcodeScanner from '#lib/ui/BarcodeScanner.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { closeSheet, openSheet } from '#lib/ui/sheet.svelte.js';
@@ -16,7 +17,8 @@
 	/**
 	 * Food · Diary (StNutrition): energy ring and macro bars against the targets, the day's
 	 * foods with their known macros, and Log food (StFoodSheet). Unknown values are never zero.
-	 * TODO(server): entries have no meal or time, so the diary is one list, not Breakfast/Lunch.
+	 * With food after midnight, the targets are for the time from getting up to going to sleep, and
+	 * the calendar day is beside it. Entries have no meal, so the diary is one list.
 	 */
 	let { data, form }: PageProps = $props();
 	let saving = $state(false);
@@ -85,7 +87,9 @@
 	}
 
 	const fmt = (n: number, digits = 0) => n.toLocaleString('en-US', { maximumFractionDigits: digits });
-	const find = (label: string) => data.diary.nutrients.find((n) => n.label === label);
+	const up = $derived(data.diary.whileUp);
+	const nutrients = $derived(up?.nutrients ?? data.diary.nutrients);
+	const find = (label: string) => nutrients.find((n) => n.label === label);
 	const energy = $derived(find('Calories'));
 	const macros = $derived(
 		[
@@ -109,8 +113,24 @@
 			fill: share(e.known, e.target)
 		};
 	});
-	const lacking = $derived(Math.max(0, ...data.diary.nutrients.map((n) => n.missing)));
-	const kcalTotal = $derived(energy?.known ?? null);
+	const lacking = $derived(Math.max(0, ...nutrients.map((n) => n.missing)));
+	/** Of the calendar day, like the list under it. */
+	const dayEnergy = $derived(data.diary.nutrients.find((n) => n.label === 'Calories'));
+	const kcalTotal = $derived(dayEnergy?.known ?? null);
+	const kcal = (n: typeof energy) =>
+		!n || n.known === null || (n.known === 0 && n.missing) ? 'energy unknown' : `${n.missing ? '≥ ' : ''}${fmt(n.known)} kcal`;
+	const upText = $derived.by(() => {
+		if (!up) return '';
+		if (!isToday) return 'While you were up that day';
+		if (!up.wokeAt) return 'Since you woke up, by your usual hours';
+		return `Since you woke up${up.day === data.day ? '' : ` on ${weekdayName(up.day)}`} at ${clockTime(up.wokeAt)}`;
+	});
+	/** What the new day has from before the owner slept, once they have. */
+	const beforeSleep = $derived.by(() => {
+		if (!up || up.day !== data.day) return null;
+		const late = data.diary.entries.filter((entry) => entry.afterMidnight);
+		return late.length && late.every((entry) => entry.calories !== null) ? late.reduce((sum, entry) => sum + (entry.calories ?? 0), 0) : null;
+	});
 
 	let nameInput = $state<HTMLInputElement>();
 	// The sheet opens on Scan when a barcode was looked up (also on the server, for no-JS).
@@ -202,6 +222,7 @@
 		<a class="pc-iconbtn" href={`?day=${shift(data.day, 7)}`} data-sveltekit-noscroll aria-label="Next week"><ChevronRight size={20} aria-hidden="true" /></a>
 	</nav>
 
+	{#if data.ask}<AskCard {...data.ask} />{/if}
 	<div class="day">
 	<section class="pc-card summary" aria-label="{isToday ? 'Today' : dayLabel}: energy and macros">
 		<div class="top">
@@ -231,10 +252,23 @@
 				{/each}
 			</div>
 		</div>
-		{#if lacking || !data.diary.nutrients.some((n) => n.target !== null)}
+		{#if up}
+			<dl class="spans">
+				<div>
+					<dt>{upText}</dt>
+					<dd class="pc-num">{kcal(energy)}{#if up.afterMidnight.foods}<small>{kcal(up.afterMidnight.calories)} after midnight</small>{/if}</dd>
+				</div>
+				<div>
+					<dt>{dayLabel}, midnight to midnight</dt>
+					<dd class="pc-num">{kcal(dayEnergy)}{#if beforeSleep !== null}<small>{fmt(beforeSleep)} kcal before you slept</small>{/if}</dd>
+				</div>
+			</dl>
+			{#if nutrients.some((n) => n.target !== null)}<p class="pc-section-note spans-note">Your targets go by the time you're up.</p>{/if}
+		{/if}
+		{#if lacking || !nutrients.some((n) => n.target !== null)}
 			<div class="pc-tags notes">
 				{#if lacking}<span class="pc-pill is-note">{foods(lacking)} {lacking === 1 ? 'lacks' : 'lack'} data · totals count known values</span>{/if}
-				{#if !data.diary.nutrients.some((n) => n.target !== null)}<a class="pc-pill pc-pill--energy" href="/goals/targets">No targets · set them</a>{/if}
+				{#if !nutrients.some((n) => n.target !== null)}<a class="pc-pill pc-pill--energy" href="/goals/targets">No targets · set them</a>{/if}
 			</div>
 		{/if}
 	</section>
@@ -248,7 +282,7 @@
 	<section id="diary" aria-labelledby="diary-title">
 		<div class="pc-sh">
 			<h2 class="pc-sh__title" id="diary-title" tabindex="-1">{isToday ? 'Today' : dayLabel}</h2>
-			<span class="pc-sh__meta">{foods(entries)}{kcalTotal !== null && entries ? ` · ${energy?.missing ? '≥ ' : ''}${fmt(kcalTotal)} kcal` : ''}</span>
+			<span class="pc-sh__meta">{foods(entries)}{kcalTotal !== null && entries ? ` · ${dayEnergy?.missing ? '≥ ' : ''}${fmt(kcalTotal)} kcal` : ''}</span>
 		</div>
 		{#if removed}
 			<form class="pc-card undo-row" method="POST" action={`?/restore&day=${data.day}`} role="status">
@@ -267,8 +301,9 @@
 						<span class="pc-thumb"><Apple size={20} aria-hidden="true" /></span>
 						<span class="pc-row__body">
 							<span class="pc-row__title">{entry.name}</span>
-							<span class="pc-row__sub">{entry.portion} · {sourceLabels[entry.source]}</span>
+							<span class="pc-row__sub">{[entry.at && clockTime(entry.at), entry.portion, sourceLabels[entry.source]].filter(Boolean).join(' · ')}</span>
 							<span class="pc-tags">
+								{#if entry.afterMidnight}<span class="pc-pill">After midnight</span>{/if}
 								{#if none}
 									<span class="pc-pill">Nutrition unknown</span>
 								{:else}
@@ -531,6 +566,38 @@
 	.macros {
 		flex: 1;
 		min-width: 0;
+	}
+	.spans {
+		display: grid;
+		gap: var(--space-2);
+		margin-top: var(--space-4);
+		padding-top: var(--space-3);
+		border-top: 1px solid var(--hairline);
+		font-size: 14px;
+		line-height: 20px;
+	}
+	.spans > div {
+		display: flex;
+		justify-content: space-between;
+		gap: var(--space-3);
+	}
+	.spans dt {
+		color: var(--ink-2);
+	}
+	.spans dd {
+		flex: none;
+		max-width: 60%;
+		font-weight: 600;
+		text-align: end;
+	}
+	.spans small {
+		display: block;
+		color: var(--ink-2);
+		font-size: 13px;
+		font-weight: 500;
+	}
+	.spans-note {
+		padding-inline: 0;
 	}
 	.notes {
 		margin-top: var(--space-4);

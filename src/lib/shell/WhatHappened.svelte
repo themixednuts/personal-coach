@@ -23,15 +23,16 @@
 
 	const here = $derived(page.url.pathname + page.url.search);
 	const when = (state: string, start: string) =>
-		state === 'now' ? 'Now' : state === 'due' ? (/^\d/.test(start) ? `Due ${start}` : 'Due today') : `Was ${start}`;
+		state === 'now' ? 'Now' : state === 'due' ? (start === 'All day' ? 'Due today' : `Due ${start}`) : `Was ${start}`;
 	const requestIds = $derived(Object.fromEntries((expected?.items ?? []).map((i) => [i.blockId, crypto.randomUUID()])));
 
 	async function undo(item: Expected['items'][number], tool: string, id: string, requestId: string) {
-		const time = /^\d/.test(item.start) ? item.start : '';
+		// "10:30", or "Mon 10:30" for one of the evening before.
+		const time = /\d{2}:\d{2}$/.exec(item.start)?.[0] ?? '';
 		const undone =
 			tool === 'complete_career_step'
-				? await postAction('/career?/reopen', { id, requestId, dueOn: expected?.day ?? '', time })
-				: await postAction('/?/done', { id, done: '0', time });
+				? await postAction('/career?/reopen', { id, requestId, dueOn: item.day, time })
+				: await postAction('/?/done', { id, done: '0', day: item.day, time });
 		const fresh = await refreshQuietly('all');
 		if (undone.type !== 'success') showToast(problemText(undone, fresh, "Couldn't undo that."));
 	}

@@ -179,9 +179,15 @@ fn entries<'a>(foods: impl Iterator<Item = &'a Food>) -> Vec<FoodEntry> {
 }
 
 /// What the day's targets are compared with: everything eaten since the owner got up, or that
-/// calendar day when their sleep isn't known.
-pub(crate) fn toward_targets(tx: &Tx<'_>, s: Schema, day: civil::Date) -> DbResult<Vec<FoodEntry>> {
-    Ok(entries(Eaten::load(tx, s, day)?.while_up()))
+/// calendar day when their sleep isn't known. With the day they got up on: just after midnight,
+/// that is the day before.
+pub(crate) fn toward_targets(
+    tx: &Tx<'_>,
+    s: Schema,
+    day: civil::Date,
+) -> DbResult<(civil::Date, Vec<FoodEntry>)> {
+    let eaten = Eaten::load(tx, s, day)?;
+    Ok((eaten.up, entries(eaten.while_up())))
 }
 
 fn read_diary(tx: &Tx<'_>, s: Schema, day: civil::Date) -> DbResult<Diary> {

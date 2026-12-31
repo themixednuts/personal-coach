@@ -14,6 +14,7 @@ import {
 } from '#lib/server/plan.js';
 import { today as todayDate } from '#lib/server/nutrition.js';
 import { askNow } from '#lib/fitness/setup.js';
+import { workoutsNow } from '#lib/fitness/today.js';
 import { readSetup } from '#lib/server/setup.js';
 import { overrideQuery, readOverrides } from '#lib/fitness/overrides.js';
 import type { Actions, PageServerLoad } from './$types.js';
@@ -52,6 +53,7 @@ export const load: PageServerLoad = async (event) => {
 			{ concurrency: 'unbounded' }
 		)
 	);
+	const done = summary && workoutsNow(summary, false);
 	return {
 		plan,
 		chosen,
@@ -68,8 +70,8 @@ export const load: PageServerLoad = async (event) => {
 		// A workout in progress is resumed, not started again.
 		active: active ? { id: active.id, title: active.workout.title } : null,
 		// Sets logged today (null when the summary didn't answer: unknown, not zero).
-		setsToday: summary ? summary.setsLogged : null,
-		finishedToday: summary ? summary.finishedSessions.length > 0 : false,
+		setsToday: done ? done.sets : null,
+		finishedToday: done ? done.finished.length > 0 : false,
 		requestId: crypto.randomUUID(),
 		exercises: details.map((d) =>
 			d

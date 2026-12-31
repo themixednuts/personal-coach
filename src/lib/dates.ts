@@ -43,6 +43,7 @@ const dayOfMonth = writer('en-US', { day: 'numeric' });
 
 export const clockTime = writer('en-GB', { hour: '2-digit', minute: '2-digit' });
 export const dayLabel = writer('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+export const weekdayName = writer('en-US', { weekday: 'long' });
 /** "Wednesday, Dec 23". */
 export const dayName = writer('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
 export const dayTime = (at: When) => `${dayLabel(at)} · ${clockTime(at)}`;

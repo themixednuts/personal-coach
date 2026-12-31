@@ -36,7 +36,7 @@
       "id": "nutrition-preview:2031-03-13:lunch",
       "kind": "block",
       "minutes": 30,
-      "reason": "4 items logged",
+      "reason": null,
       "sample": true,
       "source": "nutrition-preview",
       "start": "12:30",

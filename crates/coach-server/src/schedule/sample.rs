@@ -94,7 +94,7 @@ impl ScheduleSource for DbPreviewSchedule {
             .db
             .read(move |tx, s| match kind {
                 PreviewKind::Nutrition => {
-                    let entries = crate::nutrition::toward_targets(tx, s, date)?;
+                    let (up, entries) = crate::nutrition::toward_targets(tx, s, date)?;
                     let goal = tx
                         .select(())
                         .from(s.personal_goal)
@@ -103,8 +103,9 @@ impl ScheduleSource for DbPreviewSchedule {
                         .map(|row| row.payload)
                         .unwrap_or_default();
                     // What is left means something once the day has food in it; before that it
-                    // only repeats the target, on every day of the week.
-                    if entries.is_empty() {
+                    // only repeats the target, on every day of the week. Just after midnight,
+                    // what is left is the evening's, and this meal comes after it.
+                    if up != date || entries.is_empty() {
                         return Ok(None);
                     }
                     let [kcal, ..] = totals(&entries, &goal);

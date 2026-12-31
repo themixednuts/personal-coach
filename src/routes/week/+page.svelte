@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
 	import { enhance, type SubmitFunction } from '$app/forms';
-	import { clockTime, dayLabel, plusDays } from '#lib/dates.js';
+	import { clockTime, dayLabel, isoDay, plusDays, weekdayName } from '#lib/dates.js';
 	import { besideSessions, measures } from '#lib/health.js';
 	import { actionHref, splitTitle } from '#lib/schedule/DayLine.svelte';
 	import { once, postAction, problemText } from '#lib/ui/action.js';
@@ -52,7 +52,8 @@
 		area: 'Train',
 		title: w.title,
 		detail: `${w.sets} ${w.sets === 1 ? 'set' : 'sets'}`,
-		note: null,
+		// Done after midnight, before sleep. It stays on the day it was done.
+		note: w.ofEveningBefore ? `${weekdayName(plusDays(isoDay(w.startedAt), -1))}'s workout` : null,
 		done: true,
 		sample: false,
 		href: `/train/history?session=${w.id}`
@@ -87,8 +88,9 @@
 			.flatMap((block): Row[] => {
 				if (block.state === 'unlogged')
 					return [{ ...row(block), time: '', detail: 'Not logged', href: `#${sheetOf(day.date)}` }];
-				// Done without a record of its own: checked off by hand. Else it is still open.
-				return block.done && trained ? [] : [{ ...row(block), time: '' }];
+				// The evening isn't over: after midnight, before sleep. Else checked off by hand.
+				if (!block.done) return [{ ...row(block), time: '', detail: 'Still open' }];
+				return trained ? [] : [{ ...row(block), time: '' }];
 			});
 	}
 	/** Of the whole week: after a trip, Apple Health's copy can be on the day before or after. */
@@ -162,6 +164,11 @@
 				}
 			});
 		};
+	/** Whether a day's workout was done after its midnight: then it is on the day after. */
+	const doneLate = (day: string) => {
+		const after = plusDays(day, 1);
+		return [...(data.logged[after]?.workouts ?? []), ...(data.trained[after] ?? [])].some((w) => w.ofEveningBefore);
+	};
 	const days = $derived(
 		week.days.map((day) => {
 			const past = day.date < week.today;
@@ -225,7 +232,7 @@
 						{/each}
 					</ul>
 				{:else}
-					<p class="none">{day.unread ? "Didn't load" : day.past ? 'Nothing logged' : 'Nothing planned'}</p>
+					<p class="none">{day.unread ? "Didn't load" : doneLate(day.date) ? 'Workout after midnight' : day.past ? 'Nothing logged' : 'Nothing planned'}</p>
 				{/if}
 			</section>
 		{/each}

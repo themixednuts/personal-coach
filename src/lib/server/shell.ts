@@ -8,6 +8,7 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { Duration, Effect } from 'effect';
 import { dayName, plusDays } from '#lib/dates.js';
+import { workoutsNow } from '#lib/fitness/today.js';
 import { workoutTimes } from '#lib/fitness/when.js';
 import { billsText, billsThrough, type BillsNow } from '#lib/money/bills.js';
 import { gateKey, gateWord } from '#lib/money/labels.js';
@@ -108,10 +109,12 @@ function readGlance(input: {
 	calories:
 		| { target: number | null; known: number | null; missing: number; remaining: number | null }
 		| undefined;
+	/** Something was eaten after midnight, so this isn't what the calendar day has. */
+	sinceWaking: boolean;
 	weights: Weights | null;
 	money: MoneyNow | null;
 }): Glance[] {
-	const { agenda, fitness, calories, weights, money } = input;
+	const { agenda, fitness, calories, sinceWaking, weights, money } = input;
 	const cards: Glance[] = [];
 
 	if (calories && calories.target !== null && calories.remaining !== null && !calories.missing)
@@ -120,7 +123,7 @@ function readGlance(input: {
 			label: 'Energy left',
 			value: fmt(calories.remaining),
 			unit: 'kcal',
-			note: `of ${fmt(calories.target)} · ${fmt(calories.known ?? 0)} eaten`,
+			note: `of ${fmt(calories.target)} · ${fmt(calories.known ?? 0)} eaten${sinceWaking ? ' since you woke up' : ''}`,
 			href: '/food',
 			known: true
 		});
@@ -164,6 +167,7 @@ function readGlance(input: {
 	);
 
 	const workout = blockFor(agenda, ['fitness']);
+	const done = fitness && workoutsNow(fitness, !!agenda?.evening);
 	if (fitness?.activeSessionId)
 		cards.push({
 			id: 'workout',
@@ -174,14 +178,14 @@ function readGlance(input: {
 			hot: true,
 			known: true
 		});
-	else if (fitness?.finishedSessions.length)
+	else if (done?.finished.length)
 		cards.push({
 			id: 'workout',
 			label: 'Workout',
 			value: 'Done',
 			note: [
-				fitness.finishedSessions.length === 1 && workoutTimes(fitness.finishedSessions[0]),
-				`${fitness.setsLogged} ${fitness.setsLogged === 1 ? 'set' : 'sets'}`
+				done.finished.length === 1 && workoutTimes(done.finished[0]),
+				`${done.sets} ${done.sets === 1 ? 'set' : 'sets'}`
 			]
 				.filter(Boolean)
 				.join(' · '),
@@ -284,10 +288,11 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 	const status: Partial<Record<TabId, RailStatus>> = {};
 	if (agenda) status.today = { text: `${agenda.remaining} ahead` };
 
+	const done = fitness && workoutsNow(fitness, !!agenda?.evening);
 	if (fitness?.activeSessionId) status.train = { text: 'live', hot: true };
-	else if (fitness?.finishedSessions.length)
+	else if (done?.finished.length)
 		status.train = {
-			text: `done · ${fitness.setsLogged} ${fitness.setsLogged === 1 ? 'set' : 'sets'}`
+			text: `done · ${done.sets} ${done.sets === 1 ? 'set' : 'sets'}`
 		};
 	else {
 		const block = blockFor(agenda, ['fitness']);
@@ -297,7 +302,7 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 	}
 
 	// Energy left only when there is a target and every entry's energy is known.
-	const calories = diary?.nutrients.find((n) => n.label === 'Calories');
+	const calories = (diary?.whileUp ?? diary)?.nutrients.find((n) => n.label === 'Calories');
 	if (calories && calories.target !== null && calories.remaining !== null && !calories.missing)
 		status.food = {
 			text: `${new Intl.NumberFormat('en-US').format(Math.round(calories.remaining))} kcal left`
@@ -324,14 +329,21 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 		// A time on its own reads as today's, so an overdue step says that it is.
 		if (career.counts.overdue)
 			status.career = { text: `${career.counts.overdue} overdue`, hot: true, badge: due };
-		else if (next?.nextStep?.time)
+		else if (next?.dueInDays === 0 && next.nextStep?.time)
 			status.career = { text: next.nextStep.time, hot: true, badge: due };
 		else if (career.counts.dueToday)
 			status.career = { text: `${career.counts.dueToday} today`, badge: due };
 		else status.career = { text: career.counts.active ? `${career.counts.active} open` : 'clear' };
 	}
 
-	const glance = readGlance({ agenda, fitness, calories, weights, money });
+	const glance = readGlance({
+		agenda,
+		fitness,
+		calories,
+		sinceWaking: !!diary?.whileUp,
+		weights,
+		money
+	});
 
 	return {
 		agenda,

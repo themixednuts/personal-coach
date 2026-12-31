@@ -71,6 +71,14 @@ fn a_snack_at_one_is_in_the_new_day_and_in_the_evening_it_belongs_to() {
         assert_eq!(kcal(&up["nutrients"]), (&json!(800), &json!(1200)));
         assert_eq!(up["afterMidnight"]["foods"], 1);
         assert_eq!(up["afterMidnight"]["calories"]["known"], 400);
+        // Lunch comes after sleep, so what is left tonight isn't for it.
+        let lunch = async || {
+            let today = trip.get(CHICAGO, "/v1/schedule/day").await;
+            let blocks = today["blocks"].as_array().unwrap().iter();
+            let meals = blocks.filter(|block| block["start"] == "12:30");
+            meals.map(|meal| meal["reason"].clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(lunch().await, [Value::Null]);
 
         // After sleeping, Tuesday starts with nothing eaten and Monday keeps its snack.
         trip.slept("2027-03-02T03:00", "2027-03-02T11:00", CHICAGO)

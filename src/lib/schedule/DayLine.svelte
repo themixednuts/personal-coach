@@ -50,11 +50,14 @@
 		agenda,
 		selected = null,
 		label = 'Schedule',
+		day,
 		hrefFor = (block) => `/?item=${encodeURIComponent(block.id)}`
 	}: {
 		agenda: Pick<Agenda, 'blocks' | 'clock' | 'hasCurrent' | 'nextActionId' | 'nextActionWhen'>;
 		selected?: string | null;
 		label?: string;
+		/** The blocks' day when it isn't today, so that Undo puts a step back on it. */
+		day?: string;
 		hrefFor?: (block: LineBlock) => string;
 	} = $props();
 
@@ -85,7 +88,7 @@
 						run: async () => {
 							// A finished career step is a new block, so the answer says which check to clear.
 							const id = String(result.data?.id ?? block.id);
-							const undone = await postAction('/?/done', { id, done: '0', time: block.start });
+							const undone = await postAction('/?/done', { id, done: '0', time: block.start, ...(day ? { day } : {}) });
 							const back = await refreshQuietly('coach:agenda');
 							if (undone.type !== 'success') showToast(problemText(undone, back, "Couldn't undo that."));
 						}

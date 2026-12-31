@@ -3,9 +3,11 @@ import { Effect, Schema } from 'effect';
 import { invokeAction, owner } from '#lib/actions/handlers.server.js';
 import { decodeRequest, textField } from '#lib/server/effect/form.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
+import { clockTime } from '#lib/dates.js';
 import { lookupBarcode } from '#lib/server/foods.js';
 import { readCook } from '#lib/server/cooking.js';
 import { mealSource } from '#lib/server/pantry.js';
+import { askSleep, isLate } from '#lib/server/sleep.js';
 import { RemovedFood } from '#lib/server/contracts/food.js';
 import {
 	readDiary,
@@ -42,7 +44,12 @@ export const load: PageServerLoad = async (event) => {
 		{ notFound: 'Date not found.', unavailable: 'Food diary unavailable. Reload to try again.' }
 	);
 	const byHand = name ? { name, portion } : null;
-	return { day, today: today(), diary, lookup, byHand, requestId: crypto.randomUUID() };
+	const loggedLate = diary.entries.some(({ at }) => at !== null && isLate(clockTime(at)));
+	const ask = await runLoad(
+		event,
+		askSleep('/food', loggedLate || (day === today() && isLate(clockTime(Date.now()))))
+	);
+	return { day, today: today(), diary, lookup, byHand, ask, requestId: crypto.randomUUID() };
 };
 
 /** Log food posts text as typed; the server parses the numbers and answers 422 with a message. */

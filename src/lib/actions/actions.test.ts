@@ -340,7 +340,7 @@ const agenda = {
 			start: 'All day',
 			minutes: null,
 			state: 'due',
-			action: { label: "Open today's workout", href: '/train' }
+			action: { label: 'Open workout', href: '/train' }
 		}
 	],
 	nextActionId: 'fitness:2026-12-10:workout',

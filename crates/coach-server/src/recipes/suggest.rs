@@ -224,7 +224,7 @@ fn load(tx: &Tx<'_>, s: Schema, day: Date) -> DbResult<Loaded> {
         .r#where(eq(s.personal_goal.id, 1))
         .get()?;
     let goal = goal.map(|row| row.payload).unwrap_or_default();
-    let entries = crate::nutrition::toward_targets(tx, s, day)?;
+    let (_, entries) = crate::nutrition::toward_targets(tx, s, day)?;
     let [kcal, protein, ..] = totals(&entries, &goal);
 
     let pantry_staples = crate::preferences::current_pantry_staples(tx, s)?;

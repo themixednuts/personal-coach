@@ -4,7 +4,7 @@
 	import { finishStep, refreshCareer, type DueStep } from '#lib/career/finish.js';
 	import { postAction, problemText } from '#lib/ui/action.js';
 	import { Briefcase, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Pencil, Plus } from '@lucide/svelte';
-	import { dayLabel, monthDay, plusDays } from '#lib/dates.js';
+	import { dayLabel, monthDay, plusDays, weekdayName } from '#lib/dates.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { closeSheet, isOpen } from '#lib/ui/sheet.svelte.js';
 	import { showToast } from '#lib/ui/toast.svelte.js';
@@ -57,9 +57,12 @@
 	const leadHref = (id: string) =>
 		`/career?${data.filter === 'all' ? '' : `stage=${data.filter}&`}lead=${encodeURIComponent(id)}`;
 
+	/** Of the evening the owner is still in: after midnight that is yesterday, and not overdue yet. */
+	const thisEvening = (lead: SummaryLead) => summary.evening !== null && lead.nextStep?.dueOn === summary.evening;
 	function dueLabel(lead: SummaryLead) {
 		const step = lead.nextStep;
 		if (!step?.dueOn || lead.dueInDays === null) return null;
+		if (thisEvening(lead)) return `Yesterday${step.time ? ` ${step.time}` : ''}`;
 		const day =
 			lead.dueInDays < 0
 				? `${-lead.dueInDays}d overdue`
@@ -168,7 +171,16 @@
 	const proofs = $derived(
 		active.flatMap((l) => l.evidence.filter((e) => e.strength !== 'strong').map((e) => ({ ...e, lead: l })))
 	);
-	const tomorrow = $derived(plusDays(data.today, 1));
+	/**
+	 * One day on from when it is due. After midnight "tomorrow" could be either day, so the button
+	 * names it then.
+	 */
+	function nextDay(lead: SummaryLead) {
+		const day = thisEvening(lead) ? data.today : plusDays(data.today, 1);
+		return summary.evening === null
+			? { day, label: 'Tomorrow', moved: 'Moved to tomorrow.' }
+			: { day, label: weekdayName(day), moved: `Moved to ${dayLabel(day)}.` };
+	}
 	const initial = (text: string) => (text.trim()[0] ?? '·').toUpperCase();
 	const stageTone = (stage: string) => (stage === 'interview' || stage === 'offer' ? 'pc-pill--soon' : stage === 'closed' ? '' : 'pc-pill--done');
 </script>
@@ -196,6 +208,7 @@
 					<ul class="pc-card is-flush pc-list">
 						{#each listed as lead (lead.id)}
 							{@const due = dueLabel(lead)}
+							{@const next = nextDay(lead)}
 							<li class="step">
 								<p class="step-top">
 									{#if due}<span class="pc-pill" class:pc-pill--soon={(lead.dueInDays ?? 9) <= 0}>{due}</span>{/if}
@@ -210,13 +223,13 @@
 										<input type="hidden" name="requestId" value={data.requestId} />
 										<button class="pc-btn pc-btn--sm pc-btn--primary" disabled={busy}>Done</button>
 									</form>
-									<form method="POST" action="?/next" use:enhance={act('Moved to tomorrow.', backToDay(lead))}>
+									<form method="POST" action="?/next" use:enhance={act(next.moved, backToDay(lead))}>
 										<input type="hidden" name="id" value={lead.id} />
 										<input type="hidden" name="version" value={lead.version} />
 										<input type="hidden" name="text" value={lead.nextStep?.text ?? ''} />
-										<input type="hidden" name="dueOn" value={tomorrow} />
+										<input type="hidden" name="dueOn" value={next.day} />
 										<input type="hidden" name="time" value={lead.nextStep?.time ?? ''} />
-										<button class="pc-btn pc-btn--sm" disabled={busy}>Tomorrow</button>
+										<button class="pc-btn pc-btn--sm" disabled={busy}>{next.label}</button>
 									</form>
 								</div>
 								{#if failure && form && 'id' in form && form.id === lead.id}<p class="pc-error" role="alert">{failure}</p>{/if}

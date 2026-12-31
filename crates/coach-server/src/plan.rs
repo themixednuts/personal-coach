@@ -408,7 +408,7 @@ impl ScheduleSource for PlannedSessions {
                 kind: ItemKind::Block,
                 sample: false,
                 done,
-                action: AppAction::new("Open today's workout", "/fitness"),
+                action: AppAction::new("Open workout", "/fitness"),
             }
         };
         Ok(became.into_iter().map(item).collect())
