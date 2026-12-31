@@ -18,6 +18,8 @@ use coach_core::training::{
 };
 use jiff::{SignedDuration, Timestamp};
 
+mod light;
+
 const GOALS: [PlanGoal; 4] = [
     PlanGoal::Strength,
     PlanGoal::MuscleGrowth,

@@ -7,7 +7,8 @@ use jiff::Timestamp;
 
 use super::aim;
 use super::aim::{Change, ChangeKind};
-use super::history::{HABIT_DAYS, History};
+use super::gear;
+use super::history::{HABIT_DAYS, History, Version};
 use super::slots::Slot;
 use super::{
     MovementPattern, SessionContext, UNILATERAL_PHRASES, classify_pattern, is_unloaded,
@@ -117,8 +118,8 @@ fn slot_rank_key<'a>(candidate: &Candidate<'a>, target: MovementPattern) -> Slot
 /// An exercise for a slot, and what changed about it.
 pub(super) struct Pick<'c, 'a> {
     pub candidate: &'c Candidate<'a>,
-    /// From now on with a slow lowering.
-    pub slow: bool,
+    /// From now on done this way, other than last time.
+    pub version: Option<Version>,
     pub change: Option<Change>,
 }
 
@@ -168,7 +169,8 @@ impl<'c, 'a> Picker<'c, 'a> {
         (!passed).then_some(kept)
     }
 
-    /// Another staple for the same movement that is no step back in load.
+    /// Another staple for the same movement that is no step back: neither in load, nor to an easier
+    /// version, nor to swings with a weight that was lifted slowly.
     fn instead(
         &self,
         slot: &Slot,
@@ -181,8 +183,45 @@ impl<'c, 'a> Picker<'c, 'a> {
                 && c.pattern == of.pattern
                 && c.staple_or_preferred()
                 && (is_unloaded(of.exercise) || !is_unloaded(c.exercise))
+                && !aim::harder(&c.exercise.id).contains(&of.exercise.id.as_str())
+                && (aim::is_ballistic(of.exercise) || !aim::is_ballistic(c.exercise))
                 && (!rested || self.history.sets_within(&c.exercise.id, HABIT_DAYS) == 0)
         })
+    }
+
+    /// Another staple for the same movement with something left to add, once one has nothing left.
+    /// Not one that would be easier: another version of the same one, a fast one with the same
+    /// light weight, or one with less of the body in it.
+    fn after(
+        &self,
+        slot: &Slot,
+        of: &Candidate,
+        used: &HashSet<&str>,
+    ) -> Option<&'c Candidate<'a>> {
+        let family = super::movement(&of.exercise.id);
+        self.best(slot, used, |c| {
+            c.exercise.id != of.exercise.id
+                && c.pattern == of.pattern
+                && c.staple_or_preferred()
+                && !(family.is_some() && super::movement(&c.exercise.id) == family)
+                && !aim::is_ballistic(c.exercise)
+                && (!is_unloaded(c.exercise) || super::movement(&c.exercise.id).is_some())
+                && self.history.sets_within(&c.exercise.id, HABIT_DAYS) == 0
+                && !aim::is_outgrown(c.exercise, self.context, self.history, None)
+        })
+    }
+
+    /// Whether a version of a movement is harder with the weights here. Two light kettlebells may
+    /// weigh less than the one that was lifted.
+    fn is_harder(&self, rung: &Exercise, than: &Exercise) -> bool {
+        if rung.id != aim::TWO_BELL_SQUAT {
+            return true;
+        }
+        let lifted = self.history.of(&than.id).last().and_then(|last| {
+            let loads = last.sets.iter().filter_map(|set| set.load);
+            loads.max()
+        });
+        gear::heaviest_pair(&self.context.sizes) > lifted.unwrap_or(0)
     }
 
     /// The first choice for a movement that isn't in the session yet.
@@ -246,30 +285,60 @@ impl<'c, 'a> Picker<'c, 'a> {
         let exercise = chosen.exercise;
         let stay = |change| Pick {
             candidate: chosen,
-            slow: false,
+            version: None,
             change,
         };
         let rung = aim::harder(&exercise.id)
             .iter()
-            .find_map(|rung| self.find(rung, used));
+            .filter_map(|rung| self.find(rung, used))
+            .find(|rung| self.is_harder(rung.exercise, exercise));
         let harder = rung.map(|rung| rung.exercise);
         let outgrown = aim::is_outgrown(exercise, self.context, self.history, harder);
         // What the owner aims for stays: a stall brings it more sets, not another exercise.
         let stays = self.context.target(&exercise.id).is_some();
-        if !outgrown && (stays || !aim::is_stalled(self.history, exercise, self.context)) {
+        let stalled = !outgrown && aim::is_stalled(self.history, exercise, self.context);
+        if !outgrown && !stalled {
             return stay(None);
         }
-        let (better, why, kind) = if outgrown {
-            let why = "every set got all the reps worth doing".to_owned();
-            (rung, why, ChangeKind::Harder)
-        } else {
-            let other = self.instead(slot, chosen, used, true);
-            let sessions = self.context.patience();
-            let why = format!("it hasn't improved in {sessions} sessions");
-            (other, why, ChangeKind::Swap)
-        };
         let change = |key: String, kind, id: &str, text: String| {
             Change::new(self.history, key, kind, Some(id), text)
+        };
+        let sessions = self.context.patience();
+        // Sets of one or two are too little work to get past one or two.
+        if stalled && aim::few_pull_ups(exercise, self.history) {
+            let lower = change(
+                format!("lowering:{}", exercise.id),
+                ChangeKind::Swap,
+                &exercise.id,
+                format!(
+                    "{}: only lower for a while, because it hasn't improved in {sessions} sessions.",
+                    exercise.name
+                ),
+            );
+            if lower.applied {
+                return Pick {
+                    version: Some(Version::Lowering),
+                    ..stay(Some(lower))
+                };
+            }
+        }
+        if stalled && stays {
+            return stay(None);
+        }
+        let slower = aim::can_go_slower(exercise, self.context, self.history)
+            && exercise.force != Some(Force::Static);
+        let (better, why, kind) = if outgrown {
+            let why = "every set got all the reps worth doing".to_owned();
+            match rung {
+                None if !slower && !stays => {
+                    (self.after(slot, chosen, used), why, ChangeKind::Swap)
+                }
+                rung => (rung, why, ChangeKind::Harder),
+            }
+        } else {
+            let other = self.instead(slot, chosen, used, true);
+            let why = format!("it hasn't improved in {sessions} sessions");
+            (other, why, ChangeKind::Swap)
         };
         if let Some(better) = better.map(|better| (better, better.exercise)) {
             let (candidate, next) = better;
@@ -282,12 +351,11 @@ impl<'c, 'a> Picker<'c, 'a> {
             }
             return Pick {
                 candidate,
-                slow: false,
+                version: None,
                 change: Some(swap),
             };
         }
-        let slower = aim::can_go_slower(exercise, self.context, self.history);
-        if slower && exercise.force != Some(Force::Static) {
+        if slower {
             let slower = change(
                 format!("slower:{}", exercise.id),
                 ChangeKind::Harder,
@@ -298,7 +366,7 @@ impl<'c, 'a> Picker<'c, 'a> {
                 ),
             );
             return Pick {
-                slow: slower.applied,
+                version: slower.applied.then_some(Version::Slow),
                 ..stay(Some(slower))
             };
         }

@@ -1,0 +1,433 @@
+//! Lifters whose weights are light for them, and lives that don't go to plan. Every set is judged by
+//! how many more reps the lifter had in them, which the plan itself never knows.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use coach_core::exercises::{Exercise, ExerciseEquipment as Eq, MuscleArea as Area};
+use coach_core::plan::{
+    Ability, AbilityMove, Experience, Limitation, LimitationRegion, PlanGoal, Severity,
+    TrainingPlan,
+};
+use coach_core::training::history::{History, PastSession, Version};
+use coach_core::training::progress::{DoneSet, Exposure};
+use coach_core::training::{
+    self, GeneratedWorkout, MovementPattern, PlannedExercise, Prescription, Today,
+};
+use jiff::{SignedDuration, Timestamp};
+use serde::Deserialize;
+
+use super::{BIG, library};
+
+/// How someone trains and logs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Habit {
+    /// Every planned session and set, up to the target and no further.
+    Good,
+    /// The same, but never stronger.
+    Stalled,
+    /// Two or three sessions one week, none the next, and two weeks off once.
+    Irregular,
+    /// The shoulder hurts from week 5 to 8.
+    Injured,
+    /// Logs the first exercise only, one set of it.
+    BarelyLogs,
+    /// Stops after about half of it.
+    Unfinished,
+    /// Says how hard each set was.
+    SaysHowHard,
+    /// Goes past the number where the plan says so, until two are left.
+    UntilHard,
+}
+
+pub(super) const HABITS: [Habit; 8] = [
+    Habit::Good,
+    Habit::Stalled,
+    Habit::Irregular,
+    Habit::Injured,
+    Habit::BarelyLogs,
+    Habit::Unfinished,
+    Habit::SaysHowHard,
+    Habit::UntilHard,
+];
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Someone {
+    pub plan: TrainingPlan,
+    #[serde(default)]
+    pub lose_fat: bool,
+    /// The most reps in a row at a weight in pounds, by exercise.
+    #[serde(default)]
+    pub can: BTreeMap<String, (f64, f64)>,
+}
+
+/// Part of the body that is lifted with the weight, in tenths of a pound.
+fn own_weight(exercise: &Exercise) -> f64 {
+    use MovementPattern::*;
+    match training::classify_pattern(exercise) {
+        Squat | Lunge => 1100.0,
+        Hinge => 700.0,
+        _ if exercise.equipment.contains(&Eq::PullUpBar) => 1700.0,
+        _ if training::is_unloaded(exercise) => 1000.0,
+        _ => 0.0,
+    }
+}
+
+pub(super) struct Set {
+    pub exercise: String,
+    /// Reps the lifter still had.
+    pub left: f64,
+}
+
+pub(super) struct Life {
+    pub sessions: Vec<(i64, GeneratedWorkout)>,
+    pub sets: Vec<(i64, Set)>,
+    pub log: BTreeMap<String, Vec<Exposure>>,
+}
+
+fn start() -> Timestamp {
+    "2027-01-04T18:00:00Z".parse().unwrap()
+}
+
+fn trains(habit: Habit, week: i64, nth: i64) -> bool {
+    match habit {
+        Habit::Irregular if (7..=8).contains(&week) => false,
+        Habit::Irregular => match week % 3 {
+            0 => false,
+            1 => nth % 2 == 0,
+            _ => nth != 3,
+        },
+        _ => true,
+    }
+}
+
+pub(super) fn live(who: &Someone, habit: Habit, weeks: i64) -> Life {
+    let index: HashMap<&str, &Exercise> = library().iter().map(|e| (e.id.as_str(), e)).collect();
+    let mut plan = who.plan.clone();
+    let days = i64::from(plan.days_per_week.unwrap_or(3));
+    // The most for one rep, the part of the body in it included.
+    let mut most: HashMap<String, f64> = HashMap::new();
+    let mut life = Life {
+        sessions: Vec::new(),
+        sets: Vec::new(),
+        log: BTreeMap::new(),
+    };
+    let mut past: Vec<PastSession> = Vec::new();
+    for week in 1..=weeks {
+        if habit == Habit::Injured && (week == 5 || week == 9) {
+            plan.limitations = if week == 5 {
+                vec![Limitation {
+                    region: LimitationRegion::Shoulder,
+                    severity: Severity::AvoidLoading,
+                    active: true,
+                    note: None,
+                }]
+            } else {
+                Vec::new()
+            };
+        }
+        for nth in 0..days {
+            if !trains(habit, week, nth) {
+                continue;
+            }
+            let on = (week - 1) * 7 + nth * 7 / days;
+            let at = start() + SignedDuration::from_hours(on * 24);
+            let history = History::new(
+                library(),
+                at,
+                life.log.clone(),
+                past.clone(),
+                BTreeMap::new(),
+            );
+            let today = Today {
+                lose_fat: who.lose_fat,
+                ..Today::default()
+            };
+            let workout = training::generate(&plan, library(), &history, &today).unwrap();
+            let all = workout.exercises.len();
+            let done = match habit {
+                Habit::BarelyLogs => 1,
+                Habit::Unfinished => all.div_ceil(2),
+                _ => all,
+            };
+            for planned in workout.exercises.iter().take(done) {
+                let exercise = index[planned.exercise_id.as_str()];
+                let own = own_weight(exercise);
+                let strength = most.entry(exercise.id.clone()).or_insert_with(|| {
+                    let (load, reps) = who.can.get(&exercise.id).copied().unwrap_or(match () {
+                        () if training::is_unloaded(exercise) => (0.0, 22.0),
+                        () if exercise.equipment.contains(&Eq::PullUpBar) => (0.0, 5.0),
+                        () => (15.0, 35.0),
+                    });
+                    (load * 10.0 + own) * (1.0 + reps / 30.0)
+                });
+                let mut best_left = f64::MAX;
+                let sets = perform(planned, exercise, *strength, own, habit, &mut |left| {
+                    best_left = best_left.min(left);
+                    life.sets.push((
+                        week,
+                        Set {
+                            exercise: exercise.id.clone(),
+                            left,
+                        },
+                    ));
+                });
+                // Only sets near the end of what someone can do make them stronger.
+                if habit != Habit::Stalled && best_left <= 5.0 {
+                    *strength *= 1.006;
+                }
+                life.log
+                    .entry(exercise.id.clone())
+                    .or_default()
+                    .push(Exposure {
+                        at,
+                        sets,
+                        easier: workout.easier.is_some(),
+                        version: planned.version,
+                        place: Some(workout.location_id.clone()),
+                    });
+            }
+            past.push(PastSession {
+                at,
+                day_type: workout.day_type,
+                variant: workout.variant,
+                easier: workout.easier,
+                exercises: (workout.exercises.iter().take(done))
+                    .map(|one| one.exercise_id.clone())
+                    .collect(),
+                context: Some(workout.context.clone()),
+            });
+            life.sessions.push((week, workout));
+        }
+    }
+    life
+}
+
+fn perform(
+    planned: &PlannedExercise,
+    exercise: &Exercise,
+    strength: f64,
+    own: f64,
+    habit: Habit,
+    seen: &mut impl FnMut(f64),
+) -> Vec<DoneSet> {
+    let aim = planned.aim.as_ref();
+    let pounds = aim.and_then(|aim| aim.load_lb).or(planned.start_lb);
+    let load = (training::takes_weight(exercise) || pounds.is_some())
+        .then(|| (pounds.unwrap_or(15.0) * 10.0).round() as i32);
+    let past_it = habit == Habit::UntilHard && planned.basis.contains("until 1 or 2 are left");
+    let sets = if habit == Habit::BarelyLogs {
+        1
+    } else {
+        planned.sets
+    };
+    (0..sets)
+        .map(|nth| {
+            let with = f64::from(load.unwrap_or(0)) + own;
+            let fresh = 30.0 * (strength / with - 1.0);
+            let fresh = match planned.version {
+                Version::Slow => fresh * 0.65,
+                Version::Lowering => fresh * 1.5 + 3.0,
+                Version::Full => fresh,
+            };
+            let can = (fresh * (1.0 - 0.06 * f64::from(nth))).max(1.0);
+            let wanted = aim.and_then(|aim| aim.amounts.get(usize::from(nth)).copied());
+            let wanted = wanted.unwrap_or(match planned.prescription {
+                Prescription::Reps { high, .. } => high.into(),
+                Prescription::Seconds { high, .. } => high,
+            });
+            let hard = (can - 2.0).max(1.0) as u16;
+            let wanted = if past_it { wanted.max(hard) } else { wanted };
+            let reps = wanted.min(can as u16).max(1);
+            let left = can - f64::from(reps);
+            seen(left);
+            DoneSet {
+                reps,
+                load,
+                rpe_tenths: (habit == Habit::SaysHowHard)
+                    .then(|| ((10.0 - left).clamp(5.0, 10.0) * 2.0).round() as u8 * 5),
+            }
+        })
+        .collect()
+}
+
+impl Life {
+    /// The share of sets with at most this many reps left.
+    pub fn hard(&self, left: f64) -> f64 {
+        let near = self.sets.iter().filter(|(_, set)| set.left <= left).count();
+        near as f64 / self.sets.len().max(1) as f64
+    }
+
+    /// Fractional sets a week for a muscle in some weeks; only those with few reps left when asked.
+    pub fn weekly(&self, area: Area, weeks: std::ops::RangeInclusive<i64>, left: f64) -> f64 {
+        let index: HashMap<&str, &Exercise> =
+            library().iter().map(|e| (e.id.as_str(), e)).collect();
+        let span = weeks.end() - weeks.start() + 1;
+        let halves: u32 = (self.sets.iter())
+            .filter(|(week, set)| weeks.contains(week) && set.left <= left)
+            .map(|(_, set)| training::volume::halves(index[set.exercise.as_str()], area))
+            .sum();
+        f64::from(halves) / 2.0 / span as f64
+    }
+
+    /// The longest run of one kind of session with the very same exercises and targets.
+    pub fn longest_repeat(&self) -> usize {
+        let mut runs: HashMap<_, (String, usize)> = HashMap::new();
+        let mut longest = 0;
+        for (_, one) in &self.sessions {
+            let what = format!(
+                "{:?}",
+                (one.exercises.iter())
+                    .map(|e| (&e.exercise_id, e.sets, &e.aim, e.version))
+                    .collect::<Vec<_>>()
+            );
+            let run = runs.entry((one.day_type as u8, one.variant)).or_default();
+            *run = if run.0 == what {
+                (what, run.1 + 1)
+            } else {
+                (what, 1)
+            };
+            longest = longest.max(run.1);
+        }
+        longest
+    }
+}
+
+/// Prints someone's plan from a file outside the repository (`Someone` as JSON):
+/// `COACH_SIM=who.json cargo test -p coach-server --lib simulations::light::report -- --ignored --nocapture`.
+#[test]
+#[ignore = "prints a report"]
+fn report() {
+    let path = std::env::var("COACH_SIM").expect("COACH_SIM names a file");
+    let who: Someone = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    for habit in HABITS {
+        let life = live(&who, habit, 16);
+        println!("\n==== {habit:?}: {} sessions", life.sessions.len());
+        println!(
+            "  sets with 3 or fewer reps left: {:.0}%, 5 or fewer: {:.0}%; same session in a row: {}; sessions that differ: {}",
+            life.hard(3.0) * 100.0,
+            life.hard(5.0) * 100.0,
+            life.longest_repeat(),
+            life.sessions
+                .iter()
+                .map(|(_, one)| one
+                    .exercises
+                    .iter()
+                    .map(|e| &e.exercise_id)
+                    .collect::<Vec<_>>())
+                .collect::<BTreeSet<_>>()
+                .len(),
+        );
+        for (from, to) in [(1, 4), (5, 8), (9, 12), (13, 16)] {
+            let sets = BIG.map(|area| {
+                format!(
+                    "{area:?} {:.1}/{:.1}",
+                    life.weekly(area, from..=to, 3.0),
+                    life.weekly(area, from..=to, f64::MAX)
+                )
+            });
+            println!(
+                "  weeks {from}-{to}, hard/all sets a week: {}",
+                sets.join(", ")
+            );
+        }
+        for (id, log) in &life.log {
+            let row: Vec<String> = log
+                .iter()
+                .map(|one| {
+                    let reps: Vec<_> = one.sets.iter().map(|set| set.reps.to_string()).collect();
+                    let slow = if one.version == Version::Full {
+                        ""
+                    } else {
+                        "*"
+                    };
+                    format!("{}{slow}", reps.join("/"))
+                })
+                .collect();
+            println!(
+                "  {id} @{:?}: {}",
+                log.last().unwrap().sets[0].load,
+                row.join(" ")
+            );
+        }
+        for (at, (week, one)) in life.sessions.iter().enumerate() {
+            let shown = at < 6 || one.changes.iter().any(|change| change.applied);
+            for change in one.changes.iter().filter(|_| shown) {
+                println!("  w{week} s{} [{:?}] {}", at + 1, change.kind, change.text);
+            }
+            if habit == Habit::Good && (at < 6 || at + 2 >= life.sessions.len()) {
+                super::line(one);
+            }
+        }
+    }
+}
+
+/// Two light kettlebells and a bar, four half hours a week.
+fn light_gear() -> Someone {
+    let mut plan = super::plan(
+        PlanGoal::MuscleGrowth,
+        Experience::Intermediate,
+        4,
+        30,
+        &[Eq::Kettlebell, Eq::PullUpBar, Eq::YogaMat, Eq::SturdyChair],
+    );
+    plan.locations.truncate(1);
+    plan.locations[0].sizes.kettlebells = vec![super::one_piece(20.0, 2)];
+    let said = |reps| Ability {
+        reps: Some(reps),
+        answered_on: Some("2027-01-03".parse().unwrap()),
+    };
+    plan.ability.insert(AbilityMove::PullUps, said(2));
+    plan.ability.insert(AbilityMove::PushUps, said(30));
+    Someone {
+        plan,
+        lose_fat: true,
+        can: [
+            ("pullups", (0.0, 2.0)),
+            ("chin-up", (0.0, 3.0)),
+            ("goblet-squat", (20.0, 40.0)),
+            ("one-arm-kettlebell-para-press", (20.0, 18.0)),
+        ]
+        .into_iter()
+        .map(|(id, can)| (id.to_owned(), can))
+        .collect(),
+    }
+}
+
+/// Light weights only build muscle when the sets get hard, legs too.
+#[test]
+fn light_weights_get_hard_and_stay_hard() {
+    let life = live(&light_gear(), Habit::UntilHard, 16);
+    for area in BIG {
+        let hard = life.weekly(area, 3..=16, 3.0);
+        assert!(hard >= 4.0, "{hard:.1} hard sets a week for {area:?}");
+    }
+    // Someone who stops at the number gets there as well, only later.
+    let by_the_number = live(&light_gear(), Habit::Good, 16);
+    for area in BIG {
+        let hard = by_the_number.weekly(area, 5..=16, 5.0);
+        assert!(hard >= 3.0, "{hard:.1} hard sets a week for {area:?}");
+    }
+}
+
+#[test]
+fn every_life_keeps_changing_and_nobody_is_sent_to_one_arm_push_ups() {
+    for habit in HABITS {
+        let life = live(&light_gear(), habit, 16);
+        assert!(!life.log.contains_key("single-arm-push-up"), "{habit:?}");
+        // Someone who never gets stronger may see a session again for a few weeks.
+        let most = if habit == Habit::Stalled { 8 } else { 6 };
+        let same = life.longest_repeat();
+        assert!(same <= most, "{habit:?}: the same session {same} times");
+    }
+}
+
+#[test]
+fn a_plateau_at_one_or_two_pull_ups_goes_back_to_lowering() {
+    let life = live(&light_gear(), Habit::Stalled, 16);
+    let versions = life.log["pullups"].iter().map(|one| one.version);
+    let back = versions
+        .skip_while(|version| *version == Version::Lowering)
+        .any(|version| version == Version::Lowering);
+    assert!(back, "stays at one");
+}

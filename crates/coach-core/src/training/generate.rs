@@ -589,7 +589,7 @@ fn session(
             3
         };
         let mut one = context.plan_with_sets(exercise, most_sets);
-        let change = aim::aim(&mut one, exercise, &context, history, pick.slow);
+        let change = aim::aim(&mut one, exercise, &context, history, pick.version);
         let amounts = one.aim.as_ref().map(|aim| aim.amounts.as_slice());
         let amount = amounts.and_then(|amounts| amounts.iter().max().copied());
         options.push(budget::Candidate {

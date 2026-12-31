@@ -12,6 +12,11 @@
 //! - Under the range twice in a row: the next lighter weight. Once can be a bad day. With the
 //!   lighter one already at `RepRange::most` there is nothing to earn down there, so the
 //!   heavier one stays, as long as it allows a set worth doing.
+//! - With a light weight only the last reps before failure count: about 20 reps that stopped short
+//!   of it built no clear muscle in eight weeks, about 34 to failure did
+//!   (<https://pubmed.ncbi.nlm.nih.gov/31895290/>). So the reps take bigger steps while there was
+//!   clearly more to give: by the owner's own rating, or because every set came out the same
+//!   (`Room`). How big a step is coaching practice.
 //!
 //! How many sessions make a pattern is coaching practice.
 
@@ -23,6 +28,9 @@ use super::history::Version;
 pub const STALL_SESSIONS: usize = 4;
 /// Every set this hard (RPE in tenths) means the reps aren't owned yet.
 const ALL_OUT_RPE: u8 = 100;
+/// Reps left in a set that is hard enough. Growth is about the same there as at failure
+/// (<https://pubmed.ncbi.nlm.nih.gov/36334240/>).
+const LEFT_WHEN_HARD: u16 = 2;
 
 /// One working set. A left and a right set are one, with the weaker side's reps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,9 +174,20 @@ pub enum Move {
     Outgrown,
 }
 
+/// How it shows that the last sets had more in them than the one rep that is usually added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Room {
+    /// The owner rated them: this many reps were left.
+    Said(u16),
+    /// Every set got the same reps with a light weight. Hard sets lose reps from one to the next.
+    Even,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     pub change: Move,
+    /// Why the reps go up by more than one.
+    pub room: Option<Room>,
     /// Missing when nobody said what the next weight is.
     pub load: Option<i32>,
     /// Reps to aim for in each set. Empty when nothing was logged.
@@ -203,6 +222,34 @@ fn working(exposure: &Exposure) -> (Option<i32>, Vec<DoneSet>) {
     (load, sets.filter(|set| set.load == load).collect())
 }
 
+/// Reps left after the hardest set, as the owner rated it. RPE 10 is none.
+fn left(sets: &[DoneSet]) -> Option<u16> {
+    let hardest = sets.iter().filter_map(|set| set.rpe_tenths).max()?;
+    Some(u16::from(ALL_OUT_RPE.saturating_sub(hardest) / 10))
+}
+
+/// How many reps to add to every set, and why when that is more than usual. `light` says that no
+/// heavier weight is coming soon.
+fn more_reps(sets: &[DoneSet], range: RepRange, light: bool) -> (u16, Option<Room>) {
+    let fewest = sets.iter().map(|set| set.reps).min().unwrap_or(0);
+    let (more, room) = match left(sets) {
+        // People guess too low when many are left, so half as many again is safe.
+        Some(left) => (
+            left.saturating_sub(LEFT_WHEN_HARD).min(fewest / 2),
+            Room::Said(left),
+        ),
+        None if light && sets.len() > 1 && sets.iter().all(|set| set.reps == fewest) => {
+            (fewest.div_ceil(4), Room::Even)
+        }
+        None => return (range.step, None),
+    };
+    if more > range.step {
+        (more, Some(room))
+    } else {
+        (range.step, None)
+    }
+}
+
 /// `log` is oldest first; `sets` is how many are planned.
 pub fn next_target(log: &[Exposure], range: RepRange, sets: usize, weights: &Weights) -> Target {
     // Easier days say little about progress, but more than nothing.
@@ -215,6 +262,7 @@ pub fn next_target(log: &[Exposure], range: RepRange, sets: usize, weights: &Wei
     let Some((load, last)) = recent.next() else {
         return Target {
             change: Move::StartLight,
+            room: None,
             load: None,
             reps: Vec::new(),
             next: None,
@@ -230,6 +278,7 @@ pub fn next_target(log: &[Exposure], range: RepRange, sets: usize, weights: &Wei
         |done: &[DoneSet]| done.iter().filter(|set| set.reps < range.low).count() * 2 > done.len();
     let same = |change| Target {
         change,
+        room: None,
         load,
         reps: fill(last.iter().map(|set| set.reps.min(range.most)), sets),
         next,
@@ -253,6 +302,7 @@ pub fn next_target(log: &[Exposure], range: RepRange, sets: usize, weights: &Wei
         if again {
             return Target {
                 change: Move::Lighter { from },
+                room: None,
                 load: lighter,
                 reps: vec![best_at(log, lighter).clamp(range.low, range.most); sets],
                 next,
@@ -260,18 +310,23 @@ pub fn next_target(log: &[Exposure], range: RepRange, sets: usize, weights: &Wei
         }
         return same(Move::Repeat);
     }
-    // One set at the top is a good set, not a finished range.
-    let finished = last.len() >= sets.min(2) && fewest >= range.high;
+    // One set at the top is a good set, not a finished range. It is reason enough for more reps
+    // when there is no heavier weight to wait for.
+    let at_the_top = fewest >= range.high;
+    let finished = last.len() >= sets.min(2) && at_the_top;
+    let all_out = last.iter().all(|set| set.rpe_tenths == Some(ALL_OUT_RPE));
+    let nothing_heavier = next.is_none() && *weights != Weights::Stack;
     let mut most = range.most;
     if finished {
-        if last.iter().all(|set| set.rpe_tenths == Some(ALL_OUT_RPE)) {
-            return same(Move::Repeat);
-        }
         // Its next weight nobody lifted yet, or a little less help from a band.
         let unnamed = |load: &i32| *load < 0 || (*weights == Weights::Stack && next.is_none());
         if let Some(from) = load.filter(unnamed) {
+            if all_out {
+                return same(Move::Repeat);
+            }
             return Target {
                 change: Move::Heavier { from },
+                room: None,
                 load: None,
                 reps: vec![range.low; sets],
                 next,
@@ -285,8 +340,12 @@ pub fn next_target(log: &[Exposure], range: RepRange, sets: usize, weights: &Wei
             if expected < range.enough() {
                 most = range.far;
             } else if expected >= range.low || fewest >= range.most {
+                if all_out {
+                    return same(Move::Repeat);
+                }
                 return Target {
                     change: Move::Heavier { from },
+                    room: None,
                     load: Some(heavier),
                     reps: vec![expected.clamp(1, range.high); sets],
                     next,
@@ -295,19 +354,22 @@ pub fn next_target(log: &[Exposure], range: RepRange, sets: usize, weights: &Wei
         }
         if fewest >= most {
             return Target {
-                reps: fill(last.iter().map(|set| set.reps.min(most)), sets),
+                reps: fill(last.iter().map(|set| set.reps.min(range.far)), sets),
                 ..same(Move::Outgrown)
             };
         }
     }
-    let ceiling = if finished { most } else { range.high };
+    let ceiling = if finished || (at_the_top && nothing_heavier) {
+        most
+    } else {
+        range.high
+    };
+    let (more, room) = more_reps(&last, range, finished || nothing_heavier);
     Target {
         change: Move::MoreReps,
+        room,
         load,
-        reps: fill(
-            last.iter().map(|set| (set.reps + range.step).min(ceiling)),
-            sets,
-        ),
+        reps: fill(last.iter().map(|set| (set.reps + more).min(ceiling)), sets),
         next,
     }
 }
@@ -345,14 +407,20 @@ fn fill(reps: impl Iterator<Item = u16>, sets: usize) -> Vec<u16> {
 }
 
 /// Whether the last `sessions` brought nothing better than the ones before: no heavier load, and no
-/// more reps at the same one.
+/// more reps at the same one. Only as many sets count as all of them had, because a shorter
+/// workout is no worse result.
 pub fn stalled(log: &[Exposure], sessions: usize) -> bool {
-    let best: Vec<(i32, u16)> = log
+    let done: Vec<_> = log
         .iter()
         .filter(|exposure| !exposure.easier && !exposure.sets.is_empty())
-        .map(|exposure| {
-            let (load, sets) = working(exposure);
-            (load.unwrap_or(0), sets.iter().map(|set| set.reps).sum())
+        .map(working)
+        .collect();
+    let all_had = done.iter().map(|(_, sets)| sets.len()).min().unwrap_or(0);
+    let best: Vec<(i32, u16)> = done
+        .iter()
+        .map(|(load, sets)| {
+            let reps = sets.iter().take(all_had).map(|set| set.reps);
+            (load.unwrap_or(0), reps.sum())
         })
         .collect();
     let Some(split) = best.len().checked_sub(sessions).filter(|at| *at > 0) else {
@@ -424,7 +492,7 @@ mod tests {
         let bells = Weights::Exact(vec![350, 530]);
         let at = |reps: u16| next_target(&[day(0, Some(350), &[reps; 3])], one_side, 3, &bells);
         assert_eq!((at(15).change, at(15).load), (Move::MoreReps, Some(350)));
-        assert_eq!(at(15).reps, [16; 3]);
+        assert_eq!(at(15).reps, [19; 3]);
         assert_eq!(at(20).change, Move::Heavier { from: 350 });
         assert_eq!(at(20).reps, [3; 3]);
         // Far too heavy even then: something between them is missing.
@@ -467,7 +535,7 @@ mod tests {
         let bells = Weights::Exact(vec![350, 530]);
         let at = |reps: u16| next_target(&[day(0, Some(350), &[reps; 3])], GROWTH, 3, &bells);
         assert_eq!((at(12).change, at(12).load), (Move::MoreReps, Some(350)));
-        assert_eq!(at(12).reps, [13, 13, 13]);
+        assert_eq!(at(12).reps, [15, 15, 15]);
         assert_eq!(at(25).change, Move::Heavier { from: 350 });
         assert_eq!(at(25).load, Some(530));
     }
@@ -531,6 +599,49 @@ mod tests {
         );
     }
 
+    /// With a weight that is too light, one more rep a session would take months to get hard.
+    #[test]
+    fn light_sets_that_come_out_the_same_take_bigger_steps() {
+        let reps = |done: &[u16], have: &Weights| {
+            let target = next_target(&[day(0, Some(150), done)], GROWTH, 3, have);
+            (target.reps, target.room)
+        };
+        let only = Weights::Exact(vec![150]);
+        assert_eq!(reps(&[15; 3], &only), (vec![19; 3], Some(Room::Even)));
+        // They got hard: fewer from one set to the next.
+        assert_eq!(reps(&[24, 23, 21], &only), (vec![25, 24, 22], None));
+        // The next weight is near, so there is no hurry.
+        assert_eq!(reps(&[8; 3], &Weights::Step(50)), (vec![9; 3], None));
+        // One set says too little for a heavier weight, and enough for more reps.
+        assert_eq!(reps(&[12], &only).0, [13; 3]);
+        assert_eq!(reps(&[12], &Weights::Exact(vec![150, 175])).0, [12; 3]);
+    }
+
+    #[test]
+    fn what_the_owner_had_left_decides_the_step() {
+        let rated = |reps: u16, rpe: u8| {
+            let mut one = day(0, Some(950), &[reps; 3]);
+            for set in &mut one.sets {
+                set.rpe_tenths = Some(rpe);
+            }
+            let target = next_target(&[one], GROWTH, 3, &Weights::Step(50));
+            (target.reps[0], target.room)
+        };
+        assert_eq!(rated(8, 80), (9, None));
+        assert_eq!(rated(8, 50), (11, Some(Room::Said(5))));
+        assert_eq!(rated(8, 100), (9, None));
+        // Never more than half as many again, nor past the range.
+        assert_eq!(rated(6, 10).0, 9);
+        assert_eq!(rated(11, 50).0, 12);
+        // Without a heavier weight, going all-out is no reason to stand still.
+        let mut hard = day(0, Some(150), &[20; 3]);
+        for set in &mut hard.sets {
+            set.rpe_tenths = Some(100);
+        }
+        let target = next_target(&[hard], GROWTH, 3, &Weights::Exact(vec![150]));
+        assert_eq!((target.change, target.reps), (Move::MoreReps, vec![21; 3]));
+    }
+
     #[test]
     fn a_stall_needs_four_sessions_without_a_better_one() {
         let same = |n| day(n, Some(950), &[9, 8, 8]);
@@ -541,6 +652,11 @@ mod tests {
         assert!(!stalled(&log, 2 * STALL_SESSIONS));
         log.push(day(5, Some(950), &[9, 9, 8]));
         assert!(!stalled(&log, STALL_SESSIONS));
+
+        // Three sets, then more reps in two: that is no stall.
+        let mut shorter = vec![day(0, None, &[20, 19, 18])];
+        shorter.extend((1..=4).map(|n| day(n, None, &[20 + n as u16, 19])));
+        assert!(!stalled(&shorter, STALL_SESSIONS));
     }
 
     #[test]

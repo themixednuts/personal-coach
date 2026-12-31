@@ -5,29 +5,31 @@ use serde::{Deserialize, Serialize};
 
 use super::ability::{self, Said};
 use super::budget::PAIR_UP_TO_MINUTES;
-use super::gear::weights;
+use super::gear::{held, weights};
 use super::history::{Decision, HABIT_DAYS, History, Version};
-use super::progress::{Exposure, Move, RepRange, Target, Weights, next_target, reps_at, stalled};
+use super::progress::{
+    Exposure, Move, RepRange, Room, Target, Weights, next_target, reps_at, stalled,
+};
 use super::{MovementPattern, PlannedExercise, Prescription, SessionContext};
 use crate::exercises::{Exercise, ExerciseEquipment};
 use crate::plan::{AbilityMove, Measure, PlanGoal, Units};
 
 /// Easier to harder versions of a movement, for when there is no weight to add.
 const LADDERS: &[&[&str]] = &[
-    &[
-        "incline-push-up",
-        "pushups",
-        "decline-push-up",
-        "single-arm-push-up",
-    ],
+    // One arm is no next step: it takes far more than a lot of push-ups with both.
+    &["incline-push-up", "pushups", "decline-push-up"],
     &["band-assisted-pull-up", "pullups", "weighted-pull-ups"],
     &[
         "bodyweight-squat",
         "goblet-squat",
+        TWO_BELL_SQUAT,
         "kettlebell-pistol-squat",
     ],
     &["butt-lift-bridge", "single-leg-glute-bridge"],
 ];
+/// Harder than a goblet squat only when the pair weighs more than its one kettlebell.
+pub(super) const TWO_BELL_SQUAT: &str = "front-squats-with-two-kettlebells";
+
 /// Reps of only the lowering part, and how many of them in every set mean it's time to try a
 /// whole pull-up. Coaching practice: no trial was found.
 const LOWERING: RepRange = RepRange {
@@ -158,9 +160,14 @@ fn list(amounts: impl IntoIterator<Item = u16>) -> String {
 /// `progress`.
 const FAR_REPS: u16 = 25;
 
-/// Reps worth doing at a weight before only something harder helps. Past 15 on each side, or 12
-/// slow ones (10 on each side), a set takes too long, and so do pull-ups past 15. Coaching practice
-/// inside the 5 to 30 of `progress`. A target beyond that is worth doing as well.
+/// Reps on each side in sessions up to so many minutes. More would push another movement out, and
+/// in the shortest ones longer slow sets would too.
+const SIDE_REPS: [(u16, u16); 2] = [(SHORTEST, 15), (PAIR_UP_TO_MINUTES, 20)];
+const SHORTEST: u16 = 20;
+
+/// Reps worth doing at a weight before only something harder helps, up to the 30 of `progress`.
+/// Less for strength, for pull-ups, for slow ones, which take longer, and on each side when time
+/// is short: all coaching practice. A target beyond that is worth doing as well.
 fn range(planned: &PlannedExercise, exercise: &Exercise, context: &SessionContext) -> RepRange {
     let wanted = match context.target(&exercise.id).and_then(|one| one.measure) {
         Some(Measure::Reps { reps }) => reps,
@@ -171,35 +178,43 @@ fn range(planned: &PlannedExercise, exercise: &Exercise, context: &SessionContex
         Prescription::Reps { low, high } => {
             if planned.version == Version::Slow {
                 let high = u16::from(high).min(if planned.per_side { 10 } else { 12 });
+                let tight = context.usual_minutes.is_some_and(|all| all <= SHORTEST);
+                let on_a_bar = exercise.equipment.contains(&ExerciseEquipment::PullUpBar);
+                let (most, far) = if tight || on_a_bar {
+                    (high, high)
+                } else if planned.per_side {
+                    (15, 15)
+                } else {
+                    (20, 30)
+                };
                 return RepRange {
                     low: high.min(low.into()),
                     high,
-                    most: high,
-                    far: high,
+                    most,
+                    far,
                     step: 1,
                 };
             }
+            let short = |all: u16| SIDE_REPS.into_iter().find(|(minutes, _)| all <= *minutes);
+            let no_time = (context.usual_minutes)
+                .and_then(short)
+                .filter(|_| planned.per_side)
+                .map(|(_, reps)| reps);
             let has = |item| exercise.equipment.contains(&item);
             let most = if has(ExerciseEquipment::Bands) {
                 // Then a stronger band.
                 high.into()
-            } else if context.goal == PlanGoal::Strength
-                || planned.per_side
-                || has(ExerciseEquipment::PullUpBar)
-            {
+            } else if context.goal == PlanGoal::Strength || has(ExerciseEquipment::PullUpBar) {
                 15
             } else {
-                30
+                no_time.unwrap_or(30)
             };
             let most = most.max(high.into()).max(wanted);
-            // Longer sets on each side would push another movement out of a short session.
-            let no_time = planned.per_side
-                && (context.usual_minutes).is_some_and(|all| all <= PAIR_UP_TO_MINUTES);
             RepRange {
                 low: low.into(),
                 high: high.into(),
                 most,
-                far: if no_time
+                far: if no_time.is_some()
                     || has(ExerciseEquipment::PullUpBar)
                     || has(ExerciseEquipment::Bands)
                 {
@@ -339,6 +354,18 @@ pub(super) fn is_ballistic(exercise: &Exercise) -> bool {
     super::name_has_word(&crate::exercises::fold(&exercise.name), &FAST)
 }
 
+/// Whether whole pull-ups are so few that lowering gives more work.
+pub(super) fn few_pull_ups(exercise: &Exercise, history: &History) -> bool {
+    ability::movement(&exercise.id) == Some(AbilityMove::PullUps)
+        && history.of(&exercise.id).last().is_some_and(|last| {
+            let most = last.sets.iter().map(|set| set.reps).max().unwrap_or(0);
+            last.version == Version::Full
+                && most <= ability::PULL_UPS_LOWERED
+                // A band's help or a vest is another thing.
+                && last.sets.iter().all(|set| set.load.unwrap_or(0) == 0)
+        })
+}
+
 /// Whether the last session had reps to spare, so that slow ones can be fewer and still a full
 /// set.
 pub(super) fn can_go_slower(
@@ -459,18 +486,18 @@ pub fn again(
     history: &History,
 ) {
     planned.aim = None;
-    aim(planned, exercise, context, history, false);
+    aim(planned, exercise, context, history, None);
 }
 
-/// Fills in today's target and why. `slow` asks for the slower version.
+/// Fills in today's target and why. `version` asks for another way to do it than last time.
 pub(super) fn aim(
     planned: &mut PlannedExercise,
     exercise: &Exercise,
     context: &SessionContext,
     history: &History,
-    slow: bool,
+    version: Option<Version>,
 ) -> Option<Change> {
-    let change = aim_from_log(planned, exercise, context, history, slow);
+    let change = aim_from_log(planned, exercise, context, history, version);
     planned.start_lb = if planned.aim.is_none() && super::takes_weight(exercise) {
         lightest(exercise, context, history).map(|load| f64::from(load) / 10.0)
     } else {
@@ -492,7 +519,7 @@ fn aim_from_log(
     exercise: &Exercise,
     context: &SessionContext,
     history: &History,
-    slow: bool,
+    version: Option<Version>,
 ) -> Option<Change> {
     let units = context.units;
     let log = history.here(exercise, context.place.as_deref());
@@ -619,7 +646,12 @@ fn aim_from_log(
         return None;
     }
 
-    if last.version == Version::Full && slow {
+    if version == Some(Version::Lowering) {
+        only_lower(planned);
+        planned.basis = format!("{before} {}", planned.basis);
+        return None;
+    }
+    if last.version == Version::Full && version == Some(Version::Slow) {
         planned.version = Version::Slow;
         set_aim(planned, last_load, vec![(fewest / 2).max(usual.low); sets]);
         planned.basis =
@@ -651,6 +683,7 @@ fn aim_from_log(
             change: Move::Heavier {
                 from: last_load.unwrap_or(0),
             },
+            room: None,
             load: Some(heavier),
             reps: vec![good_ones; sets],
             next: None,
@@ -684,7 +717,9 @@ fn aim_from_log(
         let from_text = load_text(from, units);
         let text = match target.load {
             Some(to) if from == 0 => {
-                format!("{}: add {}. {why}", exercise.name, load_text(to, units))
+                let how = held(exercise).map_or_else(String::new, |how| format!(", held {how}"));
+                let to = load_text(to, units);
+                format!("{}: add {to}{how}. {why}", exercise.name)
             }
             Some(0) => format!("{}: without the added weight. {why}", exercise.name),
             Some(to) => {
@@ -724,6 +759,7 @@ fn aim_from_log(
         planned.version = Version::Full;
     }
     let beyond = target.reps.iter().any(|reps| *reps > usual.high);
+    let more = |reps: &[u16]| reps.first().map_or(0, |to| to.saturating_sub(fewest));
     let next = match target.change {
         Move::Heavier { .. } if try_out.is_some() => format!(
             "That's strong enough to try more weight: {good_ones} good ones a set, or more if you can."
@@ -755,6 +791,15 @@ fn aim_from_log(
             None => "Nothing heavier is known here, so keep every rep clean.".to_owned(),
         },
         Move::MoreReps if hold => "Hold a little longer.".to_owned(),
+        Move::MoreReps if target.room.is_some() && more(&target.reps) > 1 => {
+            let more = more(&target.reps);
+            match target.room {
+                Some(Room::Said(left)) => {
+                    format!("You had about {left} left, so do {more} more.")
+                }
+                _ => format!("All sets the same, so there was more in you: {more} more."),
+            }
+        }
         Move::MoreReps if most <= 1 && ability::movement(&exercise.id).is_some() => {
             "If whole ones are a fight, choose \"Only lower\" for a few weeks.".to_owned()
         }
@@ -787,5 +832,16 @@ fn aim_from_log(
         aim.step = step;
     }
     planned.basis = format!("{before} {}", stays.unwrap_or(next));
+    if let Some(how) = held(exercise).filter(|_| target.load.is_some_and(|load| load > 0)) {
+        planned.basis = format!("{} Hold the weight {how}.", planned.basis);
+    }
+    // Light sets only work when they get hard.
+    let light = beyond || planned.version == Version::Slow || super::is_unloaded(exercise);
+    if light && !hold && planned.lighter_load_note.is_none() {
+        planned.basis = format!(
+            "{} Go past the number until 1 or 2 are left.",
+            planned.basis
+        );
+    }
     change
 }

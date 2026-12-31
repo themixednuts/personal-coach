@@ -89,6 +89,43 @@ fn takes_a_vest(exercise: &Exercise) -> bool {
     own_weight && pattern.is_primary() && pattern != MovementPattern::Hinge
 }
 
+/// Where a kettlebell or a dumbbell goes that makes a move harder which takes none by itself.
+pub(super) fn held(exercise: &Exercise) -> Option<&'static str> {
+    const ON_THE_HIPS: [&str; 2] = ["butt-lift-bridge", "single-leg-glute-bridge"];
+    if !is_unloaded(exercise) {
+        None
+    } else if classify_pattern(exercise) == MovementPattern::Lunge {
+        Some("in your hands")
+    } else {
+        ON_THE_HIPS
+            .contains(&exercise.id.as_str())
+            .then_some("on your hips")
+    }
+}
+
+/// What can be held for such a move, both of a pair together too. Only weights somebody named.
+fn to_hold(sizes: &GearSizes) -> Vec<i32> {
+    let pieces = sizes.kettlebells.iter().chain(&sizes.dumbbells);
+    let loads = pieces.flat_map(|piece| {
+        let one = tenths(piece.weight, piece.unit);
+        let pair = piece.count.is_some_and(|count| count >= 2);
+        [Some(one), pair.then_some(2 * one)].into_iter().flatten()
+    });
+    sorted(loads.collect())
+}
+
+/// What the two heaviest equal kettlebells weigh together. 0 without a pair.
+pub(super) fn heaviest_pair(sizes: &GearSizes) -> i32 {
+    let pairs = sizes
+        .kettlebells
+        .iter()
+        .filter(|bell| bell.count.is_some_and(|n| n >= 2));
+    pairs
+        .map(|bell| 2 * tenths(bell.weight, bell.unit))
+        .max()
+        .unwrap_or(0)
+}
+
 fn sorted(mut loads: Vec<i32>) -> Vec<i32> {
     loads.sort_unstable();
     loads.dedup();
@@ -257,6 +294,8 @@ pub(super) fn weights(exercise: &Exercise, context: &SessionContext, history: &H
             vest if vest.is_empty() => Weights::None,
             vest => Weights::Added(vest),
         }
+    } else if held(exercise).is_some() && !to_hold(sizes).is_empty() {
+        Weights::Added(to_hold(sizes))
     } else if is_unloaded(exercise) || needs(Eq::PullUpBar) {
         Weights::None
     } else {

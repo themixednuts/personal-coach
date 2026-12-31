@@ -1034,7 +1034,7 @@ impl SessionContext {
     /// Plans one with a target from what was logged of it.
     pub fn plan_from(&self, exercise: &Exercise, sets: u8, history: &History) -> PlannedExercise {
         let mut planned = self.plan_with_sets(exercise, sets);
-        aim::aim(&mut planned, exercise, self, history, false);
+        aim::aim(&mut planned, exercise, self, history, None);
         planned
     }
 
