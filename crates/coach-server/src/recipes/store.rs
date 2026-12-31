@@ -34,6 +34,7 @@ use crate::storage::{
 use crate::sync::touch;
 
 use super::Step;
+use super::nutrition::Estimate;
 
 // ---- Shared view models ----
 
@@ -177,6 +178,8 @@ pub struct RecipeRecord {
     /// USDA-computed nutrition, the effective basis and per-serving values
     /// (`coach_core::recipe_nutrition::view`).
     pub nutrition: NutritionView,
+    /// About what a portion brings, when the above doesn't say.
+    pub estimate: Option<Estimate>,
     pub content_fingerprint: String,
     pub sources: Vec<RecipeSourceView>,
     pub variations: Vec<VariationSummary>,
@@ -1572,6 +1575,11 @@ pub fn hydrate_recipe(
         .as_ref()
         .and_then(PageNutrition::from_declared);
     let (_, nutrition) = super::nutrition::for_recipe(tx, s, &row)?;
+    let known = nutrition.per_serving.as_ref();
+    let estimate = match known.and_then(|known| known.protein_g) {
+        Some(_) => None,
+        None => super::nutrition::estimate(tx, s, &row)?,
+    };
 
     Ok(Some(RecipeRecord {
         image_url: row.image_path.as_ref().map(|_| image_url(&row.id)),
@@ -1607,6 +1615,7 @@ pub fn hydrate_recipe(
         nutrition_from_page,
         declared_nutrition: row.declared_nutrition,
         nutrition,
+        estimate,
         content_fingerprint: row.content_fingerprint,
         sources: source_views(sources),
         variations,

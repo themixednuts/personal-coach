@@ -4,7 +4,7 @@ use jiff::civil::DateTime;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{goals::Goal, recipe_identity::fold_text};
+use crate::{goals::Goal, recipe_identity::fold_text, units::Quantity};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +38,24 @@ pub struct FoodEntry {
     pub protein_g: Option<u16>,
     pub carbs_g: Option<u16>,
     pub fat_g: Option<u16>,
+    /// The dish it was taken from, where nobody says how many that feeds.
+    #[serde(default)]
+    pub of_dish: Option<OfDish>,
+}
+
+/// All of a dish, and how much of that was eaten. Until the owner says, the entry has no numbers.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OfDish {
+    pub calories: Option<u32>,
+    pub protein_g: Option<u32>,
+    pub carbs_g: Option<u32>,
+    pub fat_g: Option<u32>,
+    /// 0.5 is half of it.
+    pub share: Option<Quantity>,
+    /// What they said the last times, to offer first.
+    #[serde(default)]
+    pub usual: Option<Quantity>,
 }
 
 /// What a removal took out of the diary; sent back unchanged, it puts the entry where it was.
@@ -53,7 +71,16 @@ pub struct RemovedFood {
     pub zone: Option<String>,
 }
 
+/// How far off an estimate may be, either way: nine in ten of the USDA recipes that state their
+/// own calories are within this of what is worked out for them.
+pub const ESTIMATE_OFF: f64 = 0.35;
+
 impl FoodEntry {
+    /// Its numbers are somebody's guess or worked out, not from a label or a database.
+    pub fn is_estimate(&self) -> bool {
+        self.source == FoodSource::Estimate
+    }
+
     pub fn checked(self) -> Result<Self, &'static str> {
         Ok(Self {
             name: required_text(
@@ -91,6 +118,7 @@ impl FoodInput {
                 &self.fat_g,
                 "Enter whole grams of fat, or leave them blank.",
             )?,
+            of_dish: None,
         })
     }
 }
@@ -212,8 +240,26 @@ pub struct Nutrient {
     pub unit: &'static str,
     pub target: Option<u32>,
     pub known: Option<u64>,
+    /// How much of `known` is only estimated. With any, `known` and `remaining` are "about".
+    pub estimated: u64,
     pub missing: usize,
     pub remaining: Option<u64>,
+}
+
+impl Nutrient {
+    /// How far off `known` may be, either way.
+    pub fn off(&self) -> u64 {
+        (self.estimated as f64 * ESTIMATE_OFF).round() as u64
+    }
+
+    /// The most and the least that may be left, when some of what was eaten is an estimate.
+    pub fn may_be_left(&self) -> Option<(u64, u64)> {
+        let (target, known) = (u64::from(self.target?), self.known?);
+        self.remaining?;
+        let off = self.off();
+        let left = |eaten: u64| target.saturating_sub(eaten);
+        Some((left(known + off), left(known.saturating_sub(off))))
+    }
 }
 
 pub fn totals(entries: &[FoodEntry], goal: &Goal) -> [Nutrient; 4] {
@@ -222,25 +268,25 @@ pub fn totals(entries: &[FoodEntry], goal: &Goal) -> [Nutrient; 4] {
             "Calories",
             "kcal",
             goal.calories.map(u32::from),
-            entries.iter().map(|entry| entry.calories),
+            entries.iter().map(|e| (e.calories, e.is_estimate())),
         ),
         summarize(
             "Protein",
             "g",
             goal.protein_g.map(u32::from),
-            entries.iter().map(|entry| entry.protein_g),
+            entries.iter().map(|e| (e.protein_g, e.is_estimate())),
         ),
         summarize(
             "Carbohydrates",
             "g",
             goal.carbs_g().and_then(|value| u32::try_from(value).ok()),
-            entries.iter().map(|entry| entry.carbs_g),
+            entries.iter().map(|e| (e.carbs_g, e.is_estimate())),
         ),
         summarize(
             "Fat",
             "g",
             goal.fat_g.map(u32::from),
-            entries.iter().map(|entry| entry.fat_g),
+            entries.iter().map(|e| (e.fat_g, e.is_estimate())),
         ),
     ]
 }
@@ -249,13 +295,20 @@ fn summarize(
     label: &'static str,
     unit: &'static str,
     target: Option<u32>,
-    values: impl Iterator<Item = Option<u16>>,
+    values: impl Iterator<Item = (Option<u16>, bool)>,
 ) -> Nutrient {
-    let (known, reported, missing) =
-        values.fold((0, 0, 0), |(sum, reported, missing), value| match value {
-            Some(value) => (sum + u64::from(value), reported + 1, missing),
-            None => (sum, reported, missing + 1),
-        });
+    let (mut known, mut estimated, mut reported, mut missing) = (0, 0, 0, 0);
+    for (value, is_estimate) in values {
+        let Some(value) = value.map(u64::from) else {
+            missing += 1;
+            continue;
+        };
+        reported += 1;
+        known += value;
+        if is_estimate {
+            estimated += value;
+        }
+    }
     let remaining = target
         .filter(|_| missing == 0)
         .map(|target| u64::from(target).saturating_sub(known));
@@ -264,6 +317,7 @@ fn summarize(
         unit,
         target,
         known: (reported > 0 || missing == 0).then_some(known),
+        estimated,
         missing,
         remaining,
     }
@@ -284,6 +338,7 @@ mod tests {
             protein_g: None,
             carbs_g: None,
             fat_g: None,
+            of_dish: None,
         }
     }
 
@@ -384,17 +439,34 @@ mod tests {
 
     #[test]
     fn missing_nutrients_never_count_as_zero_or_report_a_remaining_target() {
-        let partial = summarize("Protein", "g", Some(140), [Some(17), None].into_iter());
+        let partial = summarize(
+            "Protein",
+            "g",
+            Some(140),
+            [(Some(17), false), (None, true)].into_iter(),
+        );
         assert_eq!(partial.known, Some(17));
         assert_eq!(partial.missing, 1);
         assert_eq!(partial.remaining, None);
 
-        let unknown = summarize("Fat", "g", Some(60), [None].into_iter());
+        let unknown = summarize("Fat", "g", Some(60), [(None, false)].into_iter());
         assert_eq!(unknown.known, None);
         assert_eq!(unknown.remaining, None);
 
-        let zero = summarize("Fat", "g", Some(60), [Some(0)].into_iter());
+        let zero = summarize("Fat", "g", Some(60), [(Some(0), true)].into_iter());
         assert_eq!(zero.known, Some(0));
-        assert_eq!(zero.remaining, Some(60));
+        assert_eq!((zero.remaining, zero.estimated), (Some(60), 0));
+    }
+
+    #[test]
+    fn an_estimate_makes_the_total_and_what_is_left_about() {
+        let day = [(Some(400), false), (Some(600), true)];
+        let day = summarize("Calories", "kcal", Some(2000), day.into_iter());
+        assert_eq!((day.known, day.estimated), (Some(1000), 600));
+        assert_eq!(day.remaining, Some(1000));
+        assert_eq!(day.may_be_left(), Some((790, 1210)));
+        let measured = [(Some(1000), false)].into_iter();
+        let measured = summarize("Calories", "kcal", Some(2000), measured);
+        assert_eq!(measured.may_be_left(), Some((1000, 1000)));
     }
 }

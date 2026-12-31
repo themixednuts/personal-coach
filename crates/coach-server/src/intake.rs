@@ -58,6 +58,7 @@ fn logged_days(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Vec<LoggedDay>> 
         day,
         entries: 0,
         kcal: 0,
+        estimated: 0,
         unknown: 0,
         whole: None,
     };
@@ -68,7 +69,12 @@ fn logged_days(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Vec<LoggedDay>> 
         let logged = days.entry(day).or_insert_with(|| empty(day));
         logged.entries += 1;
         match entry.payload.calories {
-            Some(kcal) => logged.kcal += u32::from(kcal),
+            Some(kcal) => {
+                logged.kcal += u32::from(kcal);
+                if entry.payload.is_estimate() {
+                    logged.estimated += u32::from(kcal);
+                }
+            }
             None => logged.unknown += 1,
         }
     }
@@ -117,6 +123,8 @@ struct Day {
     entries: usize,
     /// Of the entries that say.
     kcal: u32,
+    /// Some of those are only estimated.
+    about: bool,
     state: DayState,
     /// The owner's answer, when there is one.
     whole: Option<bool>,
@@ -148,6 +156,7 @@ fn view(tx: &Tx<'_>, s: Schema) -> DbResult<IntakeView> {
             day: day.day,
             entries: day.entries,
             kcal: day.kcal,
+            about: day.estimated > 0,
             state,
             whole: day.whole,
         })
@@ -249,6 +258,7 @@ mod tests {
             protein_g: None,
             carbs_g: None,
             fat_g: None,
+            of_dish: None,
         };
         db.log_food("coffee-1".into(), yesterday.clone(), coffee)
             .await

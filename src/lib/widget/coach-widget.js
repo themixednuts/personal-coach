@@ -191,7 +191,7 @@ function workoutWords({ workout }) {
 }
 
 /** An amount eaten and its range, as far as Coach knows them. */
-function amountWords(name, logged, amount) {
+function amountWords(name, logged, amount, about) {
 	if (!amount) return null;
 	const { eaten, unit, unknown, range } = amount;
 	const goal = !range
@@ -202,14 +202,14 @@ function amountWords(name, logged, amount) {
 	if (!logged && !goal) return null;
 	if (!logged)
 		return { name, range, value: 'Nothing logged', of: `of ${goal}`, brief: `0 of ${goal}`, eaten };
-	const value = `${unknown ? 'at least ' : ''}${thousands(eaten)}`;
+	const value = `${unknown ? 'at least ' : ''}${about ? 'about ' : ''}${thousands(eaten)}`;
 	return {
 		name,
 		range,
 		value: goal ? value : `${value} ${unit}`,
 		of: goal ? `of ${goal}` : 'so far',
 		brief: goal ? `${value} of ${goal}` : `${value} ${unit}`,
-		short: `${thousands(eaten)}${unknown ? '+' : ''} ${unit}`,
+		short: `${about ? '~' : ''}${thousands(eaten)}${unknown ? '+' : ''} ${unit}`,
 		eaten
 	};
 }
@@ -219,10 +219,13 @@ const ofToday = ({ day }) => daysAway(dayOf(day)) === 0;
 
 function foodWords(answer) {
 	if (!answer.food || !ofToday(answer)) return [];
-	const { logged, protein, energy } = answer.food;
-	return [amountWords('Protein', logged, protein), amountWords('Energy', logged, energy)].filter(
-		Boolean
-	);
+	const { logged, protein, energy, estimated } = answer.food;
+	const words = (name, amount, estimate) =>
+		amountWords(name, logged, amount) ?? amountWords(name, logged, estimate, true);
+	return [
+		words('Protein', protein, estimated?.protein),
+		words('Energy', energy, estimated?.energy)
+	].filter(Boolean);
 }
 
 /** What is still to do today, without what is over since Coach answered. */

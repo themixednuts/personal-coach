@@ -12,7 +12,7 @@
         "Chicken and rice skillet",
         "Pollo guisado with habichuelas and rice"
       ],
-      "food": "yellowonion",
+      "food": "onion",
       "freeze": false,
       "listed": false,
       "name": "Yellow onion",
@@ -117,7 +117,7 @@
       "dishes": [
         "Chickpea shakshuka with eggs"
       ],
-      "food": "tomato",
+      "food": "crushedtomato",
       "freeze": false,
       "listed": false,
       "name": "Crushed tomatoes",
@@ -147,7 +147,7 @@
         "Chicken and rice skillet",
         "Pollo guisado with habichuelas and rice"
       ],
-      "food": "longgrainwhiterice",
+      "food": "rice",
       "freeze": false,
       "listed": false,
       "name": "Long-grain white rice",
@@ -191,7 +191,7 @@
       "dishes": [
         "Pollo guisado with habichuelas and rice"
       ],
-      "food": "redkidneybean",
+      "food": "kidneybean",
       "freeze": false,
       "listed": false,
       "name": "Red kidney beans, drained",
@@ -251,7 +251,7 @@
         "Chicken and rice skillet",
         "Pollo guisado with habichuelas and rice"
       ],
-      "food": "neutraloil",
+      "food": "vegetableoil",
       "freeze": false,
       "listed": false,
       "name": "Neutral oil",
@@ -266,7 +266,7 @@
       "dishes": [
         "Chickpea shakshuka with eggs"
       ],
-      "food": "groundcumin",
+      "food": "cumin",
       "freeze": false,
       "listed": false,
       "name": "Ground cumin",
@@ -356,7 +356,7 @@
       "dishes": [
         "Chickpea shakshuka with eggs"
       ],
-      "food": "feta",
+      "food": "fetacheese",
       "freeze": false,
       "listed": false,
       "name": "Feta",

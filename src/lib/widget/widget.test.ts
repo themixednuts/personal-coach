@@ -8,6 +8,7 @@ import left from '../../../crates/coach-server/tests/fixtures/contracts/glance-l
 import paused from '../../../crates/coach-server/tests/fixtures/contracts/glance-paused.json';
 import next from '../../../crates/coach-server/tests/fixtures/contracts/glance.json';
 import { scriptFile } from '#lib/server/widget.js';
+import installed from './installed.js?raw';
 import { Phone, type Answer } from './scriptable.js';
 
 const key = 'pretend-widget-key';
@@ -99,8 +100,8 @@ describe('what it shows', () => {
 
 	it('protein and energy stand against their ranges, and say when something is missing', async () => {
 		const large = await says(next, 'large');
-		expect(large).toContain('Protein | at least 42 | of 140–185 g');
-		expect(large).toContain('Energy | 820 | of 1,750–2,650 kcal');
+		expect(large).toContain('Protein | at least about 42 | of 140–185 g');
+		expect(large).toContain('Energy | about 820 | of 1,750–2,650 kcal');
 		const nothing = { ...next, food: { ...next.food, logged: 0 } };
 		expect(await says(nothing, 'large')).toContain('Protein | Nothing logged | of 140–185 g');
 		const unset = { eaten: 0, unit: 'g', unknown: 0, range: null };
@@ -111,6 +112,26 @@ describe('what it shows', () => {
 		const target = { ...next, food: { logged: 1, protein: own, energy: null } };
 		expect(await says(target, 'small')).toContain('Protein | 90 of 120 g');
 		expect(await says(target, 'large')).not.toContain('Energy');
+	});
+
+	it('says about in every size when some of it is only an estimate', async () => {
+		const amount = (eaten: number, unit: string, unknown = 0) => ({
+			eaten,
+			unit,
+			unknown,
+			range: { low: 2000, high: 2000 }
+		});
+		const day = { ...next, workout: null, ahead: [] };
+		const estimated = { protein: amount(42, 'g'), energy: amount(1316, 'kcal') };
+		const food = { logged: 2, protein: null, energy: null, estimated };
+		for (const family of [...families, ...accessories]) {
+			const said = await says({ ...day, food }, family);
+			expect(said, family).toMatch(/(about |~)42\b/);
+			expect(said, family).not.toMatch(/(?<!about |~)(\b42|1,316)\b/);
+		}
+		expect(await says({ ...day, food }, 'large')).toContain('Energy | about 1,316 | of 2,000 kcal');
+		const gaps = { ...food, estimated: { ...estimated, protein: amount(42, 'g', 1) } };
+		expect(await says({ ...day, food: gaps }, 'large')).toContain('at least about 42');
 	});
 
 	it('makes nothing up when there is nothing', async () => {
@@ -153,7 +174,7 @@ describe('while Coach is away', () => {
 		await iphone.run('large', asked);
 		iphone.answer = () => 'unreachable';
 		const evening = (await iphone.run('large', '2031-03-13T18:00:00-05:00')).text.join(' | ');
-		expect(evening).toContain('at least 42');
+		expect(evening).toContain('at least about 42');
 		expect(evening).toContain(`as of ${local(next.at)}`);
 		const tomorrow = (await iphone.run('large', '2031-03-14T14:00:00-05:00')).text.join(' | ');
 		expect(tomorrow).toContain('Next workout | Full body | Today');
@@ -184,6 +205,49 @@ describe('while Coach is away', () => {
 
 	it('asks for a new script when the answer is from a newer Coach', async () => {
 		expect(await says({ ...next, version: 2 }, 'small')).toContain('Coach was updated');
+	});
+});
+
+/**
+ * An installed script stays on the phone until its owner sends it again. `installed.js` is the first
+ * one that was handed out, as it was.
+ */
+describe('a script that was installed before estimates', () => {
+	const older = installed.replace('__ADDRESS__', origin).replace('__KEY__', key);
+	const reads = async (body: unknown, family: string) => {
+		const { text } = await new Phone(older, () => answers(body)).run(family, asked);
+		return text.join(' | ');
+	};
+	const amount = (eaten: number, unit: string, unknown = 0) => ({
+		eaten,
+		unit,
+		unknown,
+		range: { low: 2000, high: 2000 }
+	});
+
+	it('still draws every answer in every size', async () => {
+		for (const body of [next, going, paused, left, empty])
+			for (const family of [...families, ...accessories]) {
+				const said = await reads(body, family);
+				expect(said, family).toContain(`as of ${local(body.at)}`);
+				expect(said, family).not.toMatch(/updated|undefined|null|NaN/);
+			}
+	});
+
+	it('shows less on a day with estimates, and never one as if it were measured', async () => {
+		const estimated = { protein: amount(42, 'g'), energy: amount(1316, 'kcal', 1) };
+		const day = { ...next, workout: null, ahead: [] };
+		for (const family of [...families, ...accessories]) {
+			const all = { logged: 2, protein: null, energy: null, estimated };
+			const none = await reads({ ...day, food: all }, family);
+			expect(none, family).toContain(`as of ${local(next.at)}`);
+			expect(none, family).not.toMatch(/42|1,?316|updated|undefined|null|NaN/);
+			// Protein from labels and only the calories estimated: the measured one stays.
+			const some = { ...all, protein: amount(77, 'g'), estimated: { ...estimated, protein: null } };
+			const said = await reads({ ...day, food: some }, family);
+			if (family !== 'accessoryInline') expect(said, family).toContain('77');
+			expect(said, family).not.toMatch(/1,?316/);
+		}
 	});
 });
 

@@ -3,11 +3,25 @@ import { Effect, Schema } from 'effect';
 import { invokeAction, owner } from '#lib/actions/handlers.server.js';
 import { isGone } from '#lib/kitchen/shelf.js';
 import { CookTimer } from '#lib/server/contracts/recipes.js';
-import { abandonCook, moveCook, readCook, readCookRecipe, type Cook } from '#lib/server/cooking.js';
+import {
+	abandonCook,
+	correctCook,
+	moveCook,
+	readCook,
+	readCookRecipe,
+	type Cook
+} from '#lib/server/cooking.js';
 import { CoachValidationError, whenAvailable } from '#lib/server/effect/errors.js';
 import { decodeRequest, requestIdOf, textField } from '#lib/server/effect/form.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
-import { listRanOut, placeOf, sayServings, typedNumber } from '#lib/server/kitchen-forms.js';
+import {
+	howMuch,
+	HowMuchForm,
+	listRanOut,
+	placeOf,
+	sayServings,
+	typedNumber
+} from '#lib/server/kitchen-forms.js';
 import { listEveryItem } from '#lib/server/pantry.js';
 import { readShopping } from '#lib/server/shopping.js';
 import type { Actions, PageServerLoad } from './$types.js';
@@ -79,7 +93,10 @@ const servingsMessage = 'Servings eaten must be between 0.05 and 50.';
 
 /** The cook complete sheet: servings eaten ("1,5" reads as 1.5) and whether to deduct the pantry. */
 const CompleteForm = Schema.Struct({
-	servingsEaten: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed('1'))),
+	/** Left out for a dish nobody says the servings of: then it is `HowMuchForm`'s. */
+	servingsEaten: Schema.optionalKey(Schema.String),
+	feeds: textField,
+	...HowMuchForm.fields,
 	requestId: textField,
 	deductPantry: Schema.optionalKey(Schema.String),
 	step: textField,
@@ -100,6 +117,32 @@ const servings = (raw: string) => {
 				})
 			);
 };
+
+/** How many portions it made. Left empty, nobody said. */
+const feedsMessage = 'Enter how many portions it made, or leave it empty.';
+const portions = (raw: string) => {
+	const value = typedNumber(raw.trim());
+	return value === null || (value && value >= 0.05 && value <= 100)
+		? Effect.succeed(value ? { feeds: value } : {})
+		: Effect.fail(
+				new CoachValidationError({ message: feedsMessage, fields: { feeds: feedsMessage } })
+			);
+};
+
+const AteForm = Schema.Struct({
+	cook: textField,
+	servingsEaten: Schema.optionalKey(Schema.String),
+	feeds: textField,
+	...HowMuchForm.fields
+});
+
+/** What was eaten: servings, or how much of all of it. */
+const eatenOf = (form: typeof AteForm.Type | typeof CompleteForm.Type) =>
+	Effect.gen(function* () {
+		if (form.servingsEaten === undefined) return yield* howMuch(form);
+		const servingsEaten = yield* servings(form.servingsEaten);
+		return { servingsEaten, ...(yield* portions(form.feeds)) };
+	});
 
 /** One change to where the cook is: `progress.svelte.ts` sends them. */
 const ProgressForm = Schema.Struct({
@@ -153,14 +196,13 @@ export const actions: Actions = {
 			{ redirectTo: () => `/food/recipes/${encodeURIComponent(event.params.id)}/cook?step=0` }
 		),
 
-	/** How many it feeds, asked before the first step and, if it is still open, when it is done. */
+	/** How many it feeds, asked before the first step. */
 	serves: (event) => {
 		const { searchParams } = event.url;
 		const step = /^\d{1,4}$/.exec(searchParams.get('step') ?? '')?.[0] ?? '0';
-		const sheet = searchParams.has('cooked') ? '#cook-done' : '';
 		return sayServings(
 			event,
-			() => `/food/recipes/${encodeURIComponent(event.params.id)}/cook?step=${step}${sheet}`
+			() => `/food/recipes/${encodeURIComponent(event.params.id)}/cook?step=${step}`
 		);
 	},
 
@@ -178,18 +220,20 @@ export const actions: Actions = {
 		const { params } = event;
 		if (!valid(params.id)) error(404, 'Recipe not found.');
 		let step = '';
+		let answered: { share: string; had: string; of: string } | null = null;
 		return runAction(
 			event,
 			Effect.gen(function* () {
 				const form = yield* decodeRequest(CompleteForm)(event.request);
 				step = form.step;
-				const servingsEaten = yield* servings(form.servingsEaten);
+				answered = { share: form.share, had: form.had, of: form.of };
+				const eaten = yield* eatenOf(form);
 				// The complete sheet is where the owner confirms (servings, pantry): a confirm-tier action.
 				const result = yield* invokeAction(
 					'complete_recipe_cook',
 					{
 						recipeId: params.id,
-						servingsEaten,
+						...eaten,
 						deductPantry: form.deductPantry === 'on',
 						...(form.scale === undefined ? {} : { scale: form.scale }),
 						...(form.again ? { again: true } : {}),
@@ -215,10 +259,31 @@ export const actions: Actions = {
 									: unavailable,
 							already: isAlready(details)
 								? { at: details.finishedAt, href: receiptHref(params.id, details.cookId, step) }
-								: null
+								: null,
+							answered
 						}
 					};
 				}
+			}
+		);
+	},
+
+	/** How much of it was eaten, or how many it made, put right. */
+	ate: (event) => {
+		let cook = '';
+		return runAction(
+			event,
+			Effect.gen(function* () {
+				const form = yield* decodeRequest(AteForm)(event.request);
+				cook = form.cook;
+				yield* correctCook(cook, yield* eatenOf(form));
+				return { message: 'Changed in your diary.' };
+			}),
+			{
+				redirectTo: () => receiptHref(event.params.id, cook),
+				failure: (problem) => ({
+					message: problem.status === 422 || problem.status === 409 ? problem.message : unavailable
+				})
 			}
 		);
 	},

@@ -512,7 +512,13 @@ fn pantry_and_recipe_records_follow_what_they_hold() {
         let mut expected = world
             .ok("GET", &format!("/v1/recipes/{mine_id}"), None)
             .await;
-        for left_out in ["variations", "mergeSuggestions", "nutrition", "avoided"] {
+        for left_out in [
+            "variations",
+            "mergeSuggestions",
+            "nutrition",
+            "estimate",
+            "avoided",
+        ] {
             assert!(expected.as_object_mut().unwrap().remove(left_out).is_some());
         }
         assert_eq!(change.record, Some(expected));

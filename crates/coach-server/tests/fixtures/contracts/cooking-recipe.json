@@ -11,7 +11,7 @@
       "fatG": 0.0,
       "fiberG": null,
       "kcal": 412.5,
-      "proteinG": 18.0,
+      "proteinG": 45.0,
       "saturatedFatG": null,
       "sodiumMg": null,
       "sugarG": null
@@ -20,6 +20,7 @@
   },
   "dishId": "00000000-0000-4000-8000-000000000001",
   "dishName": "Example Bean Bowl",
+  "estimate": null,
   "id": "00000000-0000-4000-8000-000000000002",
   "imageUrl": "/v1/recipes/00000000-0000-4000-8000-000000000002/image",
   "ingredients": [
@@ -209,13 +210,14 @@
       "fatG": 0.0,
       "fiberG": null,
       "kcal": 413.0,
-      "proteinG": 18.0,
+      "proteinG": 45.0,
       "saturatedFatG": null,
       "sodiumMg": null,
       "sugarG": null
     },
     "servings": 4
   },
+  "ofDish": null,
   "prepMinutes": null,
   "scale": 1.0,
   "servingSize": "1 bowl",

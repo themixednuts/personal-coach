@@ -1,7 +1,8 @@
 import { fail, type RequestEvent } from '@sveltejs/kit';
-import { Effect } from 'effect';
+import { Effect, Schema } from 'effect';
 import { invokeAction, owner } from '#lib/actions/handlers.server.js';
-import { requestIdOf } from './effect/form.js';
+import { CoachValidationError } from './effect/errors.js';
+import { requestIdOf, textField } from './effect/form.js';
 import { runAction, type ActionProblem } from './effect/sveltekit.js';
 import { today } from './nutrition.js';
 import { pantryLocations, type PantryItem, type PantryLocation } from './pantry.js';
@@ -161,4 +162,33 @@ export async function listRanOut(event: RequestEvent) {
 		),
 		{ redirectTo: () => '/food/shopping', failure: refused }
 	);
+}
+
+/** `HowMuch.svelte`: a share of all of it, or so many of so many portions. */
+export const HowMuchForm = Schema.Struct({ share: textField, had: textField, of: textField });
+
+type Eaten = { share?: number; servingsEaten?: number; feeds?: number };
+
+/**
+ * How much of a dish they ate; nothing when they didn't say. Only who had one portion says with it
+ * how many it feeds: 3 of 8 slices doesn't make a slice a dinner.
+ */
+export function howMuch({
+	share,
+	had,
+	of
+}: typeof HowMuchForm.Type): Effect.Effect<Eaten, CoachValidationError> {
+	const refuse = (message: string) =>
+		Effect.fail(new CoachValidationError({ message, fields: { share: message } }));
+	if (share) {
+		const said = Number(share);
+		return said > 0 && said <= 1
+			? Effect.succeed({ share: said })
+			: refuse('Say how much of it you ate, up to all of it.');
+	}
+	if (!of.trim()) return Effect.succeed({});
+	const [some, all] = [typedNumber(had.trim()), typedNumber(of.trim())];
+	if (!some || !all || all > 100) return refuse('Enter both numbers, like 1 of 4 portions.');
+	if (some > all) return refuse("You can't have eaten more portions than it made.");
+	return Effect.succeed(some === 1 ? { servingsEaten: 1, feeds: all } : { share: some / all });
 }

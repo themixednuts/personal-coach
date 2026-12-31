@@ -439,10 +439,10 @@ async fn cook_complete_logs_usda_nutrition_once_every_line_is_counted() {
             tx,
             s,
             draft(
-                "no-servings",
-                "Garlic rice, no yield",
-                None,
-                &GARLIC_RICE[..3],
+                "no-rice",
+                "Garlic rice, some rice",
+                Some(4),
+                &["1 large onion, diced", "2 tbsp canola oil", "White rice"],
             ),
         )?;
         Ok(())
@@ -451,8 +451,9 @@ async fn cook_complete_logs_usda_nutrition_once_every_line_is_counted() {
     .unwrap();
     crate::library::fdc::fixtures::load(&db).await;
 
-    // White rice isn't linked: one line isn't counted, so nothing is logged.
-    assert_eq!(cook_view(&db, "garlic-rice").await["canLogFood"], false);
+    // White rice isn't linked, so the exact rule doesn't count it. The table of foods knows it:
+    // 185 g of rice (675 kcal), 27 g of oil (239), the onion and the garlic are 991 kcal for four.
+    assert_eq!(cook_view(&db, "garlic-rice").await["canLogFood"], true);
     let (status, receipt) = post_complete(
         &db,
         "garlic-rice",
@@ -460,23 +461,27 @@ async fn cook_complete_logs_usda_nutrition_once_every_line_is_counted() {
     )
     .await;
     assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(receipt["foodLogged"], false);
     assert_eq!(
-        receipt["foodSkippedReason"],
-        "1 ingredient isn't counted yet, so this recipe's nutrition is unknown."
+        receipt["foodLogEntry"],
+        json!({"name": "Garlic rice", "portion": "1 serving", "source": "estimate",
+            "calories": 248, "proteinG": 4, "carbsG": null, "fatG": null, "ofDish": null})
     );
 
-    // Every line counted but no servings: per-serving values stay unknown.
+    // Its rice has no amount, so an onion and some oil are all there is to add up: no number.
     let (_, receipt) = post_complete(
         &db,
-        "no-servings",
+        "no-rice",
         json!({"requestId": "cook-usda-0002", "deductPantry": false, "day": "2026-12-10"}),
     )
     .await;
-    assert_eq!(receipt["foodLogged"], false);
     assert_eq!(
-        receipt["foodSkippedReason"],
-        "Servings aren't set, so a serving's nutrition is unknown."
+        (&receipt["foodLogged"], &receipt["foodLogEntry"]),
+        (&json!(false), &Value::Null)
+    );
+    let view = cook_view(&db, "no-rice").await;
+    assert_eq!(
+        (&view["canLogFood"], &view["estimate"]),
+        (&json!(false), &Value::Null)
     );
 
     // The owner links white rice: the meal is logged from USDA values.
@@ -507,11 +512,16 @@ async fn cook_complete_logs_usda_nutrition_once_every_line_is_counted() {
     assert_eq!(
         receipt["foodLogEntry"],
         json!({"name": "Garlic rice", "portion": "2 servings", "source": "foodDatabase",
-            "calories": 496, "proteinG": 8, "carbsG": 82, "fatG": 15})
+            "calories": 496, "proteinG": 8, "carbsG": 82, "fatG": 15, "ofDish": null})
     );
     let logged = db.food_entries("2026-12-10".into()).await.unwrap();
-    assert_eq!(logged.len(), 1);
-    assert_eq!(logged[0].1.calories, Some(496));
+    let calories: Vec<_> = logged.iter().map(|(_, food, ..)| food.calories).collect();
+    assert!(
+        calories.len() == 2 && calories.contains(&Some(496)),
+        "{calories:?}"
+    );
     drop(db);
     let _ = std::fs::remove_file(path);
 }
+
+mod people;

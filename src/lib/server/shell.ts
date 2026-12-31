@@ -8,6 +8,7 @@
 import type { RequestEvent } from '@sveltejs/kit';
 import { Duration, Effect } from 'effect';
 import { dayName, isoDay, plusDays } from '#lib/dates.js';
+import { eatenText } from '#lib/intake.js';
 import { workoutsNow } from '#lib/fitness/today.js';
 import { workoutTimes } from '#lib/fitness/when.js';
 import { billsText, billsThrough, type BillsNow } from '#lib/money/bills.js';
@@ -114,7 +115,13 @@ function readGlance(input: {
 	agenda: Agenda | null;
 	fitness: DaySummary | null;
 	calories:
-		| { target: number | null; known: number | null; missing: number; remaining: number | null }
+		| {
+				target: number | null;
+				known: number | null;
+				estimated: number;
+				missing: number;
+				remaining: number | null;
+		  }
 		| undefined;
 	/** The owner switched calories and protein off. */
 	numbersOff: boolean;
@@ -140,9 +147,9 @@ function readGlance(input: {
 		cards.push({
 			id: 'energy',
 			label: 'Energy left',
-			value: fmt(calories.remaining),
+			value: `${calories.estimated ? 'about ' : ''}${fmt(calories.remaining)}`,
 			unit: 'kcal',
-			note: `of ${fmt(calories.target)} · ${fmt(calories.known ?? 0)} eaten${sinceWaking ? ' since you woke up' : ''}`,
+			note: `of ${fmt(calories.target)} · ${eatenText(calories, fmt(calories.known ?? 0))} eaten${sinceWaking ? ' since you woke up' : ''}`,
 			href: '/food',
 			known: true
 		});
@@ -159,7 +166,7 @@ function readGlance(input: {
 		cards.push({
 			id: 'energy',
 			label: 'Energy',
-			value: `${calories.missing ? '≥ ' : ''}${fmt(calories.known)}`,
+			value: eatenText(calories, fmt(calories.known)),
 			unit: 'kcal',
 			note: sinceWaking ? 'eaten since you woke up' : 'eaten today',
 			href: '/food',
@@ -325,7 +332,7 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 		!calories.missing
 	)
 		status.food = {
-			text: `${new Intl.NumberFormat('en-US').format(Math.round(calories.remaining))} kcal left`
+			text: `${calories.estimated ? 'about ' : ''}${fmt(calories.remaining)} kcal left`
 		};
 	else if (diary)
 		status.food = {

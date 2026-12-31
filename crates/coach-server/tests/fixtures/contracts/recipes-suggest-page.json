@@ -8,105 +8,78 @@
   "day": "2031-03-12",
   "items": [
     {
-      "area": null,
+      "area": "Mexican",
       "breakdown": {
-        "amountUnknown": [],
-        "costCents": null,
-        "haveCount": 0,
+        "amountUnknown": [
+          {
+            "key": "pretendoil",
+            "line": "1 to 2 tbsp pretendoil",
+            "name": "pretendoil",
+            "position": 1,
+            "state": "amountUnknown"
+          }
+        ],
+        "costCents": 320,
+        "haveCount": 2,
         "lastEatenDays": null,
-        "macroFit": null,
-        "mainFood": "beans",
+        "macroFit": {
+          "basis": "page",
+          "fit": null,
+          "kcal": 413,
+          "proteinG": 45
+        },
+        "mainFood": null,
         "minutes": 35,
         "missing": [
           {
-            "key": "egg",
-            "line": "4 Eggs",
-            "name": "Eggs",
-            "position": 0,
-            "state": "none"
-          },
-          {
-            "key": "chickpea",
-            "line": "240 g Chickpeas, drained",
-            "name": "Chickpeas, drained",
-            "position": 1,
-            "state": "none"
-          },
-          {
-            "key": "tomato",
-            "line": "400 g Crushed tomatoes",
-            "name": "Crushed tomatoes",
+            "costCents": 320,
+            "key": "inventedpepper",
+            "line": "3 inventedpeppers",
+            "name": "inventedpeppers",
             "position": 2,
-            "state": "none"
-          },
-          {
-            "key": "yellow onion",
-            "line": "1 Yellow onion",
-            "name": "Yellow onion",
-            "position": 3,
-            "state": "none"
-          },
-          {
-            "key": "garlic",
-            "line": "2 cloves Garlic",
-            "name": "Garlic",
-            "position": 4,
-            "state": "none"
-          },
-          {
-            "key": "feta",
-            "line": "60 g Feta",
-            "name": "Feta",
-            "position": 5,
-            "state": "none"
-          },
-          {
-            "key": "neutral oil",
-            "line": "1 tbsp Neutral oil",
-            "name": "Neutral oil",
-            "position": 6,
-            "state": "none"
-          },
-          {
-            "key": "ground cumin",
-            "line": "1 tsp Ground cumin",
-            "name": "Ground cumin",
-            "position": 7,
             "state": "none"
           }
         ],
-        "needCount": 8,
+        "needCount": 3,
         "notCounted": [
           {
-            "line": "1 tsp Kosher salt",
-            "position": 8,
-            "reason": "staple",
-            "usage": "needed"
+            "line": "salt to taste",
+            "position": 3,
+            "reason": "toTaste",
+            "usage": "toTaste"
+          },
+          {
+            "line": "1/4 cup cilantro, for garnish (optional)",
+            "position": 4,
+            "reason": "optional",
+            "usage": "optional"
           }
         ],
         "preferredCuisineRank": null,
-        "pricedCents": null,
-        "unpricedCount": 8,
+        "pricedCents": 320,
+        "unpricedCount": 0,
         "usesSoon": []
       },
       "course": "main",
-      "cuisine": null,
+      "cuisine": "mexican",
       "dishId": "00000000-0000-4000-8000-000000000001",
-      "dishName": "Chickpea shakshuka with eggs",
-      "id": "chickpea-shakshuka",
-      "imageUrl": null,
-      "name": "Chickpea shakshuka with eggs",
+      "dishName": "Example Bean Bowl",
+      "id": "00000000-0000-4000-8000-000000000002",
+      "imageUrl": "/v1/recipes/00000000-0000-4000-8000-000000000002/image",
+      "name": "Example Bean Bowl",
       "reasons": [
-        "Have 0 of 8",
+        "Have 2 of 3",
+        "$3.20 to buy",
+        "+45 g protein",
         "35 min"
       ],
       "servings": 4,
-      "sourceName": null,
+      "sourceName": "recipes.example.com",
       "totalMinutes": 35,
       "uses": [],
-      "variationCount": 1,
-      "variationLabel": "Personal Coach",
-      "why": "35 min · 8 things to buy"
+      "variationCount": 2,
+      "variationLabel": "recipes.example.com",
+      "why": "One thing to buy · 45 g protein"
     }
   ],
   "leftOut": 0,

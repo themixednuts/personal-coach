@@ -5,13 +5,16 @@
 use std::collections::{HashMap, HashSet};
 
 use coach_core::{
+    amounts::{self, Usda},
     fdc::{PortionKind, per_100g},
     ingredient_line::IngredientUsage,
     recipe::DeclaredNutrition,
     recipe_nutrition::{self, Food, Line, NutritionView, Portion, RecipeNutrition},
+    suggest,
     units::Quantity,
 };
 use drizzle::core::expr::{eq, in_array};
+use serde::Serialize;
 
 use crate::{
     ingredients::IN_CHUNK,
@@ -26,11 +29,20 @@ use crate::{
 pub struct FoodIndex {
     keys: HashMap<String, String>,
     foods: HashMap<String, Food>,
+    /// Ingredients whose food the owner chose.
+    chosen: HashSet<String>,
 }
 
 impl FoodIndex {
     pub fn food(&self, ingredient_id: &str) -> Option<&Food> {
         self.foods.get(ingredient_id)
+    }
+
+    /// The food the owner chose for a line, out of the recipe's rows.
+    pub fn chosen(&self, rows: &[SelectRecipeIngredient], position: u16) -> Option<&Food> {
+        let row = rows.iter().find(|row| row.position == position)?;
+        let id = row.canonical_ingredient_id.as_deref()?;
+        self.food(id).filter(|_| self.chosen.contains(id))
     }
 }
 
@@ -84,7 +96,58 @@ pub fn load_foods(tx: &Tx<'_>, s: Schema, ingredient_ids: &HashSet<String>) -> D
             ))
             .all()
     })?;
-    let mut fdc_ids: Vec<i64> = maps.iter().map(|m| m.fdc_id).collect();
+    let chosen = (maps.iter())
+        .filter(|map| map.origin == "owner")
+        .map(|map| map.canonical_ingredient_id.clone())
+        .collect();
+    let by_fdc = by_id(tx, s, maps.iter().map(|m| m.fdc_id).collect())?;
+    let foods = maps
+        .into_iter()
+        .filter_map(|map| {
+            by_fdc
+                .get(&map.fdc_id)
+                .map(|food| (map.canonical_ingredient_id, food.clone()))
+        })
+        .collect();
+    Ok(FoodIndex {
+        keys,
+        foods,
+        chosen,
+    })
+}
+
+/// The USDA foods the table of foods names (`coach_core::foods`), by description. Empty until the
+/// USDA lists are loaded.
+pub fn usda(tx: &Tx<'_>, s: Schema) -> DbResult<Usda> {
+    let names: Vec<&str> = amounts::descriptions().collect();
+    let rows: Vec<SelectFdcFood> = chunked(&names, |chunk| {
+        tx.select(())
+            .from(s.fdc_food)
+            .r#where(in_array(s.fdc_food.description, chunk.iter().copied()))
+            .all()
+    })?;
+    let mut out = Usda::new();
+    for food in by_id(tx, s, rows.iter().map(|row| row.fdc_id).collect())?.into_values() {
+        // Both lists have some of them; the one that says more is kept.
+        let says = |food: &Food| {
+            let n = &food.per_100g;
+            (
+                n.kcal.is_some() && n.protein_g.is_some(),
+                food.portions.len(),
+                -food.fdc_id,
+            )
+        };
+        match out.get(&food.description) {
+            Some(known) if says(known) >= says(&food) => {}
+            _ => {
+                out.insert(food.description.clone(), food);
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn by_id(tx: &Tx<'_>, s: Schema, mut fdc_ids: Vec<i64>) -> DbResult<HashMap<i64, Food>> {
     fdc_ids.sort_unstable();
     fdc_ids.dedup();
     let foods: Vec<SelectFdcFood> = chunked(&fdc_ids, |chunk| {
@@ -133,7 +196,7 @@ pub fn load_foods(tx: &Tx<'_>, s: Schema, ingredient_ids: &HashSet<String>) -> D
         }
     }
 
-    let by_fdc: HashMap<i64, Food> = foods
+    Ok(foods
         .into_iter()
         .map(|food| {
             let fdc_id = food.fdc_id;
@@ -147,16 +210,7 @@ pub fn load_foods(tx: &Tx<'_>, s: Schema, ingredient_ids: &HashSet<String>) -> D
                 },
             )
         })
-        .collect();
-    let foods = maps
-        .into_iter()
-        .filter_map(|map| {
-            by_fdc
-                .get(&map.fdc_id)
-                .map(|food| (map.canonical_ingredient_id, food.clone()))
-        })
-        .collect();
-    Ok(FoodIndex { keys, foods })
+        .collect())
 }
 
 fn load_portions(tx: &Tx<'_>, s: Schema, fdc_ids: &[i64]) -> DbResult<HashMap<i64, Vec<Portion>>> {
@@ -209,6 +263,60 @@ pub fn compute(rows: &[SelectRecipeIngredient], index: &FoodIndex) -> RecipeNutr
 /// Effective servings: the owner's, else the source's.
 pub fn servings(recipe: &SelectRecipe) -> Option<u32> {
     recipe.servings_owner.or(recipe.servings)
+}
+
+/// A line as the rules for suggestions and estimates read it.
+pub fn line(row: &SelectRecipeIngredient) -> suggest::Line {
+    suggest::Line::read(
+        row.position,
+        row.line.clone(),
+        row.item.clone(),
+        row.quantity_milli.and_then(Quantity::from_milli),
+        row.unit.clone(),
+        IngredientUsage::parse(&row.usage).unwrap_or(IngredientUsage::Needed),
+    )
+}
+
+/// What all of a recipe brings, as written, where it leaves something open (`coach_core::amounts`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Estimate {
+    pub protein_g: Option<f64>,
+    pub kcal: Option<f64>,
+    /// How many it feeds, when the recipe or the owner says. That is never worked out.
+    pub portions: Option<u32>,
+}
+
+impl Estimate {
+    /// Of one of so many parts.
+    pub fn per(&self, parts: f64) -> coach_core::food::Nutrients {
+        coach_core::food::Nutrients {
+            kcal: self.kcal.map(|kcal| kcal / parts),
+            protein_g: self.protein_g.map(|grams| grams / parts),
+            ..Default::default()
+        }
+    }
+}
+
+pub fn estimate(tx: &Tx<'_>, s: Schema, recipe: &SelectRecipe) -> DbResult<Option<Estimate>> {
+    let usda = usda(tx, s)?;
+    if usda.is_empty() {
+        return Ok(None);
+    }
+    let rows: Vec<SelectRecipeIngredient> = tx
+        .select(())
+        .from(s.recipe_ingredient)
+        .r#where(eq(s.recipe_ingredient.recipe_id, &recipe.id))
+        .all()?;
+    let lines: Vec<_> = rows.iter().map(line).collect();
+    let index = load_foods(tx, s, &ingredient_ids(&rows))?;
+    let all = amounts::in_all(&lines, &usda, |line| index.chosen(&rows, line.position));
+    let (protein_g, kcal) = (all.protein(), all.energy());
+    Ok((protein_g.is_some() || kcal.is_some()).then(|| Estimate {
+        protein_g,
+        kcal,
+        portions: servings(recipe).filter(|portions| *portions > 0),
+    }))
 }
 
 /// One recipe's computed nutrition and its view, reading its lines.

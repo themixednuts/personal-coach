@@ -34,7 +34,8 @@ const readDay = (date: string) =>
 				workouts: workoutsOf(summary),
 				foods,
 				kcal: known ? energy.known : null,
-				kcalPartial: known && energy.missing > 0
+				kcalPartial: known && energy.missing > 0,
+				kcalAbout: known && energy.estimated > 0
 			};
 		})
 	);

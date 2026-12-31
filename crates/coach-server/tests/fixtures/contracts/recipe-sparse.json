@@ -14,6 +14,7 @@
   "description": null,
   "dishId": "00000000-0000-4000-8000-000000000001",
   "dishName": "Example Mystery Stew",
+  "estimate": null,
   "id": "00000000-0000-4000-8000-000000000002",
   "imageSourceUrl": null,
   "imageUrl": null,

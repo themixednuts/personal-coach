@@ -20,12 +20,16 @@ export function proteinBasis({
 	return `${low} to ${high} g for each kg you ${byTarget ? 'aim for' : 'weigh'}, ${why}. The low end does most of it.`;
 }
 
+/** What was logged, as sure as it is: "about 316" with an estimate in it, "≥ 316" with gaps. */
+export const eatenText = (n: { estimated: number; missing: number }, text: string) =>
+	`${n.missing ? '≥ ' : ''}${n.estimated ? 'about ' : ''}${text}`;
+
 /** Where the calories come from. */
 export function energyBasis({ maintain, aim }: Pick<Intake, 'maintain' | 'aim'>) {
 	if (!maintain || !aim) return null;
 	const from =
 		maintain.from === 'log'
-			? `By ${maintain.wholeDays} whole days in your diary and ${maintain.weighIns} weigh-ins${maintain.until ? ', from before creatine added water' : ''}, your weight holds at ${rangeText(maintain, 'kcal')}.`
+			? `By ${maintain.wholeDays} whole days in your diary and ${maintain.weighIns} weigh-ins${maintain.until ? ', from before creatine added water' : ''}, your weight holds at ${rangeText(maintain, 'kcal')}.${maintain.estimatedDays ? ` ${maintain.estimatedDays} of those days ${maintain.estimatedDays === 1 ? 'is' : 'are'} partly estimated, which makes the range wider.` : ''}`
 			: `A first guess from your height, age, sex and weight: it holds at ${rangeText(maintain, 'kcal')}. Your own log will narrow it.`;
 	const then = {
 		loseFat: ' This is a little less, to lose fat slowly.',
@@ -62,6 +66,10 @@ export function nextSteps(missing: Intake['missing']): Step[] {
 			case 'water':
 				return {
 					text: `Time: with creatine's water on the scale, your weight can't show what food does. From ${monthDay(`${step.until}T12:00`)} it can again.`
+				};
+			case 'labels':
+				return {
+					text: 'More days logged from labels or USDA foods: too much of your diary is estimated to tell.'
 				};
 			case 'steadier':
 				return {

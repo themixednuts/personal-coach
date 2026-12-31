@@ -13,4 +13,4 @@
 	);
 </script>
 
-<CookMode recipe={data.recipe} requestId={data.requestId} done={data.done} message={problem} already={asked?.already ?? null} />
+<CookMode recipe={data.recipe} requestId={data.requestId} done={data.done} message={problem} already={asked?.already ?? null} answered={asked?.answered ?? null} />

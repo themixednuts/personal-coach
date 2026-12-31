@@ -20,7 +20,7 @@
         },
         {
           "action": {
-            "href": "/food/recipes/chickpea-shakshuka",
+            "href": "/food/recipes/00000000-0000-4000-8000-000000000002",
             "label": "Open recipe"
           },
           "area": "cooking",
@@ -32,7 +32,7 @@
           "source": "dinner",
           "start": "Evening",
           "state": "due",
-          "title": "Chickpea shakshuka with eggs"
+          "title": "Example Bean Bowl"
         }
       ],
       "date": "2031-03-10",
@@ -100,7 +100,7 @@
         },
         {
           "action": {
-            "href": "/food/recipes/chickpea-shakshuka",
+            "href": "/food/recipes/00000000-0000-4000-8000-000000000002",
             "label": "Open recipe"
           },
           "area": "cooking",
@@ -112,7 +112,7 @@
           "source": "dinner",
           "start": "Done",
           "state": "past",
-          "title": "Chickpea shakshuka with eggs"
+          "title": "Example Bean Bowl"
         }
       ],
       "date": "2031-03-12",
@@ -188,7 +188,7 @@
       "blocks": [
         {
           "action": {
-            "href": "/food/recipes/pollo-guisado",
+            "href": "/food/recipes/chickpea-shakshuka",
             "label": "Open recipe"
           },
           "area": "cooking",
@@ -196,11 +196,11 @@
           "id": "dinner:2031-03-15:dinner",
           "kind": "block",
           "minutes": null,
-          "reason": "Dinner, 45 min to make",
+          "reason": "Dinner, 35 min to make",
           "source": "dinner",
           "start": "Evening",
           "state": "later",
-          "title": "Pollo guisado with habichuelas and rice"
+          "title": "Chickpea shakshuka with eggs"
         }
       ],
       "date": "2031-03-15",
@@ -212,7 +212,7 @@
       "blocks": [
         {
           "action": {
-            "href": "/food/recipes/00000000-0000-4000-8000-000000000002",
+            "href": "/food/recipes/pollo-guisado",
             "label": "Open recipe"
           },
           "area": "cooking",
@@ -220,11 +220,11 @@
           "id": "dinner:2031-03-16:dinner",
           "kind": "block",
           "minutes": null,
-          "reason": "Dinner, 35 min to make",
+          "reason": "Dinner, 45 min to make",
           "source": "dinner",
           "start": "Evening",
           "state": "later",
-          "title": "Example Bean Bowl"
+          "title": "Pollo guisado with habichuelas and rice"
         }
       ],
       "date": "2031-03-16",

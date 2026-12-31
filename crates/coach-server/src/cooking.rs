@@ -7,7 +7,9 @@
 //! `cooks` records cooking one: starting, finishing, undoing it and keeping leftovers. A meal is
 //! logged at the recipe's effective per-serving nutrition (`recipe_nutrition::effective`):
 //! USDA-computed when every line is counted and servings are set, else what the page or
-//! MyPlate declared. Unknown nutrition is never logged as zero.
+//! MyPlate declared, else what is worked out from its ingredients (`coach_core::amounts`), as an
+//! estimate. Unknown nutrition is never logged as zero. When nobody says how many a dish feeds, the
+//! owner says how much of all of it they ate, and until then the meal has no numbers.
 
 use axum::{
     Json, Router,
@@ -16,16 +18,17 @@ use axum::{
     routing::{get, post},
 };
 use coach_core::{
-    cooking::{Measured, Scale, food_entry},
+    cooking::{Measured, Scale, dish_entry, food_entry},
+    food::Nutrients,
     ingredient_line::IngredientUsage,
     kitchen::COUNT_UNIT,
     lesson::{self, Lesson},
-    nutrition::FoodEntry,
+    nutrition::{FoodEntry, OfDish},
     recipe::DeclaredNutrition,
     recipe_nutrition::{NutritionView, RecipeNutrition},
     step_ingredients::{self, IngredientLine, Share, StepText, Used},
     step_timer::{self, StepTimer},
-    suggest::{Line, LineState, NotCountedReason, Staples, line_state},
+    suggest::{Line, LineState, NotCountedReason, NutritionBasis, Staples, line_state},
     units::{Quantity, canonical_unit},
 };
 use drizzle::core::{
@@ -36,13 +39,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::pantry::stock;
 use crate::preferences::current_pantry_staples;
-use crate::recipes::{nutrition, store::image_url};
+use crate::recipes::{
+    nutrition::{self, Estimate},
+    store::image_url,
+};
 use crate::storage::{
     CoachDb, SelectDish, SelectRecipe, SelectRecipeIngredient, SelectRecipeSource,
     SelectRecipeStep, StorageError,
 };
 
 mod cooks;
+
+pub(crate) use cooks::{Ate, correct};
 
 type Reply = (StatusCode, String);
 
@@ -54,6 +62,7 @@ pub fn routes(db: CoachDb) -> Router {
         .route("/cooks/{id}", get(cooks::one).patch(cooks::progress))
         .route("/cooks/{id}/abandon", post(cooks::abandon))
         .route("/cooks/{id}/undo", post(cooks::undo))
+        .route("/cooks/{id}/ate", post(cooks::ate))
         .route("/cooks/{id}/leftovers", post(cooks::keep))
         .with_state(db)
 }
@@ -207,7 +216,12 @@ struct CookRecipeView {
     declared_nutrition: Option<DeclaredNutrition>,
     /// Same as `GET /v1/recipes/{id}`'s `nutrition`.
     nutrition: NutritionView,
+    /// Same as `GET /v1/recipes/{id}`'s `estimate`.
+    estimate: Option<Estimate>,
     can_log_food: bool,
+    /// All of what is made, when nobody says how many it feeds: then the owner says how much of it
+    /// they ate.
+    of_dish: Option<OfDish>,
     ingredients: Vec<CookIngredientView>,
     steps: Vec<CookStepView>,
     step: usize,
@@ -258,45 +272,127 @@ fn step_timers(text: &str, minutes: Option<u32>) -> Vec<StepTimer> {
     }
 }
 
-/// The diary entry for `servings_eaten` servings at the recipe's effective nutrition, or the
-/// factual reason there is none. Unknown values are never logged as zero.
-fn meal_entry(
-    recipe: &SelectRecipe,
-    computed: &RecipeNutrition,
-    servings_eaten: f64,
-) -> Result<FoodEntry, String> {
-    let entry = nutrition::effective(computed, recipe).and_then(|effective| {
-        let serving_size = match effective.basis {
-            coach_core::suggest::NutritionBasis::Computed => recipe.serving_size.as_deref(),
-            _ => recipe
-                .declared_nutrition
-                .as_ref()
-                .and_then(|declared| declared.serving_size.as_deref())
-                .or(recipe.serving_size.as_deref()),
+/// One portion of a cook as the diary gets it, and how many portions there are.
+struct Portion {
+    recipe_name: String,
+    basis: NutritionBasis,
+    per: Nutrients,
+    size: Option<String>,
+    /// How many this cook makes.
+    made: Option<f64>,
+}
+
+/// What a cook brings: by the serving, or all of it when nobody says how many it feeds.
+enum Meal {
+    Servings(Portion),
+    /// Its entry, without a share.
+    Dish(FoodEntry),
+}
+
+impl Meal {
+    /// At the recipe's effective nutrition, else at what is worked out from its ingredients, or the
+    /// factual reason there is neither. Unknown values are never logged as zero.
+    fn of(
+        recipe: &SelectRecipe,
+        computed: &RecipeNutrition,
+        estimate: Option<Estimate>,
+        usual: Option<Quantity>,
+        scale: Scale,
+    ) -> Result<Self, String> {
+        let known = nutrition::effective(computed, recipe).and_then(|effective| {
+            let size = match effective.basis {
+                NutritionBasis::Computed => recipe.serving_size.as_deref(),
+                NutritionBasis::Estimated => None,
+                _ => recipe
+                    .declared_nutrition
+                    .as_ref()
+                    .and_then(|declared| declared.serving_size.as_deref())
+                    .or(recipe.serving_size.as_deref()),
+            };
+            Some(Portion {
+                recipe_name: recipe.name.clone(),
+                basis: effective.basis,
+                per: effective.per_serving?,
+                size: size.map(str::to_owned),
+                made: scale.made(),
+            })
+        });
+        let served = || {
+            let about = estimate?;
+            Some(Portion {
+                recipe_name: recipe.name.clone(),
+                basis: NutritionBasis::Estimated,
+                per: about.per(f64::from(about.portions?)),
+                size: None,
+                made: scale.made(),
+            })
         };
-        food_entry(
-            &recipe.name,
-            effective.basis,
-            effective.per_serving.as_ref()?,
-            serving_size,
-            servings_eaten,
-        )
-    });
-    entry.ok_or_else(|| {
-        if computed.macros_known() && nutrition::servings(recipe).is_none() {
-            "Servings aren't set, so a serving's nutrition is unknown.".to_owned()
-        } else if !computed.missing.is_empty() {
-            match computed.missing.len() {
+        let dish = || {
+            let (basis, all) = if computed.macros_known() {
+                (NutritionBasis::Computed, computed.total.clone())
+            } else {
+                (NutritionBasis::Estimated, estimate?.per(1.0))
+            };
+            let of = |value: Option<f64>| value.map(|value| value * scale.factor());
+            let all = Nutrients {
+                kcal: of(all.kcal),
+                protein_g: of(all.protein_g),
+                carbs_g: of(all.carbs_g),
+                fat_g: of(all.fat_g),
+                ..Nutrients::default()
+            };
+            dish_entry(&recipe.name, basis, &all, usual)
+        };
+        known
+            .filter(|known| known.entry(1.0).is_some())
+            .or_else(served)
+            .map(Self::Servings)
+            .or_else(|| dish().map(Self::Dish))
+            .ok_or_else(|| match computed.missing.len() {
+                0 => "No nutrition data is recorded for this recipe.".to_owned(),
                 1 => "1 ingredient isn't counted yet, so this recipe's nutrition is unknown."
                     .to_owned(),
                 n => format!(
                     "{n} ingredients aren't counted yet, so this recipe's nutrition is unknown."
                 ),
-            }
-        } else {
-            "No nutrition data is recorded for this recipe.".to_owned()
+            })
+    }
+}
+
+impl Portion {
+    /// The same pot in as many portions as the owner says it made.
+    fn feeding(self, said: f64) -> Self {
+        let Some(made) = self
+            .made
+            .filter(|made| *made > 0.0 && (made - said).abs() > 1e-6)
+        else {
+            return self;
+        };
+        let each = |value: Option<f64>| value.map(|value| value * made / said);
+        Self {
+            per: Nutrients {
+                kcal: each(self.per.kcal),
+                protein_g: each(self.per.protein_g),
+                carbs_g: each(self.per.carbs_g),
+                fat_g: each(self.per.fat_g),
+                ..Nutrients::default()
+            },
+            size: None,
+            made: Some(said),
+            ..self
         }
-    })
+    }
+
+    fn entry(&self, servings_eaten: f64) -> Option<FoodEntry> {
+        let size = self.size.as_deref();
+        food_entry(
+            &self.recipe_name,
+            self.basis,
+            &self.per,
+            size,
+            servings_eaten,
+        )
+    }
 }
 
 async fn recipe(
@@ -344,6 +440,8 @@ async fn recipe(
             let cook = cooks::open(tx, s, &row.id)?;
             let pantry_staples = current_pantry_staples(tx, s)?;
             let nutrition = nutrition::for_recipe(tx, s, &row)?;
+            let estimate = nutrition::estimate(tx, s, &row)?;
+            let usual = cooks::usual(tx, s, &row.id)?;
             Ok(Some((
                 row,
                 dish,
@@ -354,6 +452,8 @@ async fn recipe(
                 cook,
                 pantry_staples,
                 nutrition,
+                estimate,
+                usual,
             )))
         })
         .await
@@ -369,6 +469,8 @@ async fn recipe(
         cook,
         pantry_staples,
         (computed, nutrition_view),
+        estimate,
+        usual,
     )) = loaded
     else {
         return Err(not_found());
@@ -488,7 +590,12 @@ async fn recipe(
     let current_clip = steps
         .get(requested_step.saturating_sub(1))
         .and_then(|s| s.clip.clone());
-    let can_log_food = meal_entry(&row, &computed, 1.0).is_ok();
+    let meal = Meal::of(&row, &computed, estimate, usual, scale).ok();
+    let can_log_food = meal.is_some();
+    let of_dish = meal.and_then(|meal| match meal {
+        Meal::Dish(entry) => entry.of_dish,
+        Meal::Servings(_) => None,
+    });
     let servings = nutrition::servings(&row);
     let view = CookRecipeView {
         image_url: row.image_path.as_deref().map(|_| image_url(&row.id)),
@@ -509,7 +616,9 @@ async fn recipe(
         cook_minutes: row.cook_minutes,
         declared_nutrition: row.declared_nutrition,
         nutrition: nutrition_view,
+        estimate,
         can_log_food,
+        of_dish,
         ingredients,
         steps,
         step: requested_step,

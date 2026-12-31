@@ -11,11 +11,19 @@
 //!   `requestId` is the cook's id when it was started. Sending it again gives the same receipt.
 //!   Without a `day` it is today's, and a resend after midnight still the day it was saved for.
 //!   409 `cookedAlready` when the recipe was just cooked: `again: true` records a second one.
+//!   `feeds`: how many portions the owner says it made. A recipe that doesn't say keeps it.
+//!   `share`: how much of all of it they ate, 0.5 for half, where nobody says how many it feeds.
+//!   Without either the meal is in the diary with its numbers unknown.
+//! - `POST /cooks/{id}/ate {servingsEaten?, feeds?, share?}` → how much of it was eaten, or how
+//!   many it fed, said later or corrected: the meal in the diary follows, and so does what a portion
+//!   of the leftovers is.
 //! - `GET /cooks/{id}` → what it took, and what of that can go back.
 //! - `POST /cooks/{id}/undo` → takes the meal out of the diary and puts back exactly what it
 //!   took. A batch the owner has counted, changed or removed since is left alone and named.
 //!   409 once leftovers were eaten or thrown out: then it really was cooked.
 //! - `POST /cooks/{id}/leftovers {requestId, servings, location}` → servings to keep.
+
+use std::collections::HashMap;
 
 use axum::{
     Json,
@@ -26,10 +34,11 @@ use axum::{
 use coach_core::{
     cooking::{
         CookCompleteReceipt, CookTimer, PantryBatch, PantryDeduction, PantryShort, PantrySkip,
-        PantrySkipReason, Scale,
+        PantrySkipReason, Scale, dish_serving, exact, in_portions, servings_of, with_share,
     },
     ingredient_line::IngredientUsage,
     kitchen::{self, COUNT_UNIT, EventKind, Snapshot, Stock},
+    nutrition::FoodEntry,
     suggest::{Line as RecipeLine, NotCountedReason, Staples},
     sync::EntityType,
     units::Quantity,
@@ -42,7 +51,7 @@ use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{Reply, invalid, meal_entry, no_store, not_found, unavailable};
+use super::{Meal, Reply, invalid, no_store, not_found, unavailable};
 use crate::clock;
 use crate::foods::{today, valid_request_id};
 use crate::pantry::{
@@ -55,8 +64,8 @@ use crate::preferences::current_pantry_staples;
 use crate::recipes::nutrition;
 use crate::storage::{
     CoachDb, DbResult, InsertCook, InsertFoodLog, Schema, SelectCook, SelectPantryEvent,
-    SelectPantryItem, SelectRecipe, SelectRecipeIngredient, Tx, UpdateCook, now, set_nullable,
-    time_text, vanished,
+    SelectPantryItem, SelectRecipe, SelectRecipeIngredient, Tx, UpdateCook, UpdateFoodLog,
+    UpdateRecipe, now, set_nullable, time_text, vanished,
 };
 use crate::sync::touch;
 
@@ -441,6 +450,12 @@ pub struct Complete {
     /// How much of the recipe was made, when the sender knows.
     #[serde(default)]
     scale: Option<f64>,
+    /// How many portions it made, when the owner says so.
+    #[serde(default)]
+    feeds: Option<f64>,
+    /// How much of all of it they ate.
+    #[serde(default)]
+    share: Option<f64>,
     /// The owner knows it was just cooked, and cooked it again.
     #[serde(default)]
     again: bool,
@@ -452,17 +467,114 @@ pub struct Complete {
 struct CompleteRequest {
     recipe_id: String,
     servings_eaten_hundredths: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    share: Option<Quantity>,
     deduct_pantry: bool,
     day: String,
     /// Left out for the recipe as written.
     #[serde(skip_serializing_if = "Option::is_none")]
     scale_milli: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    feeds: Option<f64>,
+}
+
+/// Portions, in hundredths of one.
+fn portions(amount: f64, message: &str) -> Result<f64, Reply> {
+    if !amount.is_finite() || !(0.01..=100.0).contains(&amount) {
+        return Err(invalid(message));
+    }
+    Ok((amount * 100.0).round() / 100.0)
+}
+
+/// How much was eaten: servings, of how many when the owner says so, or a share of all of it.
+#[derive(Clone, Copy, Debug)]
+struct Said {
+    servings: Option<f64>,
+    feeds: Option<f64>,
+    share: Option<Quantity>,
+}
+
+impl Said {
+    fn read(servings: Option<f64>, feeds: Option<f64>, share: Option<f64>) -> Result<Self, Reply> {
+        let share = match share {
+            Some(share) if share > 0.0 && share <= 1.0 => Quantity::from_f64(share)
+                .filter(|share| !share.is_zero() && servings.is_none())
+                .map(Some)
+                .ok_or(()),
+            Some(_) => Err(()),
+            None => Ok(None),
+        }
+        .map_err(|()| invalid("Say how much of it you ate, up to all of it."))?;
+        let (servings, feeds) = eaten_of(servings, feeds)?;
+        Ok(Self {
+            servings,
+            feeds,
+            share,
+        })
+    }
+
+    /// In servings, of a cook that made so many. `None` when a share of it can't be told.
+    fn servings_of(self, made: Option<f64>) -> Option<f64> {
+        match self.share {
+            Some(share) => Some((exact(share) * made? * 100.0).round().max(1.0) / 100.0),
+            None => Some(self.servings.unwrap_or(1.0)),
+        }
+    }
+}
+
+fn eaten_of(
+    servings: Option<f64>,
+    feeds: Option<f64>,
+) -> Result<(Option<f64>, Option<f64>), Reply> {
+    let eaten = servings
+        .map(|servings| portions(servings, "Enter servings eaten between 0.01 and 100."))
+        .transpose()?;
+    let feeds = feeds
+        .map(|feeds| portions(feeds, "Enter how many it feeds, up to 100."))
+        .transpose()?;
+    if feeds.is_some_and(|feeds| eaten.unwrap_or(1.0) > feeds) {
+        return Err(invalid("You can't have eaten more servings than it made."));
+    }
+    Ok((eaten, feeds))
+}
+
+/// Keeps how many a recipe feeds, when it doesn't say itself and the owner did. What a scaled cook
+/// fed may be no whole number of the recipe's servings: then only that cook has it.
+fn keep_feeds(
+    tx: &Tx<'_>,
+    s: Schema,
+    recipe: SelectRecipe,
+    feeds: f64,
+    scale: Scale,
+) -> DbResult<SelectRecipe> {
+    let as_written = feeds / scale.factor();
+    let whole = as_written.round();
+    if recipe.servings.is_some()
+        || !(1.0..=1000.0).contains(&whole)
+        || (as_written - whole).abs() > 0.02
+        || recipe.servings_owner == Some(whole as u32)
+    {
+        return Ok(recipe);
+    }
+    tx.update(s.recipe)
+        .set(
+            UpdateRecipe::default()
+                .with_servings_owner(whole as u32)
+                .with_version(recipe.version + 1)
+                .with_updated_at(now()),
+        )
+        .r#where(eq(s.recipe.id, &recipe.id))
+        .execute()?;
+    touch(tx, s, EntityType::Recipe, &recipe.id)?;
+    find_recipe(tx, s, &recipe.id)?.ok_or_else(|| vanished("the cook's recipe"))
 }
 
 enum Completed {
     Created(Box<CookCompleteReceipt>),
     Existing(Box<CookCompleteReceipt>),
     Conflict,
+    /// Nobody can tell how many servings a share of it is.
+    ShareUnknown,
     /// Another tab, or the owner earlier today, already recorded it.
     Already {
         id: String,
@@ -480,12 +592,9 @@ pub async fn complete(
     if !valid_request_id(&input.request_id) {
         return Err(invalid("Reload and try again."));
     }
-    let servings_eaten = input.servings_eaten.unwrap_or(1.0);
-    if !servings_eaten.is_finite() || !(0.01..=100.0).contains(&servings_eaten) {
-        return Err(invalid("Enter servings eaten between 0.01 and 100."));
-    }
-    let servings_eaten_hundredths = (servings_eaten * 100.0).round() as u32;
-    let servings_eaten = f64::from(servings_eaten_hundredths) / 100.0;
+    let said = Said::read(input.servings_eaten, input.feeds, input.share)?;
+    let feeds = said.feeds;
+    let servings_eaten_hundredths = (said.servings.unwrap_or(1.0) * 100.0).round() as u32;
     let deduct_pantry = input.deduct_pantry.unwrap_or(true);
     let day = match input.day.as_deref().map(str::trim) {
         None | Some("") => None,
@@ -511,9 +620,11 @@ pub async fn complete(
             let request_body = serde_json::to_string(&CompleteRequest {
                 recipe_id: id.clone(),
                 servings_eaten_hundredths,
+                share: said.share,
                 deduct_pantry,
                 day: day.clone(),
                 scale_milli: (scale_milli != 1000).then_some(scale_milli),
+                feeds,
             })?;
             if let Some(row) = &started
                 && let Some(receipt) = receipt(row)
@@ -555,31 +666,61 @@ pub async fn complete(
                     .execute()?;
             }
 
-            let (computed, _) = nutrition::for_recipe(tx, s, &recipe)?;
-            let (food_logged, food_log_entry, food_skipped_reason) =
-                match meal_entry(&recipe, &computed, servings_eaten) {
-                    Ok(entry) => {
-                        let meal = meal_id(&cook_id);
-                        tx.insert(s.food_log)
-                            .values([InsertFoodLog::new(&meal, &day, entry.clone())
-                                .with_logged_at(now())
-                                .with_zone(clock::zone_name())])
-                            .execute()?;
-                        touch(tx, s, EntityType::FoodLog, &meal)?;
-                        (true, Some(entry), None)
-                    }
-                    Err(reason) => (false, None, Some(reason)),
-                };
-            let scale = Scale::new(scale_milli, nutrition::servings(&recipe));
+            let as_made =
+                |recipe: &SelectRecipe| Scale::new(scale_milli, nutrition::servings(recipe));
+            let recipe = match feeds {
+                Some(feeds) => {
+                    let scale = as_made(&recipe);
+                    keep_feeds(tx, s, recipe, feeds, scale)?
+                }
+                None => recipe,
+            };
+            let scale = as_made(&recipe);
+            let meal = match meal_of(tx, s, &recipe, scale)? {
+                Ok(Meal::Dish(dish)) => Ok(Finished::dish(dish, said)),
+                Ok(Meal::Servings(one)) => {
+                    let one = match feeds {
+                        Some(feeds) => one.feeding(feeds),
+                        None => one,
+                    };
+                    let Some(eaten) = said.servings_of(one.made) else {
+                        return Ok(Completed::ShareUnknown);
+                    };
+                    Ok(Finished {
+                        entry: one.entry(eaten),
+                        serving: one.entry(1.0),
+                        eaten: Some(eaten),
+                        made: one.made,
+                    })
+                }
+                Err(reason) => Err(reason),
+            };
+            let (meal, food_skipped_reason) = match meal {
+                Ok(meal) => (meal, None),
+                Err(reason) => {
+                    let made = feeds.or(scale.made());
+                    let unknown = Finished {
+                        entry: None,
+                        serving: None,
+                        eaten: said.servings_of(made),
+                        made,
+                    };
+                    (unknown, Some(reason))
+                }
+            };
+            let food_log_entry = meal.entry;
+            if let Some(entry) = &food_log_entry {
+                log_meal(tx, s, &cook_id, &day, entry)?;
+            }
             let mut receipt = CookCompleteReceipt {
                 id: cook_id.clone(),
                 recipe_id: recipe.id.clone(),
                 recipe_name: recipe.name.clone(),
                 day: day.clone(),
-                servings_eaten,
+                servings_eaten: meal.eaten,
                 scale: scale.factor(),
-                servings_made: scale.made(),
-                food_logged,
+                servings_made: meal.made,
+                food_logged: food_log_entry.is_some(),
                 food_log_entry,
                 food_skipped_reason,
                 deduct_pantry,
@@ -601,7 +742,7 @@ pub async fn complete(
                 .with_day(&day)
                 .with_request_body(&request_body)
                 .with_response(receipt.clone());
-            if let Ok(serving) = meal_entry(&recipe, &computed, 1.0) {
+            if let Some(serving) = meal.serving {
                 done = done.with_serving(serving);
             }
             tx.update(s.cook)
@@ -638,8 +779,230 @@ pub async fn complete(
             })),
         )
             .into_response(),
+        Completed::ShareUnknown => share_unknown().into_response(),
         Completed::Missing => not_found().into_response(),
     })
+}
+
+fn share_unknown() -> Reply {
+    invalid("Enter how many servings you ate: nobody says how many it makes.")
+}
+
+/// What is kept of a finished cook's meal.
+struct Finished {
+    /// As eaten.
+    entry: Option<FoodEntry>,
+    /// One serving, or all of the dish while nobody says how many it feeds.
+    serving: Option<FoodEntry>,
+    eaten: Option<f64>,
+    made: Option<f64>,
+}
+
+impl Finished {
+    /// Of a dish nobody said the servings of until now.
+    fn dish(dish: FoodEntry, said: Said) -> Self {
+        let served = said
+            .feeds
+            .and_then(|feeds| Some((feeds, dish_serving(&dish, feeds)?)));
+        match served {
+            Some((feeds, one)) => {
+                let eaten = said.servings_of(Some(feeds));
+                Self {
+                    entry: eaten.map(|eaten| servings_of(&one, eaten)),
+                    serving: Some(one),
+                    eaten,
+                    made: Some(feeds),
+                }
+            }
+            None => Self {
+                entry: Some(with_share(&dish, said.share)),
+                serving: Some(with_share(&dish, None)),
+                eaten: None,
+                made: None,
+            },
+        }
+    }
+}
+
+fn meal_of(
+    tx: &Tx<'_>,
+    s: Schema,
+    recipe: &SelectRecipe,
+    scale: Scale,
+) -> DbResult<Result<Meal, String>> {
+    let (computed, _) = nutrition::for_recipe(tx, s, recipe)?;
+    let estimate = nutrition::estimate(tx, s, recipe)?;
+    let usual = usual(tx, s, &recipe.id)?;
+    Ok(Meal::of(recipe, &computed, estimate, usual, scale))
+}
+
+// ---- The share they usually eat ----
+
+/// The share of a dish the owner said twice in a row, by the recipe. Read from its cooks, so undoing or correcting one changes it.
+fn usual_of(
+    tx: &Tx<'_>,
+    s: Schema,
+    recipe_id: Option<&str>,
+) -> DbResult<HashMap<String, Quantity>> {
+    let cooks: Vec<SelectCook> = tx
+        .select(())
+        .from(s.cook)
+        .r#where((
+            is_not_null(s.cook.finished_at),
+            is_null(s.cook.undone_at),
+            recipe_id.map(|id| eq(s.cook.recipe_id, id)),
+        ))
+        .order_by(desc(s.cook.finished_at))
+        .all()?;
+    let mut said: HashMap<String, Vec<Quantity>> = HashMap::new();
+    for cook in cooks {
+        let entry = cook.response.and_then(|receipt| receipt.food_log_entry);
+        let share = entry.and_then(|entry| entry.of_dish?.share);
+        if let Some(share) = share {
+            said.entry(cook.recipe_id).or_default().push(share);
+        }
+    }
+    Ok(said
+        .into_iter()
+        .filter_map(|(recipe, said)| match said[..] {
+            [last, before, ..] if last == before => Some((recipe, last)),
+            _ => None,
+        })
+        .collect())
+}
+
+pub fn usual(tx: &Tx<'_>, s: Schema, recipe_id: &str) -> DbResult<Option<Quantity>> {
+    let usual = usual_of(tx, s, Some(recipe_id))?;
+    Ok(usual.get(recipe_id).copied())
+}
+
+fn log_meal(tx: &Tx<'_>, s: Schema, cook_id: &str, day: &str, entry: &FoodEntry) -> DbResult<()> {
+    let meal = meal_id(cook_id);
+    tx.insert(s.food_log)
+        .values([InsertFoodLog::new(&meal, day, entry.clone())
+            .with_logged_at(now())
+            .with_zone(clock::zone_name())])
+        .execute()?;
+    touch(tx, s, EntityType::FoodLog, &meal)
+}
+
+// ---- How much of it was eaten, corrected ----
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Ate {
+    #[serde(default)]
+    pub servings_eaten: Option<f64>,
+    #[serde(default)]
+    pub feeds: Option<f64>,
+    #[serde(default)]
+    pub share: Option<f64>,
+}
+
+pub async fn ate(
+    State(db): State<CoachDb>,
+    Path(id): Path<String>,
+    Json(input): Json<Ate>,
+) -> Result<Response, Reply> {
+    let cook = db
+        .write(move |tx, s| {
+            if let Err(refused) = correct(tx, s, &id, &input)? {
+                return Ok(Err(refused));
+            }
+            let row = find(tx, s, &id)?.ok_or_else(|| vanished("the cook"))?;
+            Ok(Ok(view(tx, s, row)?))
+        })
+        .await
+        .map_err(unavailable)??;
+    Ok((no_store(), Json(cook)).into_response())
+}
+
+pub(crate) fn correct(
+    tx: &Tx<'_>,
+    s: Schema,
+    id: &str,
+    input: &Ate,
+) -> DbResult<Result<(), Reply>> {
+    let said = match Said::read(input.servings_eaten, input.feeds, input.share) {
+        Ok(said) if said.servings.or(said.feeds).is_some() || said.share.is_some() => said,
+        Ok(_) => return Ok(Err(invalid("Say how much of it you ate."))),
+        Err(refused) => return Ok(Err(refused)),
+    };
+    let Some(row) = find(tx, s, id)? else {
+        return Ok(Err(unknown_cook()));
+    };
+    let Some(before) = receipt(&row).filter(|_| row.undone_at.is_none()) else {
+        return Ok(Err(conflict("Only a finished cook has a meal to correct.")));
+    };
+    if let Some(feeds) = said.feeds
+        && before.servings_made != Some(feeds)
+        && let Some(recipe) = find_recipe(tx, s, &row.recipe_id)?
+    {
+        let scale = Scale::new(row.scale_milli, nutrition::servings(&recipe));
+        keep_feeds(tx, s, recipe, feeds, scale)?;
+    }
+    // What was cooked stays what it was that day, whatever the recipe says since.
+    let made = said.feeds.or(before.servings_made);
+    let meal = match row.serving.clone() {
+        Some(dish) if dish.of_dish.is_some() => {
+            if said.share.is_none() && said.feeds.is_none() {
+                return Ok(Err(invalid(
+                    "Say how much of all of it you ate, or how many it fed.",
+                )));
+            }
+            Finished::dish(dish, said)
+        }
+        one => {
+            let Some(eaten) = said.servings_of(made) else {
+                return Ok(Err(share_unknown()));
+            };
+            let one = match (one, before.servings_made, said.feeds) {
+                (Some(one), Some(made), Some(feeds)) if made != feeds => {
+                    Some(in_portions(&one, made, feeds))
+                }
+                (one, ..) => one,
+            };
+            Finished {
+                entry: one.as_ref().map(|one| servings_of(one, eaten)),
+                serving: one,
+                eaten: Some(eaten),
+                made,
+            }
+        }
+    };
+    let receipt = CookCompleteReceipt {
+        servings_eaten: meal.eaten,
+        servings_made: meal.made,
+        food_log_entry: meal.entry,
+        ..before.clone()
+    };
+    if receipt == before {
+        return Ok(Ok(()));
+    }
+    // An entry the owner took out of the diary stays out.
+    if let Some(entry) = &receipt.food_log_entry {
+        let diary = meal_id(id);
+        let changed = tx
+            .update(s.food_log)
+            .set(UpdateFoodLog::default().with_payload(entry.clone()))
+            .r#where(eq(s.food_log.request_id, &diary))
+            .execute()?;
+        if changed > 0 {
+            touch(tx, s, EntityType::FoodLog, &diary)?;
+        }
+    }
+    let mut change = UpdateCook::default()
+        .with_response(receipt)
+        .with_version(row.version + 1)
+        .with_updated_at(now());
+    if let Some(serving) = meal.serving {
+        change = change.with_serving(serving);
+    }
+    tx.update(s.cook)
+        .set(change)
+        .r#where(eq(s.cook.id, id))
+        .execute()?;
+    Ok(Ok(()))
 }
 
 /// A cook of this recipe that this one is most likely the same as.

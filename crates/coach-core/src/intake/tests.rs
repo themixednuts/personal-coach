@@ -14,6 +14,7 @@ fn eaten(day: Date, entries: usize, kcal: u32) -> LoggedDay {
         day,
         entries,
         kcal,
+        estimated: 0,
         unknown: 0,
         whole: None,
     }
@@ -321,6 +322,50 @@ fn the_log_finds_what_a_person_burns_and_says_nothing_too_early() {
     assert!(right * 100 >= told * 90, "{right} of {told}");
     assert!(widest <= 850, "{widest}");
 }
+
+/// The same diary, with some of its calories only estimated.
+fn guessed(diary: &[LoggedDay], part: f64) -> Vec<LoggedDay> {
+    let days = diary.iter().map(|day| LoggedDay {
+        estimated: (f64::from(day.kcal) * part) as u32,
+        ..*day
+    });
+    days.collect()
+}
+
+#[test]
+fn estimates_make_the_range_wider_and_too_many_say_nothing() {
+    let mut dice = Dice(3);
+    let eater = Eater {
+        burns: 2300.0,
+        eats: 2300.0,
+        kg: 80.0,
+        writes: 1.0,
+        whole: 9.0,
+        partly: 1.0,
+        weigh_every: 1,
+    };
+    let (weigh_ins, diary) = log_of(eater, &mut dice, 28);
+    let of = |days: &[LoggedDay]| {
+        intake(&Facts {
+            weigh_ins: &weigh_ins,
+            days,
+            today: TODAY,
+            ..Facts::default()
+        })
+    };
+    let wide = |found: &Intake| found.maintain.map(|m| m.kcal().high - m.kcal().low);
+    let measured = of(&diary);
+    let some = of(&guessed(&diary, 0.3));
+    assert!(wide(&some) > wide(&measured));
+    let Some(Maintain::Log { estimated_days, .. }) = some.maintain else {
+        panic!("a dinner a day may be a guess: {some:?}");
+    };
+    assert!(estimated_days >= LEAST_WHOLE_DAYS);
+    let all = of(&guessed(&diary, 1.0));
+    assert_eq!(all.maintain, None);
+    assert!(all.missing.contains(&Missing::Labels), "{all:?}");
+}
+
 #[test]
 fn a_weight_to_reach_is_enough_for_protein_and_the_first_weigh_in_does_not_move_it() {
     let goal = Goal {

@@ -12,20 +12,21 @@ type Food = {
 	proteinG: number | null;
 	carbsG: number | null;
 	fatG: number | null;
+	source: string;
 };
 
 /** Whether anything at all is known about what is in it. */
-export const isUnknown = ({ calories, proteinG, carbsG, fatG }: Food) =>
+export const isUnknown = ({ calories, proteinG, carbsG, fatG }: Omit<Food, 'source'>) =>
 	calories === null && proteinG === null && carbsG === null && fatG === null;
 
-/** "340 kcal · 28 g protein", only what is known. */
-export const shortFacts = ({ calories, proteinG }: Food) =>
-	[
+/** "340 kcal · 28 g protein", only what is known, and "about" for an estimate. */
+export const shortFacts = ({ calories, proteinG, source }: Food) => {
+	const facts = [
 		calories === null ? null : `${calories.toLocaleString('en-US')} kcal`,
 		proteinG === null ? null : `${proteinG} g protein`
-	]
-		.filter(Boolean)
-		.join(' · ');
+	].filter(Boolean);
+	return `${(calories || proteinG) && source === 'estimate' ? 'about ' : ''}${facts.join(' · ')}`;
+};
 
 /** The portion as a row shows it: a bare "1" says nothing. */
 export const portionText = (portion: string) => (portion.trim() === '1' ? '' : portion);

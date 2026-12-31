@@ -5,7 +5,20 @@ import { Water } from './body.js';
 const num = Schema.NullOr(Schema.Number);
 export const foodSources = ['packageLabel', 'foodDatabase', 'estimate'] as const;
 
-const FoodEntry = Schema.Struct({
+/** All of a dish nobody says the servings of. Without a `share` its entry has no numbers. */
+export const OfDish = Schema.Struct({
+	calories: num,
+	proteinG: num,
+	carbsG: num,
+	fatG: num,
+	/** How much of it was eaten: 0.5 is half. Null until the owner says. */
+	share: num,
+	/** What they said the last times. */
+	usual: num
+});
+export type OfDish = typeof OfDish.Type;
+
+export const FoodEntry = Schema.Struct({
 	name: Schema.NonEmptyString,
 	/** Blank when the owner didn't say how much. */
 	portion: Schema.String,
@@ -13,7 +26,8 @@ const FoodEntry = Schema.Struct({
 	calories: num,
 	proteinG: num,
 	carbsG: num,
-	fatG: num
+	fatG: num,
+	ofDish: Schema.NullOr(OfDish)
 });
 
 /**
@@ -45,6 +59,8 @@ const Nutrient = Schema.Struct({
 	unit: Schema.NonEmptyString,
 	target: num,
 	known: num,
+	/** How much of `known` is only estimated. With any, `known` and `remaining` are "about". */
+	estimated: Schema.Number,
 	missing: Schema.Number,
 	remaining: num
 });
@@ -132,6 +148,8 @@ export const Intake = Schema.Struct({
 				from: Schema.Literal('log'),
 				...range,
 				wholeDays: Schema.Number,
+				/** Of those, the days that are partly estimated. */
+				estimatedDays: Schema.Number,
 				weighIns: Schema.Number,
 				/** It stops the day before creatine began: later weights have its water in them. */
 				until: Schema.NullOr(Schema.String)
@@ -150,7 +168,7 @@ export const Intake = Schema.Struct({
 	/** What would make it better, the smallest thing first. */
 	missing: Schema.Array(
 		Schema.Union([
-			Schema.Struct({ need: Schema.Literals(['weight', 'steadier', 'aboutYou']) }),
+			Schema.Struct({ need: Schema.Literals(['weight', 'steadier', 'labels', 'aboutYou']) }),
 			Schema.Struct({ need: Schema.Literals(['weighIns', 'days', 'wholeDays']), ...haveWant }),
 			/** Until enough days after the first weeks of creatine. */
 			Schema.Struct({ need: Schema.Literal('water'), until: Schema.String })
@@ -175,6 +193,8 @@ export const Intake = Schema.Struct({
 			day: Schema.String,
 			entries: Schema.Number,
 			kcal: Schema.Number,
+			/** Some of those are only estimated. */
+			about: Schema.Boolean,
 			state: Schema.Literals(['notLogged', 'partly', 'whole']),
 			/** The answer to "was that everything?". */
 			whole: Schema.NullOr(Schema.Boolean)

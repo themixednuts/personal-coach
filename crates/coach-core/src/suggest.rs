@@ -316,8 +316,17 @@ impl Line {
 pub enum NutritionBasis {
     /// Computed from USDA FoodData Central foods linked to every line.
     Computed,
+    /// Worked out from USDA foods where the recipe leaves something open, to a stated accuracy.
+    Estimated,
     Page,
     MyPlate,
+}
+
+impl NutritionBasis {
+    /// Somebody's estimate, or ours: shown as "about", never as measured.
+    pub fn is_about(self) -> bool {
+        matches!(self, Self::Estimated | Self::Page)
+    }
 }
 
 /// Per-serving values from the variation's nutrition basis. Absent values are unknown.

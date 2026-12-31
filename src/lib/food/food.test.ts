@@ -14,6 +14,7 @@ const food = (name: string, more = {}) => ({
 	fatG: null as number | null,
 	times: 1,
 	usualNow: false,
+	ofDish: null,
 	...more
 });
 const text = (html: string) =>
@@ -35,7 +36,9 @@ it('finds a food by any of its words, without its accents', () => {
 
 it('says only what is known, and never zero for unknown', () => {
 	expect(shortFacts(food('Soup'))).toBe('');
-	expect(shortFacts(food('Soup', { calories: 1200 }))).toBe('1,200 kcal');
+	expect(shortFacts(food('Soup', { calories: 1200 }))).toBe('about 1,200 kcal');
+	const bar = { source: 'packageLabel', calories: 200, proteinG: 20 };
+	expect(shortFacts(food('Bar', bar))).toBe('200 kcal · 20 g protein');
 	expect(shortFacts(food('Water', { calories: 0, proteinG: 0 }))).toBe('0 kcal · 0 g protein');
 	expect(isUnknown(food('Soup'))).toBe(true);
 	expect(portionText('1')).toBe('');

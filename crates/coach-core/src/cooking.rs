@@ -96,7 +96,7 @@ impl Ingredient {
 
 use crate::{
     food::Nutrients,
-    nutrition::{FoodEntry, FoodSource},
+    nutrition::{FoodEntry, FoodSource, OfDish},
     suggest::NutritionBasis,
     units::Quantity,
 };
@@ -117,6 +117,10 @@ impl Scale {
             milli,
             servings: servings.filter(|n| *n > 0),
         }
+    }
+
+    pub fn milli(self) -> u32 {
+        self.milli
     }
 
     pub fn is_one(self) -> bool {
@@ -303,11 +307,12 @@ pub struct CookCompleteReceipt {
     pub recipe_id: String,
     pub recipe_name: String,
     pub day: String,
-    pub servings_eaten: f64,
+    /// None for a dish nobody says the servings of: `food_log_entry` then has the share.
+    pub servings_eaten: Option<f64>,
     /// How much was made, against what the recipe says.
     #[serde(default = "as_written")]
     pub scale: f64,
-    /// How many servings that was. None when the recipe doesn't say.
+    /// How many servings that was. None when nobody says: it isn't guessed.
     #[serde(default)]
     pub servings_made: Option<f64>,
     pub food_logged: bool,
@@ -372,6 +377,13 @@ fn scale_nutrient(value: Option<f64>, servings_eaten: f64) -> Option<u16> {
     Some(scaled.min(f64::from(u16::MAX)) as u16)
 }
 
+fn source_of(basis: NutritionBasis) -> FoodSource {
+    match basis {
+        NutritionBasis::Computed | NutritionBasis::MyPlate => FoodSource::FoodDatabase,
+        NutritionBasis::Page | NutritionBasis::Estimated => FoodSource::Estimate,
+    }
+}
+
 /// Builds a `FoodEntry` from a recipe's effective per-serving nutrition
 /// (`recipe_nutrition::effective`) scaled by `servings_eaten`. USDA-computed and MyPlate
 /// values are logged as food-database values; a recipe page's as an estimate. Returns `None`
@@ -397,19 +409,121 @@ pub fn food_entry(
     if name.is_empty() {
         return None;
     }
-    let source = match basis {
-        NutritionBasis::Computed | NutritionBasis::MyPlate => FoodSource::FoodDatabase,
-        NutritionBasis::Page => FoodSource::Estimate,
-    };
     Some(FoodEntry {
         name,
         portion: format_servings_label(servings_eaten, serving_size),
-        source,
+        source: source_of(basis),
         calories,
         protein_g,
         carbs_g,
         fat_g,
+        of_dish: None,
     })
+}
+
+/// The diary entry for a dish nobody says the servings of, from all of it. It has no numbers until
+/// somebody says how much was eaten (`with_share`). `None` when nothing is known of the dish.
+pub fn dish_entry(
+    name: &str,
+    basis: NutritionBasis,
+    dish: &Nutrients,
+    usual: Option<Quantity>,
+) -> Option<FoodEntry> {
+    let of = |value: Option<f64>| {
+        let value = value.filter(|value| value.is_finite() && *value >= 0.0)?;
+        Some(value.round() as u32)
+    };
+    let dish = OfDish {
+        calories: of(dish.kcal),
+        protein_g: of(dish.protein_g),
+        carbs_g: of(dish.carbs_g),
+        fat_g: of(dish.fat_g),
+        share: None,
+        usual,
+    };
+    let known = [dish.calories, dish.protein_g, dish.carbs_g, dish.fat_g];
+    let name = clip_utf16(name, 120);
+    (known.iter().any(Option::is_some) && !name.is_empty()).then(|| FoodEntry {
+        name,
+        portion: String::new(),
+        source: source_of(basis),
+        calories: None,
+        protein_g: None,
+        carbs_g: None,
+        fat_g: None,
+        of_dish: Some(dish),
+    })
+}
+
+/// A share as it is kept, and exactly: a third is 1/3, not 0.333.
+pub fn exact(share: Quantity) -> f64 {
+    let kept = share.as_f64();
+    let parts = (2..=12).flat_map(|of| (1..of).map(move |some| f64::from(some) / f64::from(of)));
+    (parts.into_iter())
+        .find(|part| (part - kept).abs() < 0.0006)
+        .unwrap_or(kept)
+}
+
+/// "Half of it", "40% of it".
+pub fn share_words(share: Quantity) -> String {
+    let share = exact(share);
+    let named = [
+        (1.0, "All"),
+        (3.0 / 4.0, "Three quarters"),
+        (2.0 / 3.0, "Two thirds"),
+        (1.0 / 2.0, "Half"),
+        (1.0 / 3.0, "A third"),
+        (1.0 / 4.0, "A quarter"),
+    ];
+    let words = named.iter().find(|(part, _)| (part - share).abs() < 1e-6);
+    match words {
+        Some((_, words)) => format!("{words} of it"),
+        None => format!("{}% of it", (share * 100.0).round().max(1.0)),
+    }
+}
+
+/// The same entry, now that the owner said how much of the dish they ate, or no longer says.
+pub fn with_share(entry: &FoodEntry, share: Option<Quantity>) -> FoodEntry {
+    let Some(dish) = &entry.of_dish else {
+        return entry.clone();
+    };
+    let part = share.map(exact);
+    let of = |value: Option<u32>| scale_nutrient(value.map(f64::from), part?);
+    FoodEntry {
+        portion: share.map_or_else(String::new, share_words),
+        calories: of(dish.calories),
+        protein_g: of(dish.protein_g),
+        carbs_g: of(dish.carbs_g),
+        fat_g: of(dish.fat_g),
+        of_dish: Some(OfDish {
+            share,
+            ..dish.clone()
+        }),
+        ..entry.clone()
+    }
+}
+
+/// One serving of the dish, once the owner says how many it made.
+pub fn dish_serving(entry: &FoodEntry, feeds: f64) -> Option<FoodEntry> {
+    let dish = entry.of_dish.as_ref()?;
+    let of = |value: Option<u32>| scale_nutrient(value.map(f64::from), 1.0 / feeds);
+    Some(FoodEntry {
+        portion: format_servings_label(1.0, None),
+        calories: of(dish.calories),
+        protein_g: of(dish.protein_g),
+        carbs_g: of(dish.carbs_g),
+        fat_g: of(dish.fat_g),
+        of_dish: None,
+        ..entry.clone()
+    })
+}
+
+/// The entry for one serving of a cook that made `made`, when it turns out to be `feeds` servings.
+pub fn in_portions(one: &FoodEntry, made: f64, feeds: f64) -> FoodEntry {
+    FoodEntry {
+        portion: format_servings_label(1.0, None),
+        ..servings_of(one, made / feeds)
+    }
 }
 
 /// The diary entry for `servings` of a cooked meal, from its entry for one.
@@ -427,12 +541,45 @@ pub fn servings_of(one: &FoodEntry, servings: f64) -> FoodEntry {
         protein_g: scale(one.protein_g),
         carbs_g: scale(one.carbs_g),
         fat_g: scale(one.fat_g),
+        of_dish: None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_share_of_a_dish_has_numbers_only_once_it_is_said() {
+        let q = |n: f64| Quantity::from_f64(n).unwrap();
+        let dish = Nutrients {
+            kcal: Some(1900.0),
+            protein_g: Some(120.0),
+            ..Nutrients::default()
+        };
+        let asked = dish_entry("Pretend pan", NutritionBasis::Estimated, &dish, None).unwrap();
+        assert_eq!((asked.calories, asked.protein_g), (None, None));
+        let half = with_share(&asked, Some(q(0.5)));
+        assert_eq!((half.calories, half.protein_g), (Some(950), Some(60)));
+        assert_eq!((half.portion.as_str(), half.carbs_g), ("Half of it", None));
+        let third = with_share(&half, Some(q(1.0 / 3.0)));
+        assert_eq!(
+            (third.calories, third.portion.as_str()),
+            (Some(633), "A third of it")
+        );
+        assert_eq!(with_share(&third, Some(q(0.4))).portion, "40% of it");
+        assert_eq!(with_share(&third, None), asked);
+        assert_eq!(dish_serving(&third, 4.0).unwrap().calories, Some(475));
+        assert!(
+            dish_entry(
+                "Nothing",
+                NutritionBasis::Estimated,
+                &Nutrients::default(),
+                None
+            )
+            .is_none()
+        );
+    }
 
     #[test]
     fn a_scale_is_exact_for_whole_servings() {
@@ -477,6 +624,7 @@ mod tests {
             protein_g: Some(15),
             carbs_g: None,
             fat_g: Some(3),
+            of_dish: None,
         };
         let two = servings_of(&one, 2.0);
         assert_eq!(two.portion, "2 servings (1 bowl)");

@@ -7,6 +7,7 @@
       "carbsG": null,
       "fatG": null,
       "name": "Sample toast",
+      "ofDish": null,
       "portion": "2 slices",
       "proteinG": null,
       "requestId": "00000000-0000-4000-8000-000000000001",
@@ -15,6 +16,7 @@
   ],
   "nutrients": [
     {
+      "estimated": 180,
       "known": 180,
       "label": "Calories",
       "missing": 0,
@@ -23,6 +25,7 @@
       "unit": "kcal"
     },
     {
+      "estimated": 0,
       "known": null,
       "label": "Protein",
       "missing": 1,
@@ -31,6 +34,7 @@
       "unit": "g"
     },
     {
+      "estimated": 0,
       "known": null,
       "label": "Carbohydrates",
       "missing": 1,
@@ -39,6 +43,7 @@
       "unit": "g"
     },
     {
+      "estimated": 0,
       "known": null,
       "label": "Fat",
       "missing": 1,
@@ -50,6 +55,7 @@
   "whileUp": {
     "afterMidnight": {
       "calories": {
+        "estimated": 180,
         "known": 180,
         "label": "Calories",
         "missing": 0,
@@ -62,6 +68,7 @@
     "day": "2031-03-12",
     "nutrients": [
       {
+        "estimated": 799,
         "known": 1109,
         "label": "Calories",
         "missing": 1,
@@ -70,7 +77,8 @@
         "unit": "kcal"
       },
       {
-        "known": 27,
+        "estimated": 68,
+        "known": 68,
         "label": "Protein",
         "missing": 2,
         "remaining": null,
@@ -78,6 +86,7 @@
         "unit": "g"
       },
       {
+        "estimated": 0,
         "known": 54,
         "label": "Carbohydrates",
         "missing": 3,
@@ -86,6 +95,7 @@
         "unit": "g"
       },
       {
+        "estimated": 0,
         "known": 6,
         "label": "Fat",
         "missing": 2,

@@ -21,6 +21,7 @@ export const globalToolNames = [
 	'set_rest_length',
 	'log_body_weight',
 	'log_food',
+	'set_meal_share',
 	'list_supplements',
 	'log_supplement',
 	'undo_supplement',

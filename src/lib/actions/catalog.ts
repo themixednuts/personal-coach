@@ -652,6 +652,23 @@ export const actions = {
 			requestId: Schema.optionalKey(RequestId)
 		})
 	}),
+	set_meal_share: action({
+		name: 'set_meal_share',
+		title: 'How much of the dish',
+		description:
+			'Says how much of a whole dish a meal in the diary was, for a dish nobody says the servings of: until then its calories and protein are unknown. Only as the owner said it, never a guess.',
+		tier: 'log',
+		input: Schema.Struct({
+			share: Schema.Finite.check(Schema.isBetween({ minimum: 0.01, maximum: 1 })).annotate({
+				description: '1 is all of it, 0.5 half, 0.333 a third.'
+			}),
+			day: Schema.optionalKey(
+				Day.annotate({ description: 'The diary day, YYYY-MM-DD; today when left out.' })
+			),
+			entryId: Schema.optionalKey(Id('The latest meal that waits for it, when left out.')),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
 	list_supplements: action({
 		name: 'list_supplements',
 		title: 'Shakes and supplements',
@@ -931,13 +948,29 @@ export const actions = {
 		name: 'complete_recipe_cook',
 		title: 'I cooked this',
 		description:
-			'Records cooking the open recipe: logs the servings eaten when its nutrition is known and, if deductPantry, takes its ingredients out of the pantry. A recipe cooked in the last hours is refused unless again is true. The owner confirms first.',
+			'Records cooking the open recipe: logs what was eaten, when known, and, if deductPantry, takes the ingredients out of the pantry. When nobody says how many it feeds, ask for share, never guess. A recipe cooked in the last hours is refused unless again is true. The owner confirms first.',
 		tier: 'confirm',
 		route: /^\/food\/recipes\/[^/]+(\/cook)?$/,
 		input: Schema.Struct({
 			recipeId: Schema.optionalKey(Id('Defaults to the recipe on screen.')),
-			servingsEaten: Schema.Finite.check(Schema.isBetween({ minimum: 0.05, maximum: 50 })),
+			servingsEaten: Schema.optionalKey(
+				Schema.Finite.check(Schema.isBetween({ minimum: 0.05, maximum: 50 })).annotate({
+					description: '1 when left out.'
+				})
+			),
+			share: Schema.optionalKey(
+				Schema.Finite.check(Schema.isBetween({ minimum: 0.01, maximum: 1 })).annotate({
+					description:
+						'How much of the whole dish they ate, only as the owner said it: 1 is all, 0.5 half, 0.333 a third.'
+				})
+			),
 			deductPantry: Schema.Boolean,
+			feeds: Schema.optionalKey(
+				Schema.Finite.check(Schema.isBetween({ minimum: 0.05, maximum: 100 })).annotate({
+					description:
+						"How many portions it made, only when the owner says so. A recipe that doesn't say keeps it."
+				})
+			),
 			scale: Schema.optionalKey(
 				Schema.Finite.check(Schema.isBetween({ minimum: 0.1, maximum: 20 })).annotate({
 					description:

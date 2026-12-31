@@ -7,6 +7,7 @@
   "declaredNutrition": null,
   "dishId": "00000000-0000-4000-8000-000000000001",
   "dishName": "Example Mystery Stew",
+  "estimate": null,
   "id": "00000000-0000-4000-8000-000000000002",
   "imageUrl": null,
   "ingredients": [
@@ -90,6 +91,7 @@
     "perServing": null,
     "servings": null
   },
+  "ofDish": null,
   "prepMinutes": null,
   "scale": 1.0,
   "servingSize": null,

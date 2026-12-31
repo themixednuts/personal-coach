@@ -25,7 +25,8 @@ import { cashText } from '#lib/cash.js';
 import { dayLabel } from '#lib/dates.js';
 import { moneyError } from '#lib/server/money/errors.js';
 import { addCash, completeCash, discardChange, restoreChange } from '#lib/server/money/api.js';
-import { logFood, today } from '#lib/server/nutrition.js';
+import { logFood, readDiary, shareMeal, today } from '#lib/server/nutrition.js';
+import { shareText } from '#lib/recipes.js';
 import {
 	addPantryItem,
 	addPantryLines,
@@ -451,6 +452,24 @@ const handlers = {
 			})
 		),
 
+	set_meal_share: (input: { share: number; day?: string; entryId?: string }) => {
+		const day = input.day ?? today();
+		return Effect.gen(function* () {
+			const { entries } = yield* readDiary(day);
+			const meal = entries.find(({ requestId, ofDish }) =>
+				input.entryId ? requestId === input.entryId : ofDish?.share === null
+			);
+			if (!meal?.ofDish)
+				return yield* invalid('No meal of that day waits to hear how much of it was eaten.', {});
+			yield* shareMeal(day, meal.requestId, input.share);
+			return {
+				ok: true as const,
+				message: `Logged ${shareText(input.share).toLowerCase()} of ${clip(meal.name, 60)}.`,
+				href: `/food?day=${day}#diary`
+			};
+		});
+	},
+
 	undo_supplement: (input: { id: string }) =>
 		Effect.as(untake(input.id), {
 			ok: true as const,
@@ -849,8 +868,10 @@ const handlers = {
 	complete_recipe_cook: (
 		input: {
 			recipeId?: string;
-			servingsEaten: number;
+			servingsEaten?: number;
+			share?: number;
 			deductPantry: boolean;
+			feeds?: number;
 			scale?: number;
 			again?: boolean;
 			requestId?: string;
@@ -862,17 +883,21 @@ const handlers = {
 		return Effect.map(
 			completeCook(recipeId, {
 				requestId: input.requestId ?? id(),
-				servingsEaten: input.servingsEaten,
+				...(input.servingsEaten === undefined ? {} : { servingsEaten: input.servingsEaten }),
+				...(input.share === undefined ? {} : { share: input.share }),
 				deductPantry: input.deductPantry,
+				...(input.feeds === undefined ? {} : { feeds: input.feeds }),
 				...(input.scale === undefined ? {} : { scale: input.scale }),
 				...(input.again ? { again: true } : {})
 			}),
 			(receipt) => ({
 				ok: true as const,
 				message: [
-					receipt.foodLogged
-						? 'Logged to the food diary.'
-						: 'Not logged to the diary (no nutrition).',
+					receipt.foodLogEntry?.ofDish?.share === null
+						? 'In the food diary, with its numbers unknown until you say how much of the whole dish you ate.'
+						: receipt.foodLogged
+							? `Logged to the food diary${receipt.foodLogEntry?.source === 'estimate' ? ' as an estimate' : ''}.`
+							: 'Not logged to the diary (no nutrition).',
 					receipt.deductPantry
 						? `${receipt.pantryDeducted.length} pantry items updated.`
 						: 'Pantry left as it was.'

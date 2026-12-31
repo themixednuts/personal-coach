@@ -7,8 +7,9 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
 };
-use coach_core::cooking::servings_of;
+use coach_core::cooking::{servings_of, with_share};
 use coach_core::kitchen::EventKind;
+use coach_core::nutrition::FoodEntry;
 use coach_core::sync::EntityType;
 use coach_core::units::Quantity;
 use drizzle::core::expr::eq;
@@ -153,6 +154,14 @@ pub async fn eat(
             let Some(cook_id) = row.cook_id.clone() else {
                 return Ok(Outcome::NotLeftovers);
             };
+            let log = |tx: &Tx<'_>, entry: FoodEntry| -> DbResult<()> {
+                tx.insert(s.food_log)
+                    .values([InsertFoodLog::new(&meal, &day, entry)
+                        .with_logged_at(now())
+                        .with_zone(clock::zone_name())])
+                    .execute()?;
+                touch(tx, s, EntityType::FoodLog, &meal)
+            };
             let mut next = ledger::snapshot(&row);
             if let Some(have) = next.quantity {
                 if input.servings > have {
@@ -170,14 +179,20 @@ pub async fn eat(
                 .from(s.cook)
                 .r#where(eq(s.cook.id, &cook_id))
                 .get()?;
-            if let Some(serving) = cook.and_then(|cook| cook.serving) {
-                let entry = servings_of(&serving, input.servings.as_f64());
-                tx.insert(s.food_log)
-                    .values([InsertFoodLog::new(&meal, &day, entry)
-                        .with_logged_at(now())
-                        .with_zone(clock::zone_name())])
-                    .execute()?;
-                touch(tx, s, EntityType::FoodLog, &meal)?;
+            if let Some(cook) = cook
+                && let Some(mut serving) = cook.serving
+            {
+                let entry = if let Some(dish) = &mut serving.of_dish {
+                    // How much of the dish this is, only the owner knows. The share they had that
+                    // evening is offered first.
+                    let entry = cook.response.and_then(|receipt| receipt.food_log_entry);
+                    let had = entry.and_then(|entry| entry.of_dish?.share);
+                    dish.usual = had.or(dish.usual);
+                    with_share(&serving, None)
+                } else {
+                    servings_of(&serving, input.servings.as_f64())
+                };
+                log(tx, entry)?;
             }
             saved(tx)
         })

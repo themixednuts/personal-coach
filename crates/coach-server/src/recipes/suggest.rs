@@ -737,6 +737,7 @@ mod tests {
             protein_g: Some(100),
             carbs_g: None,
             fat_g: None,
+            of_dish: None,
         };
         assert!(
             db.log_food("lunch".into(), DAY.into(), lunch)

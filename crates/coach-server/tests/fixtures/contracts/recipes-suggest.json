@@ -24,7 +24,7 @@
           "basis": "page",
           "fit": "fits",
           "kcal": 413,
-          "proteinG": 18
+          "proteinG": 45
         },
         "mainFood": null,
         "minutes": 35,
@@ -68,7 +68,7 @@
       "reasons": [
         "Have 2 of 3",
         "$3.20 to buy",
-        "+18 g protein",
+        "+45 g protein",
         "Fits 2,300 kcal left",
         "35 min"
       ],
@@ -78,7 +78,7 @@
       "uses": [],
       "variationCount": 2,
       "variationLabel": "recipes.example.com",
-      "why": "One thing to buy"
+      "why": "One thing to buy · 45 g protein"
     },
     {
       "area": null,

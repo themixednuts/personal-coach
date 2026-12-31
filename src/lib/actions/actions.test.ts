@@ -33,6 +33,7 @@ import {
 } from './catalog.js';
 import { createExecutor, type ActionReply, type ExecutorDeps } from './executor.js';
 import { invokeAction } from './handlers.server.js';
+import diaryFixture from '../../../crates/coach-server/tests/fixtures/contracts/nutrition-diary.json';
 import exerciseFixture from '../../../crates/coach-server/tests/fixtures/contracts/fitness-exercise.json';
 import dinnersFixture from '../../../crates/coach-server/tests/fixtures/contracts/dinners.json';
 import planFixture from '../../../crates/coach-server/tests/fixtures/contracts/fitness-plan.json';
@@ -137,6 +138,11 @@ const samples: Record<
 		method: 'POST',
 		path: /^\/v1\/supplements\/shake-1\/taken$/,
 		body: ['requestId', 'servings']
+	},
+	set_meal_share: {
+		input: { share: 0.5, day: '2026-07-12', entryId: 'cook:pretend' },
+		method: 'POST',
+		path: /^\/v1\/nutrition\/diary\/2026-07-12\/cook%3Apretend\/share$/
 	},
 	undo_supplement: {
 		input: { id: uuid },
@@ -489,10 +495,13 @@ const item = {
 const line = {
 	id: 's1',
 	name: 'Milk',
+	shown: 'Milk',
+	said: null,
 	foodKey: 'milk',
 	quantity: 2,
 	unit: 'carton',
 	reason: 'ranOut',
+	recipeName: null,
 	recipeId: null,
 	createdAt: '2026-12-01T12:00:00.000Z',
 	tickedAt: null,
@@ -575,6 +584,18 @@ const answer = (seen: Seen) => {
 			}
 		]);
 	if (path === '/v1/recipes/stew') return json({ ...recipeFixture, id: 'stew', version: 3 });
+	if (path === '/v1/nutrition/diary/2026-07-12') {
+		const ofDish = {
+			calories: 1900,
+			proteinG: 120,
+			carbsG: null,
+			fatG: null,
+			share: null,
+			usual: null
+		};
+		const [meal] = diaryFixture.entries;
+		return json({ ...diaryFixture, entries: [{ ...meal, requestId: 'cook:pretend', ofDish }] });
+	}
 	if (path === '/v1/supplements') return json(supplementsFixture);
 	if (path.endsWith('/taken'))
 		return json({
@@ -594,7 +615,7 @@ const answer = (seen: Seen) => {
 			limit: 3,
 			offset: 0,
 			nextOffset: null,
-			remaining: { kcal: null, proteinG: null },
+			remaining: { kcal: null, proteinG: null, about: false },
 			items: []
 		});
 	if (/^\/v1\/career\/[^/]+\/(done|reopen)$/.test(path))
@@ -680,6 +701,7 @@ const answer = (seen: Seen) => {
 			scale: 1,
 			servingsMade: 4,
 			foodLogged: false,
+			foodLogEntry: null,
 			foodSkippedReason: 'noNutrition',
 			deductPantry: false,
 			id: 'cook-1',
@@ -758,6 +780,7 @@ describe('action JSON Schemas', () => {
 			'set_body_limit',
 			'set_exercise_target',
 			'set_gear',
+			'set_meal_share',
 			'set_pantry_amount',
 			'set_recipe_servings',
 			'set_rest_length',

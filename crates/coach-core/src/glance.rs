@@ -11,7 +11,8 @@ use crate::{
     nutrition::{FoodEntry, Nutrient, totals},
 };
 
-/// Goes up when an older reader would show something wrong.
+/// Goes up when an older reader would show something wrong. A script stays on a phone for as long as
+/// its owner likes, so rather add a field that an older one leaves out, as `Food::estimated` is.
 pub const VERSION: u32 = 1;
 
 #[derive(Debug, Serialize)]
@@ -70,6 +71,15 @@ pub struct Food {
     pub logged: usize,
     pub protein: Option<Amount>,
     pub energy: Option<Amount>,
+    /// In place of the ones above, where some of it is only estimated: "about 42 g", never a bare 42.
+    /// Apart, so a reader that knows nothing of estimates shows less and nothing as measured.
+    pub estimated: Estimated,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Estimated {
+    pub protein: Option<Amount>,
+    pub energy: Option<Amount>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -115,12 +125,27 @@ impl Food {
                 high: grams,
             })
             .or(intake.protein.map(|protein| protein.grams));
-        let food = Self {
-            logged: eaten.len(),
-            protein: Amount::of(&protein, eaten, protein_range),
-            energy: Amount::of(&energy, eaten, day_targets(goal, intake).kcal),
+        let apart = |so_far: &Nutrient, range| {
+            let amount = Amount::of(so_far, eaten, range);
+            if so_far.estimated > 0 {
+                (None, amount)
+            } else {
+                (amount, None)
+            }
         };
-        (food.protein.is_some() || food.energy.is_some()).then_some(food)
+        let (protein, about_protein) = apart(&protein, protein_range);
+        let (energy, about_energy) = apart(&energy, day_targets(goal, intake).kcal);
+        let estimated = Estimated {
+            protein: about_protein,
+            energy: about_energy,
+        };
+        let known = protein.is_some() || energy.is_some() || estimated != Estimated::default();
+        known.then_some(Self {
+            logged: eaten.len(),
+            protein,
+            energy,
+            estimated,
+        })
     }
 }
 
@@ -150,11 +175,12 @@ mod tests {
         FoodEntry {
             name: "Pretend stew".into(),
             portion: "1 bowl".into(),
-            source: FoodSource::Estimate,
+            source: FoodSource::PackageLabel,
             calories,
             protein_g,
             carbs_g: None,
             fat_g: None,
+            of_dish: None,
         }
     }
 
@@ -188,6 +214,7 @@ mod tests {
                 logged: 0,
                 protein: amount(0, "g", 0, Some(120)),
                 energy: amount(0, "kcal", 0, Some(2000)),
+                estimated: Estimated::default(),
             })
         );
         assert_eq!(
@@ -200,6 +227,7 @@ mod tests {
                 logged: 2,
                 protein: None,
                 energy: amount(490, "kcal", 0, Some(2000)),
+                estimated: Estimated::default(),
             })
         );
         assert_eq!(
@@ -212,7 +240,20 @@ mod tests {
                 logged: 2,
                 protein: amount(35, "g", 0, None),
                 energy: amount(400, "kcal", 1, None),
+                estimated: Estimated::default(),
             })
+        );
+        let guessed = FoodEntry {
+            source: FoodSource::Estimate,
+            ..food(Some(300), None)
+        };
+        let day = Food::of(&[food(Some(400), Some(30)), guessed], &own, &intake).unwrap();
+        assert_eq!(day.energy, None, "never as if it were measured");
+        assert_eq!(day.estimated.energy.unwrap().eaten, 700);
+        // The guess says nothing of protein.
+        assert_eq!(
+            (day.protein.unwrap().eaten, day.estimated.protein),
+            (30, None)
         );
         let off = Goal {
             food_numbers_off: true,

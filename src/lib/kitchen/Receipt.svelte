@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { page } from '$app/state';
 	import { Check } from '@lucide/svelte';
 	import type { Cook } from '#lib/server/cooking.js';
 	import type { PantryItem } from '#lib/server/pantry.js';
@@ -7,6 +8,7 @@
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import { amountText, measuredText } from './amounts.js';
 	import { Changes, sayChange } from './changes.svelte.js';
+	import HowMuch from './HowMuch.svelte';
 	import { isGone } from './shelf.js';
 
 	/**
@@ -33,7 +35,20 @@
 	const toLookAt = $derived(receipt.pantrySkipped.filter((s) => s.batches.length));
 	const others = $derived(receipt.pantrySkipped.filter((s) => !s.batches.length));
 	const left = $derived(leftovers.filter((item) => !isGone(item)));
-	const toKeep = $derived(Math.max(0, (receipt.servingsMade ?? 0) - receipt.servingsEaten));
+	const toKeep = $derived(Math.max(0, (receipt.servingsMade ?? 0) - (receipt.servingsEaten ?? 0)));
+	const servings = (n: number) => `${n} ${n === 1 ? 'serving' : 'servings'}`;
+	/** All of the dish and how much of it was eaten, where nobody says how many it feeds. */
+	const dish = $derived(receipt.foodLogEntry?.ofDish ?? null);
+	const unanswered = $derived(!!dish && dish.share === null);
+	/** What is in the diary, and how sure it is. */
+	const logged = $derived.by(() => {
+		const { foodLogEntry: entry, servingsEaten } = receipt;
+		if (unanswered) return page.data.numbersOff ? 'It is in the diary.' : 'It is in the diary. Its calories and protein stay unknown until you say how much of it you ate.';
+		const what = servingsEaten === null ? (entry?.portion ?? '') : servings(servingsEaten);
+		const word = entry?.source === 'estimate' ? 'about ' : '';
+		const numbers = page.data.numbersOff || !entry ? [] : [entry.calories === null ? 'calories not known' : `${word}${entry.calories.toLocaleString('en-US')} kcal`, entry.proteinG === null ? 'protein not known' : `${word}${entry.proteinG} g protein`];
+		return `${what} ${servingsEaten === null || servingsEaten === 1 ? 'is' : 'are'} in the diary${word ? ' as an estimate' : ''}${numbers.length ? `: ${numbers.join(', ')}` : ''}.`;
+	});
 	const why: Record<string, string> = {
 		notInPantry: 'Not in the kitchen',
 		noQuantity: 'No amount in the recipe',
@@ -50,7 +65,7 @@
 		})
 	);
 	const byHand = $derived(
-		`/food?${new URLSearchParams({ name: cook.recipeName, portion: `${receipt.servingsEaten} ${receipt.servingsEaten === 1 ? 'serving' : 'servings'}` })}#log-food`
+		`/food?${new URLSearchParams({ name: cook.recipeName, portion: receipt.servingsEaten === null ? '' : servings(receipt.servingsEaten) })}#log-food`
 	);
 	const itemHref = (id: string) => `/food/pantry/${encodeURIComponent(id)}`;
 </script>
@@ -70,12 +85,35 @@
 	{#if justSaved}<p class="saved"><Check size={18} strokeWidth={3} aria-hidden="true" />Saved. Enjoy.</p>{/if}
 	<p class="pc-callout">
 		{receipt.foodLogged
-			? `${receipt.servingsEaten} ${receipt.servingsEaten === 1 ? 'serving is' : 'servings are'} in the diary.`
+			? logged
 			: `Not in the diary. ${receipt.foodSkippedReason ?? ''}`}
 		{receipt.scale === 1 ? '' : receipt.servingsMade ? `You made ${receipt.servingsMade} ${receipt.servingsMade === 1 ? 'serving' : 'servings'}.` : `You made ${measuredText({ quantity: receipt.scale, quantityMax: null, unit: null })} times the recipe.`}
 		{receipt.deductPantry ? '' : 'The kitchen is as it was.'}
 	</p>
-	{#if !receipt.foodLogged}<a class="pc-btn" href={byHand}>Log it by hand</a>{/if}
+	{#if !receipt.foodLogged}<a class="pc-btn" href={byHand}>Log it by hand</a>
+	{:else if dish}
+		{#if !page.data.numbersOff}
+			{#snippet howMuch()}
+				<form method="POST" action="?/ate" use:enhance={changes.submit()}>
+					<input type="hidden" name="cook" value={cook.id} />
+					<HowMuch usual={dish.usual} said={dish.share} />
+				</form>
+			{/snippet}
+			{#if unanswered}{@render howMuch()}{:else}<details class="ate"><summary>Change how much you ate</summary>{@render howMuch()}</details>{/if}
+		{/if}
+	{:else}
+		<details class="ate">
+			<summary>Change how much you ate</summary>
+			<form method="POST" action="?/ate" use:enhance={changes.submit()}>
+				<input type="hidden" name="cook" value={cook.id} />
+				<div class="pc-fields">
+					<label class="pc-field"><span>Servings eaten</span><input class="pc-num" name="servingsEaten" inputmode="decimal" autocomplete="off" required defaultValue={receipt.servingsEaten} /></label>
+					<label class="pc-field"><span>Servings it made</span><input class="pc-num" name="feeds" inputmode="decimal" autocomplete="off" defaultValue={receipt.servingsMade ?? ''} placeholder="not known" /></label>
+				</div>
+				<button class="pc-btn">Change</button>
+			</form>
+		</details>
+	{/if}
 	{#if receipt.pantryDeducted.length || toLookAt.length}
 		<ul class="pc-card is-flush pc-list" aria-label="Taken from the kitchen">
 			{#each receipt.pantryDeducted as d, i (i)}
@@ -167,6 +205,17 @@
 		gap: var(--space-2);
 		color: var(--done);
 		font-weight: 600;
+	}
+	.ate summary {
+		width: fit-content;
+		min-height: var(--tap);
+		align-content: center;
+		color: var(--ink-2);
+		cursor: pointer;
+	}
+	.ate form {
+		display: grid;
+		gap: var(--space-2);
 	}
 	.took {
 		display: grid;

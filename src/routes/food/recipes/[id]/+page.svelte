@@ -29,7 +29,11 @@
 	const per = $derived(nutrition.perServing);
 	const atLeast = $derived(per ? null : (nutrition.computed?.atLeastPerServing ?? null));
 	const gap = $derived(nutritionGap(nutrition));
-	const usda = $derived(nutrition.basis === 'computed' && !!nutrition.computed?.counted.length);
+	const estimate = $derived(recipe.estimate);
+	/** All of the dish: nobody says how many it feeds. */
+	const all = $derived(!!estimate && !estimate.portions && per?.kcal == null);
+	const each = (value: number | null) => (value === null || !estimate?.portions ? value : value / estimate.portions);
+	const usda = $derived(!!estimate || (nutrition.basis === 'computed' && !!nutrition.computed?.counted.length));
 	const missingReason: Record<string, string> = {
 		noIngredientMatch: 'Not matched to an ingredient',
 		noFdcFood: 'No USDA food matched',
@@ -64,6 +68,11 @@
 		return { value: 'Unknown', note: 'To buy' };
 	});
 	const nutrients = $derived.by(() => {
+		if (estimate)
+			return [
+				{ label: 'Energy', value: per?.kcal ?? each(estimate.kcal), unit: 'kcal' },
+				{ label: 'Protein', value: each(estimate.proteinG), unit: 'g' }
+			];
 		const values = per ?? atLeast;
 		return values
 			? [
@@ -74,7 +83,8 @@
 				]
 			: [];
 	});
-	const protein = $derived(per?.proteinG ?? null);
+	const protein = $derived(per?.proteinG ?? each(estimate?.proteinG ?? null));
+	const fits = $derived(macroFitText(b?.macroFit ?? null));
 	/** What it makes. An own version keeps the original's words, which no longer say how much. */
 	const madeText = $derived(recipe.derivedFromRecipeId ? (recipe.servings ? `serves ${recipe.servings}` : '') : (recipe.yieldText ?? ''));
 </script>
@@ -119,12 +129,12 @@
 					<dt class="pc-stat__label">{toBuy?.note ?? 'To buy'}</dt>
 				</div>
 				{#if !data.numbersOff}<div>
-					<dd class="pc-stat__value" class:is-unknown={protein === null}>{protein === null ? 'Unknown' : `${round(protein)} g`}</dd>
-					<dt class="pc-stat__label">Protein / serving</dt>
+					<dd class="pc-stat__value" class:is-unknown={protein === null} class:is-about={protein !== null && estimate}>{protein === null ? 'Unknown' : `${estimate ? 'about ' : ''}${round(protein)} g`}</dd>
+					<dt class="pc-stat__label">Protein / {all ? 'whole dish' : 'serving'}</dt>
 				</div>{/if}
 			</dl>
 			<p class="pc-section-note">
-				{macroFitText(b?.macroFit ?? null) ? `${macroFitText(b?.macroFit ?? null)}. ` : ''}{data.numbersOff ? 'Prices' : 'Prices and nutrition'} count only known values.{!b ? ' On-hand marks show once this recipe appears in suggestions.' : ''}
+				{fits ? `${fits}. ` : ''}{data.numbersOff ? 'Prices' : 'Prices and nutrition'} count only known values.{!b ? ' On-hand marks show once this recipe appears in suggestions.' : ''}
 			</p>
 			{#if form?.message}<p class="pc-error" role="alert">{form.message}</p>{/if}
 			{#if recipe.servings === null}
@@ -182,7 +192,7 @@
 		<div>
 			{#if !data.numbersOff}<section aria-labelledby="facts-h">
 				<div class="pc-sh">
-					<h2 class="pc-sh__title" id="facts-h">Per serving</h2>
+					<h2 class="pc-sh__title" id="facts-h">{all ? 'The whole dish' : 'Per serving'}</h2>
 					<span class="pc-sh__meta">{nutrition.servings ? `serves ${nutrition.servings}` : 'Servings not set'}</span>
 				</div>
 				<dl class="pc-card is-flush">
@@ -190,7 +200,7 @@
 						<div class="pc-row is-fact">
 							<dt class="pc-row__meta">{n.label}</dt>
 							<dd>
-								{#if n.value === null}<span class="pc-unknown">unknown</span>{:else}{atLeast ? 'at least ' : ''}<span class="pc-num">{round(n.value)}</span>
+								{#if n.value === null}<span class="pc-unknown">unknown</span>{:else}{estimate ? 'about ' : atLeast ? 'at least ' : ''}<span class="pc-num">{round(n.value)}</span>
 									{n.unit}{/if}
 							</dd>
 						</div>
@@ -201,10 +211,10 @@
 						</div>
 					{/each}
 				</dl>
-				{#if nutrition.label && (per || atLeast)}<p class="pc-section-note">{nutrition.label}{atLeast ? ' · counted lines only' : ''}.</p>{/if}
-				{#if gap}<p class="pc-section-note">{gap}</p>{/if}
+				{#if estimate}<p class="pc-section-note">Worked out from the ingredients and USDA foods.{all ? ' The recipe doesn’t say how many it feeds: when you cooked it, Coach asks how much of it you ate.' : ''}</p>{:else if nutrition.label && (per || atLeast)}<p class="pc-section-note">{nutrition.label}{atLeast ? ' · counted lines only' : ''}.</p>{/if}
+				{#if gap && !estimate}<p class="pc-section-note">{gap}</p>{/if}
 				{#if nutrition.otherBasisNote}<p class="pc-section-note">{nutrition.otherBasisNote}</p>{/if}
-				{#if nutrition.computed?.missing.length}
+				{#if !estimate && nutrition.computed?.missing.length}
 					<details class="pc-card uncounted">
 						<summary>Not counted ({nutrition.computed.missing.length})</summary>
 						<ul class="pc-list">
@@ -267,6 +277,10 @@
 
 
 <style>
+	.is-about {
+		font-size: 18px;
+		white-space: nowrap;
+	}
 	.summary.is-pair {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}

@@ -63,13 +63,23 @@ export const completeCook = (
 	id: string,
 	input: {
 		requestId: string;
-		servingsEaten: number;
+		servingsEaten?: number;
+		/** How much of all of it, 0.5 for half, when nobody says how many it feeds. */
+		share?: number;
 		deductPantry: boolean;
 		day?: string;
+		/** How many portions it made, when the owner says so. */
+		feeds?: number;
 		scale?: number;
 		again?: boolean;
 	}
 ) => send('POST', `/v1/cooking/recipes/${segment(id)}/complete`, input, CookReceipt);
+
+/** How much of it was eaten, and of how many, corrected: the diary follows. */
+export const correctCook = (
+	id: string,
+	input: { servingsEaten?: number; feeds?: number; share?: number }
+) => send('POST', cookPath(id, '/ate'), input, Cook);
 
 /** What a cook took, and what of that can go back. */
 export const readCook = (id: string) => get(cookPath(id), Cook);

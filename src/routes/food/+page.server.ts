@@ -6,7 +6,8 @@ import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
 import { clockTime, plusDays } from '#lib/dates.js';
 import { whenAvailable } from '#lib/server/effect/errors.js';
 import { lookupBarcode } from '#lib/server/foods.js';
-import { readCook } from '#lib/server/cooking.js';
+import { correctCook, readCook } from '#lib/server/cooking.js';
+import { howMuch, HowMuchForm } from '#lib/server/kitchen-forms.js';
 import { mealSource } from '#lib/server/pantry.js';
 import { askSleep, isLate } from '#lib/server/sleep.js';
 import { readSupplements, takeable } from '#lib/server/supplements.js';
@@ -19,6 +20,7 @@ import {
 	readIntake,
 	removeFood,
 	restoreFood,
+	shareMeal,
 	today,
 	type DiaryEntryInput
 } from '#lib/server/nutrition.js';
@@ -136,6 +138,9 @@ const couldPutBack = (requestId: string) => {
 		Effect.map((ask) => (ask ? { requestId, kind: from.kind } : null))
 	);
 };
+
+const ShareForm = Schema.Struct({ requestId: textField, ...HowMuchForm.fields });
+
 const RestoreForm = Schema.Struct({
 	requestId: textField,
 	entry: Schema.fromJsonString(RemovedFood)
@@ -162,6 +167,28 @@ export const actions: Actions = {
 				failure: () => ({ problem: "Couldn't save that. Try again." })
 			}
 		),
+	/** How much of a dish they ate, for an entry that waits for it or says it wrong. */
+	share: (event) => {
+		const day = dayParam(event.url);
+		return runAction(
+			event,
+			Effect.gen(function* () {
+				const { requestId, ...form } = yield* decodeRequest(ShareForm)(event.request);
+				const eaten = yield* howMuch(form);
+				const from = fromKitchen(requestId);
+				if (from?.kind === 'cook') yield* correctCook(from.id, eaten);
+				// Leftovers: how many the pot fed is its cook's to say, so only this meal's share changes.
+				else yield* shareMeal(day, requestId, eaten.feeds ? 1 / eaten.feeds : (eaten.share ?? 0));
+				return { shared: true as const };
+			}),
+			{
+				redirectTo: () => `/food?day=${day}#diary`,
+				failure: (problem) => ({
+					problem: problem.status < 500 ? problem.message : "Couldn't save that. Try again."
+				})
+			}
+		);
+	},
 	/** Corrects an entry logged by hand. It keeps its time and its place. */
 	change: (event) => {
 		const day = dayParam(event.url);

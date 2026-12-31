@@ -42,6 +42,10 @@ export const logFood = (day: string, input: DiaryEntryInput) => exec('POST', dia
 export const changeFood = (day: string, was: RemovedFood['entry'], input: DiaryEntryInput) =>
 	exec('PATCH', `${diaryPath(day)}/${segment(input.requestId)}`, { was, ...input });
 
+/** How much of a dish an entry was, where nobody says how many that feeds. 0.5 is half. */
+export const shareMeal = (day: string, requestId: string, share: number) =>
+	exec('POST', `${diaryPath(day)}/${segment(requestId)}/share`, { share });
+
 /** Removes one entry; the answer is what `restoreFood` needs (null when it was already gone). */
 export const removeFood = (day: string, requestId: string) =>
 	send('DELETE', `${diaryPath(day)}/${segment(requestId)}`, undefined, Schema.NullOr(RemovedFood));

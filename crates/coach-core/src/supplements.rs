@@ -411,6 +411,7 @@ impl Supplement {
             protein_g: whole(values.protein_g),
             carbs_g: whole(values.carbs_g),
             fat_g: whole(values.fat_g),
+            of_dish: None,
         })
     }
 

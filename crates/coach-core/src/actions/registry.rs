@@ -785,6 +785,23 @@ fn build() -> Vec<ActionSpec> {
                 request_id(),
             ]),
         ),
+        spec(
+            "set_meal_share",
+            "How much of the dish",
+            "Says how much of a whole dish a meal in the diary was, for a dish nobody says the servings of: until then its calories and protein are unknown. Only as the owner said it, never a guess.",
+            Log,
+            Agents,
+            &[
+                call("GET", "/v1/nutrition/diary/{day}"),
+                call("POST", "/v1/nutrition/diary/{day}/{entryId}/share"),
+            ],
+            object(vec![
+                req("share", number(0.01, 1.0)).describe("1 is all of it, 0.5 half, 0.333 a third."),
+                opt("day", day()).describe("The diary day, YYYY-MM-DD; today when left out."),
+                opt("entryId", id()).describe("The latest meal that waits for it, when left out."),
+                request_id(),
+            ]),
+        ),
         ActionSpec {
             output: supplements_output(),
             ..spec(
@@ -1073,14 +1090,20 @@ fn build() -> Vec<ActionSpec> {
             ..spec(
                 "complete_recipe_cook",
                 "I cooked this",
-                "Records cooking the open recipe: logs the servings eaten when its nutrition is known and, if deductPantry, takes its ingredients out of the pantry. A recipe cooked in the last hours is refused unless again is true. The owner confirms first.",
+                "Records cooking the open recipe: logs what was eaten, when known, and, if deductPantry, takes the ingredients out of the pantry. When nobody says how many it feeds, ask for share, never guess. A recipe cooked in the last hours is refused unless again is true. The owner confirms first.",
                 Confirm,
                 Agents,
                 &[call("POST", "/v1/cooking/recipes/{recipeId}/complete")],
                 object(vec![
                     opt("recipeId", id()).describe("Defaults to the recipe on screen."),
-                    req("servingsEaten", number(0.05, 50.0)),
+                    opt("servingsEaten", number(0.05, 50.0)).describe("1 when left out."),
+                    opt("share", number(0.01, 1.0)).describe(
+                        "How much of the whole dish they ate, only as the owner said it: 1 is all, 0.5 half, 0.333 a third.",
+                    ),
                     req("deductPantry", Ty::Boolean),
+                    opt("feeds", number(0.05, 100.0)).describe(
+                        "How many portions it made, only when the owner says so. A recipe that doesn't say keeps it.",
+                    ),
                     opt("scale", number(0.1, 20.0)).describe(
                         "How much of the recipe was made: 2 for twice as much. Defaults to the cook under way's.",
                     ),

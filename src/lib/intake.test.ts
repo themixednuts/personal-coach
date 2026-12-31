@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import { energyBasis, nextSteps, rangeText } from './intake.js';
+import { eatenText, energyBasis, nextSteps, rangeText } from './intake.js';
 import { waterText } from './supplements/known.js';
 
 test('a range is a range, and calories say what they rest on', () => {
@@ -9,7 +9,14 @@ test('a range is a range, and calories say what they rest on', () => {
 	const range = { low: 2300, high: 2950 };
 	expect(
 		energyBasis({
-			maintain: { from: 'log', ...range, wholeDays: 20, weighIns: 9, until: null },
+			maintain: {
+				from: 'log',
+				...range,
+				wholeDays: 20,
+				estimatedDays: 0,
+				weighIns: 9,
+				until: null
+			},
 			aim
 		})
 	).toMatch(/^By 20 whole days in your diary and 9 weigh-ins/);
@@ -17,10 +24,12 @@ test('a range is a range, and calories say what they rest on', () => {
 		from: 'log' as const,
 		...range,
 		wholeDays: 20,
+		estimatedDays: 6,
 		weighIns: 9,
 		until: '2031-03-04'
 	};
 	expect(energyBasis({ maintain: before, aim })).toContain('from before creatine added water');
+	expect(energyBasis({ maintain: before, aim })).toContain('6 of those days are partly estimated');
 	expect(energyBasis({ maintain: { from: 'body', ...range }, aim })).toMatch(/^A first guess/);
 });
 
@@ -33,6 +42,12 @@ test('creatine says until when the scale tells little, and when it was only logg
 		/^You first logged creatine on Mar 5\. If you/
 	);
 	expect(nextSteps([{ need: 'water', until: '2031-04-16' }])[0].text).toContain('From Apr 16');
+});
+
+test('an estimate in a total is said, and so is a gap', () => {
+	expect(eatenText({ estimated: 0, missing: 0 }, '316')).toBe('316');
+	expect(eatenText({ estimated: 316, missing: 0 }, '316')).toBe('about 316');
+	expect(eatenText({ estimated: 316, missing: 1 }, '316')).toBe('≥ about 316');
 });
 
 test('what is missing is said as what is left to do', () => {

@@ -9,7 +9,8 @@
 	import AgainRow from '#lib/food/AgainRow.svelte';
 	import FoodFields from '#lib/food/FoodFields.svelte';
 	import { eatingLeftovers, isUnknown, matching, sayLogged } from '#lib/food/log.js';
-	import { rangeText } from '#lib/intake.js';
+	import { eatenText, rangeText } from '#lib/intake.js';
+	import HowMuch from '#lib/kitchen/HowMuch.svelte';
 	import { due } from '#lib/kitchen/shelf.js';
 	import { amountText } from '#lib/kitchen/amounts.js';
 	import { overText } from '#lib/supplements/known.js';
@@ -112,22 +113,26 @@
 	// The ring: remaining when the target and every entry's energy are known.
 	const ring = $derived.by(() => {
 		const e = energy;
-		if (nothing && e?.target === null) return { value: '–', note: 'nothing logged', fill: 0 };
-		if (!e || e.known === null || (e.known === 0 && e.missing)) return { value: 'Unknown', note: entries ? 'energy not on these foods' : 'nothing logged', fill: 0 };
+		if (nothing && e?.target === null) return { about: false, value: '–', note: 'nothing logged', fill: 0 };
+		if (!e || e.known === null || (e.known === 0 && e.missing)) return { about: false, value: 'Unknown', note: entries ? 'energy not on these foods' : 'nothing logged', fill: 0 };
 		if (e.target !== null && e.remaining !== null && !e.missing)
-			return { value: fmt(e.remaining), note: `kcal left of ${fmt(e.target)}`, fill: share(e.known, e.target) };
+			return { about: e.estimated > 0, value: fmt(e.remaining), note: `kcal left of ${fmt(e.target)}`, fill: share(e.known, e.target) };
 		return {
+			about: e.estimated > 0,
 			value: `${e.missing ? '≥ ' : ''}${fmt(e.known)}`,
 			note: e.target !== null ? `kcal eaten of ${fmt(e.target)}` : aimed ? `kcal of ${rangeText(aimed)}` : 'kcal eaten',
 			fill: share(e.known, e.target ?? aimed?.high ?? null)
 		};
 	});
+	/** One entry's own number, which an estimate only says about. */
+	const amount = (entry: (typeof data.diary.entries)[number], n: number | null) =>
+		n === null ? '?' : `${n && entry.source === 'estimate' ? 'about ' : ''}${fmt(n)}`;
 	const lacking = $derived(Math.max(0, ...nutrients.map((n) => n.missing)));
 	/** Of the calendar day, like the list under it. */
 	const dayEnergy = $derived(data.diary.nutrients.find((n) => n.label === 'Calories'));
 	const kcalTotal = $derived(dayEnergy?.known ?? null);
 	const kcal = (n: typeof energy) =>
-		!n || n.known === null || (n.known === 0 && n.missing) ? 'energy unknown' : `${n.missing ? '≥ ' : ''}${fmt(n.known)} kcal`;
+		!n || n.known === null || (n.known === 0 && n.missing) ? 'energy unknown' : `${eatenText(n, fmt(n.known))} kcal`;
 	const upText = $derived.by(() => {
 		if (!up) return '';
 		if (!isToday) return 'While you were up that day';
@@ -138,7 +143,7 @@
 	const beforeSleep = $derived.by(() => {
 		if (!up || up.day !== data.day) return null;
 		const late = data.diary.entries.filter((entry) => entry.afterMidnight);
-		return late.length && late.every((entry) => entry.calories !== null) ? late.reduce((sum, entry) => sum + (entry.calories ?? 0), 0) : null;
+		return late.length && late.every((entry) => entry.calories !== null) ? `${late.some((entry) => entry.source === 'estimate') ? 'about ' : ''}${fmt(late.reduce((sum, entry) => sum + (entry.calories ?? 0), 0))}` : null;
 	});
 
 	// ---- Log food: a barcode, what was eaten before, a cooked dish, or by hand ----
@@ -154,7 +159,7 @@
 	/** The next search starts empty. */
 	const searched = () => (typed = '');
 	/** Something new: its name is enough to log it. */
-	const named = $derived({ name: query, portion: '', source: 'estimate' as const, calories: null, proteinG: null, carbsG: null, fatG: null, times: 0, usualNow: false });
+	const named = $derived({ name: query, portion: '', source: 'estimate' as const, calories: null, proteinG: null, carbsG: null, fatG: null, ofDish: null, times: 0, usualNow: false });
 	const others = $derived(known.filter((food) => !usual.includes(food)).slice(0, query ? 30 : FIRST));
 	type Tab = 'scan' | 'search' | 'hand' | 'dish';
 	/** With nothing eaten before there is nothing to search. */
@@ -185,7 +190,7 @@
 		const energyLeft = energy?.missing ? null : (energy?.remaining ?? null);
 		const protein = find('Protein');
 		const proteinLeft = protein && !protein.missing ? (protein.remaining ?? null) : null;
-		return [!energyLeft ? null : `${fmt(energyLeft)} kcal`, proteinLeft ? `${fmt(proteinLeft)} g protein` : null].filter(Boolean).join(' and ');
+		return [!energyLeft ? null : `${energy?.estimated ? 'about ' : ''}${fmt(energyLeft)} kcal`, proteinLeft ? `${protein?.estimated ? 'about ' : ''}${fmt(proteinLeft)} g protein` : null].filter(Boolean).join(' and ');
 	});
 
 	// ---- Correcting an entry ----
@@ -196,8 +201,8 @@
 		const id = sheetAbout('change-food') ?? refused?.changing?.requestId ?? page.url.searchParams.get('change');
 		return data.diary.entries.find((entry) => entry.requestId === id && byOwner(entry.requestId)) ?? null;
 	});
-	const seen = ({ name, portion, source, calories, proteinG, carbsG, fatG }: (typeof data.diary.entries)[number]) =>
-		({ name, portion, source, calories, proteinG, carbsG, fatG });
+	const seen = ({ name, portion, source, calories, proteinG, carbsG, fatG, ofDish }: (typeof data.diary.entries)[number]) =>
+		({ name, portion, source, calories, proteinG, carbsG, fatG, ofDish });
 	const change: SubmitFunction = () => {
 		const day = data.day;
 		const before = changing;
@@ -222,6 +227,12 @@
 				}
 			});
 		};
+	};
+
+	/** How much of a dish they ate, said later or changed. */
+	const answer: SubmitFunction = () => async ({ result }) => {
+		if (result.type !== 'success') return showToast(notDone(result, "Couldn't save that. Try again."));
+		await refreshQuietly('all');
 	};
 
 	// ---- Remove, with Undo ----
@@ -318,8 +329,9 @@
 					{/if}
 				</svg>
 				<span class="pc-ring__center">
+					{#if ring.about}<span class="ring-note">about</span>{/if}
 					<span class="ring-value pc-num" class:is-word={ring.value === 'Unknown'}>{ring.value}</span>
-					<span class="ring-note">{ring.note}</span>
+					<span class="ring-note" class:under={ring.about}>{ring.note}</span>
 				</span>
 			</div>
 			<div class="macros">
@@ -330,7 +342,7 @@
 					<div class="pc-macro">
 						<span class="pc-macro__name">{m.name}</span>
 						<span class="pc-macro__val">
-							{#if unknown}<span>{none ? '–' : 'unknown'}</span>{:else}{n.missing ? '≥ ' : ''}{fmt(n.known ?? 0, 1)} g{/if}{#if m.target !== null}{' '}<span>/ {fmt(m.target)} g</span>{/if}
+							{#if unknown}<span>{none ? '–' : 'unknown'}</span>{:else}{eatenText(n, fmt(n.known ?? 0, 1))}{m.target === null ? ' g' : ''}{/if}{#if m.target !== null}{' '}<span>/ {fmt(m.target)} g</span>{/if}
 						</span>
 						<span class="pc-bar" class:is-unknown={unknown && !none}>{#if !unknown && m.target}<i class={m.tone} style:width="{share(n.known, m.target) * 100}%"></i>{/if}</span>
 					</div>
@@ -345,7 +357,7 @@
 				</div>
 				<div>
 					<dt>{dayLabel}, midnight to midnight</dt>
-					<dd class="pc-num">{kcal(dayEnergy)}{#if beforeSleep !== null}<small>{fmt(beforeSleep)} kcal before you slept</small>{/if}</dd>
+					<dd class="pc-num">{kcal(dayEnergy)}{#if beforeSleep !== null}<small>{beforeSleep} kcal before you slept</small>{/if}</dd>
 				</div>
 			</dl>
 			{#if targets?.kcal || targets?.proteinG}<p class="pc-section-note spans-note">Your targets go by the time you're up.</p>{/if}
@@ -385,7 +397,7 @@
 	<section id="diary" aria-labelledby="diary-title">
 		<div class="pc-sh">
 			<h2 class="pc-sh__title" id="diary-title" tabindex="-1">{isToday ? 'Today' : dayLabel}</h2>
-			<span class="pc-sh__meta">{foods(entries)}{on && kcalTotal !== null && entries ? ` · ${dayEnergy?.missing ? '≥ ' : ''}${fmt(kcalTotal)} kcal` : ''}</span>
+			<span class="pc-sh__meta">{foods(entries)}{on && kcalTotal !== null && entries ? ` · ${dayEnergy ? eatenText(dayEnergy, fmt(kcalTotal)) : ''} kcal` : ''}</span>
 		</div>
 		{#if removed}
 			<form class="pc-card undo-row" method="POST" action={`?/restore&day=${data.day}`} role="status">
@@ -436,18 +448,28 @@
 								{#if none}
 									<span class="pc-pill">Nutrition unknown</span>
 								{:else}
-									<span class="pc-pill pc-pill--protein">P {entry.proteinG ?? '?'}</span>
-									<span class="pc-pill pc-pill--fat">F {entry.fatG ?? '?'}</span>
-									<span class="pc-pill pc-pill--carbs">C {entry.carbsG ?? '?'}</span>
+									<span class="pc-pill pc-pill--protein">P {amount(entry, entry.proteinG)}</span>
+									<span class="pc-pill pc-pill--fat">F {amount(entry, entry.fatG)}</span>
+									<span class="pc-pill pc-pill--carbs">C {amount(entry, entry.carbsG)}</span>
 								{/if}
 								{/if}
 							</span>{/if}
 						</span>
-						{#if on}<span class="pc-row__trail">{entry.calories === null ? '? kcal' : `${fmt(entry.calories)} kcal`}</span>{/if}
+						{#if on}<span class="pc-row__trail">{amount(entry, entry.calories)} kcal</span>{/if}
 						<form method="POST" action={`?/remove&day=${data.day}`} use:enhance={once(remove(entry.requestId, entry.name, index))}>
 							<input type="hidden" name="requestId" value={entry.requestId} />
 							<button class="pc-iconbtn remove" aria-label="Remove {[entry.name, entry.portion].filter(Boolean).join(', ')}"><X size={16} aria-hidden="true" /></button>
 						</form>
+						{#if on && entry.ofDish}
+							{@const { share, usual } = entry.ofDish}
+							{#snippet howMuch()}
+								<form class="how-much" method="POST" action={`?/share&day=${data.day}`} use:enhance={once(answer)}>
+									<input type="hidden" name="requestId" value={entry.requestId} />
+									<HowMuch {usual} said={share} />
+								</form>
+							{/snippet}
+							{#if share === null}{@render howMuch()}{:else}<details class="again how-much"><summary aria-label="Change how much of {entry.name} you ate">Change</summary>{@render howMuch()}</details>{/if}
+						{/if}
 					</li>
 				{/each}
 			</ul>
@@ -673,14 +695,14 @@
 		.day {
 			display: grid;
 			grid-template-columns: 25rem minmax(0, 1fr);
-			grid-template-rows: auto auto 1fr;
+			grid-template-rows: auto auto auto 1fr;
 			align-items: start;
 			gap: 0 var(--space-6);
 		}
 		.summary {
 			position: sticky;
 			top: var(--space-6);
-			grid-row: 1 / 4;
+			grid-row: 1 / 5;
 		}
 		.day .log-row {
 			margin-top: 0;
@@ -715,6 +737,10 @@
 		font-size: 11px;
 		line-height: 13px;
 		font-weight: 600;
+	}
+	/* With a line over the number it sits lower, where the ring is narrower. */
+	.ring-note.under {
+		max-width: 80px;
 	}
 	.macros {
 		flex: 1;
@@ -791,13 +817,29 @@
 		text-decoration: none;
 	}
 	.entry {
+		flex-wrap: wrap;
 		align-items: flex-start;
 	}
 	.entry .pc-tags {
 		margin-top: 6px;
 	}
 	.entry .pc-row__trail {
+		max-width: 5rem;
 		padding-top: 2px;
+		text-align: right;
+	}
+	/* Under its entry, as wide as the row. */
+	.how-much {
+		flex: 1 0 100%;
+		min-width: 0;
+	}
+	.again summary {
+		width: fit-content;
+		min-height: var(--tap);
+		align-content: center;
+		color: var(--ink-2);
+		font-size: 14px;
+		cursor: pointer;
 	}
 	.remove {
 		width: 36px;

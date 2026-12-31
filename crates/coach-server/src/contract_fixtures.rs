@@ -223,7 +223,7 @@ fn bowl() -> Value {
         ],
         "nutrition": {
             "@type": "NutritionInformation", "servingSize": "1 bowl",
-            "calories": "412.5 calories", "proteinContent": "18 g", "fatContent": "0 g"
+            "calories": "412.5 calories", "proteinContent": "45 g", "fatContent": "0 g"
         }
     })
 }

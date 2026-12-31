@@ -4,9 +4,11 @@ use axum::{
     http::StatusCode,
     routing::get,
 };
+use coach_core::cooking::with_share;
 use coach_core::nutrition::{
     self, EatenBefore, FoodEntry, FoodInput, LATELY_DAYS, Nutrient, RemovedFood, totals,
 };
+use coach_core::{sync::EntityType, units::Quantity};
 use drizzle::core::{
     desc,
     expr::{eq, gte, in_array},
@@ -16,8 +18,11 @@ use serde::{Deserialize, Serialize};
 use time::{Date, macros::format_description};
 
 use crate::awake::Awake;
-use crate::clock;
-use crate::storage::{Changed, CoachDb, DbResult, Schema, SelectFoodLog, SelectPersonalGoal, Tx};
+use crate::storage::{
+    Changed, CoachDb, DbResult, Schema, SelectFoodLog, SelectPersonalGoal, Tx, UpdateFoodLog,
+};
+use crate::sync::touch;
+use crate::{clock, cooking};
 
 pub fn routes(db: CoachDb) -> Router {
     Router::new()
@@ -29,6 +34,10 @@ pub fn routes(db: CoachDb) -> Router {
                 .patch(change_food),
         )
         .route("/again", get(again))
+        .route(
+            "/diary/{day}/{request_id}/share",
+            axum::routing::post(share),
+        )
         .route("/intake", get(crate::intake::read))
         .route(
             "/days/{day}",
@@ -399,6 +408,65 @@ async fn change_food(
     }
 }
 
+#[derive(Deserialize)]
+struct ShareInput {
+    share: f64,
+}
+
+/// `POST /diary/{day}/{requestId}/share {share}`: how much of a dish that was, for an entry of one
+/// nobody says the servings of. 0.5 is half.
+async fn share(
+    State(db): State<CoachDb>,
+    Path((day, request_id)): Path<(String, String)>,
+    Json(input): Json<ShareInput>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    let share = (0.0..=1.0)
+        .contains(&input.share)
+        .then(|| Quantity::from_f64(input.share))
+        .flatten()
+        .filter(|share| !share.is_zero())
+        .ok_or_else(|| {
+            let message = "Say how much of it you ate, up to all of it.";
+            (StatusCode::UNPROCESSABLE_ENTITY, message.to_owned())
+        })?;
+    db.write(move |tx, s| {
+        let row: Option<SelectFoodLog> = tx
+            .select(())
+            .from(s.food_log)
+            .r#where(eq(s.food_log.request_id, &request_id))
+            .get()?;
+        let row = row.filter(|row| row.day == day && row.payload.of_dish.is_some());
+        let Some(row) = row else {
+            let message = "This entry changed or is gone. Reload to see it.";
+            return Ok(Err((StatusCode::CONFLICT, message.to_owned())));
+        };
+        // A cook keeps what was eaten of it too.
+        if let Some(cook) = request_id.strip_prefix("cook:") {
+            let ate = cooking::Ate {
+                share: Some(input.share),
+                ..Default::default()
+            };
+            let saved = cooking::correct(tx, s, cook, &ate)?;
+            return Ok(saved.map(|()| StatusCode::NO_CONTENT));
+        }
+        let entry = with_share(&row.payload, Some(share));
+        if entry != row.payload {
+            tx.update(s.food_log)
+                .set(UpdateFoodLog::default().with_payload(entry))
+                .r#where(eq(s.food_log.request_id, &request_id))
+                .execute()?;
+            touch(tx, s, EntityType::FoodLog, &request_id)?;
+        }
+        Ok(Ok(StatusCode::NO_CONTENT))
+    })
+    .await
+    .map_err(|error| {
+        eprintln!("Unable to change diary entry: {error}");
+        let message = "Couldn't save the change. Try again.";
+        (StatusCode::SERVICE_UNAVAILABLE, message.to_owned())
+    })?
+}
+
 async fn log_food(
     State(db): State<CoachDb>,
     Path(day): Path<String>,
@@ -446,6 +514,7 @@ mod tests {
             protein_g: None,
             carbs_g: None,
             fat_g: None,
+            of_dish: None,
         }
     }
 

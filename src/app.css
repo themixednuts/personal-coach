@@ -1483,7 +1483,7 @@ textarea.pc-input {
 }
 .pc-macro {
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
+	grid-template-columns: auto minmax(0, 1fr);
 	gap: 4px var(--space-2);
 	align-items: baseline;
 }
@@ -1496,6 +1496,7 @@ textarea.pc-input {
 	font-weight: 600;
 }
 .pc-macro__val {
+	text-align: right;
 	font-size: 13px;
 	font-weight: 700;
 	font-variant-numeric: tabular-nums;

@@ -12,8 +12,9 @@
       "carbsG": null,
       "fatG": 0,
       "name": "Example Bean Bowl",
+      "ofDish": null,
       "portion": "1.5 servings (1 bowl)",
-      "proteinG": 27,
+      "proteinG": 68,
       "source": "estimate"
     },
     "foodLogged": true,

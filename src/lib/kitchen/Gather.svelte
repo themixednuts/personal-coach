@@ -39,7 +39,8 @@
 	const from = $derived(recipe.servings ? `${recipe.servings} ${recipe.servings === 1 ? 'serving' : 'servings'}` : 'the recipe as written');
 </script>
 
-{#if recipe.servings === null}<div class="pc-card"><Feeds recipeId={recipe.id} name="it" /></div>{/if}
+<!-- Else it is asked at the end, by how much of it they ate. -->
+{#if recipe.servings === null && !recipe.ofDish}<div class="pc-card"><Feeds recipeId={recipe.id} name="it" /></div>{/if}
 <Making {scale} servings={recipe.servings} {cookId} {onmake} />
 {#if scaled}
 	<p class="pc-callout">

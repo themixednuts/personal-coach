@@ -226,7 +226,8 @@ pub(crate) fn stated_size(line: &str) -> Option<(f64, String)> {
     while let Some(open) = rest.find('(') {
         let after = &rest[open + 1..];
         let close = after.find(')')?;
-        let inside = after[..close].trim();
+        // "(19 oz, drained)" is 19 oz.
+        let inside = after[..close].split(',').next().unwrap_or_default().trim();
         let number_end = inside
             .find(|c: char| !(c.is_ascii_digit() || c == '.'))
             .unwrap_or(inside.len());
@@ -492,6 +493,9 @@ pub struct Effective {
 pub fn basis_label(basis: NutritionBasis) -> &'static str {
     match basis {
         NutritionBasis::Computed => "Computed from USDA FoodData Central",
+        NutritionBasis::Estimated => {
+            "Worked out from USDA FoodData Central, within a third for 9 of 10 recipes checked"
+        }
         NutritionBasis::MyPlate => "From MyPlate Kitchen (USDA)",
         NutritionBasis::Page => "From the recipe page",
     }

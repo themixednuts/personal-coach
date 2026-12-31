@@ -3,6 +3,7 @@
  * are these contracts' decoded types.
  */
 import { Schema } from 'effect';
+import { FoodEntry, OfDish } from './food.js';
 import { lessonIds } from '#lib/kitchen/lessons/index.js';
 import { meals } from '#lib/recipes.js';
 
@@ -119,7 +120,7 @@ export const Suggestion = Schema.Struct({
 			Schema.Struct({
 				kcal: num,
 				proteinG: num,
-				basis: Schema.Literals(['computed', 'page', 'myPlate']),
+				basis: Schema.Literals(['computed', 'estimated', 'page', 'myPlate']),
 				fit: Schema.NullOr(Schema.Literals(['fits', 'over']))
 			})
 		),
@@ -165,6 +166,14 @@ export const Dish = Schema.Struct({
 /** `GET /v1/recipes/dishes?q=`. */
 export const Dishes = Schema.Struct({ items: Schema.Array(Dish) });
 
+/** What all of it has as written, worked out from its ingredients. */
+const Estimate = Schema.Struct({
+	proteinG: num,
+	kcal: num,
+	/** How many it feeds, when the recipe or the owner says. */
+	portions: num
+});
+
 /** `GET /v1/recipes/{id}`. */
 export const RecipeDetail = Schema.Struct({
 	/** The foods the owner avoids that its lines name. Empty is no promise that there are none. */
@@ -206,6 +215,8 @@ export const RecipeDetail = Schema.Struct({
 	variations: Schema.Array(Variation),
 	/** Effective nutrition (Wave 2A). */
 	nutrition: Nutrition,
+	/** Worked out from the USDA foods, when nothing above states its protein. */
+	estimate: Schema.NullOr(Estimate),
 	version: Schema.Number
 });
 
@@ -256,7 +267,11 @@ export const CookRecipe = Schema.Struct({
 	servingSize: text,
 	totalMinutes: num,
 	nutrition: Nutrition,
+	/** What the diary gets when `nutrition` says nothing. */
+	estimate: Schema.NullOr(Estimate),
 	canLogFood: Schema.Boolean,
+	/** All of what is made, when nobody says how many it feeds: they say how much of it they ate. */
+	ofDish: Schema.NullOr(OfDish),
 	ingredients: Schema.Array(
 		Schema.Struct({
 			position: Schema.Number,
@@ -324,11 +339,13 @@ export const CookReceipt = Schema.Struct({
 	/** The cook's, to undo it or keep its leftovers. */
 	id: Schema.String,
 	recipeName: Schema.String,
-	servingsEaten: Schema.Number,
+	/** Null for a dish nobody says the servings of: `foodLogEntry.ofDish` has the share. */
+	servingsEaten: num,
 	/** How much was made, against what the recipe says, and the servings that was. */
 	scale: Schema.Number,
 	servingsMade: num,
 	foodLogged: Schema.Boolean,
+	foodLogEntry: Schema.NullOr(FoodEntry),
 	foodSkippedReason: text,
 	deductPantry: Schema.Boolean,
 	pantryDeducted: Schema.Array(

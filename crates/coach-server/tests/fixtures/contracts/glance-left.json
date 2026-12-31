@@ -18,25 +18,29 @@
   "at": "2031-03-13T14:05:03.000-05:00",
   "day": "2031-03-13",
   "food": {
-    "energy": {
-      "eaten": 820,
-      "range": {
-        "high": 2650,
-        "low": 1750
+    "energy": null,
+    "estimated": {
+      "energy": {
+        "eaten": 820,
+        "range": {
+          "high": 2650,
+          "low": 1750
+        },
+        "unit": "kcal",
+        "unknown": 0
       },
-      "unit": "kcal",
-      "unknown": 0
+      "protein": {
+        "eaten": 42,
+        "range": {
+          "high": 185,
+          "low": 140
+        },
+        "unit": "g",
+        "unknown": 1
+      }
     },
     "logged": 2,
-    "protein": {
-      "eaten": 42,
-      "range": {
-        "high": 185,
-        "low": 140
-      },
-      "unit": "g",
-      "unknown": 1
-    }
+    "protein": null
   },
   "version": 1,
   "workout": {

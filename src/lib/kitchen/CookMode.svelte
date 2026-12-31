@@ -10,10 +10,10 @@
 	import { ArrowLeft, ArrowRight, Check, ChevronRight, CircleCheck, CookingPot, Play, ShoppingBasket, Timer, X } from '@lucide/svelte';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { fly } from 'svelte/transition';
-	import { nutritionGap } from '#lib/recipes.js';
+	import { cookedPortion, nutritionGap, wholeDishText } from '#lib/recipes.js';
 	import { Alarm } from './alarm.svelte.js';
-	import Feeds from './Feeds.svelte';
 	import Gather from './Gather.svelte';
+	import HowMuch from './HowMuch.svelte';
 	import { lessonHref, lessons, type LessonId } from './lessons/index.js';
 	import LessonSheet from './lessons/LessonSheet.svelte';
 	import LessonThumb from './lessons/LessonThumb.svelte';
@@ -47,7 +47,8 @@
 		requestId,
 		done = null,
 		message = null,
-		already = null
+		already = null,
+		answered = null
 	}: {
 		recipe: CookRecipe;
 		requestId: string;
@@ -56,6 +57,8 @@
 		message?: string | null;
 		/** It was cooked just before: when, and that one's receipt. */
 		already?: { at: string; href: string } | null;
+		/** How much of it they ate, as they said before being asked about that. */
+		answered?: { share: string; had: string; of: string } | null;
 	} = $props();
 
 	/** 0 is before the first step: gathering what it needs. */
@@ -184,6 +187,17 @@
 	const old = $derived(cook && Date.now() - Date.parse(cook.startedAt) > 6 * 3_600_000 ? cook : null);
 
 	const receipt = $derived(done?.cook ?? null);
+
+	// ---- What goes in the diary, as it is typed ----
+	let eaten = $state('1');
+	const portion = $derived(cookedPortion(recipe, eaten));
+	/** All of what is made, when nobody says how many it feeds. */
+	const dish = $derived.by(() => {
+		const { ofDish } = recipe;
+		if (!ofDish) return null;
+		const of = (value: number | null) => (value === null ? null : (value * scale) / recipe.scale);
+		return { kcal: of(ofDish.calories), proteinG: of(ofDish.proteinG), usual: ofDish.usual };
+	});
 
 	// Spoken cues (off unless the owner turned them on): the step's own text, and the timers.
 	$effect(() => {
@@ -486,50 +500,66 @@
 	{#if done}
 		<div class="done-form"><Receipt {...done} {requestId} {justSaved} /></div>
 	{:else}
-		{#if recipe.servings === null}<div class="pc-card feeds"><Feeds recipeId={recipe.id} name="it" query="&step={step}&cooked=1" /></div>{/if}
 		<form class="done-form" method="POST" action="?/complete" use:enhance={complete}>
 			<input type="hidden" name="requestId" value={cookId} />
 			<input type="hidden" name="step" value={step} />
 			<input type="hidden" name="scale" value={scale} />
 			<!-- What the diary will get per serving, and on what basis (or why nothing). -->
 			{#if !page.data.numbersOff}<p class="pc-callout nutrition">
-				{#if recipe.nutrition.perServing?.kcal != null}
-					Per serving: <span class="pc-num">{qty(recipe.nutrition.perServing.kcal)}</span> kcal{recipe.nutrition.perServing.proteinG != null
-						? `, ${qty(recipe.nutrition.perServing.proteinG)} g protein`
-						: ''}. {recipe.nutrition.label ?? ''}.
+				{#if dish}
+					{wholeDishText(dish)}, worked out from the ingredients.
+				{:else if portion}
+					{portion.text}
 				{:else}
 					The food diary won't get this: {nutritionGap(recipe.nutrition)}
 				{/if}
 			</p>{/if}
 			<div class="pc-fields">
-				<label class="pc-field">
+				{#if !dish}<label class="pc-field">
 					<span>Servings eaten</span>
-					<input name="servingsEaten" class="pc-num" inputmode="decimal" autocomplete="off" defaultValue="1" required />
-				</label>
+					<input name="servingsEaten" class="pc-num" inputmode="decimal" autocomplete="off" bind:value={eaten} required />
+				</label>{/if}
+				{#if recipe.servings === null && !dish}
+					<label class="pc-field">
+						<span>Servings it made</span>
+						<input name="feeds" class="pc-num" inputmode="decimal" autocomplete="off" placeholder="not known" aria-describedby="feeds-note" />
+					</label>
+				{/if}
 				<label class="pc-field switch-field">
 					<span>Take ingredients out of the pantry</span>
 					<input class="pc-switch" type="checkbox" role="switch" name="deductPantry" defaultChecked />
 				</label>
 			</div>
+			{#if recipe.servings === null && !dish}
+				<p class="pc-section-note" id="feeds-note">The recipe doesn't say how many servings it makes. Say it if you know, and Coach remembers it for next time.</p>
+			{/if}
 			{#if scale !== 1}
 				<p class="pc-section-note">
-					You made {recipe.servings ? `${qty(recipe.servings * scale)} servings; the recipe makes ${recipe.servings}` : `${measuredText({ quantity: scale, quantityMax: null, unit: null })} times the recipe`}. The pantry gives up that much, and the diary gets only the servings eaten.
+					You made {recipe.servings ? `${qty(recipe.servings * scale)} servings; the recipe makes ${recipe.servings}` : `${measuredText({ quantity: scale, quantityMax: null, unit: null })} times the recipe`}. The pantry gives up that much, and the diary gets only what you ate.
 				</p>
 			{/if}
 			<p class="pc-section-note">
-				{recipe.canLogFood
+				{dish || portion?.about
+					? "Goes in today's diary as an estimate."
+					: recipe.canLogFood
 					? `Logs to today's diary using the recipe's stated nutrition${recipe.servings ? ` (serves ${recipe.servings})` : ''}.`
 					: 'You can log it by hand in Food.'}
 				Staples and to-taste lines stay in the pantry.
 			</p>
 			{#if already}
 				<p class="pc-callout" role="alert">You recorded cooking this {dayTime(already.at)}.</p>
+				{#if answered}{#each Object.entries(answered) as [name, value] (name)}<input type="hidden" {name} {value} />{/each}{/if}
 				<a class="pc-btn pc-btn--lg pc-btn--primary" href={already.href} onclick={(event) => seeReceipt(event, already.href)}>See that one</a>
 				<button class="pc-btn pc-btn--lg" name="again" value="1" disabled={saving}>I cooked it again</button>
 			{:else}
 				{#if unanswered}<p class="pc-error" role="alert">No answer. Save again: it won't be recorded twice.</p>
 				{:else if message}<p class="pc-error" role="alert">{message}</p>{/if}
-				<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+				{#if dish && !page.data.numbersOff}
+					<HowMuch usual={dish.usual} disabled={saving} />
+					<button class="pc-btn pc-btn--lg" disabled={saving}>{saving ? 'Saving…' : 'Save, and say it later'}</button>
+				{:else}
+					<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+				{/if}
 			{/if}
 		</form>
 	{/if}
@@ -599,9 +629,6 @@
 	.running {
 		grid-column: 1 / -1;
 		padding-inline: var(--space-2);
-	}
-	.feeds {
-		margin-bottom: var(--space-3);
 	}
 	.running:not(:has(li)) {
 		display: contents;

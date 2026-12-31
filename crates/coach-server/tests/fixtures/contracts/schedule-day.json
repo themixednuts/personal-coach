@@ -56,7 +56,7 @@
     },
     {
       "action": {
-        "href": "/food/recipes/chickpea-shakshuka",
+        "href": "/food/recipes/00000000-0000-4000-8000-000000000001",
         "label": "Open recipe"
       },
       "area": "cooking",
@@ -68,7 +68,7 @@
       "source": "dinner",
       "start": "Done",
       "state": "past",
-      "title": "Chickpea shakshuka with eggs"
+      "title": "Example Bean Bowl"
     }
   ],
   "clock": "12:40",

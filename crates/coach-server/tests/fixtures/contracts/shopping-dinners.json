@@ -134,7 +134,7 @@
     "dishes": [
       "Chickpea shakshuka with eggs"
     ],
-    "foodKey": "tomato",
+    "foodKey": "crushedtomato",
     "freeze": false,
     "id": "00000000-0000-4000-8000-000000000005",
     "itemId": null,
@@ -254,7 +254,7 @@
     "dishes": [
       "Chickpea shakshuka with eggs"
     ],
-    "foodKey": "feta",
+    "foodKey": "fetacheese",
     "freeze": false,
     "id": "00000000-0000-4000-8000-000000000009",
     "itemId": null,
@@ -289,8 +289,8 @@
     "aisle": "produce",
     "createdAt": "2031-03-10T13:00:56.000Z",
     "dishes": [
-      "Chickpea shakshuka with eggs",
       "Chicken and rice skillet",
+      "Chickpea shakshuka with eggs",
       "Pollo guisado with habichuelas and rice"
     ],
     "foodKey": "garlic",
@@ -318,8 +318,8 @@
     "recipeId": null,
     "recipeName": null,
     "recipes": [
-      "chickpea-shakshuka",
       "chicken-rice-skillet",
+      "chickpea-shakshuka",
       "pollo-guisado"
     ],
     "tickedAt": null,
@@ -332,7 +332,7 @@
     "dishes": [
       "Chickpea shakshuka with eggs"
     ],
-    "foodKey": "groundcumin",
+    "foodKey": "cumin",
     "freeze": false,
     "id": "00000000-0000-4000-8000-000000000011",
     "itemId": null,
@@ -379,7 +379,7 @@
       "Chicken and rice skillet",
       "Pollo guisado with habichuelas and rice"
     ],
-    "foodKey": "longgrainwhiterice",
+    "foodKey": "rice",
     "freeze": false,
     "id": "00000000-0000-4000-8000-000000000013",
     "itemId": null,
@@ -401,11 +401,11 @@
     "aisle": "spices",
     "createdAt": "2031-03-10T13:00:56.000Z",
     "dishes": [
-      "Chickpea shakshuka with eggs",
       "Chicken and rice skillet",
+      "Chickpea shakshuka with eggs",
       "Pollo guisado with habichuelas and rice"
     ],
-    "foodKey": "neutraloil",
+    "foodKey": "vegetableoil",
     "freeze": false,
     "id": "00000000-0000-4000-8000-000000000014",
     "itemId": null,
@@ -416,8 +416,8 @@
     "recipeId": null,
     "recipeName": null,
     "recipes": [
-      "chickpea-shakshuka",
       "chicken-rice-skillet",
+      "chickpea-shakshuka",
       "pollo-guisado"
     ],
     "tickedAt": null,
@@ -453,7 +453,7 @@
     "dishes": [
       "Pollo guisado with habichuelas and rice"
     ],
-    "foodKey": "redkidneybean",
+    "foodKey": "kidneybean",
     "freeze": false,
     "id": "00000000-0000-4000-8000-000000000016",
     "itemId": null,
@@ -525,11 +525,11 @@
     "aisle": "produce",
     "createdAt": "2031-03-10T13:00:56.000Z",
     "dishes": [
-      "Chickpea shakshuka with eggs",
       "Chicken and rice skillet",
+      "Chickpea shakshuka with eggs",
       "Pollo guisado with habichuelas and rice"
     ],
-    "foodKey": "yellowonion",
+    "foodKey": "onion",
     "freeze": false,
     "id": "00000000-0000-4000-8000-000000000018",
     "itemId": null,
@@ -540,8 +540,8 @@
     "recipeId": null,
     "recipeName": null,
     "recipes": [
-      "chickpea-shakshuka",
       "chicken-rice-skillet",
+      "chickpea-shakshuka",
       "pollo-guisado"
     ],
     "tickedAt": null,

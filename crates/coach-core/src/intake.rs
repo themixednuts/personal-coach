@@ -5,6 +5,9 @@
 //! - **Energy** comes from the owner's own log: what was eaten on the days that were logged
 //!   whole, less what the body stored (the weigh-in trend). It is in calories as the owner logs
 //!   them, so writing down a little less every day doesn't bend it. It is always a range.
+//! - **Estimates** in the diary (`nutrition::ESTIMATE_OFF`) aren't taken for measured: they make
+//!   that range wider by as much as they may be off, all the same way. Too many of them and the log
+//!   says nothing.
 //! - **Before there is enough log**, height, age and sex give a wider starting range, and without
 //!   those there is none.
 //! - **Creatine** holds water in its first weeks (`supplements::Water`). The scale can't tell that
@@ -18,6 +21,7 @@ use jiff::{ToSpan, civil::Date};
 use serde::{Deserialize, Serialize};
 
 use crate::goals::Goal;
+use crate::nutrition::ESTIMATE_OFF;
 use crate::plan::PlanGoal;
 use crate::supplements::Water;
 
@@ -67,6 +71,8 @@ pub struct LoggedDay {
     pub entries: usize,
     /// The calories of the entries that have any.
     pub kcal: u32,
+    /// Of those, what is only estimated.
+    pub estimated: u32,
     /// Entries without calories.
     pub unknown: usize,
     /// The owner's answer to "was that everything?".
@@ -80,6 +86,13 @@ pub enum DayState {
     /// Something was logged, but surely or probably not all of it.
     Partly,
     Whole,
+}
+
+impl LoggedDay {
+    /// The least that was eaten, if every estimate is too high.
+    fn at_least(&self) -> f64 {
+        f64::from(self.kcal) - f64::from(self.estimated) * ESTIMATE_OFF
+    }
 }
 
 /// The least a day must hold to count as whole without the owner saying so.
@@ -105,7 +118,7 @@ pub fn day_states(days: &[LoggedDay]) -> Vec<(Date, DayState)> {
                 _ if day.unknown > 0 => DayState::Partly,
                 Some(true) => DayState::Whole,
                 Some(false) => DayState::Partly,
-                None if f64::from(day.kcal) >= least => DayState::Whole,
+                None if day.at_least() >= least => DayState::Whole,
                 None => DayState::Partly,
             };
             (day.day, state)
@@ -154,6 +167,8 @@ pub enum Maintain {
         #[serde(flatten)]
         kcal: Range,
         whole_days: usize,
+        /// Of those, the days that are partly estimated.
+        estimated_days: usize,
         weigh_ins: usize,
         /// The log up to this day: creatine moves the weight after it.
         until: Option<Date>,
@@ -215,6 +230,8 @@ pub enum Missing {
     },
     /// The weight jumps about too much to tell yet.
     Steadier,
+    /// Too much of the diary is estimated to tell.
+    Labels,
     /// The water that comes with creatine hides what the weight says of food. From this day on it
     /// can tell again.
     Water {
@@ -341,7 +358,8 @@ fn line(points: &[(f64, f64)]) -> Option<Line> {
     })
 }
 
-fn from_log(line: &Line, whole: &[f64], window: usize) -> Option<Range> {
+/// `guessed`: how many of the calories of a usual day are only estimated.
+fn from_log(line: &Line, whole: &[f64], guessed: f64, window: usize) -> Option<Range> {
     let n = whole.len() as f64;
     let mean = whole.iter().sum::<f64>() / n;
     let varies = whole.iter().map(|kcal| (kcal - mean).powi(2)).sum::<f64>() / (n - 1.0);
@@ -354,6 +372,8 @@ fn from_log(line: &Line, whole: &[f64], window: usize) -> Option<Range> {
             + (line.error * KCAL_PER_KG).powi(2)
             + (line.slope * KCAL_PER_KG_UNSURE).powi(2))
         .sqrt();
+    // The same kind of guess is off the same way every day, so more days don't help.
+    let unsure = unsure.hypot(guessed * ESTIMATE_OFF);
     let middle = mean - stored;
     (unsure <= WIDEST && middle > 0.0).then(|| {
         let unsure = unsure.max(NARROWEST);
@@ -368,6 +388,8 @@ struct Weeks {
     span: f64,
     trend: Option<Line>,
     whole: Vec<f64>,
+    /// Of each whole day, what is only estimated.
+    estimated: Vec<f64>,
 }
 
 impl Weeks {
@@ -391,25 +413,31 @@ impl Weeks {
             .filter(|day| day.day >= first && day.day <= last && day.day < facts.today)
             .copied()
             .collect();
-        let whole = day_states(&days)
+        let (whole, estimated) = day_states(&days)
             .into_iter()
             .zip(&days)
             .filter(|((_, state), _)| *state == DayState::Whole)
-            .map(|(_, day)| f64::from(day.kcal))
-            .collect();
+            .map(|(_, day)| (f64::from(day.kcal), f64::from(day.estimated)))
+            .unzip();
         Self {
             weigh_ins: points.len(),
             span,
             trend: enough.then(|| line(&points)).flatten(),
             whole,
+            estimated,
         }
     }
 
     /// The calories that keep the weight, if there is enough to tell.
     fn keeps(&self) -> Option<Range> {
+        let guessed = self.estimated.iter().sum::<f64>() / self.estimated.len().max(1) as f64;
+        self.keeps_with(guessed)
+    }
+
+    fn keeps_with(&self, guessed: f64) -> Option<Range> {
         let trend = self.trend.as_ref()?;
         (self.whole.len() >= LEAST_WHOLE_DAYS)
-            .then(|| from_log(trend, &self.whole, WINDOW_DAYS as usize))
+            .then(|| from_log(trend, &self.whole, guessed, WINDOW_DAYS as usize))
             .flatten()
     }
 }
@@ -547,6 +575,7 @@ pub fn intake(facts: &Facts<'_>) -> Intake {
         out.maintain = Some(Maintain::Log {
             kcal,
             whole_days: weeks.whole.len(),
+            estimated_days: weeks.estimated.iter().filter(|kcal| **kcal > 0.0).count(),
             weigh_ins: weeks.weigh_ins,
             until,
         });
@@ -573,7 +602,13 @@ pub fn intake(facts: &Facts<'_>) -> Intake {
                 until: water.until.saturating_add(LEAST_SPAN_DAYS.days()),
             });
         } else if out.missing.is_empty() {
-            out.missing.push(Missing::Steadier);
+            // It would tell if the food were known.
+            let known = lately.keeps_with(0.0).is_some();
+            out.missing.push(if known {
+                Missing::Labels
+            } else {
+                Missing::Steadier
+            });
         }
         match (height_cm, age, goal.sex) {
             (Some(cm), Some(age), Some(sex)) => {

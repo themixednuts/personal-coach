@@ -132,7 +132,7 @@
 				time: '',
 				area: 'Food',
 				title: `${log.foods} ${log.foods === 1 ? 'food' : 'foods'} logged`,
-				detail: log.kcal === null ? null : `${log.kcalPartial ? '≥ ' : ''}${fmt(log.kcal)} kcal`,
+				detail: log.kcal === null ? null : `${log.kcalPartial ? '≥ ' : ''}${log.kcalAbout ? 'about ' : ''}${fmt(log.kcal)} kcal`,
 				note: null,
 				done: true,
 				href: `/food?day=${day.date}`
