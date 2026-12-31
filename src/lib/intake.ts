@@ -1,4 +1,5 @@
 /** How the numbers for eating read: what they are, what they rest on, and what would help. */
+import { monthDay } from '#lib/dates.js';
 import type { Intake } from '#lib/server/contracts/food.js';
 
 const whole = (n: number) => n.toLocaleString('en-US');
@@ -24,7 +25,7 @@ export function energyBasis({ maintain, aim }: Pick<Intake, 'maintain' | 'aim'>)
 	if (!maintain || !aim) return null;
 	const from =
 		maintain.from === 'log'
-			? `By ${maintain.wholeDays} whole days in your diary and ${maintain.weighIns} weigh-ins, your weight holds at ${rangeText(maintain, 'kcal')}.`
+			? `By ${maintain.wholeDays} whole days in your diary and ${maintain.weighIns} weigh-ins${maintain.until ? ', from before creatine added water' : ''}, your weight holds at ${rangeText(maintain, 'kcal')}.`
 			: `A first guess from your height, age, sex and weight: it holds at ${rangeText(maintain, 'kcal')}. Your own log will narrow it.`;
 	const then = {
 		loseFat: ' This is a little less, to lose fat slowly.',
@@ -57,6 +58,10 @@ export function nextSteps(missing: Intake['missing']): Step[] {
 			case 'wholeDays':
 				return {
 					text: `${step.want - step.have} more days with everything you ate in the diary.`
+				};
+			case 'water':
+				return {
+					text: `Time: with creatine's water on the scale, your weight can't show what food does. From ${monthDay(`${step.until}T12:00`)} it can again.`
 				};
 			case 'steadier':
 				return {

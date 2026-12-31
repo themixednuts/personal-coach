@@ -26,6 +26,8 @@ export const load: PageServerLoad = async (event) => {
 	return {
 		today: today(),
 		weightNow: weights?.entries[0]?.weightLb ?? null,
+		/** Creatine's water is in that weight. */
+		water: weights?.water ?? null,
 		/** Worked out from the owner's data, where they set no target. */
 		eating: intake?.targets ?? null,
 		/** Null when the plan didn't answer: unknown, not unset. */

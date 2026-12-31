@@ -3,6 +3,7 @@
 	import { ChevronRight, FileHeart, Heart, Plus, Scale, X } from '@lucide/svelte';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import { clockTime, dayTime, shortDay as day } from '#lib/dates.js';
+	import { waterText } from '#lib/supplements/known.js';
 	import { once, postAction } from '#lib/ui/action.js';
 	import SettingsForm from '#lib/ui/SettingsForm.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
@@ -169,6 +170,7 @@
 			</svg>
 			<p class="pc-footnote empty-note">{entries.length === 1 ? 'One more reading and the trend starts.' : 'Log a weight and the trend starts here.'}</p>
 		{/if}
+		{#if data.weights?.water}<p class="pc-callout water" role="note">{waterText(data.weights.water)}</p>{/if}
 		<a class="pc-btn pc-btn--lg pc-btn--primary" href="#weigh"><Plus size={18} aria-hidden="true" />Log weight</a>
 	</section>
 
@@ -320,6 +322,9 @@
 {/if}
 
 <style>
+	.water {
+		margin-bottom: var(--space-3);
+	}
 	.unit {
 		margin-left: 4px;
 		color: var(--ink-3);

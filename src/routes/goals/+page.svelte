@@ -7,6 +7,7 @@
 	import { targetText } from '#lib/fitness/targets.js';
 	import { foodName } from '#lib/foods-avoided.js';
 	import { rangeText } from '#lib/intake.js';
+	import { waterText } from '#lib/supplements/known.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import type { PageProps } from './$types.js';
 
@@ -90,6 +91,7 @@
 		{/each}
 	</ul>
 	{#if pace}<p class="pc-section-note">{pace.text}{#if pace.fast}&nbsp;<a href={paceSource} rel="noreferrer">CDC</a>{/if}</p>{/if}
+	{#if pace && data.water}<p class="pc-section-note">{waterText(data.water)}</p>{/if}
 	{#if together}<p class="pc-section-note">{together}</p>{/if}
 </div>
 

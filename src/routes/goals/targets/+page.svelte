@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { energyBasis, heldText, nextSteps, notMedical, proteinBasis, rangeText } from '#lib/intake.js';
+	import { waterText } from '#lib/supplements/known.js';
 	import AskCard from '#lib/ui/AskCard.svelte';
 	import FieldRow from '#lib/ui/FieldRow.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
@@ -48,6 +49,7 @@
 						</dd>
 					</div>
 				</dl>
+				{#if intake.water}<p class="pc-callout held" role="note">{waterText(intake.water)}</p>{/if}
 				{#if intake.tooFast}<p class="pc-callout held" role="note">Your weight is going down faster than 1% a week. Eating a bit more protects your muscle.</p>{/if}
 				{#if steps.length}
 					<h3 class="pc-caption better">What would make this better</h3>
