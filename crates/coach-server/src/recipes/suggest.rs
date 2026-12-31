@@ -139,7 +139,10 @@ pub(crate) struct Loaded {
     pub stocks: Vec<Stock>,
     pub plan: TrainingPlan,
     pub targets: DayTargets,
+    /// The day the owner got up on: after midnight, and before sleep, the day before.
+    up: Date,
     prices: Vec<PackagePrice>,
+    /// Of that day, as the diary has it.
     remaining: Remaining,
     preferences: Vec<String>,
     pub pantry_staples: Vec<String>,
@@ -314,7 +317,7 @@ pub(crate) fn load(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Loaded> {
     }
 
     let stocks = crate::pantry::stock::kitchen(tx, s)?;
-    let (_, entries) = crate::nutrition::toward_targets(tx, s, today)?;
+    let (up, entries) = crate::nutrition::toward_targets(tx, s, today)?;
     // The top of a range is what a day can still hold.
     let planned = Goal {
         calories: targets.kcal.and_then(|kcal| kcal.high.try_into().ok()),
@@ -348,7 +351,7 @@ pub(crate) fn load(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Loaded> {
             protein_g: protein.remaining,
         },
         meal_protein_g: meal_protein_g(&goal, &targets, plan.goal),
-
+        up,
         plan,
         targets,
         avoid: Avoided::new(&goal.avoid_foods),
@@ -430,7 +433,7 @@ pub(super) async fn suggest_dishes(
         cook_now,
         uses: &uses,
         q: q.as_deref(),
-        trains: loaded.trains_on(day),
+        trains: loaded.trains_on(loaded.up),
         // A snack isn't where a day's protein comes from.
         meal_protein_g: known.meal_protein_g.filter(|_| meal != Some(Meal::Snack)),
         ..known

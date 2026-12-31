@@ -71,6 +71,11 @@ fn a_snack_at_one_is_in_the_new_day_and_in_the_evening_it_belongs_to() {
         assert_eq!(kcal(&up["nutrients"]), (&json!(800), &json!(1200)));
         assert_eq!(up["afterMidnight"]["foods"], 1);
         assert_eq!(up["afterMidnight"]["calories"]["known"], 400);
+        // A dish for now is held against the same evening. Dinners are planned by the calendar.
+        let dishes = trip.get(CHICAGO, "/v1/recipes/suggest").await;
+        assert_eq!(dishes["remaining"]["kcal"], 1200);
+        let week = trip.get(CHICAGO, "/v1/dinners").await;
+        assert_eq!(week["days"][0]["day"], "2027-03-02");
         // Lunch comes after sleep, so what is left tonight isn't for it.
         let lunch = async || {
             let today = trip.get(CHICAGO, "/v1/schedule/day").await;
