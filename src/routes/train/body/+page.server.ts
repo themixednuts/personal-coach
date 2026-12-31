@@ -13,20 +13,22 @@ import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
 import { invokeAction, owner } from '#lib/actions/handlers.server.js';
 import { readGoal } from '#lib/server/goals.js';
 import { readReceived } from '#lib/server/health.js';
+import { trainProgress } from '#lib/server/plan.js';
 import type { Actions, PageServerLoad } from './$types.js';
 
 /** Train · Body: weight readings and trend, the goal weight, and Apple Health's share choices. */
 export const load: PageServerLoad = async (event) => {
 	event.depends('coach:body');
 	// Each part renders its own "unavailable" state; a contract mismatch fails the page.
-	const [goal, weights, health, mail] = await runLoad(
+	const [goal, weights, health, mail, progress] = await runLoad(
 		event,
 		Effect.all(
 			[
 				whenAvailable(readGoal),
 				whenAvailable(readWeights()),
 				whenAvailable(readHealth),
-				whenAvailable(readReceived)
+				whenAvailable(readReceived),
+				whenAvailable(trainProgress)
 			],
 			{ concurrency: 'unbounded' }
 		)
@@ -34,6 +36,8 @@ export const load: PageServerLoad = async (event) => {
 	return {
 		goalWeight: goal?.goal.weightLb ?? null,
 		goalKnown: goal !== null,
+		/** Whether it comes closer, in the server's words. */
+		toGoal: progress?.weight ?? null,
 		weights,
 		health,
 		/** When a weight last came from Apple Health. */

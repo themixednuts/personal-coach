@@ -2,7 +2,7 @@
 	import { enhance, type SubmitFunction } from '$app/forms';
 	import { ChevronRight, FileHeart, Heart, Plus, Scale, X } from '@lucide/svelte';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
-	import { clockTime, dayTime, shortDay as day } from '#lib/dates.js';
+	import { clockTime, dayTime, monthDay, shortDay as day } from '#lib/dates.js';
 	import { waterText } from '#lib/supplements/known.js';
 	import { once, postAction } from '#lib/ui/action.js';
 	import SettingsForm from '#lib/ui/SettingsForm.svelte';
@@ -170,6 +170,10 @@
 			</svg>
 			<p class="pc-footnote empty-note">{entries.length === 1 ? 'One more reading and the trend starts.' : 'Log a weight and the trend starts here.'}</p>
 		{/if}
+		<!-- In creatine's first weeks the note under it says why there is no pace yet. -->
+		{#if data.toGoal && entries.length}
+			<p class="pc-callout to-goal"><b>{data.toGoal.goalLb} lb{data.toGoal.by ? ` by ${monthDay(`${data.toGoal.by}T12:00`)}` : ''}</b>{#if !data.weights?.water || data.toGoal.outlook !== 'tooEarly'}{data.toGoal.text}{/if}</p>
+		{/if}
 		{#if data.weights?.water}<p class="pc-callout water" role="note">{waterText(data.weights.water)}</p>{/if}
 		<a class="pc-btn pc-btn--lg pc-btn--primary" href="#weigh"><Plus size={18} aria-hidden="true" />Log weight</a>
 	</section>
@@ -322,6 +326,15 @@
 {/if}
 
 <style>
+	.to-goal {
+		margin-block: var(--space-3) var(--space-4);
+		color: var(--ink-2);
+	}
+	.to-goal b {
+		display: block;
+		color: var(--ink);
+		font-weight: 600;
+	}
 	.water {
 		margin-bottom: var(--space-3);
 	}
