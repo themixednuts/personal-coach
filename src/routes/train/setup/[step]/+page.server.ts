@@ -19,6 +19,7 @@ import { goalInput, readGoal, saveGoal } from '#lib/server/goals.js';
 import { today } from '#lib/server/nutrition.js';
 import { newPlace, runPlanAction, startPlace } from '#lib/server/plan-edit.js';
 import { readPlan, savePlan, type Plan } from '#lib/server/plan.js';
+import { askAfter, correctLogged, offerFor } from '#lib/server/gear-correction.js';
 import { readGear } from '#lib/server/gear-form.js';
 import { markSetup, readSetup, type Mark } from '#lib/server/setup.js';
 import type { Actions, PageServerLoad, RequestEvent } from './$types.js';
@@ -59,6 +60,12 @@ export const load: PageServerLoad = async (event) => {
 					{ unavailable: 'Goals unavailable. Reload to try again.' }
 				)
 			: [null, null];
+	const offer =
+		here.step === 'gear' && place
+			? await runLoad(event, offerFor(place.id, event.url.searchParams.get('was')), {
+					unavailable: 'Setup unavailable. Reload to try again.'
+				})
+			: null;
 	const origin = originOf(event.url);
 	const previous = all[index - 1];
 	const asked = all.map((screen) => !isOpen(screen));
@@ -72,6 +79,9 @@ export const load: PageServerLoad = async (event) => {
 		weightNow: weights?.entries[0]?.weightLb ?? null,
 		today: today(),
 		origin,
+		/** What was logged with the weights from before, and where it goes on without a change. */
+		offer,
+		leave: goOn(event, here, setup.questions),
 		back:
 			origin ??
 			(previous
@@ -193,7 +203,7 @@ const settle = (screen: { step: Step; place: string | null }, marks: Record<stri
 	});
 
 const goOn = (
-	event: RequestEvent,
+	event: Pick<RequestEvent, 'url'>,
 	here: { step: Step; place: string | null },
 	questions: Parameters<typeof screens>[0]
 ) => {
@@ -249,10 +259,14 @@ export const actions: Actions = {
 			const saved = yield* answer(here.step, here.place, form, plan);
 			if (saved.plan) yield* savePlan(saved.plan);
 			const setup = yield* settle(here, saved.marks ?? {});
-			return goOn(event, here, setup.questions);
+			const before = here.step === 'gear' && plan.locations.find((l) => l.id === here.place);
+			const asked = before && (yield* askAfter(event.url, before.id, before.sizes));
+			return asked || goOn(event, here, setup.questions);
 		});
 		return runPlanAction(event, program, (to) => to, true);
 	},
+
+	correct: (event) => correctLogged(event, at(event).place ?? ''),
 
 	/** Leaves it for later: it is asked once more where a workout needs it. */
 	skip: (event) => {

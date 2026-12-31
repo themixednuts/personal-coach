@@ -3,9 +3,9 @@
 //!
 //! - `POST /logged {place, before}`: `before` are the place's sizes until now. Answers with the
 //!   sets that could be wrong: logged at that place with a weight that is gone, or with none.
-//! - `POST /correct {place, sets: [{id, version}], to, workout}` gives those sets another weight,
-//!   or none, and with `workout` plans the one in progress again with the place's gear. All of
-//!   it happens or nothing does. The answer has the new versions, which take it back.
+//! - `POST /correct {place, changes: [{sets: [{id, version}], to}], workout}` gives those sets
+//!   another weight, or none, and with `workout` plans the one in progress again with the place's
+//!   gear. All of it happens or nothing does. The answer has the new versions, which take it back.
 //!
 //! Only the owner knows whether the old weight was a mistake or they got another one, so nothing
 //! changes before they say so.
@@ -21,7 +21,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use coach_core::exercises::ExerciseEquipment;
-use coach_core::fitness::parse_set_load;
+use coach_core::fitness::{SetLoad, parse_set_load};
 use coach_core::plan::{GearSizes, Piece, TrainingPlan, Units};
 use coach_core::sync::EntityType;
 use coach_core::training::{aim, gear};
@@ -122,7 +122,9 @@ pub(super) async fn logged(State(state): State<Arc<PlanState>>, body: Bytes) -> 
             let Some(sizes) = sizes(&plan, &place) else {
                 return Ok(None);
             };
-            let changed = gear::resized(&before, sizes);
+            let mut changed = gear::resized(&before, sizes);
+            // The right weight isn't there yet: it comes next, or that gear is gone.
+            changed.retain(|one| !one.now.is_empty());
             let workout = outdated(tx, s, &place, sizes)?;
             let groups = groups(tx, s, &worker, &place, &changed)?;
             Ok(Some(json!({
@@ -224,10 +226,16 @@ fn groups(
 #[serde(deny_unknown_fields)]
 struct CorrectBody {
     place: String,
-    sets: Vec<Versioned>,
-    to: Option<Weight>,
+    changes: Vec<Change>,
     #[serde(default)]
     workout: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Change {
+    sets: Vec<Versioned>,
+    to: Option<Weight>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -243,20 +251,29 @@ enum Corrected {
     NoPlace,
 }
 
+fn load_of(to: Option<Weight>) -> Result<Option<SetLoad>, (&'static str, &'static str)> {
+    let Some(Weight { weight, unit }) = to else {
+        return Ok(None);
+    };
+    let text = weight.to_string();
+    match unit {
+        Units::Kg => parse_set_load("", &text),
+        Units::Lb => parse_set_load(&text, ""),
+    }
+}
+
 pub(super) async fn correct(State(state): State<Arc<PlanState>>, body: Bytes) -> Response {
     let body: CorrectBody = match parse_body(&body) {
         Ok(body) => body,
         Err(response) => return response,
     };
-    let load = body.to.map_or(Ok(None), |to| {
-        let text = to.weight.to_string();
-        match to.unit {
-            Units::Kg => parse_set_load("", &text),
-            Units::Lb => parse_set_load(&text, ""),
-        }
-    });
-    let load = match load {
-        Ok(load) => load,
+    let loads: Result<Vec<_>, _> = body
+        .changes
+        .iter()
+        .map(|change| load_of(change.to))
+        .collect();
+    let loads = match loads {
+        Ok(loads) => loads,
         Err((_, text)) => return field("to", text),
     };
     let worker = state.clone();
@@ -268,18 +285,21 @@ pub(super) async fn correct(State(state): State<Arc<PlanState>>, body: Bytes) ->
                 return Ok(Corrected::NoPlace);
             };
             let mut rows = Vec::new();
-            for set in &body.sets {
+            let wanted = body.changes.iter().zip(loads);
+            for (set, load) in
+                wanted.flat_map(|(one, load)| one.sets.iter().map(move |set| (set, load)))
+            {
                 let row = find(tx, s, &set.id)?;
                 let same = |row: &SelectTrainingSet| {
                     row.deleted_at.is_none() && row.version == set.version
                 };
                 match row.filter(same) {
-                    Some(row) => rows.push(row),
+                    Some(row) => rows.push((row, load)),
                     None => return Ok(Corrected::Changed),
                 }
             }
             let table = s.training_set;
-            for row in &rows {
+            for (row, load) in &rows {
                 tx.update(table)
                     .set(
                         UpdateTrainingSet::default()
@@ -300,7 +320,7 @@ pub(super) async fn correct(State(state): State<Arc<PlanState>>, body: Bytes) ->
             {
                 plan_again(tx, s, &worker, row, sizes)?;
             }
-            let after = rows.into_iter().map(|row| Versioned {
+            let after = rows.into_iter().map(|(row, _)| Versioned {
                 id: row.request_id,
                 version: row.version + 1,
             });

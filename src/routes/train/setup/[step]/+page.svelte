@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { ChevronRight } from '@lucide/svelte';
+	import GearCorrection from '#lib/fitness/GearCorrection.svelte';
 	import GearPicker from '#lib/fitness/GearPicker.svelte';
 	import LimitPicker from '#lib/fitness/LimitPicker.svelte';
 	import { dayName, experienceLabel, goalLabel, weekDays } from '#lib/fitness/labels.js';
@@ -87,6 +88,10 @@
 			<span class="left pc-num">{data.progress.left === 1 ? 'Last one' : `${data.progress.left} left`}</span>
 		</div>
 	{/if}
+
+	<div class="correction">
+		<GearCorrection offer={data.offer} leave={{ href: data.leave, label: 'Leave them' }} answer={form} />
+	</div>
 
 	{#key `${step}${data.place?.id ?? ''}`}
 		<form class="question" method="POST" action="?/save{query}" use:enhance={once()}>
@@ -250,6 +255,9 @@
 		color: var(--ink-2);
 		font-size: 13px;
 		font-weight: 600;
+	}
+	.correction:has(:global(section)) {
+		margin-bottom: var(--space-4);
 	}
 	.question {
 		display: grid;

@@ -1,7 +1,12 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { enhance } from '$app/forms';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { Trash2 } from '@lucide/svelte';
 	import { once } from '#lib/ui/action.js';
+	import { weightsText } from '#lib/fitness/gear.js';
+	import GearCorrection from '#lib/fitness/GearCorrection.svelte';
 	import GearPicker from '#lib/fitness/GearPicker.svelte';
 	import SettingsForm from '#lib/ui/SettingsForm.svelte';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
@@ -14,6 +19,15 @@
 	const placeError = $derived(
 		Object.entries(errors).find(([field]) => field.startsWith(`locations[${data.index}]`))?.[1]
 	);
+
+	// Every change saves by itself, so what was there before is what this page opened with.
+	const opened = untrack(() => weightsText(data.place.sizes));
+	$effect(() => {
+		if (page.url.searchParams.has('was') || weightsText(place.sizes) === opened) return;
+		const to = new URL(page.url.href);
+		to.searchParams.set('was', opened);
+		void goto(to, { replace: true, reset: false });
+	});
 </script>
 
 <svelte:head><title>{place.name} · Places & equipment</title></svelte:head>
@@ -53,6 +67,7 @@
 		<p class="helper">Bodyweight exercises need nothing checked.</p>
 		{#if placeError}<p class="pc-error" role="alert">{placeError}</p>{/if}
 	</SettingsForm>
+	<GearCorrection offer={data.offer} leave={{ href: data.leave, label: 'Leave them' }} answer={form} />
 
 	<form
 		class="remove"

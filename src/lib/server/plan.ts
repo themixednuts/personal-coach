@@ -273,11 +273,10 @@ export type Weight = NonNullable<GearLogged['groups'][number]['from']>;
 export const gearLogged = (place: string, before: Location['sizes']) =>
 	send('POST', '/v1/fitness/plan/gear/logged', { place, before }, GearLogged);
 
-/** Gives these sets another weight, or none. 409 when one of them changed: then none is. */
+/** Gives sets another weight, or none. 409 when one of them changed: then none is. */
 export const correctGear = (input: {
 	place: string;
-	sets: readonly { id: string; version: number }[];
-	to: Weight | null;
+	changes: readonly { sets: readonly { id: string; version: number }[]; to: Weight | null }[];
 	/** Also plan the workout in progress again with the gear of the place. */
 	workout: boolean;
 }) => send('POST', '/v1/fitness/plan/gear/correct', input, GearCorrected);

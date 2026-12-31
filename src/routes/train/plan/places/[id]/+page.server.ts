@@ -1,5 +1,8 @@
 import { error } from '@sveltejs/kit';
 import { Effect } from 'effect';
+import { weightsText } from '#lib/fitness/gear.js';
+import { runLoad } from '#lib/server/effect/sveltekit.js';
+import { askAfter, correctLogged, offerFor } from '#lib/server/gear-correction.js';
 import { readGear } from '#lib/server/gear-form.js';
 import { rememberRemovedPlace, runPlanAction, saveSection } from '#lib/server/plan-edit.js';
 import { readPlan, savePlan } from '#lib/server/plan.js';
@@ -9,11 +12,25 @@ import type { Actions, PageServerLoad } from './$types.js';
 const returnTo = (url: URL) =>
 	url.searchParams.get('from') === 'fitness' ? '/train' : '/train/plan/places';
 
-export const load: PageServerLoad = async ({ parent, params, url }) => {
-	const { plan } = await parent();
+export const load: PageServerLoad = async (event) => {
+	const { params, url } = event;
+	const { plan } = await event.parent();
 	const index = plan.locations.findIndex((l) => l.id === params.id);
 	if (index < 0) error(404, 'That place is gone.');
-	return { place: plan.locations[index], index, back: returnTo(url) };
+	const place = plan.locations[index];
+	const leave = new URLSearchParams(url.searchParams);
+	leave.set('was', weightsText(place.sizes));
+	return {
+		place,
+		index,
+		back: returnTo(url),
+		/** What was logged with the weights from when this page was opened, once they changed. */
+		offer: await runLoad(event, offerFor(place.id, url.searchParams.get('was')), {
+			unavailable: 'Your plan is unavailable. Reload to try again.'
+		}),
+		/** From here on the weights of now count. */
+		leave: `?${leave}`
+	};
 };
 
 export const actions: Actions = {
@@ -39,8 +56,15 @@ export const actions: Actions = {
 					)
 				};
 			},
-			returnTo(event.url)
+			(before) =>
+				Effect.gen(function* () {
+					const place = before.locations.find((l) => l.id === event.params.id);
+					const asked = place && (yield* askAfter(event.url, place.id, place.sizes));
+					return asked ?? returnTo(event.url);
+				})
 		),
+
+	correct: (event) => correctLogged(event, event.params.id),
 
 	remove: (event) => {
 		const { cookies, params, url } = event;

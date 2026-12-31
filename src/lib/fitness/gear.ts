@@ -18,6 +18,10 @@ export const unknownSizes: GearSizes = {
 const barKinds = ['barbell', 'ezBar', 'plasticBarbell'] as const;
 type BarKind = (typeof barKinds)[number];
 
+/** The weights that sets are logged with one by one, as text: for an address, and to compare. */
+export const weightsText = ({ dumbbells, dumbbellRange, kettlebells }: GearSizes) =>
+	JSON.stringify({ dumbbells, dumbbellRange, kettlebells });
+
 /** What to offer to tap: the sizes shops sell most. Any other weight can be typed. */
 export const commonSizes = {
 	kettlebell: { lb: [10, 15, 20, 25, 30, 35, 44, 53, 70], kg: [4, 6, 8, 10, 12, 16, 20, 24, 32] },

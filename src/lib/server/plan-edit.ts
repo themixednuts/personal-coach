@@ -119,7 +119,8 @@ export function saveSection(
 	event: Pick<RequestEvent, 'fetch' | 'request'>,
 	/** A string is why it can't be saved. */
 	apply: (current: Plan, form: FormData) => Plan | string,
-	done = '/train/plan'
+	/** Where a plain post goes; `before` is the plan as it was. */
+	done: string | ((before: Plan) => Effect.Effect<string, CoachError, CoachApi>) = '/train/plan'
 ) {
 	const program = Effect.gen(function* () {
 		const form = yield* readForm(event.request);
@@ -132,7 +133,8 @@ export function saveSection(
 			...next,
 			version: Number.isFinite(version) ? version : current.version
 		});
-		return { saved: true as const };
+		const to = typeof done === 'string' ? done : yield* done(current);
+		return { saved: true as const, to };
 	});
-	return runPlanAction(event, program, () => done);
+	return runPlanAction(event, program, ({ to }) => to);
 }

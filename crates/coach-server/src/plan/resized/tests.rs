@@ -69,9 +69,15 @@ fn sets_logged_with_the_wrong_kettlebell_are_corrected_when_the_owner_says_so() 
             .unwrap();
 
         let mut plan = trip.get(CHICAGO, "/v1/fitness/plan").await;
+        let ask = json!({ "place": "home", "before": sizes(20, 1) });
+        // Taking the old one off comes first: there is no right weight to offer yet.
+        plan["locations"][0]["sizes"]["kettlebells"] = json!([]);
+        let mut plan = trip.send(CHICAGO, "PUT", "/v1/fitness/plan", plan).await;
+        let path_logged = "/v1/fitness/plan/gear/logged";
+        let found = trip.send(CHICAGO, "POST", path_logged, ask.clone()).await;
+        assert_eq!(found, json!({ "groups": [], "workout": null }));
         plan["locations"][0]["sizes"]["kettlebells"] = sizes(15, 2)["kettlebells"].clone();
         trip.send(CHICAGO, "PUT", "/v1/fitness/plan", plan).await;
-        let ask = json!({ "place": "home", "before": sizes(20, 1) });
         let found = trip
             .send(CHICAGO, "POST", "/v1/fitness/plan/gear/logged", ask.clone())
             .await;
@@ -93,8 +99,7 @@ fn sets_logged_with_the_wrong_kettlebell_are_corrected_when_the_owner_says_so() 
                 .collect()
         };
         let correct = async |sets: &Value, to: Value| {
-            let body =
-                json!({ "place": "home", "sets": versions(sets), "to": to, "workout": true });
+            let body = json!({ "place": "home", "changes": [{ "sets": versions(sets), "to": to }], "workout": true });
             trip.call("POST", "/v1/fitness/plan/gear/correct", &[], body)
                 .await
         };

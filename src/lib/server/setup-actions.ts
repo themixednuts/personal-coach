@@ -7,6 +7,7 @@ import {
 	inLb,
 	piecesOf,
 	sizeKey,
+	weightsText,
 	type Piece,
 	type SizedKind,
 	type Unit
@@ -257,7 +258,8 @@ export const setGear = (input: GearInput) =>
 			message: have
 				? `${label} at ${place.name}${list ? `: ${list}` : ''}.`
 				: `No ${label.toLowerCase()} at ${place.name}.`,
-			href: `/train/setup/gear?place=${encodeURIComponent(place.id)}&from=setup`,
+			// There, sets logged with a weight this took away can be corrected too.
+			href: `/train/setup/gear?${new URLSearchParams({ place: place.id, from: 'setup', was: weightsText(place.sizes) })}`,
 			before
 		};
 	});
