@@ -1100,6 +1100,7 @@ impl SessionContext {
             per_side: is_one_sided(exercise),
             version: Version::Full,
             aim: None,
+            until_hard: false,
             start_lb: None,
             basis: String::new(),
         }
@@ -1217,6 +1218,9 @@ pub struct PlannedExercise {
     /// Missing until something was logged.
     #[serde(default)]
     pub aim: Option<Aim>,
+    /// The number, or without one the set, goes on until one or two reps are left.
+    #[serde(default)]
+    pub until_hard: bool,
     /// What to begin with when no weight was ever logged: the lightest that is here.
     #[serde(default)]
     pub start_lb: Option<f64>,

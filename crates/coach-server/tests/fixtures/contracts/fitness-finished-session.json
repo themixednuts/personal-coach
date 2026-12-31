@@ -85,6 +85,7 @@
         "sets": 3,
         "startLb": null,
         "superset": null,
+        "untilHard": false,
         "version": "full"
       },
       {
@@ -109,6 +110,7 @@
         "sets": 2,
         "startLb": null,
         "superset": null,
+        "untilHard": false,
         "version": "full"
       },
       {
@@ -133,6 +135,7 @@
         "sets": 3,
         "startLb": null,
         "superset": null,
+        "untilHard": false,
         "version": "full"
       }
     ],

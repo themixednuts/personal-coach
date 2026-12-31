@@ -11,6 +11,7 @@
 		regionLabel
 	} from '#lib/fitness/labels.js';
 	import { howText, loadAim, setsText } from '#lib/fitness/aim.js';
+	import { isNote } from '#lib/fitness/changes.js';
 	import MuscleMap from '#lib/fitness/MuscleMap.svelte';
 	import PlanChanges from '#lib/fitness/PlanChanges.svelte';
 	import StopNote from '#lib/fitness/StopNote.svelte';
@@ -68,6 +69,11 @@
 			}
 		return [...by.values()].sort((a, b) => b.sets - a.sets);
 	});
+	/** What wants an answer stands before the exercises. What is only good to know is under "Why this". */
+	const asks = $derived((workout?.changes ?? []).filter((change) => !isNote(change)));
+	const notes = $derived((workout?.changes ?? []).filter((change) => isNote(change) && !change.answered));
+	const answerAction = $derived(`?/answer${overrideQuery(chosen).replace('?', '&')}`);
+	const answerProblem = $derived(form?.about === 'change' ? form.message : undefined);
 	const limited = $derived(!!workout?.rationale.inputs.activeLimitations.length);
 	/** The muscles the one most useful piece of gear would add. */
 	const added = $derived((workout?.gaps ?? []).filter((gap) => gap.addedBy));
@@ -155,7 +161,7 @@
 				<div class="pc-chips mods">
 					<a class="pc-chip is-soft" href="#minutes-sheet" aria-label="Length: {minutesText}">{minutesText} <ChevronDown size={16} aria-hidden="true" /></a>
 					<a class="pc-chip is-soft" href="#focus-sheet" aria-label="Focus: {focusText}">{focusText} <ChevronDown size={16} aria-hidden="true" /></a>
-					<a class="pc-chip is-soft" href="#why">Why this</a>
+					<a class="pc-chip is-soft" href="#why">Why this{#if notes.length}{' '}· {notes.length} {notes.length === 1 ? 'note' : 'notes'}{/if}</a>
 				</div>
 				<!-- Start pins this workout on the server. -->
 					<!-- The overrides ride in the action URL too, so a refused start re-renders the same workout. -->
@@ -169,7 +175,7 @@
 					</form>
 			</section>
 
-			<PlanChanges changes={workout.changes} unit={data.plan.units} action="?/answer{overrideQuery(chosen).replace('?', '&')}" message={form?.about === 'change' ? form.message : undefined} />
+			<PlanChanges id="changes" title="What's new" changes={asks} unit={data.plan.units} action={answerAction} message={answerProblem} />
 
 			{#if muscles.length}
 				<section aria-labelledby="muscles-h">
@@ -229,13 +235,14 @@
 											.filter(Boolean)
 											.join(' · ')}</span
 									>
+									{#if exercise.untilHard}<span class="basis">Stop with 1 or 2 reps left.</span>{/if}
 									{#if exercise.basis}<span class="basis">{exercise.basis}</span>{/if}
 									{#if exercise.lighterLoadNote}<span class="basis">{exercise.lighterLoadNote}</span>{/if}
 									{#if others.length}<span class="basis">Back to back with {others.join(' and ')}</span>{/if}
 								</span>
 								<span class="pc-row__trail pc-num target">
 									<span>{setsText(exercise)}</span>
-									{#each [load, ...howText(exercise)].filter(Boolean) as part (part)}<small>{part}</small>{/each}
+									{#each [load, ...howText({ ...exercise, untilHard: false })].filter(Boolean) as part (part)}<small>{part}</small>{/each}
 								</span>
 								<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
 							</a>
@@ -320,6 +327,7 @@
 {#if workout}
 	{@const r = workout.rationale}
 	<Sheet id="why" title="Why this">
+		<PlanChanges id="notes" title="Good to know" changes={notes} unit={data.plan.units} action={answerAction} message={answerProblem} />
 		<dl class="pc-card is-flush facts">
 			<div class="pc-row is-fact"><dt class="pc-row__meta">Day</dt><dd>{dayTypeLabel[workout.dayType]} · {sourceText(r.dayTypeSource)}</dd></div>
 			<div class="pc-row is-fact">

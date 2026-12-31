@@ -25,6 +25,7 @@ const plan = (over: Partial<PlannedExercise>): PlannedExercise => ({
 	perSide: false,
 	version: 'full',
 	aim: null,
+	untilHard: false,
 	startLb: null,
 	basis: '',
 	...over

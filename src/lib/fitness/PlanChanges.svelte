@@ -6,15 +6,18 @@
 	import type { LoadUnit } from './units.js';
 
 	/**
-	 * What the plan does differently since last time, each in a sentence with its data. Every one
-	 * can be kept, changed or refused, with plain forms, so it works without JavaScript.
+	 * What the plan does differently since last time, or what is good to know about it, each in a
+	 * sentence with its data. Every change can be kept, changed or refused, with plain forms, so it
+	 * works without JavaScript.
 	 */
 	let {
+		id,
+		title,
 		changes,
 		unit,
 		action,
 		message
-	}: { changes: readonly PlanChange[]; unit: LoadUnit; action: string; message?: string } = $props();
+	}: { id: string; title: string; changes: readonly PlanChange[]; unit: LoadUnit; action: string; message?: string } = $props();
 	const open = $derived(changes.filter((change) => !change.answered));
 	/** Read notes are gone; an answer can be taken back. */
 	const answered = $derived(changes.filter((change) => change.answered && !isNote(change)));
@@ -29,8 +32,8 @@
 {/snippet}
 
 {#if open.length || answered.length}
-	<section id="changes" aria-labelledby="changes-h">
-		<div class="pc-sh"><h2 class="pc-sh__title" id="changes-h">What's new</h2></div>
+	<section {id} aria-labelledby="{id}-h">
+		<div class="pc-sh"><h2 class="pc-sh__title" id="{id}-h">{title}</h2></div>
 		{#if message}<p class="pc-error" role="alert">{message}</p>{/if}
 		{#if open.length}
 			<ul class="pc-card is-flush pc-list">

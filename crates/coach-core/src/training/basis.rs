@@ -227,7 +227,12 @@ impl Seen<'_> {
                     _ => count(limits, "limitation", "limitations"),
                 }
             )),
-            now: self.now(|change| matches!(change.kind, ChangeKind::Setup | ChangeKind::Gear)),
+            now: self.now(|change| {
+                matches!(
+                    change.kind,
+                    ChangeKind::Setup | ChangeKind::Gear | ChangeKind::MoreTime
+                )
+            }),
             does: "Only exercises your gear allows, as many as fit your time. Something that hurts, added under Limitations, takes out what loads it. An open workout stays as it is."
                 .to_owned(),
             more: None,

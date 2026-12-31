@@ -3,7 +3,6 @@
  * numbers in it, and how the sets of a superset make rounds.
  */
 import { aimMode } from '#lib/fitness/aim.js';
-import { dose } from '#lib/fitness/labels.js';
 import {
 	lastTime,
 	setLabels,
@@ -50,8 +49,6 @@ export type Move = {
 
 export type Ex = Move & {
 	restSec: number;
-	/** The range, for the spoken cues. */
-	target: string;
 	plan: PlannedExercise;
 	superset: number | null;
 	lastDone: string | undefined;
@@ -174,7 +171,6 @@ export function buildMove(
 	const ex: Ex = {
 		...move,
 		restSec: planned.restSec,
-		target: dose(planned.prescription),
 		plan: planned,
 		superset: planned.superset,
 		lastDone,

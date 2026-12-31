@@ -5,10 +5,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use coach_core::exercises::{Exercise, ExerciseEquipment as Eq, MuscleArea as Area};
 use coach_core::plan::{
     Ability, AbilityMove, Experience, GearSizes, Limitation, LimitationRegion, LocationPreset,
-    PlanGoal, Severity, TrainingPlan, Units, WeightRange,
+    Piece, PlanGoal, Severity, TrainingPlan, Units, WeightRange,
 };
-
-use coach_core::training::{self, aim::ChangeKind};
+use coach_core::training::history::{History, PastSession, Version};
+use coach_core::training::progress::{DoneSet, Exposure};
+use coach_core::training::{self, Today, aim::ChangeKind};
+use jiff::{SignedDuration, Timestamp};
 
 use super::light::{Habit, Someone, live, tell};
 use super::{BIG, library, one_piece};
@@ -261,6 +263,139 @@ fn gaps_name_the_one_thing_that_fills_most() {
     // Calves and rear shoulders alone are no reason to get anything.
     let small = first("20 lb dumbbells");
     assert!(small.iter().all(|gap| gap.added_by.is_none()), "{small:?}");
+}
+
+/// The next workout of someone with kettlebells after one workout: planned with `before`, lifted
+/// with `lifted`, and now `after` is there.
+fn after_one(before: &[Piece], lifted: i32, after: &[Piece]) -> training::GeneratedWorkout {
+    let who = |bells: &[Piece]| {
+        let gear = [Eq::Kettlebell];
+        let mut who = someone(
+            PlanGoal::MuscleGrowth,
+            Experience::Intermediate,
+            (3, 45),
+            &gear,
+        );
+        who.plan.locations[0].sizes.kettlebells = bells.to_vec();
+        who.plan
+    };
+    let start: Timestamp = "2027-01-04T10:00:00Z".parse().unwrap();
+    let empty = History::new(library(), start, [], Vec::new(), BTreeMap::new());
+    let today = Today::default();
+    let first = training::generate(&who(before), library(), &empty, &today).unwrap();
+    let set = DoneSet {
+        reps: 15,
+        load: Some(lifted),
+        rpe_tenths: None,
+    };
+    let done = ["one-arm-kettlebell-para-press", "goblet-squat"].map(|id| {
+        let exposure = Exposure {
+            at: start,
+            sets: vec![set; 2],
+            easier: false,
+            version: Version::Full,
+            place: Some(first.location_id.clone()),
+        };
+        (id.to_owned(), vec![exposure])
+    });
+    let session = PastSession {
+        at: start,
+        day_type: first.day_type,
+        variant: first.variant,
+        easier: None,
+        exercises: done.iter().map(|(id, _)| id.clone()).collect(),
+        passed_over: Vec::new(),
+        context: Some(first.context),
+        took: None,
+    };
+    let now = start + SignedDuration::from_hours(48);
+    let history = History::new(library(), now, done, vec![session], BTreeMap::new());
+    training::generate(&who(after), library(), &history, &today).unwrap()
+}
+
+/// A workout keeps the weights it was planned with. Putting a wrong one right while it goes on,
+/// or after it, is no change of the gear.
+#[test]
+fn other_weights_are_named_and_a_corrected_one_is_no_news() {
+    let said = |before: &[Piece], lifted, after: &[Piece]| -> Vec<String> {
+        let changes = after_one(before, lifted, after).changes.into_iter();
+        let setup = changes.filter(|one| one.kind == ChangeKind::Setup);
+        setup.map(|one| one.text).collect()
+    };
+    let (light, usual, heavy) = (one_piece(15.0, 2), one_piece(20.0, 2), one_piece(35.0, 1));
+    let none: [&str; 0] = [];
+    assert_eq!(said(&[usual], 150, &[light]), none, "corrected");
+    assert_eq!(said(&[light], 150, &[light]), none, "the same");
+    let in_kg = Piece {
+        weight: 6.8,
+        unit: Units::Kg,
+        count: Some(2),
+    };
+    assert_eq!(said(&[light], 150, &[in_kg]), none, "in another unit");
+    assert_eq!(said(&[light, heavy], 150, &[light]), none, "never lifted");
+    assert_eq!(
+        said(&[usual], 200, &[light]),
+        ["Kettlebells: 15 lb now instead of 20 lb, so targets use that."]
+    );
+    assert_eq!(
+        said(&[light], 150, &[light, heavy]),
+        ["Kettlebells: 35 lb is here now too, so it can come up."]
+    );
+    assert_eq!(
+        said(&[usual, heavy], 200, &[heavy]),
+        ["Kettlebells: 20 lb isn't here any more, so targets use what is."]
+    );
+}
+
+/// With one weight the reps are what they are: no range that ends an easy set, and it says so when
+/// the same movement was easy with that weight before.
+#[test]
+fn a_first_time_with_one_weight_has_no_number_to_stop_at() {
+    let bell = [one_piece(15.0, 1)];
+    let next = after_one(&bell, 150, &bell);
+    let index: HashMap<&str, &Exercise> = library().iter().map(|e| (e.id.as_str(), e)).collect();
+    let new: Vec<_> = (next.exercises.iter())
+        .filter(|one| one.aim.is_none() && training::takes_weight(index[&*one.exercise_id]))
+        .collect();
+    assert!(!new.is_empty());
+    for one in new {
+        assert!(one.until_hard && one.start_lb == Some(15.0), "{one:?}");
+        // The floor press is easier than the press that was done for 15.
+        let likely = one.exercise_id == "one-arm-kettlebell-floor-press";
+        assert_eq!(one.basis.contains("Likely more than 12"), likely, "{one:?}");
+    }
+}
+
+/// The number for another weight is a guess, so with a lighter one it is no end, short of the most
+/// that is worth doing.
+#[test]
+fn a_lighter_weight_than_last_time_goes_on_until_it_is_hard() {
+    let next = after_one(&[one_piece(20.0, 1)], 200, &[one_piece(18.0, 1)]);
+    let guessed =
+        |one: &&training::PlannedExercise| one.basis.contains("The nearest here is 18 lb");
+    let guessed: Vec<_> = next.exercises.iter().filter(guessed).collect();
+    assert!(!guessed.is_empty());
+    for one in guessed {
+        let reps = one.aim.as_ref().unwrap().amounts[0];
+        assert!(reps > 15 && one.until_hard, "{one:?}");
+    }
+}
+
+/// Nobody gets a number to stop at together with "until it's hard".
+#[test]
+fn a_target_is_one_order() {
+    for (name, who) in people() {
+        for (week, one) in live(&who, Habit::Good, 6).sessions {
+            for planned in one.exercises {
+                let label = format!("{name}, week {week}: {planned:?}");
+                let stop = planned.basis.contains("top at");
+                assert!(!(planned.until_hard && stop), "{label}");
+                assert!(!planned.basis.contains("reps left"), "{label}");
+                let eased = planned.lighter_load_note.is_some();
+                assert!(!(planned.until_hard && eased), "{label}");
+            }
+        }
+    }
 }
 
 /// `cargo test -p coach-server --lib simulations::people::report -- --ignored --nocapture`.

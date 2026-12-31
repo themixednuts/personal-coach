@@ -154,6 +154,8 @@ export const PlannedExercise = Schema.Struct({
 			amounts: Schema.Array(Schema.Number)
 		})
 	),
+	/** The number, or without one the set, goes on until one or two reps are left. */
+	untilHard: Schema.Boolean,
 	/** What to begin with when no weight was ever logged: the lightest there is. */
 	startLb: num,
 	/** Why this target, in a sentence with its numbers. */

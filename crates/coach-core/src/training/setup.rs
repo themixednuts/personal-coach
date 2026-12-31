@@ -3,12 +3,12 @@
 
 use std::collections::BTreeSet;
 
-use super::aim::{Change, ChangeKind};
-use super::gear::gear_name;
+use super::aim::{Change, ChangeKind, load_text};
+use super::gear::{self, gear_name, tenths};
 use super::history::History;
 use super::{SessionContext, goal_rule, region_label};
 use crate::exercises::{Exercise, ExerciseEquipment};
-use crate::plan::{Experience, PlanGoal, Severity};
+use crate::plan::{Experience, GearSizes, Piece, PlanGoal, Severity};
 
 fn goal_name(goal: PlanGoal) -> &'static str {
     match goal {
@@ -34,6 +34,122 @@ fn gear_list(items: &BTreeSet<ExerciseEquipment>) -> String {
         [one] => (*one).to_owned(),
         [first @ .., last] => format!("{} and {last}", first.join(", ")),
     }
+}
+
+fn listed(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
+/// What is different about the weights of the gear that was here before too.
+///
+/// A workout keeps the plan it started with, and a wrong weight can be put right afterwards. So
+/// new weights that were already lifted here are no news, nor is it when one goes that nothing
+/// was last done with: no target changes then.
+fn weights(
+    now: &SessionContext,
+    before: &GearSizes,
+    history: &History,
+    library: &[Exercise],
+    both: impl Fn(ExerciseEquipment) -> bool,
+) -> Vec<String> {
+    use ExerciseEquipment::*;
+    let after = &now.sizes;
+    let load = |piece: &Piece| tenths(piece.weight, piece.unit);
+    let text = |loads: &[i32]| {
+        let all: Vec<String> = loads.iter().map(|one| load_text(*one, now.units)).collect();
+        listed(&all)
+    };
+    let mut said = Vec::new();
+    for change in gear::resized(before, after) {
+        if !both(change.gear) {
+            continue;
+        }
+        let (name, was) = match change.gear {
+            Kettlebell => ("Kettlebells", &before.kettlebells),
+            _ => ("Dumbbells", &before.dumbbells),
+        };
+        let had: Vec<i32> = was.iter().map(load).collect();
+        let new: Vec<i32> = change.now.iter().map(load).collect();
+        let new: Vec<i32> = new.into_iter().filter(|one| !had.contains(one)).collect();
+        let (lifted, last) = history.lifted_with(change.gear, library, now.place.as_deref());
+        let no_news = new.iter().all(|one| lifted.contains(one))
+            && !change.gone.iter().any(|one| last.contains(one));
+        if no_news {
+            continue;
+        }
+        said.push(match (new.as_slice(), change.gone.as_slice()) {
+            ([], gone) => format!(
+                "{name}: {} isn't here any more, so targets use what is.",
+                text(gone)
+            ),
+            (new, []) if had.is_empty() => {
+                format!("{name}: you said {}, so targets use that.", text(new))
+            }
+            (new, []) => format!("{name}: {} is here now too, so it can come up.", text(new)),
+            (new, gone) => format!(
+                "{name}: {} now instead of {}, so targets use that.",
+                text(new),
+                text(gone)
+            ),
+        });
+    }
+    if let Some(range) = after.dumbbell_range.filter(|_| both(Dumbbells))
+        && before.dumbbell_range.is_none_or(|old| {
+            let ends = |one: crate::plan::WeightRange| {
+                [one.min, one.max, one.step].map(|weight| tenths(weight, one.unit))
+            };
+            ends(old) != ends(range)
+        })
+    {
+        let end = |weight| load_text(tenths(weight, range.unit), now.units);
+        said.push(format!(
+            "Dumbbells: {} to {} now, so targets use that.",
+            end(range.min),
+            end(range.max)
+        ));
+    }
+    let bars = [
+        (Barbell, crate::plan::BarKind::Barbell, "Barbell"),
+        (EzBar, crate::plan::BarKind::EzBar, "EZ bar"),
+    ];
+    let loads = |pieces: &[Piece]| -> Vec<i32> { pieces.iter().map(load).collect() };
+    for (item, kind, name) in bars {
+        let of = |sizes: &GearSizes| -> Vec<Piece> {
+            let bars = sizes.bars.iter().filter(|bar| bar.kind == kind);
+            bars.map(|bar| bar.piece).collect()
+        };
+        let bars = loads(&of(after));
+        if both(item) && !bars.is_empty() && bars != loads(&of(before)) {
+            said.push(format!("{name}: {} now, so targets use that.", text(&bars)));
+        }
+    }
+    let plates = |sizes: &GearSizes| -> Vec<_> {
+        let all = sizes.plates.iter();
+        all.map(|plate| (load(plate), plate.count)).collect()
+    };
+    if (both(Barbell) || both(EzBar)) && !after.plates.is_empty() && plates(before) != plates(after)
+    {
+        let mut all = loads(&after.plates);
+        all.dedup();
+        said.push(format!(
+            "Plates: {} now, so targets use what they add up to.",
+            text(&all)
+        ));
+    }
+    if let Some(vest) = after.vest.filter(|_| both(WeightedVest)) {
+        let weight = tenths(vest.weight, vest.unit);
+        if before.vest.map(|old| tenths(old.weight, old.unit)) != Some(weight) {
+            let weight = load_text(weight, now.units);
+            said.push(format!(
+                "Weighted vest: up to {weight} now, so targets use that."
+            ));
+        }
+    }
+    said
 }
 
 fn sentences(now: &SessionContext, history: &History, library: &[Exercise]) -> Vec<String> {
@@ -160,12 +276,8 @@ fn sentences(now: &SessionContext, history: &History, library: &[Exercise]) -> V
                 gear_list(&gone)
             ));
         }
-        let same_gear = new.is_empty() && gone.is_empty();
-        if same_gear && now.sizes != here.sizes {
-            said.push(
-                "The weights here changed, so targets use the ones there are now.".to_owned(),
-            );
-        }
+        let both = |item| now.equipment.contains(&item) && here.equipment.contains(&item);
+        said.extend(weights(now, &here.sizes, history, library, both));
     }
     said
 }

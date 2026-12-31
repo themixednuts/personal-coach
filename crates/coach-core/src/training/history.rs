@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
-use super::SessionContext;
 use super::pace::Took;
 use super::progress::Exposure;
+use super::{MovementPattern, SessionContext, classify_pattern, gear, is_one_sided};
 use crate::exercises::{Exercise, ExerciseEquipment, MuscleArea};
 use crate::plan::DayType;
 
@@ -80,6 +80,16 @@ pub struct History {
     decisions: BTreeMap<String, Decision>,
     /// The kettlebells that were lifted, in tenths of a pound, lightest first.
     kettlebells: Vec<i32>,
+    movements: Vec<Lifted>,
+}
+
+/// The most reps of a full movement with a weight, over all its exercises.
+#[derive(Debug, Clone, Copy)]
+struct Lifted {
+    pattern: MovementPattern,
+    one_sided: bool,
+    load: i32,
+    reps: u16,
 }
 
 impl History {
@@ -94,6 +104,7 @@ impl History {
         let known: HashMap<&str, &Exercise> = library.iter().map(|e| (e.id.as_str(), e)).collect();
         let mut by_id: BTreeMap<String, Vec<Exposure>> = BTreeMap::new();
         let mut kettlebells = BTreeSet::new();
+        let mut movements = Vec::new();
         for (id, log) in exercises {
             let Some(exercise) = known.get(id.as_str()) else {
                 continue;
@@ -102,6 +113,15 @@ impl History {
             let entry = by_id.entry(id).or_default();
             entry.extend(log);
             entry.sort_by_key(|exposure| exposure.at);
+            let whole = entry.iter().filter(|one| one.version == Version::Full);
+            movements.extend(whole.flat_map(|one| &one.sets).filter_map(|set| {
+                Some(Lifted {
+                    pattern: classify_pattern(exercise),
+                    one_sided: is_one_sided(exercise),
+                    load: set.load.filter(|load| *load > 0)?,
+                    reps: set.reps,
+                })
+            }));
             if exercise.equipment.contains(&ExerciseEquipment::Kettlebell) {
                 let loads = entry.iter().flat_map(|exposure| &exposure.sets);
                 kettlebells.extend(loads.filter_map(|set| set.load).filter(|load| *load > 0));
@@ -117,7 +137,42 @@ impl History {
             sessions,
             decisions,
             kettlebells: kettlebells.into_iter().collect(),
+            movements,
         }
+    }
+
+    /// Whether another exercise of the same movement, or a harder one, was done for so many reps
+    /// with at least this weight.
+    pub(super) fn easy_at(&self, exercise: &Exercise, load: i32, reps: u16) -> bool {
+        use MovementPattern::*;
+        let (pattern, one_sided) = (classify_pattern(exercise), is_one_sided(exercise));
+        self.movements.iter().any(|one| {
+            let as_hard = pattern.is_primary() && one.pattern == pattern
+                || (one.pattern, pattern) == (VerticalPush, HorizontalPush);
+            as_hard && (one.one_sided || !one_sided) && one.load >= load && one.reps >= reps
+        })
+    }
+
+    /// The weights of one kind of gear at a place: all that were lifted, and those the exercises
+    /// were last done with.
+    pub(super) fn lifted_with(
+        &self,
+        item: ExerciseEquipment,
+        library: &[Exercise],
+        place: Option<&str>,
+    ) -> (BTreeSet<i32>, BTreeSet<i32>) {
+        let (mut all, mut last) = (BTreeSet::new(), BTreeSet::new());
+        let with = |one: &&Exercise| gear::lifted_with(one) == Some(item);
+        for exercise in library.iter().filter(with) {
+            let log = self.of(&exercise.id).iter();
+            let mut log = log.filter(|one| one.place.is_none() || one.place.as_deref() == place);
+            for exposure in log.clone() {
+                all.extend(exposure.sets.iter().filter_map(|set| set.load));
+            }
+            let newest = log.next_back().into_iter().flat_map(|one| &one.sets);
+            last.extend(newest.filter_map(|set| set.load));
+        }
+        (all, last)
     }
 
     pub fn of(&self, id: &str) -> &[Exposure] {

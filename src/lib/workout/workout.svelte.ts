@@ -9,6 +9,7 @@ import { page } from '$app/state';
 import { onMount, tick, untrack } from 'svelte';
 import { nudge, say } from '#lib/cues/speaker.svelte.js';
 import { cueText } from '#lib/cues/templates.js';
+import { spokenTarget } from '#lib/fitness/aim.js';
 import { lastTime, setLabels, workingSets } from '#lib/fitness/sets.js';
 import { postAction, unanswered } from '#lib/ui/action.js';
 import { refreshQuietly } from '#lib/ui/connection.svelte.js';
@@ -240,14 +241,19 @@ export class Workout {
 			const next = this.blocks[this.nextBlock]?.[0];
 			if (!next) return;
 			const sets = workingSets(next.rows.filter((r) => !r.done));
-			const slots = { exercise: next.name, sets, dose: next.target };
+			const slots = { exercise: next.name, sets, dose: spokenTarget(next.plan) };
 			return say('nextExercise', cueText('nextExercise', slots), due);
 		}
 		const texts = turns
 			.filter(({ row }, i) => i === turns.findIndex((t) => t.move === turns[i].move) && !row.done)
 			.map(({ move, row }) => {
 				const n = parseInt(setLabels(move.rows)[move.rows.indexOf(row)], 10) || 1;
-				return { exercise: move.name, n, total: workingSets(move.rows), dose: move.target };
+				return {
+					exercise: move.name,
+					n,
+					total: workingSets(move.rows),
+					dose: spokenTarget(move.plan, n)
+				};
 			});
 		const text = [
 			afterRest ? cueText('restDone', texts[0]) : null,

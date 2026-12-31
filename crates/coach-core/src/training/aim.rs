@@ -420,6 +420,7 @@ pub(super) fn can_go_slower(
 /// yet.
 pub fn only_lower(planned: &mut PlannedExercise) {
     planned.version = Version::Lowering;
+    planned.until_hard = false;
     planned.aim = Some(Aim {
         load_lb: None,
         step: None,
@@ -440,6 +441,7 @@ const FIRST_WHOLE: Prescription = Prescription::Reps { low: 1, high: 5 };
 pub fn whole_reps(planned: &mut PlannedExercise) {
     planned.version = Version::Full;
     planned.prescription = FIRST_WHOLE;
+    planned.until_hard = false;
     planned.aim = None;
     planned.basis = "Do as many whole ones as you can do well, in every set.".to_owned();
 }
@@ -456,8 +458,8 @@ fn first_from_answer(planned: &mut PlannedExercise, exercise: &Exercise, said: S
         _ => Some("light"),
     };
     if let Some(start) = start {
-        planned.basis =
-            format!("{you_said}, so start {start}. Stop with one or two reps left, and log it.");
+        planned.until_hard = planned.lighter_load_note.is_none();
+        planned.basis = format!("{you_said}, so start {start}. Log what you did.");
         return;
     }
     let few = match said.movement {
@@ -484,50 +486,92 @@ fn first_from_answer(planned: &mut PlannedExercise, exercise: &Exercise, said: S
 /// The first time, with nothing said about it either.
 ///
 /// Where there is a choice of weights the owner's own feeling finds the right one in a set or two;
-/// from the lightest one up it would take weeks. Coaching practice.
+/// from the lightest one up it would take weeks. Where there is none, the reps are what they are:
+/// a range would end the set of someone the weight is light for. Coaching practice.
 fn first_time(
+    planned: &mut PlannedExercise,
     exercise: &Exercise,
-    prescription: Prescription,
     have: &Weights,
-    units: Units,
-) -> String {
-    let hold = matches!(prescription, Prescription::Seconds { .. });
-    if let Prescription::Reps { high, .. } = prescription
-        && super::takes_weight(exercise)
-    {
+    context: &SessionContext,
+    history: &History,
+) {
+    let Prescription::Reps { high, .. } = planned.prescription else {
+        planned.basis = "New here: stop while your form still holds, and log it.".to_owned();
+        return;
+    };
+    let units = context.units;
+    let careful = planned.lighter_load_note.is_some();
+    let most = range(planned, exercise, context).most;
+    let side = if planned.per_side { " a side" } else { "" };
+    let lightest = match have {
+        Weights::Exact(all) => all.first().copied(),
+        _ => None,
+    };
+    if super::takes_weight(exercise) {
+        if let Some(only) =
+            lightest.filter(|_| *have == Weights::Exact(lightest.into_iter().collect()))
+        {
+            let text = load_text(only, units);
+            planned.until_hard = !careful;
+            planned.basis = if careful {
+                format!(
+                    "New here, with the one weight there is for it, {text}. Stop at {high}, or sooner when it gets hard."
+                )
+            } else if history.easy_at(exercise, only, high.into()) {
+                format!(
+                    "New here, with the one weight there is for it, {text}. Likely more than {high} reps; {most}{side} is enough."
+                )
+            } else {
+                format!(
+                    "New here, with the one weight there is for it, {text}. However many reps that is; {most}{side} is enough."
+                )
+            };
+            return;
+        }
         let bar = exercise.equipment.contains(&ExerciseEquipment::Barbell)
             || exercise.equipment.contains(&ExerciseEquipment::EzBar);
-        let lightest = match have {
-            Weights::Exact(all) => all.first().map(|load| load_text(*load, units)),
-            _ => None,
-        };
-        if let (Weights::Exact(all), Some(only)) = (have, &lightest)
-            && all.len() == 1
-        {
-            return format!(
-                "New here: start with {only}, the one weight for it here. Stop with one or two reps left, and log what you did."
-            );
-        }
-        let unsure = match lightest {
+        let unsure = match lightest.map(|load| load_text(load, units)) {
             Some(lightest) if bar => format!("The bar alone is {lightest}."),
             Some(lightest) => format!("Not sure? Start with your lightest, {lightest}."),
             None => "Not sure? Start light.".to_owned(),
         };
-        return format!(
+        planned.basis = format!(
             "New here: take a weight you could lift about {} times, stop at {high}, and log it. {unsure}",
             high + 3
         );
+        return;
     }
-    if exercise.equipment.contains(&ExerciseEquipment::PullUpBar) {
-        "New here: stop one or two short of your most. If you can't do one yet, choose \"Only lower\"."
-    } else if hold {
-        "New here: stop while your form still holds, and log it."
+    planned.until_hard = !careful;
+    planned.basis = if careful {
+        format!("New here: up to {high} easy ones{side}, and log what you did.")
+    } else if exercise.equipment.contains(&ExerciseEquipment::PullUpBar) {
+        "New here. If you can't do one yet, choose \"Only lower\".".to_owned()
     } else if super::is_unloaded(exercise) {
-        "New here: stop with one or two reps left, and log what you did."
+        format!("New here: {most} reps{side} are enough. Log what you did.")
     } else {
-        "New here: start with your lightest, stop with one or two reps left, and log it."
+        "New here: start with your lightest, and log what you did.".to_owned()
+    };
+}
+
+/// The reps a set without a target likely takes, for the time it needs.
+pub(super) fn first_reps(
+    planned: &PlannedExercise,
+    exercise: &Exercise,
+    context: &SessionContext,
+    history: &History,
+) -> u16 {
+    let high = match planned.prescription {
+        Prescription::Reps { high, .. } => u16::from(high),
+        Prescription::Seconds { low, .. } => return low,
+    };
+    let only = planned
+        .start_lb
+        .map(|pounds| (pounds * 10.0).round() as i32);
+    if planned.until_hard && only.is_some_and(|load| history.easy_at(exercise, load, high)) {
+        range(planned, exercise, context).most
+    } else {
+        high
     }
-    .to_owned()
 }
 
 /// Fills in the target again after the place's weights, or what was logged with them, changed.
@@ -538,6 +582,7 @@ pub fn again(
     history: &History,
 ) {
     planned.aim = None;
+    planned.until_hard = false;
     aim(planned, exercise, context, history, None);
 }
 
@@ -593,7 +638,7 @@ fn aim_from_log(
         if lowered.is_some_and(|last| last.version == Version::Lowering) {
             only_lower(planned);
         } else {
-            planned.basis = first_time(exercise, planned.prescription, &have, units);
+            first_time(planned, exercise, &have, context, history);
         }
         return None;
     };
@@ -648,6 +693,9 @@ fn aim_from_log(
             reps
         };
         set_aim(planned, Some(here), vec![reps; sets]);
+        // The number is a guess, and a light weight may give many more.
+        planned.until_hard =
+            here < load && reps < usual.most && !hold && planned.lighter_load_note.is_none();
         planned.basis = format!(
             "{before} The nearest here is {}, so {} reps with that.",
             load_text(here, units),
@@ -706,6 +754,7 @@ fn aim_from_log(
     if last.version == Version::Full && version == Some(Version::Slow) {
         planned.version = Version::Slow;
         set_aim(planned, last_load, vec![(fewest / 2).max(usual.low); sets]);
+        planned.until_hard = planned.lighter_load_note.is_none();
         planned.basis =
             format!("{before} Same again, but take 3 seconds to lower: fewer reps, just as hard.");
         return None;
@@ -894,11 +943,6 @@ fn aim_from_log(
     }
     // Light sets only work when they get hard.
     let light = beyond || planned.version == Version::Slow || super::is_unloaded(exercise);
-    if light && !hold && planned.lighter_load_note.is_none() {
-        planned.basis = format!(
-            "{} Go past the number until 1 or 2 are left.",
-            planned.basis
-        );
-    }
+    planned.until_hard = light && !hold && planned.lighter_load_note.is_none();
     change
 }

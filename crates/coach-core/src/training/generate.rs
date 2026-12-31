@@ -698,10 +698,7 @@ fn session(
         options.push(budget::Candidate {
             work: budget::Work::of(
                 &one,
-                amount.unwrap_or(match one.prescription {
-                    Prescription::Reps { high, .. } => high.into(),
-                    Prescription::Seconds { low, .. } => low,
-                }),
+                amount.unwrap_or_else(|| aim::first_reps(&one, exercise, &context, history)),
             ),
             one_sided: one.per_side,
             rest_sec: one.rest_sec,

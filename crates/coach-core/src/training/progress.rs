@@ -362,15 +362,17 @@ pub fn next_target(log: &[Exposure], range: RepRange, sets: usize, weights: &Wei
                 };
             }
         }
-        if fewest >= most {
-            // Clearly easy, and the next weight was never tried: worth trying at once.
-            let untried = next.is_some_and(|next| loads(log).all(|load| load < next));
-            return Target {
-                room: more_reps(&last, range, true).1.filter(|_| untried),
-                reps: fill(last.iter().map(|set| set.reps.min(range.far)), sets),
-                ..same(Move::Outgrown)
-            };
-        }
+    }
+    // More than this isn't worth doing, so even one set says enough when no weight can follow.
+    let assisted = load.is_some_and(|load| load < 0);
+    if fewest >= most && (finished || (nothing_heavier && !assisted)) {
+        // Clearly easy, and the next weight was never tried: worth trying at once.
+        let untried = next.is_some_and(|next| loads(log).all(|load| load < next));
+        return Target {
+            room: more_reps(&last, range, true).1.filter(|_| untried),
+            reps: fill(last.iter().map(|set| set.reps.min(range.far)), sets),
+            ..same(Move::Outgrown)
+        };
     }
     let ceiling = if finished || (at_the_top && nothing_heavier) {
         most
@@ -560,6 +562,11 @@ mod tests {
             let target = next_target(&log, GROWTH, 3, &weights);
             assert_eq!((target.change, target.load), (Move::Outgrown, Some(530)));
         }
+        // Someone who logs one set doesn't get the same number for ever.
+        let one = |reps| [day(0, Some(530), &[reps])];
+        let weights = Weights::Exact(vec![350, 530]);
+        let change = |reps| next_target(&one(reps), GROWTH, 3, &weights).change;
+        assert_eq!((change(29), change(30)), (Move::MoreReps, Move::Outgrown));
         let pull_ups = [day(0, None, &[8, 6, 5])];
         let target = next_target(&pull_ups, GROWTH, 3, &Weights::None);
         assert_eq!((target.change, target.load), (Move::MoreReps, None));

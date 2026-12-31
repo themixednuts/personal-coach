@@ -143,6 +143,7 @@ mod tests {
             per_side: false,
             version: Version::Full,
             aim: None,
+            until_hard: false,
             start_lb: None,
             basis: String::new(),
         }

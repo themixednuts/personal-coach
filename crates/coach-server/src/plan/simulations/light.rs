@@ -329,12 +329,11 @@ fn perform(
             training::takes_weight(exercise).then(|| who.picks(exercise, place, high, strength))
         }
     };
-    let more = [
-        "until 1 or 2 are left",
-        "or more if you can",
-        "one or two reps left",
-    ];
-    let past_it = habit == Habit::UntilHard && more.iter().any(|text| planned.basis.contains(text));
+    // Without a number there is only how hard it is to go by, up to what is worth doing.
+    let open = planned.until_hard && aim.is_none();
+    let enough = if planned.per_side { 20 } else { 30 };
+    let past_it = habit == Habit::UntilHard
+        && (planned.until_hard || planned.basis.contains("or more if you can"));
     let sets = if habit == Habit::BarelyLogs {
         1
     } else {
@@ -356,7 +355,11 @@ fn perform(
                 Prescription::Seconds { high, .. } => high,
             });
             let hard = (can - 2.0).max(1.0) as u16;
-            let wanted = if past_it { wanted.max(hard) } else { wanted };
+            let wanted = match open {
+                true => hard.min(enough),
+                false if past_it => wanted.max(hard),
+                false => wanted,
+            };
             let reps = wanted.min(can as u16).max(1);
             let left = can - f64::from(reps);
             seen(left);

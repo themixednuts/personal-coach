@@ -1,5 +1,5 @@
 import { assert, describe, it } from '@effect/vitest';
-import { aimMode, howText, loadAim, setsText } from './aim.js';
+import { aimMode, howText, loadAim, setsText, spokenTarget, targetText } from './aim.js';
 
 const planned = (over: Partial<Parameters<typeof setsText>[0]> = {}) => ({
 	sets: 3,
@@ -8,6 +8,8 @@ const planned = (over: Partial<Parameters<typeof setsText>[0]> = {}) => ({
 	perSide: false,
 	version: 'full' as const,
 	aim: null,
+	untilHard: false,
+	startLb: null,
 	...over
 });
 const aim = (loadLb: number | null, amounts: number[], step: 'up' | 'down' | null = null) => ({
@@ -30,6 +32,42 @@ describe('a target', () => {
 			setsText(planned({ prescription: hold, aim: aim(null, [20, 20]) })),
 			'2 × 20 s'
 		);
+	});
+
+	it('has no end where the set stops by how hard it is', () => {
+		const light = { untilHard: true, startLb: 15 };
+		assert.strictEqual(setsText(planned(light)), '3 sets');
+		assert.strictEqual(loadAim(planned(light), ['kettlebell'], 'lb'), '15 lb');
+		assert.deepStrictEqual(howText(planned({ ...light, perSide: true })), [
+			'each side',
+			'stop with 1 or 2 reps left'
+		]);
+		assert.strictEqual(
+			targetText(planned({ ...light, perSide: true }), ['kettlebell'], 'lb'),
+			'as many reps as leave 1 or 2 · 15 lb · each side'
+		);
+		assert.strictEqual(
+			targetText(planned({ ...light, aim: aim(15, [19, 19]) }), ['kettlebell'], 'lb'),
+			'2 × 19+ · 15 lb · stop with 1 or 2 reps left'
+		);
+		assert.strictEqual(setsText(planned({ ...light, aim: aim(15, [19, 19]) })), '2 × 19+');
+		assert.strictEqual(setsText(planned({ ...light, aim: aim(15, [12, 11]) })), '12+, 11+');
+	});
+
+	it('is said out loud with the number of that set', () => {
+		const light = { untilHard: true, aim: aim(15, [19, 18]) };
+		assert.strictEqual(spokenTarget(planned()), '6 to 12 reps');
+		assert.strictEqual(
+			spokenTarget(planned({ untilHard: true })),
+			'as many reps as you can, stop with 1 or 2 left'
+		);
+		assert.strictEqual(spokenTarget(planned(light), 2), '18 or more reps, stop with 1 or 2 left');
+		assert.strictEqual(
+			spokenTarget(planned({ perSide: true, aim: aim(35, [10]) }), 3),
+			'10 reps each side'
+		);
+		const hold = { kind: 'seconds' as const, low: 20, high: 30 };
+		assert.strictEqual(spokenTarget(planned({ prescription: hold })), '20 to 30 seconds');
 	});
 
 	it('says what the weight does', () => {
