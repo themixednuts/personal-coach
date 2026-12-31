@@ -2,6 +2,7 @@ import { Effect } from 'effect';
 import { BarcodeLookup } from './contracts/food.js';
 import { isUnavailable } from './effect/errors.js';
 import { get, segment } from './effect/http.js';
+import { emptyPart, type DraftPart } from '#lib/supplements/draft.js';
 
 type Product = NonNullable<(typeof BarcodeLookup.Type)['product']>;
 
@@ -19,7 +20,8 @@ export type Prefill = {
 	attribution: { text: string; url: string | null } | null;
 };
 
-export type Lookup = { prefill: Prefill } | { notFound: string } | { failed: string };
+type Missed = { notFound: string } | { failed: string };
+export type Lookup = { prefill: Prefill } | Missed;
 
 const servingText = (s: Product['servingSize']) =>
 	s?.text ?? (s?.amount && s.unit ? `${s.amount} ${s.unit}` : null);
@@ -30,6 +32,7 @@ const round = (n: number | null | undefined) => (typeof n === 'number' ? Math.ro
 const prefill = (code: string, product: Product): Lookup => {
 	const serving = servingText(product.servingSize);
 	const per = serving && product.perServing ? product.perServing : product.per100;
+	const credit = attributed(product);
 	return {
 		prefill: {
 			code,
@@ -42,31 +45,68 @@ const prefill = (code: string, product: Product): Lookup => {
 			proteinG: round(per?.proteinG),
 			carbsG: round(per?.carbsG),
 			fatG: round(per?.fatG),
-			attribution:
-				product.source === 'openFoodFacts'
-					? { text: product.attribution ?? 'Open Food Facts · ODbL', url: product.sourceUrl }
-					: product.source === 'usda'
-						? { text: product.attribution ?? 'USDA FoodData Central', url: product.sourceUrl }
-						: null
+			attribution: credit === null ? null : { text: credit, url: product.sourceUrl }
 		}
 	};
 };
+
+const attributed = (product: Product) =>
+	product.source === 'openFoodFacts'
+		? (product.attribution ?? 'Open Food Facts · ODbL')
+		: product.source === 'usda'
+			? (product.attribution ?? 'USDA FoodData Central')
+			: null;
+
+/** The same product as something that goes in a shake: a serving of it, else 100 g or ml. */
+export const lookupPart = (code: string) =>
+	looked(code, (product) => {
+		const { servingSize: size, perServing, per100, per100Unit } = product;
+		const serving = size?.amount && size.unit && perServing;
+		const values = serving ? perServing : per100Unit ? per100 : null;
+		const amount = serving ? String(size.amount) : values ? '100' : '';
+		const text = (value: number | null | undefined) =>
+			typeof value === 'number' ? String(value) : '';
+		const part: DraftPart = {
+			...emptyPart(),
+			name: (product.name ?? '').slice(0, 80),
+			amount,
+			per: amount,
+			unit: serving ? (size.unit ?? '') : values ? (per100Unit ?? '') : '',
+			calories: text(values?.kcal),
+			proteinG: text(values?.proteinG),
+			carbsG: text(values?.carbsG),
+			fatG: text(values?.fatG),
+			source: product.source === 'user' ? 'packageLabel' : 'foodDatabase',
+			productId: product.id
+		};
+		return { part, gtin: product.gtin, credit: attributed(product) ?? '' };
+	}).pipe(
+		Effect.map((found) =>
+			'notFound' in found
+				? { problem: `${found.notFound} Type it from the label.` }
+				: 'failed' in found
+					? { problem: found.failed }
+					: found
+		)
+	);
 
 /**
  * Looks a barcode up (`/v1/foods/barcode/{code}`). A contract mismatch still fails, so drift
  * shows as an error page instead of "no product".
  */
-export const lookupBarcode = (code: string) =>
+export const lookupBarcode = (code: string) => looked(code, (product) => prefill(code, product));
+
+const looked = <A>(code: string, use: (product: Product) => A) =>
 	get(`/v1/foods/barcode/${segment(code)}`, BarcodeLookup).pipe(
-		Effect.map((body): Lookup =>
-			body.product ? prefill(code, body.product) : { notFound: `No product found for ${code}.` }
+		Effect.map((body): A | Missed =>
+			body.product ? use(body.product) : { notFound: `No product found for ${code}.` }
 		),
 		Effect.catchIf(
 			(e) =>
 				e._tag === 'CoachValidationError' ||
 				isUnavailable(e) ||
 				(e._tag === 'CoachHttpError' && e.status === 404),
-			(e): Effect.Effect<Lookup> =>
+			(e): Effect.Effect<Missed> =>
 				Effect.succeed(
 					e._tag === 'CoachValidationError'
 						? { failed: "That code isn't a barcode. Check it and try again." }

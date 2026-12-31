@@ -9,6 +9,7 @@ import { lookupBarcode } from '#lib/server/foods.js';
 import { readCook } from '#lib/server/cooking.js';
 import { mealSource } from '#lib/server/pantry.js';
 import { askSleep, isLate } from '#lib/server/sleep.js';
+import { readSupplements, takeable } from '#lib/server/supplements.js';
 import { RemovedFood } from '#lib/server/contracts/food.js';
 import {
 	answerDay,
@@ -36,13 +37,15 @@ export const load: PageServerLoad = async (event) => {
 	const [name = '', portion = ''] = ['name', 'portion'].map((key) =>
 		(url.searchParams.get(key) ?? '').trim().slice(0, 120)
 	);
-	const [diary, intake, lookup] = await runLoad(
+	const [diary, intake, lookup, taking] = await runLoad(
 		event,
 		Effect.all(
 			[
 				readDiary(day),
 				whenAvailable(readIntake),
-				code && code.length <= 200 ? lookupBarcode(code) : Effect.succeed(null)
+				code && code.length <= 200 ? lookupBarcode(code) : Effect.succeed(null),
+				// One is logged when it is taken, so another day has none to log.
+				day === today() ? whenAvailable(readSupplements) : Effect.succeed(null)
 			],
 			{
 				concurrency: 'unbounded'
@@ -70,6 +73,7 @@ export const load: PageServerLoad = async (event) => {
 		whole: whole && (whole.whole === null || asked === day) ? whole : null,
 		lookup,
 		byHand,
+		taking: taking && takeable(taking),
 		ask,
 		requestId: crypto.randomUUID()
 	};

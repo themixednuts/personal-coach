@@ -7,6 +7,8 @@
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import { clockTime, dayLabel as dayName, weekdayName } from '#lib/dates.js';
 	import { rangeText } from '#lib/intake.js';
+	import { overText } from '#lib/supplements/known.js';
+	import TakeRow from '#lib/supplements/TakeRow.svelte';
 	import { once, postAction } from '#lib/ui/action.js';
 	import AskCard from '#lib/ui/AskCard.svelte';
 	import BarcodeScanner from '#lib/ui/BarcodeScanner.svelte';
@@ -290,6 +292,24 @@
 		<a class="pc-iconbtn is-filled" href="#log-food" onclick={() => compose('dish')} aria-label="Log a cooked dish"><CookingPot size={20} aria-hidden="true" /></a>
 	</div>
 
+	{#if data.taking}
+		<section class="taking" id="supplements" aria-labelledby="taking-title">
+			{#if data.taking.items.length}
+				<div class="pc-sh">
+					<h2 class="pc-sh__title" id="taking-title">Shakes & supplements</h2>
+					<a href="/food/supplements">Change</a>
+				</div>
+				<ul class="pc-card is-flush pc-list">
+					{#each data.taking.items as item (item.id)}<TakeRow {item} from="/food#supplements" numbers={on} />{/each}
+				</ul>
+				{#each data.taking.over as substance (substance)}<p class="pc-section-note">{overText[substance]}</p>{/each}
+			{:else}
+				<h2 class="pc-sr" id="taking-title">Shakes & supplements</h2>
+				<a class="add-taking" href="/food/supplements">Shakes & supplements<ChevronRight size={16} aria-hidden="true" /></a>
+			{/if}
+		</section>
+	{/if}
+
 	<section id="diary" aria-labelledby="diary-title">
 		<div class="pc-sh">
 			<h2 class="pc-sh__title" id="diary-title" tabindex="-1">{isToday ? 'Today' : dayLabel}</h2>
@@ -552,14 +572,14 @@
 		.day {
 			display: grid;
 			grid-template-columns: 25rem minmax(0, 1fr);
-			grid-template-rows: auto 1fr;
+			grid-template-rows: auto auto 1fr;
 			align-items: start;
 			gap: 0 var(--space-6);
 		}
 		.summary {
 			position: sticky;
 			top: var(--space-6);
-			grid-row: 1 / 3;
+			grid-row: 1 / 4;
 		}
 		.day .log-row {
 			margin-top: 0;
@@ -655,6 +675,19 @@
 		color: var(--ink-2);
 		text-decoration: none;
 		font-size: 16px;
+	}
+	.add-taking {
+		display: flex;
+		align-items: center;
+		gap: 2px;
+		width: fit-content;
+		min-height: var(--tap);
+		margin-top: var(--space-2);
+		padding-inline: var(--space-1);
+		color: var(--ink-2);
+		font-size: 14px;
+		font-weight: 600;
+		text-decoration: none;
 	}
 	.entry {
 		align-items: flex-start;
