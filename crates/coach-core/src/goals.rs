@@ -1,8 +1,10 @@
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
+use crate::intake::Sex;
+
 /// Cuisine ids the owner can prefer. A preference may only boost a recipe's rank; it never
-/// filters other cuisines out. Nothing ranks by it yet.
+/// filters other cuisines out.
 pub const CUISINES: [&str; 14] = [
     "dominican",
     "mexican",
@@ -20,6 +22,7 @@ pub const CUISINES: [&str; 14] = [
     "caribbean",
 ];
 pub const MAX_CUISINE_PREFERENCES: usize = 8;
+const BIRTH_YEARS: std::ops::RangeInclusive<i16> = 1900..=2100;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -41,6 +44,14 @@ pub struct Goal {
     /// Never suggested: `diet` groups and foods in the owner's words.
     #[serde(default)]
     pub avoid_foods: Vec<String>,
+    /// With the height, only for a first range of calories (`intake`).
+    #[serde(default)]
+    pub birth_year: Option<i16>,
+    #[serde(default)]
+    pub sex: Option<Sex>,
+    /// No calorie or protein numbers anywhere, and none are worked out.
+    #[serde(default)]
+    pub food_numbers_off: bool,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +72,12 @@ pub struct GoalInput {
     pub cuisine_preferences: Vec<String>,
     #[serde(default)]
     pub avoid_foods: Vec<String>,
+    #[serde(default)]
+    pub birth_year: String,
+    #[serde(default)]
+    pub sex: Option<Sex>,
+    #[serde(default)]
+    pub food_numbers_off: bool,
 }
 
 impl GoalInput {
@@ -92,6 +109,15 @@ impl GoalInput {
                 .ok_or("Enter a positive whole number for fat.")?,
             cuisine_preferences: cuisine_preferences(&self.cuisine_preferences)?,
             avoid_foods: crate::diet::avoided_foods(&self.avoid_foods)?,
+            birth_year: optional_number(&self.birth_year, |value| {
+                value
+                    .parse::<i16>()
+                    .ok()
+                    .filter(|year| BIRTH_YEARS.contains(year))
+            })
+            .ok_or("Enter the year you were born, like 1990.")?,
+            sex: self.sex,
+            food_numbers_off: self.food_numbers_off,
         };
         if goal.weight_lb.is_none() {
             goal.weight_by = None;
@@ -163,6 +189,9 @@ mod tests {
             fat_g: String::new(),
             cuisine_preferences: cuisines.iter().map(|id| (*id).to_owned()).collect(),
             avoid_foods: Vec::new(),
+            birth_year: String::new(),
+            sex: None,
+            food_numbers_off: false,
         }
     }
 

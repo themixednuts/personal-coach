@@ -17,6 +17,7 @@ pub mod goals;
 pub mod health_facts;
 pub mod health_import;
 pub mod ingredient_line;
+pub mod intake;
 pub mod kitchen;
 pub mod lesson;
 pub mod nutrition;

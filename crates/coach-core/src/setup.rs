@@ -30,13 +30,15 @@ pub enum Topic {
     AvoidFoods,
     Cuisines,
     FoodTargets,
+    /// Height, year of birth and sex, for a first range of calories.
+    AboutYou,
     /// When the owner usually sleeps. Only asked when Apple Health has no sleep to learn it from.
     Sleep,
 }
 
 impl Topic {
     /// All but `Gear` and `Sizes`, which are about one place.
-    const SINGLE: [(Self, &'static str); 13] = [
+    const SINGLE: [(Self, &'static str); 14] = [
         (Self::Place, "place"),
         (Self::Goal, "goal"),
         (Self::LoseFat, "loseFat"),
@@ -49,6 +51,7 @@ impl Topic {
         (Self::AvoidFoods, "avoidFoods"),
         (Self::Cuisines, "cuisines"),
         (Self::FoodTargets, "foodTargets"),
+        (Self::AboutYou, "aboutYou"),
         (Self::Sleep, "sleep"),
     ];
 }
@@ -151,7 +154,12 @@ pub fn questions(
             Topic::Limits => !plan.limitations.is_empty(),
             Topic::AvoidFoods => !goal.avoid_foods.is_empty(),
             Topic::Cuisines => !goal.cuisine_preferences.is_empty(),
+            // Numbers that aren't wanted aren't asked for.
+            Topic::FoodTargets | Topic::AboutYou if goal.food_numbers_off => continue,
             Topic::FoodTargets => goal.calories.is_some() || goal.protein_g.is_some(),
+            Topic::AboutYou => {
+                goal.height_in.is_some() && goal.birth_year.is_some() && goal.sex.is_some()
+            }
             Topic::Sleep => match sleep {
                 Some(said) => said,
                 None => continue,
@@ -267,7 +275,8 @@ mod tests {
                 "limits",
                 "avoidFoods",
                 "cuisines",
-                "foodTargets"
+                "foodTargets",
+                "aboutYou"
             ]
         );
 
@@ -311,6 +320,17 @@ mod tests {
         assert_eq!(of(&all, "pullUps"), None, "no bar to ask about");
         plan.days_per_week = Some(2);
         assert_eq!(of(&states(&plan, &marks), "days"), Some(State::Answered));
+    }
+
+    #[test]
+    fn someone_who_wants_no_food_numbers_is_not_asked_for_what_makes_them() {
+        let goal = Goal {
+            food_numbers_off: true,
+            ..Goal::default()
+        };
+        let all = questions(&TrainingPlan::default(), &goal, None, &BTreeMap::new());
+        let asked = |topic| all.iter().any(|question| question.topic == topic);
+        assert!(asked(Topic::AvoidFoods) && !asked(Topic::FoodTargets) && !asked(Topic::AboutYou));
     }
 
     #[test]
