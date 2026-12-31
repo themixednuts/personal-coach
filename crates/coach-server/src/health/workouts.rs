@@ -195,12 +195,18 @@ impl Session {
     }
 
     /// How long both ran, when that is at least half of the shorter one. Back-to-back workouts
-    /// that overlap by a minute stay two.
-    fn shared(&self, workout: Span) -> Option<SignedDuration> {
-        let shared = (self.trained.iter())
-            .filter_map(|part| part.overlap(workout))
-            .reduce(|sum, part| sum + part)?;
-        (shared * 2 >= self.length().min(workout.length())).then_some(shared)
+    /// that overlap by a minute stay two. A walk in a pause is something else, but a watch that
+    /// records strength training through one is still recording this workout.
+    fn shared(&self, workout: Span, strength: bool) -> Option<SignedDuration> {
+        let (shared, length) = if strength {
+            (self.span.overlap(workout)?, self.span.length())
+        } else {
+            let shared = (self.trained.iter())
+                .filter_map(|part| part.overlap(workout))
+                .reduce(|sum, part| sum + part)?;
+            (shared, self.length())
+        };
+        (shared * 2 >= length.min(workout.length())).then_some(shared)
     }
 }
 
@@ -286,10 +292,11 @@ fn logged_later(tx: &Tx<'_>, s: Schema) -> DbResult<Vec<(String, Date)>> {
 }
 
 /// The session that shares the most time with it.
-fn matching(workout: Span, sessions: &[Session]) -> Option<String> {
+fn matching(workout: Span, activity: &str, sessions: &[Session]) -> Option<String> {
+    let strength = is_strength(activity);
     sessions
         .iter()
-        .filter_map(|session| Some((session.shared(workout)?, &session.id)))
+        .filter_map(|session| Some((session.shared(workout, strength)?, &session.id)))
         .max()
         .map(|(_, id)| id.clone())
 }
@@ -317,7 +324,8 @@ pub(crate) fn activities(tx: &Tx<'_>, s: Schema, from: Timestamp) -> DbResult<Ve
                 start: row.started_at.parse().ok()?,
                 end: row.ended_at.parse().ok()?,
             };
-            matching(span, &sessions).is_none().then_some(Activity {
+            let logged = matching(span, &row.activity, &sessions).is_some();
+            (!logged).then_some(Activity {
                 name: row.activity,
                 started_at: span.start,
                 ended_at: span.end,
@@ -401,7 +409,7 @@ async fn list(State(db): State<CoachDb>, Query(range): Query<Range>) -> Response
                             let (id, _) = later.next().filter(|_| is_strength(&row.activity))?;
                             Some(id.clone())
                         };
-                        matching(Span { start, end }, &sessions).or_else(same_day)
+                        matching(Span { start, end }, &row.activity, &sessions).or_else(same_day)
                     });
                     WorkoutView {
                         session_id,
@@ -508,7 +516,10 @@ mod tests {
             (span("19:00", "19:30"), false),
             (span("20:00", "21:00"), false),
         ] {
-            assert_eq!(session.shared(other).is_some(), same, "{other:?}");
+            for strength in [true, false] {
+                let shared = session.shared(other, strength);
+                assert_eq!(shared.is_some(), same, "{other:?} {strength}");
+            }
         }
     }
 
@@ -516,11 +527,34 @@ mod tests {
     fn a_walk_during_a_pause_is_not_the_workout() {
         let mut session = session("a", span("18:00", "20:00"));
         session.trained = vec![span("18:00", "18:30"), span("19:30", "20:00")];
-        assert_eq!(session.shared(span("18:35", "19:25")), None);
+        assert_eq!(session.shared(span("18:35", "19:25"), false), None);
         assert_eq!(
-            session.shared(span("18:00", "20:00")),
+            session.shared(span("18:00", "20:00"), false),
             Some(SignedDuration::from_hours(1))
         );
+    }
+
+    #[test]
+    fn a_watch_that_records_through_a_pause_is_still_on_this_workout() {
+        let mut session = session("a", span("18:00", "20:00"));
+        session.trained = vec![span("18:00", "18:30"), span("19:30", "20:00")];
+        let through = span("18:20", "19:40");
+        assert_eq!(session.shared(through, false), None);
+        let sessions = [session];
+        for (watch, joins) in [
+            (through, true),
+            // Started before the first set in Coach, ended after the last.
+            (span("17:50", "20:15"), true),
+            // Only for the part after the pause.
+            (span("19:25", "20:10"), true),
+            // Forgotten on the watch until late in the evening.
+            (span("18:05", "23:30"), true),
+            // The next workout, begun while this one was ending.
+            (span("19:55", "20:45"), false),
+        ] {
+            let found = matching(watch, "Traditional Strength Training", &sessions);
+            assert_eq!(found.is_some(), joins, "{watch:?}");
+        }
     }
 
     #[test]
@@ -529,8 +563,8 @@ mod tests {
             session("a", span("17:30", "18:20")),
             session("b", span("18:20", "19:00")),
         ];
-        let found = matching(span("18:00", "19:00"), &sessions);
+        let found = matching(span("18:00", "19:00"), "Yoga", &sessions);
         assert_eq!(found.as_deref(), Some("b"));
-        assert_eq!(matching(span("20:00", "21:00"), &sessions), None);
+        assert_eq!(matching(span("20:00", "21:00"), "Yoga", &sessions), None);
     }
 }
