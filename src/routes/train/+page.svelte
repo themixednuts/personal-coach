@@ -19,18 +19,20 @@
 	import { once } from '#lib/ui/action.js';
 	import AskCard from '#lib/ui/AskCard.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
+	import OpenCard from '#lib/workout/OpenCard.svelte';
 	import type { PageProps } from './$types.js';
 
 	/**
 	 * Train · Plan (StFitPlan): today's workout at the chosen place, what is new in it and why, and
-	 * whether it brings the owner closer to what they want.
+	 * whether it brings the owner closer to what they want. While one is open, that is the workout
+	 * here, and the next one is only named.
 	 */
 	let { data, form }: PageProps = $props();
 	const workout = $derived(data.workout);
 	const chosen = $derived(data.chosen);
 
 	const currentPlace = $derived(
-		data.plan.locations.find((l) => l.id === (workout?.locationId ?? chosen.location)) ??
+		data.plan.locations.find((l) => l.id === (data.active?.locationId ?? workout?.locationId ?? chosen.location)) ??
 			data.plan.locations.find((l) => l.isDefault) ??
 			null
 	);
@@ -52,7 +54,7 @@
 	// The schedule's training block gives the time; without one the card just says Today.
 	const block = $derived(data.agenda?.blocks.find((b) => b.area === 'fitness') ?? null);
 	const status = $derived(
-		data.active ? { text: 'In progress', tone: 'soon' } : data.finishedToday ? { text: 'Done', tone: 'done' } : { text: 'Planned', tone: '' }
+		data.finishedToday ? { text: 'Done', tone: 'done' } : { text: 'Planned', tone: '' }
 	);
 	// Target muscles: today's moves grouped by their primary areas.
 	const muscles = $derived.by(() => {
@@ -92,7 +94,7 @@
 </script>
 
 <svelte:head>
-	<title>{workout ? `${workout.title} · Train` : 'Train · Personal Coach'}</title>
+	<title>{(data.active ?? workout) ? `${(data.active ?? workout)?.title} · Train` : 'Train · Personal Coach'}</title>
 </svelte:head>
 
 {#snippet choice(href: string, label: string, current: boolean)}
@@ -104,7 +106,8 @@
 <div class="page train">
 		<!-- Today-only place: it never changes the saved plan. -->
 		<nav class="pc-chips is-scroll places" aria-label="Place, today only">
-			{#each data.plan.locations as location (location.id)}
+			<!-- The open workout stays where it is. -->
+			{#each data.active ? [] : data.plan.locations as location (location.id)}
 				<a
 					class="pc-chip"
 					href={overrideQuery(chosen, { location: location.id }) || '/train'}
@@ -118,7 +121,12 @@
 
 		{#if data.ask}<AskCard {...data.ask} />{/if}
 
-		{#if workout}
+		{#if data.active}
+			<OpenCard open={data.active} now={data.now} />
+			{#if workout}
+				<p class="pc-section-note">After this: {workout.title}, {totalSets} {totalSets === 1 ? 'set' : 'sets'}, about {workout.estimatedMinutes} min.</p>
+			{/if}
+		{:else if workout}
 			<section class="pc-card session" aria-labelledby="session-h">
 				<div class="pc-card__head">
 					<div>
@@ -145,11 +153,7 @@
 					<a class="pc-chip is-soft" href="#focus-sheet" aria-label="Focus: {focusText}">{focusText} <ChevronDown size={16} aria-hidden="true" /></a>
 					<a class="pc-chip is-soft" href="#why">Why this</a>
 				</div>
-				<!-- Start pins this workout on the server; one in progress is resumed instead. -->
-				{#if data.active}
-					<a class="pc-btn pc-btn--lg pc-btn--primary resume" href="/train/workout?session={data.active.id}">Resume workout</a>
-					{#if data.active.title !== workout.title}<p class="pc-section-note">{data.active.title} is in progress.</p>{/if}
-				{:else}
+				<!-- Start pins this workout on the server. -->
 					<!-- The overrides ride in the action URL too, so a refused start re-renders the same workout. -->
 					<form class="start" method="POST" action="?/start{overrideQuery(chosen).replace('?', '&')}" use:enhance={once()}>
 						<input type="hidden" name="requestId" value={data.requestId} />
@@ -159,7 +163,6 @@
 						<button class="pc-btn pc-btn--lg pc-btn--primary">Start workout</button>
 						{#if form?.message && form.about !== 'change'}<p class="pc-error" role="alert">{form.message}</p>{/if}
 					</form>
-				{/if}
 			</section>
 
 			<PlanChanges changes={workout.changes} unit={data.plan.units} action="?/answer{overrideQuery(chosen).replace('?', '&')}" message={form?.about === 'change' ? form.message : undefined} />
@@ -365,9 +368,6 @@
 	}
 	.start {
 		display: block;
-		margin-top: var(--space-4);
-	}
-	.resume {
 		margin-top: var(--space-4);
 	}
 	.shelf-nav {

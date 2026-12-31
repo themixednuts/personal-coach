@@ -30,13 +30,14 @@
 	const immersive = $derived(/^\/food\/recipes\/[^/]+\/cook$/.test(path));
 	// A workout hides the tab bar and + on a phone and keeps the side bar on desktop (StSession).
 	const workout = $derived(path === '/train/workout');
-	// Every other screen shows the workout in progress in a bar above the tabs.
+	// Every other screen shows the workout in progress in a bar above the tabs. Train's own card is it.
 	const live = setLiveWorkout(
 		new LiveWorkout(
 			() => ({ workout: data.primary.workout, now: data.clock.now }),
 			() => workout
 		)
 	);
+	const bar = $derived(!workout && path !== '/train');
 	const lens = $derived(lensFor(path));
 	const area = $derived(lens ? tabById(lens) : undefined);
 	const subs = $derived((lens && subTabs[lens]) || []);
@@ -212,7 +213,7 @@
 {#if immersive}
 	<main id="main" tabindex="-1">{@render children()}</main>
 {:else}
-	<div class="app" class:root class:workout class:going={live.workout && !workout}>
+	<div class="app" class:root class:workout class:going={live.workout && bar}>
 		<!-- Desktop: the five areas down the side, Capture at the bottom. -->
 		<nav class="side" aria-label="Areas">
 			<a class="brand" href="/"><span class="mark" aria-hidden="true">PC</span>Personal Coach</a>
@@ -263,7 +264,7 @@
 			<main id="main" tabindex="-1">{@render children()}</main>
 		</div>
 
-		{#if !workout}<div class="going-on"><LiveCard {live} /></div>{/if}
+		{#if bar}<div class="going-on"><LiveCard {live} /></div>{/if}
 
 		<!-- Phones: five tabs and the screen's own action beside them. -->
 		<div class="pc-tabbar">

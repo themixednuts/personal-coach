@@ -14,6 +14,7 @@ import {
 } from '#lib/server/plan.js';
 import { today as todayDate } from '#lib/server/nutrition.js';
 import { askNow } from '#lib/fitness/setup.js';
+import { workingSets } from '#lib/fitness/sets.js';
 import { workoutsNow } from '#lib/fitness/today.js';
 import { readSetup } from '#lib/server/setup.js';
 import { overrideQuery, readOverrides } from '#lib/fitness/overrides.js';
@@ -25,11 +26,17 @@ export const load: PageServerLoad = async (event) => {
 	const { url } = event;
 	const chosen = readOverrides(url);
 	// An unreachable generator reads as "no workout" (the plan still renders); drift fails.
-	const [plan, today, setup] = await runLoad(
+	const [plan, today, setup, active] = await runLoad(
 		event,
-		Effect.all([readPlan, whenAvailable(readToday(chosen)), whenAvailable(readSetup)], {
-			concurrency: 'unbounded'
-		}),
+		Effect.all(
+			[
+				readPlan,
+				whenAvailable(readToday(chosen)),
+				whenAvailable(readSetup),
+				whenAvailable(activeSession)
+			],
+			{ concurrency: 'unbounded' }
+		),
 		{ unavailable }
 	);
 
@@ -38,15 +45,16 @@ export const load: PageServerLoad = async (event) => {
 		redirect(303, '/train/setup/place');
 
 	const workout = today?.kind === 'workout' ? today.workout : null;
-	const [details, active, summary, progress] = await runLoad(
+	// The workout in progress is what this screen is about; the next one waits.
+	const shown = active?.workout.exercises ?? workout?.exercises ?? [];
+	const [details, summary, progress] = await runLoad(
 		event,
 		Effect.all(
 			[
 				Effect.all(
-					(workout?.exercises ?? []).map((e) => whenAvailable(readExercise(e.exerciseId))),
+					shown.map((e) => whenAvailable(readExercise(e.exerciseId))),
 					{ concurrency: 'unbounded' }
 				),
-				whenAvailable(activeSession),
 				whenAvailable(daySummary(todayDate())),
 				whenAvailable(trainProgress)
 			],
@@ -62,13 +70,31 @@ export const load: PageServerLoad = async (event) => {
 		ask: setup
 			? askNow(
 					setup.questions,
-					workout?.locationId ?? null,
+					active?.workout.locationId ?? workout?.locationId ?? null,
 					new Set(details.flatMap((d) => d?.equipment ?? []))
 				)
 			: null,
 		noExercises: today?.kind === 'noExercises' ? today.message : null,
 		// A workout in progress is resumed, not started again.
-		active: active ? { id: active.id, title: active.workout.title } : null,
+		active: active
+			? {
+					id: active.id,
+					title: active.workout.title,
+					locationId: active.workout.locationId,
+					startedAt: active.startedAt,
+					loggedAt: active.loggedAt ?? null,
+					pausedSec: active.pausedSec,
+					live: active.live ?? null,
+					moves: active.workout.exercises.map((e, i) => ({
+						id: e.exerciseId,
+						name: e.name,
+						thumbnailUrl: details[i]?.thumbnailUrl ?? null,
+						done: workingSets(active.logged.find((l) => l.exerciseId === e.exerciseId)?.sets ?? []),
+						sets: e.sets
+					}))
+				}
+			: null,
+		now: Date.now(),
 		// Sets logged today (null when the summary didn't answer: unknown, not zero).
 		setsToday: done ? done.sets : null,
 		finishedToday: done ? done.finished.length > 0 : false,
