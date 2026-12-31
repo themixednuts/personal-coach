@@ -328,6 +328,7 @@ impl World {
             media_dir: root.join("media"),
             internal_token: None,
             background: false,
+            push_stand_in: None,
         };
         let db = CoachDb::open(&options.db_path).unwrap();
         let barcodes = Fake::new(Source::OpenFoodFacts, Answer::Missing);
@@ -518,8 +519,9 @@ async fn collect() -> Fixtures {
         .await;
     after_midnight(&world).await;
     apple_health(&world).await;
-    // The last one: it changes the goals.
+    // Near the end: it changes the goals.
     intake(&world).await;
+    notifications(&world).await;
     std::mem::take(&mut *world.fixtures.lock().unwrap())
 }
 
@@ -554,6 +556,23 @@ async fn after_midnight(world: &World) {
     }
     world.send("DELETE", "/v1/usual-sleep", Value::Null).await;
     at("2031-03-12T12:40:00");
+}
+
+/// A browser with an invented subscription. Adding one sends nothing.
+async fn notifications(world: &World) {
+    let subscription = json!({
+        "name": "iPhone", "origin": "https://coach.example.ts.net",
+        "endpoint": "https://web.push.apple.com/pretend",
+        "keys": {
+            // The curve's own base point, nobody's key.
+            "p256dh": "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+            "auth": "AAAAAAAAAAAAAAAAAAAAAA"
+        }
+    });
+    let path = "/v1/notifications";
+    world.keep("notifications-none.json", 200, path).await;
+    world.send("POST", path, subscription).await;
+    world.keep("notifications.json", 200, path).await;
 }
 
 /// Answers before the owner has entered anything.

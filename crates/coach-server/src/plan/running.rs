@@ -260,6 +260,48 @@ impl Running {
     }
 }
 
+/// What the owner may be told about a workout in progress while they look elsewhere (`push`).
+pub(crate) struct Notice {
+    pub kind: NoticeKind,
+    /// When the rest began, or when the owner last did something before the pause.
+    pub since: Timestamp,
+    /// When there is something to tell, which may be to come.
+    pub at: Timestamp,
+    /// Null once every planned set is done.
+    pub next: Option<Next>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoticeKind {
+    /// The suggested rest is over.
+    Rest,
+    /// It pauses by itself.
+    Pause,
+}
+
+/// The rest that has a suggested end, and the pause that comes by itself. A pause by the owner is
+/// no news to them.
+pub(crate) fn notices(tx: &Tx<'_>, s: Schema) -> DbResult<Vec<Notice>> {
+    let Some(row) = sessions::active(tx, s)?.filter(Open::goes_on) else {
+        return Ok(Vec::new());
+    };
+    let state = Open::load(tx, s, row)?.state(tx, s)?;
+    let rest = state.rest.map(|(since, seconds)| Notice {
+        kind: NoticeKind::Rest,
+        since,
+        at: since + jiff::SignedDuration::from_secs(seconds.into()),
+        next: state.next.clone(),
+    });
+    let by_hand = state.paused.is_some_and(|pause| !pause.by_itself);
+    let pause = (!by_hand).then(|| Notice {
+        kind: NoticeKind::Pause,
+        since: state.last,
+        at: state.paused.map_or(state.pauses_at, |pause| pause.at),
+        next: state.next.clone(),
+    });
+    Ok(rest.into_iter().chain(pause).collect())
+}
+
 // ---- Changes ----
 
 /// A workout in progress with all that `state` needs.

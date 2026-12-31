@@ -32,6 +32,7 @@ mod places;
 mod plan;
 mod preferences;
 mod prices;
+mod push;
 mod recipes;
 mod schedule;
 mod schema;
@@ -50,8 +51,12 @@ pub struct Options {
     pub media_dir: PathBuf,
     /// The secret shared with the web app's server. Needed to pair devices.
     pub internal_token: Option<String>,
-    /// Load the recipe library and replay waiting budget writes in the background.
+    /// Load the recipe library, replay waiting budget writes and send notifications in the
+    /// background.
     pub background: bool,
+    /// A stand-in push service on this computer, for trying it out: `http://127.0.0.1:<port>`
+    /// (`COACH_PUSH_STAND_IN`). Any other address is ignored. Without it only the known push services are ever sent anything.
+    pub push_stand_in: Option<String>,
 }
 
 impl Options {
@@ -74,6 +79,7 @@ impl Options {
             db_path,
             internal_token,
             background: true,
+            push_stand_in: env::var("COACH_PUSH_STAND_IN").ok(),
         })
     }
 }
@@ -107,6 +113,7 @@ async fn router(
         media_dir,
         internal_token,
         background,
+        push_stand_in,
     } = options;
     let Outside {
         money,
@@ -114,6 +121,11 @@ async fn router(
         recipe_pages,
     } = outside;
     let exercise_library = exercises::Library::load()?;
+    let push = push::Push::new(
+        db.clone(),
+        db_path.with_file_name("push.key"),
+        push_stand_in,
+    );
     let plan_library: Arc<[_]> = exercise_library.exercises().into();
     let coach_exercises = coach::exercise_refs(exercise_library.exercises());
     let access = auth::Access::new(db.clone(), internal_token.as_deref());
@@ -140,6 +152,7 @@ async fn router(
     if background {
         library.spawn_startup_autoload()?;
         money.spawn_replay();
+        push.spawn();
     }
     let routes = Router::new()
         .nest(
@@ -181,6 +194,7 @@ async fn router(
         )
         .nest("/v1/ingredients", ingredients::routes(db.clone()))
         .nest("/v1/devices", devices::routes(db.clone(), &access))
+        .nest("/v1/notifications", push::routes(push))
         .nest("/v1/setup", setup::routes(db.clone()))
         .nest("/v1/time-zone", places::routes(db.clone()))
         .nest("/v1/usual-sleep", awake::routes(db.clone()))

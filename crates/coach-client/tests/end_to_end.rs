@@ -197,6 +197,7 @@ async fn serve(dir: PathBuf) -> Server {
         media_dir: dir.join("media"),
         internal_token: Some(SECRET.to_owned()),
         background: false,
+        push_stand_in: None,
     }))
     .await
     .unwrap();

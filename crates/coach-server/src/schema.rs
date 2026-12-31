@@ -1704,6 +1704,41 @@ pub struct DeviceToken {
     pub last_used_at: Option<String>,
 }
 
+// ---- Notifications ----
+
+/// A browser that gets notifications about the workout: its Web Push subscription. Turning them
+/// off deletes the row, and so does the push service when the subscription is dead.
+#[SQLiteTable]
+pub struct PushDevice {
+    /// SHA-256 hex of the endpoint, which the browser can work out too.
+    #[column(primary, check = "length(id) = 64")]
+    pub id: String,
+    #[column(check = "length(name) BETWEEN 1 AND 80")]
+    pub name: String,
+    /// Where the push service takes messages for it. Whoever knows it could send some, so it is
+    /// never shown or logged.
+    pub endpoint: String,
+    /// The browser's keys that messages are encrypted for: its public key and a shared secret.
+    #[column(check = "length(public_key) = 65")]
+    pub public_key: Vec<u8>,
+    #[column(check = "length(auth) = 16")]
+    pub auth: Vec<u8>,
+    /// The address it opens the app at.
+    pub origin: String,
+    pub added_at: String,
+    /// When the push service last took a message for it.
+    pub last_sent_at: Option<String>,
+}
+
+/// The last rest and the last pause that notifications were about, so none is sent twice.
+#[SQLiteTable(without_rowid)]
+pub struct WorkoutTold {
+    #[column(primary, check = "kind IN ('rest', 'pause')")]
+    pub kind: String,
+    /// When that rest began, or when the owner had last done something before that pause.
+    pub since: String,
+}
+
 // ---- Change feed ----
 
 /// The latest change to each entity the apps mirror (`sync`). A newer change replaces the row
@@ -1753,6 +1788,8 @@ pub struct Schema {
     pub workout_skip: WorkoutSkip,
     pub workout_pause: WorkoutPause,
     pub workout_pause_session: WorkoutPauseSession,
+    pub push_device: PushDevice,
+    pub workout_told: WorkoutTold,
     pub zone_change: ZoneChange,
     pub usual_sleep: UsualSleep,
     pub personal_goal: PersonalGoal,

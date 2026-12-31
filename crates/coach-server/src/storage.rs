@@ -22,7 +22,10 @@ use drizzle::{
 };
 #[cfg(test)]
 use rusqlite::Connection;
-use tokio::{sync::Mutex, task::spawn_blocking};
+use tokio::{
+    sync::{Mutex, Notify},
+    task::spawn_blocking,
+};
 
 use crate::{sync::touch, upgrade::Upgrade};
 
@@ -76,6 +79,7 @@ pub fn vanished(what: &str) -> DrizzleError {
 #[derive(Clone)]
 pub struct CoachDb {
     db: Arc<Mutex<Drizzle<Schema>>>,
+    changed: Arc<Notify>,
     #[cfg(test)]
     feed_check: feed_check::FeedCheck,
 }
@@ -103,6 +107,7 @@ impl CoachDb {
         let feed_check = feed_check::FeedCheck::watch(db.conn())?;
         Ok(Self {
             db: Arc::new(Mutex::new(db)),
+            changed: Arc::default(),
             #[cfg(test)]
             feed_check,
         })
@@ -136,7 +141,14 @@ impl CoachDb {
     ) -> Result<T, StorageError> {
         #[cfg(test)]
         let work = self.feed_check.clone().around(work);
-        self.run(TransactionConfig::Immediate, work).await
+        let done = self.run(TransactionConfig::Immediate, work).await?;
+        self.changed.notify_one();
+        Ok(done)
+    }
+
+    /// Waits until something was written since the last call. For one waiter (`push`).
+    pub async fn changed(&self) {
+        self.changed.notified().await;
     }
 
     /// A `write` for test fixtures that put rows straight into mirrored tables.
