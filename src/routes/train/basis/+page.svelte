@@ -70,7 +70,11 @@
 					{#each data.rules.filter((rule) => rule.backing === id) as rule (rule.text)}
 						<li>
 							{rule.text}
-							{#each rule.papers as paper (paper.url)}{' '}<a href={paper.url} rel="noreferrer">{paper.name}</a>{/each}
+							{#if rule.papers.length}
+								<div class="papers">
+									{#each rule.papers as paper (paper.url)}<a href={paper.url} rel="noreferrer">{paper.name}</a>{/each}
+								</div>
+							{/if}
 						</li>
 					{/each}
 				</ul>
@@ -131,12 +135,16 @@
 	.rules li + li {
 		border-top: 1px solid var(--hairline);
 	}
-	/* A line of its own for the finger. */
+	.papers {
+		display: flex;
+		flex-wrap: wrap;
+		column-gap: var(--space-4);
+		margin-bottom: calc(-1 * var(--space-2));
+	}
 	.rules a {
 		display: inline-flex;
 		align-items: center;
 		min-height: var(--tap);
-		margin-right: var(--space-3);
 		color: var(--done);
 		font-weight: 600;
 	}
