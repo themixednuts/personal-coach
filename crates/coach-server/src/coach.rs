@@ -16,12 +16,13 @@ use axum::{
 use coach_core::{
     actions::parse::{
         DinnersAhead, ExerciseRef, FoodMatch, FoodQuery, FoodRef, FoodResolver, KitchenPlans,
-        ParseContext, ParseOutcome, SessionRef, WeightUnit, parse,
+        ParseContext, ParseOutcome, SessionRef, SupplementRef, WeightUnit, parse,
     },
     exercises::{Exercise, Force},
     plan::Units,
     recipe_nutrition,
     suggest::{compact_key, match_key},
+    supplements::Kind,
     units::Quantity,
 };
 use drizzle::core::expr::eq;
@@ -220,6 +221,19 @@ pub(crate) async fn parse_request(
                 id: row.id,
             });
             let foods = StoredFoods { tx, s };
+            let supplements: Vec<SupplementRef> = crate::supplements::last_taken(tx, s)?
+                .into_iter()
+                .map(|(row, taken_at)| SupplementRef {
+                    id: row.id,
+                    amount: match (row.payload.kind, row.payload.parts.as_slice()) {
+                        (Kind::Supplement, [one]) => one.amount.zip(one.unit.clone()),
+                        _ => None,
+                    },
+                    shake: row.payload.kind == Kind::Shake,
+                    name: row.payload.name,
+                    taken_at,
+                })
+                .collect();
             let today = clock::today();
             let ctx = ParseContext {
                 exercises: &exercises,
@@ -227,6 +241,7 @@ pub(crate) async fn parse_request(
                 current_exercise: input.exercise_id.as_deref(),
                 units,
                 blocks: &blocks,
+                supplements: &supplements,
                 foods: &foods,
                 kitchen: &StoredPlans { tx, s },
                 now: clock::now().to_zoned_datetime(clock::zone()).datetime(),

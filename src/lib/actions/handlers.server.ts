@@ -53,6 +53,7 @@ import {
 	tickShopping,
 	untickShopping
 } from '#lib/server/shopping.js';
+import { readSupplements, takenText, takeSupplement, untake } from '#lib/server/supplements.js';
 import { linkIngredient, loadUsdaSource, rejectIngredientFood } from '#lib/server/ingredients.js';
 import {
 	activeSession,
@@ -134,6 +135,7 @@ const id = () => crypto.randomUUID();
 const pantryHref = '/food/pantry';
 const shoppingHref = '/food/shopping';
 const dinnersHref = '/food/dinners';
+const supplementsHref = '/food#supplements';
 
 /** Whether a recipe is cooked that evening or eaten as leftovers, to put it back as it was. */
 const kindOf = (day: string, recipeId: string) =>
@@ -421,6 +423,42 @@ const handlers = {
 			}
 		);
 	},
+
+	list_supplements: () =>
+		Effect.map(readSupplements, ({ items }) => ({
+			ok: true as const,
+			items: items.map(({ id, name, kind, often, amount, due, taken }) => ({
+				id,
+				name,
+				kind,
+				often,
+				amount,
+				due,
+				taken: taken.map(({ id, at, servings }) => ({ id, at, servings }))
+			}))
+		})),
+
+	log_supplement: (input: { id: string; servings?: number; requestId?: string }) =>
+		Effect.map(
+			takeSupplement(input.id, {
+				requestId: input.requestId ?? id(),
+				...(input.servings === undefined ? {} : { servings: input.servings })
+			}),
+			(taken) => ({
+				ok: true as const,
+				id: taken.id,
+				message: takenText(taken),
+				href: supplementsHref,
+				undo: { tool: 'undo_supplement' as const, input: { id: taken.id }, label: 'Undo' }
+			})
+		),
+
+	undo_supplement: (input: { id: string }) =>
+		Effect.as(untake(input.id), {
+			ok: true as const,
+			message: 'Taken back.',
+			href: supplementsHref
+		}),
 
 	add_pantry_item: (input: {
 		name?: string;

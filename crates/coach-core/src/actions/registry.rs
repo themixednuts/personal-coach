@@ -38,6 +38,8 @@ pub const CAREER_STAGES: &[&str] = &[
     "closed",
 ];
 pub const FOOD_SOURCES: &[&str] = &["packageLabel", "foodDatabase", "estimate"];
+pub const SUPPLEMENT_KINDS: &[&str] = &["shake", "supplement"];
+pub const HOW_OFTEN: &[&str] = &["daily", "trainingDays", "whenever"];
 pub const MEALS_OR_ANY: &[&str] = &["breakfast", "lunch", "dinner", "snack", "any"];
 pub const CATEGORY_KINDS: &[&str] = &["category", "ready-to-assign"];
 pub const USDA_SOURCES: &[&str] = &["fdcFoundation", "fdcSrLegacy"];
@@ -204,6 +206,37 @@ fn price() -> Ty {
 
 fn fdc_id() -> Field {
     req("fdcId", int_at_least(1)).describe("A FoodData Central food id.")
+}
+
+fn supplements_output() -> Ty {
+    object(vec![
+        req("ok", Ty::True),
+        req(
+            "items",
+            array(
+                object(vec![
+                    req("id", string()),
+                    req("name", string()),
+                    req("kind", Ty::Enum(SUPPLEMENT_KINDS)),
+                    req("often", Ty::Enum(HOW_OFTEN)),
+                    req("amount", nullable(string())),
+                    req("due", Ty::Boolean),
+                    req(
+                        "taken",
+                        array(
+                            object(vec![
+                                req("id", string()),
+                                req("at", string()),
+                                req("servings", any_number()),
+                            ]),
+                            None,
+                        ),
+                    ),
+                ]),
+                None,
+            ),
+        ),
+    ])
 }
 
 fn agenda_output() -> Ty {
@@ -748,6 +781,44 @@ fn build() -> Vec<ActionSpec> {
                 opt("proteinG", amount()).describe("Grams of protein."),
                 opt("carbsG", amount()).describe("Grams of carbohydrate."),
                 opt("fatG", amount()).describe("Grams of fat."),
+                request_id(),
+            ]),
+        ),
+        ActionSpec {
+            output: supplements_output(),
+            ..spec(
+                "list_supplements",
+                "Shakes and supplements",
+                "Reads the shakes and supplements the owner takes, how much one serving is, how often, and whether it was taken since they got up. Never suggest taking, starting or raising one.",
+                Read,
+                Agents,
+                &[call("GET", "/v1/supplements")],
+                object(vec![]),
+            )
+        },
+        spec(
+            "log_supplement",
+            "Log a shake or supplement",
+            "Logs that the owner had one of their shakes or took one of their supplements, now. A shake goes into the diary with its own values, so don't log it as a food too. Only what the owner said they had.",
+            Log,
+            Agents,
+            &[call("POST", "/v1/supplements/{id}/taken")],
+            object(vec![
+                id_field("id", "An id from list_supplements."),
+                opt("servings", positive_number(20.0))
+                    .describe("1 when left out. 0.5 is half of the usual amount."),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "undo_supplement",
+            "Take back a logged shake or supplement",
+            "Takes back one time a shake or supplement was logged, also from the diary and the kitchen.",
+            Log,
+            Agents,
+            &[call("DELETE", "/v1/supplements/taken/{id}")],
+            object(vec![
+                id_field("id", "The id log_supplement answered with, or one from list_supplements."),
                 request_id(),
             ]),
         ),

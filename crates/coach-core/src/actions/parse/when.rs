@@ -66,6 +66,7 @@ fn day_text(day: Date) -> String {
 /// What is saved with the moment it is logged at.
 const TIMED: &[&str] = &[
     "log_food",
+    "log_supplement",
     "log_body_weight",
     "log_training_set",
     "complete_career_step",
@@ -107,6 +108,10 @@ pub(super) fn before(
                 let why =
                     "A weight gets the time you log it, so it can't be put on an earlier day.";
                 return elsewhere(transcript, "W1", why, None);
+            }
+            "log_supplement" => {
+                let why = "A shake or supplement gets the time you log it, so it can't be put on an earlier day.";
+                return elsewhere(transcript, "V1", why, None);
             }
             "log_training_set" => {
                 let why = "Log a workout of an earlier day from its day in the week.";

@@ -35,6 +35,8 @@ export const careerStages = [
 	'closed'
 ] as const;
 export const foodSources = ['packageLabel', 'foodDatabase', 'estimate'] as const;
+export const supplementKinds = ['shake', 'supplement'] as const;
+export const howOften = ['daily', 'trainingDays', 'whenever'] as const;
 export const meals = ['breakfast', 'lunch', 'dinner', 'snack'] as const;
 export const blockStates = ['past', 'now', 'next', 'later', 'due', 'unlogged'] as const;
 
@@ -234,6 +236,23 @@ export const SuggestOutput = Schema.Struct({
 			href: Schema.String
 		})
 	).check(Schema.isMaxLength(10))
+});
+
+export const SupplementsOutput = Schema.Struct({
+	ok: Schema.Literal(true),
+	items: Schema.Array(
+		Schema.Struct({
+			id: Schema.String,
+			name: Schema.String,
+			kind: Schema.Literals(supplementKinds),
+			often: Schema.Literals(howOften),
+			amount: Schema.NullOr(Schema.String),
+			due: Schema.Boolean,
+			taken: Schema.Array(
+				Schema.Struct({ id: Schema.String, at: Schema.String, servings: Schema.Number })
+			)
+		})
+	)
 });
 
 export const PantryOutput = Schema.Struct({
@@ -629,6 +648,42 @@ export const actions = {
 			proteinG: Schema.optionalKey(Amount('Grams of protein.')),
 			carbsG: Schema.optionalKey(Amount('Grams of carbohydrate.')),
 			fatG: Schema.optionalKey(Amount('Grams of fat.')),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	list_supplements: action({
+		name: 'list_supplements',
+		title: 'Shakes and supplements',
+		description:
+			'Reads the shakes and supplements the owner takes, how much one serving is, how often, and whether it was taken since they got up. Never suggest taking, starting or raising one.',
+		tier: 'read',
+		input: Schema.Record(Schema.String, Schema.Never),
+		output: SupplementsOutput
+	}),
+	log_supplement: action({
+		name: 'log_supplement',
+		title: 'Log a shake or supplement',
+		description:
+			"Logs that the owner had one of their shakes or took one of their supplements, now. A shake goes into the diary with its own values, so don't log it as a food too. Only what the owner said they had.",
+		tier: 'log',
+		input: Schema.Struct({
+			id: Id('An id from list_supplements.'),
+			servings: Schema.optionalKey(
+				Schema.Finite.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(20)).annotate({
+					description: '1 when left out. 0.5 is half of the usual amount.'
+				})
+			),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	undo_supplement: action({
+		name: 'undo_supplement',
+		title: 'Take back a logged shake or supplement',
+		description:
+			'Takes back one time a shake or supplement was logged, also from the diary and the kitchen.',
+		tier: 'log',
+		input: Schema.Struct({
+			id: Id('The id log_supplement answered with, or one from list_supplements.'),
 			requestId: Schema.optionalKey(RequestId)
 		})
 	}),

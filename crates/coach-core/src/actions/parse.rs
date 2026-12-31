@@ -10,7 +10,8 @@
 //! Rules, first full match wins: K1 pause, rest and ready in a workout · T1 bought from the
 //! shopping list · N1 to N4 dinners · W1 body weight · M1 cash expense · P1 pantry · P2 shopping
 //! list · D1 a scheduled item done · S5 a number for the open exercise · S3 sets × reps · S2 set
-//! with load · S4 hold · S1 set · F1 food. Text that no rule reads as a whole is split into parts
+//! with load · S4 hold · S1 set · V1 a shake or supplement of theirs · F1 food. Text that no
+//! rule reads as a whole is split into parts
 //! (",", ";", "and", "then"); it is proposed only if every part matches fully.
 //!
 //! Ambiguity policy: never guess a number (missing reps, load, amount or weight → Incomplete
@@ -20,6 +21,7 @@
 
 mod kitchen;
 mod setup;
+mod supplement;
 mod when;
 mod workout;
 
@@ -34,7 +36,7 @@ pub use kitchen::{DinnersAhead, EveningKind, EveningRef, FoodRef, KitchenPlans};
 use super::registry::{Tier, spec};
 use crate::{
     recipe_identity::fold_text,
-    units::{base_factor, canonical_unit},
+    units::{Quantity, base_factor, canonical_unit},
 };
 
 const KG_TO_LB: f64 = 2.204_622_62;
@@ -95,6 +97,18 @@ pub struct BlockRef {
     pub screen: Option<Screen>,
 }
 
+/// A shake or supplement the owner takes.
+#[derive(Clone, Debug)]
+pub struct SupplementRef {
+    pub id: String,
+    pub name: String,
+    pub shake: bool,
+    /// One serving, when it is one amount.
+    pub amount: Option<(Quantity, String)>,
+    /// When it was last taken since they got up: "14:05".
+    pub taken_at: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WeightUnit {
     Lb,
@@ -144,6 +158,8 @@ pub struct ParseContext<'a> {
     /// The owner's unit for loads given without one.
     pub units: WeightUnit,
     pub blocks: &'a [BlockRef],
+    /// The shakes and supplements they take.
+    pub supplements: &'a [SupplementRef],
     pub foods: &'a dyn FoodResolver,
     pub kitchen: &'a dyn KitchenPlans,
     /// The owner's clock.
@@ -220,6 +236,7 @@ pub enum ChoiceKind {
     Day,
     /// Of the shopping list.
     Line,
+    Supplement,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -266,6 +283,7 @@ fn rule_label(rule: &str) -> &'static str {
         "S3" => "Move + sets × reps",
         "S4" => "Move + time",
         "S5" => "Number for the open exercise",
+        "V1" => "Had + a shake or supplement",
         "F1" => "Food list",
         "G1" => "I have + gear",
         "A1" => "I can do + number + move",
@@ -1780,6 +1798,7 @@ fn single(t: &[String], transcript: &str, ctx: &ParseContext<'_>) -> Option<Pars
             .or_else(|| rule_shopping(t, transcript))
             .or_else(|| rule_done(t, transcript, ctx, blocks))
             .or_else(|| rule_set(t, transcript, ctx))
+            .or_else(|| supplement::rule(t, transcript, ctx))
             .or_else(|| rule_food(t, transcript, ctx))
     };
     match when::take(t) {

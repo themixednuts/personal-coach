@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::parse::*;
 use super::registry::spec;
+use crate::units::Quantity;
 
 fn exercise(id: &str, name: &str, aliases: &[&str], hold: bool) -> ExerciseRef {
     ExerciseRef {
@@ -100,8 +101,27 @@ fn blocks() -> Vec<BlockRef> {
     ]
 }
 
+fn supplement(id: &str, name: &str, shake: bool, amount: Option<(f64, &str)>) -> SupplementRef {
+    SupplementRef {
+        id: id.into(),
+        name: name.into(),
+        shake,
+        amount: amount.map(|(value, unit)| (Quantity::from_f64(value).unwrap(), unit.into())),
+        taken_at: None,
+    }
+}
+
+fn supplements() -> Vec<SupplementRef> {
+    vec![
+        supplement("s1", "Banana shake", true, None),
+        supplement("s2", "Creatine monohydrate", false, Some((5.0, "g"))),
+        supplement("s3", "Vitamin D", false, Some((1.0, "tablet"))),
+    ]
+}
+
 struct World {
     exercises: Vec<ExerciseRef>,
+    supplements: Vec<SupplementRef>,
     blocks: Vec<BlockRef>,
     session: Option<SessionRef>,
     now: DateTime,
@@ -158,6 +178,7 @@ impl World {
     fn new() -> Self {
         Self {
             exercises: library(),
+            supplements: supplements(),
             blocks: blocks(),
             session: None,
             now: date(2026, 12, 10).at(13, 5, 0, 0),
@@ -188,6 +209,7 @@ impl World {
             current_exercise: current,
             units,
             blocks: &self.blocks,
+            supplements: &self.supplements,
             foods: &Foods,
             kitchen: &self.kitchen,
             now: self.now,
@@ -1046,4 +1068,87 @@ fn after_midnight_yesterday_can_be_two_days_so_it_is_asked() {
         assert_eq!(tool, "mark_schedule_block_done");
         assert_eq!(input["id"], "fitness:2026-12-10:workout", "{text}");
     }
+}
+
+#[test]
+fn a_shake_or_supplement_of_theirs_is_logged_as_that_and_not_as_a_food() {
+    let w = World::new();
+    for (text, id) in [
+        ("had my shake", "s1"),
+        ("I had a protein shake", "s1"),
+        ("drank the banana shake", "s1"),
+        ("took creatine", "s2"),
+        ("I took my creatine today", "s2"),
+        ("took 5 g of creatine", "s2"),
+        ("took my vitamin D", "s3"),
+    ] {
+        let out = w.parse(text);
+        assert_eq!(
+            one(&out),
+            ("log_supplement", &json!({ "id": id })),
+            "{text}"
+        );
+        assert_eq!(out.rule, Some("V1"));
+        assert_eq!(
+            out.proposals[0].saved_as.as_ref().unwrap().time.as_deref(),
+            Some("13:05")
+        );
+    }
+
+    let less = w.parse("took 2.5 g creatine");
+    assert_eq!(one(&less).1, &json!({"id": "s2", "servings": 0.5}));
+    assert_eq!(less.proposals[0].line, "Log Creatine monohydrate, 2.5 g");
+    let milligrams = w.parse("took 3000 mg creatine");
+    assert_eq!(one(&milligrams).1, &json!({"id": "s2", "servings": 0.6}));
+    let half = w.parse("had half a shake");
+    assert_eq!(one(&half).1, &json!({"id": "s1", "servings": 0.5}));
+    let unclear = w.parse("took 2 scoops creatine");
+    assert_eq!(
+        (unclear.status, unclear.missing.as_slice()),
+        (Status::Incomplete, ["servings"].as_slice()),
+        "how much is a scoop?"
+    );
+    // Two in one go, and a food next to it.
+    let both = w.parse("had my shake and took creatine");
+    let tools: Vec<_> = both.proposals.iter().map(|p| &p.input["id"]).collect();
+    assert_eq!(tools, ["s1", "s2"]);
+    let mixed = w.parse("had my shake and 2 eggs");
+    let tools: Vec<_> = mixed.proposals.iter().map(|p| p.tool).collect();
+    assert_eq!(tools, ["log_supplement", "log_food"]);
+    assert_eq!(w.parse("took creatine and vitamin D").proposals.len(), 2);
+    assert_eq!(one(&w.parse("had 2 eggs")).0, "log_food");
+    assert_ne!(
+        w.parse("took ibuprofen").rule,
+        Some("V1"),
+        "not one of theirs"
+    );
+    assert_eq!(
+        w.parse("had my shake yesterday").status,
+        Status::Incomplete,
+        "it keeps the time it was logged"
+    );
+}
+
+#[test]
+fn two_shakes_are_asked_about_and_a_second_one_is_said() {
+    let mut w = World::new();
+    w.supplements
+        .push(supplement("s4", "Cocoa shake", true, None));
+    let asked = w.parse("had my shake");
+    assert_eq!(asked.status, Status::Ambiguous);
+    assert_eq!(asked.choices.len(), 2);
+    let picked = w.parse_with("had my shake", None, Some("s4"), WeightUnit::Lb);
+    assert_eq!(one(&picked).1, &json!({"id": "s4"}));
+
+    // One that is only named after its powder is a shake of theirs too.
+    w.supplements[2].name = "Pretend whey".into();
+    assert_eq!(w.parse("had my shake").choices.len(), 2);
+    assert_eq!(one(&w.parse("had a banana shake")).1, &json!({"id": "s1"}));
+
+    w.supplements[1].taken_at = Some("09:10".into());
+    let again = w.parse("took creatine");
+    assert_eq!(
+        again.proposals[0].assumptions,
+        ["You logged it at 09:10 already. This is another one."]
+    );
 }

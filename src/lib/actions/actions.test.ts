@@ -39,6 +39,7 @@ import planFixture from '../../../crates/coach-server/tests/fixtures/contracts/f
 import goalFixture from '../../../crates/coach-server/tests/fixtures/contracts/goals.json';
 import recipeFixture from '../../../crates/coach-server/tests/fixtures/contracts/recipe.json';
 import setupFixture from '../../../crates/coach-server/tests/fixtures/contracts/setup.json';
+import supplementsFixture from '../../../crates/coach-server/tests/fixtures/contracts/supplements.json';
 
 const uuid = '6f2b7d4e-1c2a-4b8e-9f00-aa11bb22cc33';
 
@@ -129,6 +130,18 @@ const samples: Record<
 		method: 'POST',
 		path: /^\/v1\/nutrition\/diary\/2026-12-10$/,
 		body: ['requestId', 'name', 'portion', 'source', 'calories', 'proteinG', 'carbsG', 'fatG']
+	},
+	list_supplements: { input: {}, method: 'GET', path: /^\/v1\/supplements$/ },
+	log_supplement: {
+		input: { id: 'shake-1', servings: 0.5 },
+		method: 'POST',
+		path: /^\/v1\/supplements\/shake-1\/taken$/,
+		body: ['requestId', 'servings']
+	},
+	undo_supplement: {
+		input: { id: uuid },
+		method: 'DELETE',
+		path: new RegExp(`^/v1/supplements/taken/${uuid}$`)
 	},
 	add_pantry_item: {
 		input: { name: 'Eggs', quantity: 12, unit: 'each', location: 'fridge' },
@@ -561,6 +574,16 @@ const answer = (seen: Seen) => {
 			}
 		]);
 	if (path === '/v1/recipes/stew') return json({ ...recipeFixture, id: 'stew', version: 3 });
+	if (path === '/v1/supplements') return json(supplementsFixture);
+	if (path.endsWith('/taken'))
+		return json({
+			id: uuid,
+			name: 'Sample shake',
+			amount: '0.5 servings',
+			at: '2026-12-10T08:10:00.000-05:00',
+			inDiary: true,
+			already: false
+		});
 	if (path === '/v1/recipes/suggest')
 		return json({
 			day: '2026-12-10',
@@ -721,8 +744,10 @@ describe('action JSON Schemas', () => {
 			'get_shopping_list',
 			'get_today_agenda',
 			'list_pantry',
+			'list_supplements',
 			'log_body_weight',
 			'log_food',
+			'log_supplement',
 			'log_training_set',
 			'log_workout_round',
 			'mark_schedule_block_done',
@@ -742,6 +767,7 @@ describe('action JSON Schemas', () => {
 			'suggest_recipes',
 			'swap_dinner',
 			'tick_shopping_item',
+			'undo_supplement',
 			'use_pantry_item'
 		]);
 	});
