@@ -15,6 +15,7 @@ use super::{SessionContext, ability};
 use crate::exercises::Exercise;
 use crate::goals::Goal;
 use crate::plan::{Measure, Target, Units};
+use crate::supplements::Water;
 
 /// Days the entries must span before their pace says anything. Coaching practice.
 const DAYS_TO_TELL: i64 = 14;
@@ -303,10 +304,13 @@ pub fn targets(
         .collect()
 }
 
-/// The body weight target. `weights` are weigh-ins in pounds, oldest first.
+/// The body weight target. `weights` are weigh-ins in pounds, oldest first. In the first weeks of
+/// creatine the scale can't tell its water from fat, so those say nothing about the pace, and what
+/// was weighed before them isn't compared with what comes after (`supplements::Water`).
 pub fn weight(
     goal: &Goal,
     weights: &[(Timestamp, f64)],
+    water: Option<Water>,
     now: Timestamp,
     today: Date,
 ) -> Option<WeightProgress> {
@@ -322,9 +326,14 @@ pub fn weight(
     let Some(last) = last else {
         return Some(progress);
     };
+    let water = water.filter(|water| water.from <= today);
+    let still = water.filter(|water| today < water.until);
+    let window = water.map_or(WINDOW_DAYS, |water| {
+        i64::from((today - water.until).get_days()).min(WINDOW_DAYS)
+    });
     let points: Vec<Point> = weights
         .iter()
-        .filter(|(at, _)| now.duration_since(*at).as_hours() <= WINDOW_DAYS * 24)
+        .filter(|(at, _)| still.is_none() && now.duration_since(*at).as_hours() <= window * 24)
         .map(|(at, value)| Point {
             at: *at,
             value: *value,
@@ -348,6 +357,12 @@ pub fn weight(
         text.push_str(&format!(
             " You're losing {weekly:.1} lb a week. Slower leaves more room to build muscle."
         ));
+    }
+    if let Some(water) = still.filter(|_| outlook == Outlook::TooEarly) {
+        text = format!(
+            "Creatine adds water in its first weeks, so the scale can't show fat until {}.",
+            date_text(water.until, today)
+        );
     }
     progress.outlook = outlook;
     progress.text = text;
@@ -460,7 +475,7 @@ mod tests {
             weight_by: Some("2027-06-10".parse().unwrap()),
             ..Goal::default()
         };
-        let read = |all: &[(Timestamp, f64)]| weight(&goal, all, now(), today()).unwrap();
+        let read = |all: &[(Timestamp, f64)]| weight(&goal, all, None, now(), today()).unwrap();
         assert_eq!(read(&[]).text, "No weigh-in yet.");
         assert_eq!(read(&[(ago(1), 180.0)]).outlook, Outlook::TooEarly);
         let falling = |a_week: f64| -> Vec<(Timestamp, f64)> {
@@ -474,6 +489,36 @@ mod tests {
         assert!(!steady.text.contains("Slower"));
         assert!(read(&falling(3.0)).text.contains("Slower leaves more room"));
         let none = Goal::default();
-        assert_eq!(weight(&none, &[], now(), today()), None);
+        assert_eq!(weight(&none, &[], None, now(), today()), None);
+    }
+
+    #[test]
+    fn water_from_creatine_is_no_fat() {
+        let goal = Goal {
+            lose_fat: Some(true),
+            weight_lb: Some(170.0),
+            ..Goal::default()
+        };
+        let weights: Vec<_> = [28, 21, 14, 7, 0]
+            .map(|days| (ago(days), 180.0 + days as f64 / 7.0))
+            .to_vec();
+        let since = |from: &str| {
+            let from: Date = from.parse().unwrap();
+            let water = Water {
+                from,
+                until: from.saturating_add(28.days()),
+                sure: true,
+            };
+            weight(&goal, &weights, Some(water), now(), today()).unwrap()
+        };
+        let in_it = since("2027-03-01");
+        assert_eq!(in_it.outlook, Outlook::TooEarly);
+        assert_eq!(in_it.now_lb, Some(180.0));
+        assert!(in_it.text.contains("until Mar 29"), "{}", in_it.text);
+        // It ended five days ago: one weigh-in since.
+        assert_eq!(since("2027-02-05").outlook, Outlook::TooEarly);
+        assert_eq!(since("2027-01-01").outlook, Outlook::Closer);
+        // Not started yet.
+        assert_eq!(since("2027-03-20").outlook, Outlook::Closer);
     }
 }

@@ -22,7 +22,7 @@ use serde::Serialize;
 
 use super::{PlanState, read_plan, sessions, unavailable};
 use crate::storage::{DbResult, Schema, SelectBodyWeight, Tx};
-use crate::{clock, health};
+use crate::{clock, health, supplements};
 
 const WEEK_DAYS: i64 = 7;
 
@@ -96,7 +96,13 @@ pub(super) async fn read(State(state): State<Arc<PlanState>>) -> Response {
                 exercises: trends(&history, &worker.library),
                 sessions_to_tell: SESSIONS_TO_TELL,
                 targets,
-                weight: targets::weight(&goal, &weigh_ins(tx, s)?, clock::now(), today),
+                weight: targets::weight(
+                    &goal,
+                    &weigh_ins(tx, s)?,
+                    supplements::water(tx, s)?,
+                    clock::now(),
+                    today,
+                ),
                 lose_fat,
                 days_trained: history.days_trained(WEEK_DAYS),
                 days_planned: plan.days_per_week,
