@@ -9,7 +9,7 @@
 	 * what became of it.
 	 */
 	import { enhance, type SubmitFunction } from '$app/forms';
-	import { Bell, Check, HeartPulse, Monitor, MonitorSmartphone, Smartphone, Watch } from '@lucide/svelte';
+	import { Bell, Check, ChevronDown, HeartPulse, Monitor, MonitorSmartphone, Smartphone, Timer, Watch } from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
 	import {
 		codeState,
@@ -26,6 +26,7 @@
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import { unfolded } from '#lib/ui/unfolded.js';
+	import { timerNote } from '#lib/workout/lock-screen.js';
 	import { turnedOff } from '#lib/workout/notify.svelte.js';
 	import type { PageProps } from './$types.js';
 
@@ -73,8 +74,9 @@
 	let heading = $state<HTMLElement>();
 	let devicesHeading = $state<HTMLElement>();
 	let notifyHeading = $state<HTMLElement>();
+	let timerHeading = $state<HTMLElement>();
 	let busy = $state(false);
-	type Failure = { form: 'code' | 'remove' | 'notify'; id?: string; message: string };
+	type Failure = { form: 'code' | 'remove' | 'notify' | 'timer'; id?: string; message: string };
 	let failure = $state<Failure | null>(untrack(() => (form?.message ? { form: form.form, id: 'id' in form ? form.id : undefined, message: form.message } : null)));
 
 	// ---- Waiting for the device ----
@@ -182,6 +184,14 @@
 			notifyHeading?.focus();
 		});
 
+	const timing = (said: string) =>
+		press({ form: 'timer' }, async () => {
+			await refreshQuietly('coach:devices');
+			showToast(said);
+			await tick();
+			timerHeading?.focus();
+		});
+
 	const spoken = $derived.by(() => {
 		if (!hydrated || !code) return '';
 		if (code.kind === 'open')
@@ -209,6 +219,24 @@
 
 {#snippet checkLink(expiresAt: string)}
 	<noscript><a class="pc-btn pc-btn--lg" href="/more/devices?check={encodeURIComponent(expiresAt)}">Check if it paired</a></noscript>
+{/snippet}
+
+{#snippet connect()}
+		<ol class="steps">
+			<li>
+				Get <a href="https://apps.apple.com/app/id6759689999" target="_blank" rel="noreferrer">PushWard</a> on your iPhone and
+				sign in with Apple.
+			</li>
+			<li>In PushWard, open Settings › Integration Key and copy the key.</li>
+			<li>Paste it here.</li>
+		</ol>
+		<form class="stack" method="POST" action="?/timerKey" use:enhance={timing('PushWard is connected.')}>
+			<label class="pc-field">
+				<span>Key</span>
+				<input type="password" name="key" required autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="200" placeholder="hlk_…" />
+			</label>
+			<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={busy}>Connect</button>
+		</form>
 {/snippet}
 
 <div class="page narrow">
@@ -349,6 +377,53 @@
 		</section>
 	{/if}
 
+	{#if data.timer}
+		{@const timer = data.timer.now}
+		<section aria-labelledby="live-timer">
+			<div class="pc-sh"><h2 class="pc-sh__title" id="live-timer" tabindex="-1" bind:this={timerHeading}>Live timer on your lock screen</h2></div>
+			<div class="pc-card stack">
+				{#if timer}
+					{@const note = timerNote(timer)}
+					<div class="head">
+						<Timer size={20} aria-hidden="true" />
+						<b>PushWard</b>
+						<span class="pc-pill">{!timer.on ? 'Off' : timer.problem === 'refused' ? 'Stopped' : 'On'}</span>
+					</div>
+					<p class="pc-callout">
+						{timer.lastSentAt ? `Last updated ${dayTime(timer.lastSentAt)}.` : 'Nothing sent yet.'}
+						{#if timer.limit !== null && !note}{timer.used} of {timer.limit} free updates used this month.{/if}
+						It isn't updated while your PC is off or offline.
+					</p>
+					{#if note}<p class="pc-callout"><b>{note}</b></p>{/if}
+					<form method="POST" action="?/timerOn" use:enhance={timing(timer.on ? 'The live timer is off.' : 'The live timer is on.')}>
+						<input type="hidden" name="on" value={String(!timer.on)} />
+						<button class="pc-btn" disabled={busy}>{timer.on ? 'Turn off' : 'Turn on'}</button>
+					</form>
+				{:else}
+					<p class="pc-callout">
+						Counts your rest on the lock screen and in the Dynamic Island. Coach can't do that by itself, so the free app
+						PushWard shows it. PushWard sees the names of your exercises and the times, never weights, reps, health or food.
+					</p>
+				{/if}
+				{#if timer}
+					<details class="connect" {...unfolded(timer.problem === 'refused' || failure?.form === 'timer')}>
+						<summary>Use another key or remove it <ChevronDown size={18} aria-hidden="true" /></summary>
+						<div class="stack">
+							{@render connect()}
+							<form method="POST" action="?/timerOff" use:enhance={timing('PushWard is removed.')}>
+								<button class="pc-btn" disabled={busy}>Remove PushWard</button>
+							</form>
+						</div>
+					</details>
+				{:else}
+					{@render connect()}
+				{/if}
+				{#if failure?.form === 'timer'}<p class="pc-error" role="alert">{failure.message}</p>{/if}
+			</div>
+			<p class="pc-section-note">You get the live timer or notifications, not both. Turning one on turns the other off.</p>
+		</section>
+	{/if}
+
 	{#if data.notified}
 		<section aria-labelledby="notify-h">
 			<div class="pc-sh"><h2 class="pc-sh__title" id="notify-h" tabindex="-1" bind:this={notifyHeading}>Workout notifications</h2></div>
@@ -372,7 +447,7 @@
 				</ul>
 				<p class="pc-section-note">None come while your PC is off or offline.</p>
 			{:else}
-				<p class="pc-callout">Off on every device. Turn them on at the end of the workout screen, on the device that should get them.</p>
+				<p class="pc-callout">Off on every device. Choose them at the end of the workout screen, on the device that should get them.</p>
 			{/if}
 		</section>
 	{/if}
@@ -425,6 +500,25 @@
 		font-size: 0.95em;
 		font-weight: 600;
 		overflow-wrap: anywhere;
+	}
+
+	.connect summary {
+		display: flex;
+		align-items: center;
+		min-height: var(--tap);
+		gap: var(--space-1);
+		font-weight: 600;
+		cursor: pointer;
+		list-style: none;
+	}
+	.connect summary::-webkit-details-marker {
+		display: none;
+	}
+	.connect[open] summary > :global(svg) {
+		transform: rotate(180deg);
+	}
+	.steps a {
+		text-decoration: underline;
 	}
 
 	/* The code: two groups of five, on one line when there's room and never split inside a group. */
@@ -481,20 +575,20 @@
 		align-items: flex-start;
 		padding-right: 116px;
 	}
-	details > summary {
+	.device summary {
 		position: absolute;
 		top: var(--space-3);
 		right: var(--space-4);
 		list-style: none;
 	}
-	details > summary::-webkit-details-marker {
+	.device summary::-webkit-details-marker {
 		display: none;
 	}
-	details[open] .closed,
-	details:not([open]) .opened {
+	.device details[open] .closed,
+	.device details:not([open]) .opened {
 		display: none;
 	}
-	details form {
+	.device form {
 		padding: 0 var(--space-4) var(--space-4);
 	}
 </style>

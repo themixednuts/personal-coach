@@ -1,9 +1,13 @@
 /**
- * Notifications about the workout in this browser: off until the owner turns them on. The
- * subscription lives in the browser and on the server, and both must have it. The service worker
- * is there for as long as they are on.
+ * What the lock screen shows of a workout: the live timer (another app on the phone, for all
+ * browsers), notifications in this browser, or nothing. Off until the owner chooses one, and the
+ * server turns the other off.
+ *
+ * A subscription for notifications lives in the browser and on the server, and both must have it.
+ * The service worker is there for as long as they are on.
  */
 import { dev } from '$app/env';
+import type { LiveTimer } from '#lib/server/live-timer.js';
 import type { Live } from '#lib/server/plan.js';
 import { postAction, problemText } from '#lib/ui/action.js';
 import { browserName, dueSoon, whyNot, type Browser } from './notify.js';
@@ -15,11 +19,13 @@ export const notify = $state<{
 	id: string | null;
 	/** Why they can't work here. */
 	why: string | null;
+	/** The live timer. Null when no app is connected for it. */
+	timer: LiveTimer | null;
 	/** Known, once the browser was asked. */
 	ready: boolean;
 	busy: boolean;
 	problem: string | null;
-}>({ id: null, why: null, ready: false, busy: false, problem: null });
+}>({ id: null, why: null, timer: null, ready: false, busy: false, problem: null });
 
 const browser = (): Browser => ({
 	userAgent: navigator.userAgent,
@@ -54,15 +60,15 @@ export async function checkNotify() {
 		const subscription = notify.why
 			? null
 			: await (await registration())?.pushManager.getSubscription();
-		if (!subscription) notify.id = null;
-		else {
-			const id = await idOf(subscription);
-			const response = await fetch(`${devices}/notifications`);
-			// Without an answer, what this browser knows counts.
-			const known = response.ok ? ((await response.json()) as string[]) : [id];
-			// Turned off from another device.
-			if (known.includes(id)) notify.id = id;
-			else await forget();
+		const id = subscription ? await idOf(subscription) : null;
+		// Without an answer, what this browser knows counts.
+		notify.id = id;
+		const response = await fetch(`${devices}/lock-screen`);
+		if (response.ok) {
+			const now = (await response.json()) as { timer: LiveTimer | null; browsers: string[] };
+			notify.timer = now.timer;
+			// Turned off from another device, or by the live timer.
+			if (id && !now.browsers.includes(id)) await forget();
 		}
 	} catch {
 		// Offline: the next time asks again.
@@ -99,27 +105,49 @@ async function turnOn() {
 	if (saved.type !== 'success')
 		throw new Error(problemText(saved, false, "Couldn't turn them on. Try again."));
 	notify.id = String(saved.data?.id);
+	if (notify.timer) notify.timer = { ...notify.timer, on: false };
+}
+
+async function switchTimer(on: boolean) {
+	const switched = await postAction(`${devices}?/timerOn`, { on: String(on) });
+	if (switched.type !== 'success')
+		throw new Error(
+			problemText(switched, false, `Couldn't turn it ${on ? 'on' : 'off'}. Try again.`)
+		);
+	if (notify.timer) notify.timer = { ...notify.timer, on };
+	if (on) await forget();
 }
 
 async function turnOff() {
+	if (notify.timer?.on) await switchTimer(false);
 	const { id } = notify;
 	await forget();
 	// Without an answer it goes by itself: the push service says that the subscription is gone.
 	if (id) await postAction(`${devices}?/notifyOff`, { id });
 }
 
-/** The owner's tap, on or off. */
-export async function switchNotify(on: boolean) {
-	if (notify.busy) return;
+export type Choice = 'timer' | 'notifications' | 'off';
+
+export const chosen = (): Choice =>
+	notify.timer?.on ? 'timer' : notify.id ? 'notifications' : 'off';
+
+/** The owner's tap. */
+export async function choose(choice: Choice) {
+	if (notify.busy || choice === chosen()) return;
 	notify.busy = true;
 	notify.problem = null;
+	const change = {
+		timer: () => switchTimer(true),
+		notifications: turnOn,
+		off: turnOff
+	};
 	try {
-		await (on ? turnOn() : turnOff());
+		await change[choice]();
 	} catch (error) {
-		if (on) await forget().catch(() => {});
+		if (choice === 'notifications') await forget().catch(() => {});
 		// The browser's own errors are for developers.
 		const said = error instanceof Error && error.constructor === Error ? error.message : null;
-		notify.problem = said ?? `This browser couldn't turn them ${on ? 'on' : 'off'}. Try again.`;
+		notify.problem = said ?? "This browser couldn't change it. Try again.";
 	} finally {
 		notify.busy = false;
 	}
