@@ -34,7 +34,7 @@ use coach_core::schedule::{
     AppAction, ItemKind, ScheduleDay, ScheduleItem, ScheduleSource, ScheduleTime,
 };
 use coach_core::sync::{EntityType, SINGLETON_ID};
-use coach_core::training::{self, Unavailable};
+use coach_core::training::Unavailable;
 use drizzle::core::expr::eq;
 use jiff::Timestamp;
 use serde::{Deserialize, de::DeserializeOwned};
@@ -52,7 +52,7 @@ mod sets;
 #[cfg(test)]
 mod simulations;
 
-pub(crate) use glance::at_a_glance;
+pub(crate) use glance::{at_a_glance, next_workout};
 use planned::Became;
 pub use planned::remember_days;
 pub(crate) use planned::{last_workout, weekday};
@@ -88,6 +88,18 @@ pub(crate) fn state(db: CoachDb, library: Arc<[Exercise]>) -> Arc<PlanState> {
         .map(|(position, exercise)| (exercise.id.clone(), position))
         .collect();
     Arc::new(PlanState { db, library, index })
+}
+
+#[cfg(test)]
+pub(crate) fn test_library() -> Arc<[Exercise]> {
+    static ALL: std::sync::OnceLock<Arc<[Exercise]>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        crate::exercises::Library::load()
+            .unwrap()
+            .exercises()
+            .into()
+    })
+    .clone()
 }
 
 pub fn routes(db: CoachDb, library: Arc<[Exercise]>) -> Router {
@@ -363,7 +375,10 @@ fn sets_phrase(sets: usize) -> String {
 
 /// A workout on each day it was planned for. A plan without preferred days adds nothing, since
 /// its sessions aren't tied to a day.
-pub struct PlannedSessions(pub CoachDb);
+///
+/// The minutes are those the workout should take, as on Train, not the time set aside for it. Only
+/// the next one is worked out yet, so the days after it say none.
+pub(crate) struct PlannedSessions(pub(crate) Arc<PlanState>);
 
 impl ScheduleSource for PlannedSessions {
     type Error = StorageError;
@@ -375,18 +390,25 @@ impl ScheduleSource for PlannedSessions {
     async fn read(&self, day: &ScheduleDay) -> Result<Vec<ScheduleItem>, Self::Error> {
         let today = clock::now().to_zoned_datetime(day.zone.clone()).date();
         let date = day.date;
-        let (doc, became) = self
-            .0
-            .read(move |tx, s| Ok((read_plan(tx, s)?, planned::became(tx, s, date, today)?)))
-            .await?;
-        let minutes = doc
-            .plan
-            .session_minutes
-            .unwrap_or(training::DEFAULT_SESSION_MINUTES);
-        let planned = match doc.plan.default_location() {
-            Some(place) => format!("Workout · {} · {minutes} min", place.name),
-            None => format!("Workout · {minutes} min"),
-        };
+        let state = self.0.clone();
+        let read = self.0.db.read(move |tx, s| {
+            let became = planned::became(tx, s, date, today)?;
+            let ahead = became.iter().any(|(_, one)| matches!(one, Became::Ahead));
+            let next = if ahead && planned::next(tx, s, today)? == Some(date) {
+                glance::next_workout(tx, s, &state)?
+            } else {
+                None
+            };
+            Ok((read_plan(tx, s)?, became, next))
+        });
+        let (doc, became, next) = read.await?;
+        let place = doc.plan.default_location().map(|place| place.name.clone());
+        let minutes = next.map(|next| format!("{} min", next.estimated_minutes));
+        let planned: Vec<String> = [Some("Workout".to_owned()), place, minutes]
+            .into_iter()
+            .flatten()
+            .collect();
+        let planned = planned.join(" · ");
         let progress = |word: &str, sets: usize| match sets {
             0 => word.to_owned(),
             sets => format!("{word} · {}", sets_phrase(sets)),
@@ -442,6 +464,7 @@ impl ScheduleSource for PlannedSessions {
 mod tests {
     use std::net::{Ipv4Addr, SocketAddr};
 
+    use coach_core::training;
     use serde_json::Value;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},

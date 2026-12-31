@@ -6,6 +6,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     routing::{get, put},
 };
+use coach_core::exercises::Exercise;
 use coach_core::ideas::Idea;
 use coach_core::schedule::{
     Agenda, AgendaBlock, AppAction, ScheduleDay, ScheduleItem, ScheduleSource, ScheduleTime,
@@ -20,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::awake::Awake;
 use crate::career::{self, Step, StepBlock};
 use crate::clock;
+use crate::plan::PlanState;
 use crate::storage::{
     CoachDb, DbResult, InsertScheduleBlockDone, Schema, SelectCareerLog, SelectScheduleBlockDone,
     StorageError, Tx, vanished,
@@ -45,14 +47,16 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 
 pub struct ScheduleSources {
     sources: Vec<Source>,
     db: Option<CoachDb>,
+    plan: Arc<PlanState>,
     answer_within: Duration,
 }
 
 impl ScheduleSources {
-    pub fn with_db(db: CoachDb) -> Self {
+    fn new(db: CoachDb, plan: Arc<PlanState>) -> Self {
         Self {
             sources: Vec::new(),
             db: Some(db),
+            plan,
             answer_within: ANSWER_WITHIN,
         }
     }
@@ -85,9 +89,14 @@ pub fn routes(sources: Arc<ScheduleSources>) -> Router {
 
 /// Everything on the schedule: the plan's workout days, dinners, bills when a budget is
 /// connected, and each career lead's next step.
-pub fn sources(db: CoachDb, money: crate::money::Money) -> ScheduleSources {
-    let mut sources = ScheduleSources::with_db(db.clone());
-    sources.add(crate::plan::PlannedSessions(db.clone()));
+pub fn sources(
+    db: CoachDb,
+    money: crate::money::Money,
+    library: Arc<[Exercise]>,
+) -> ScheduleSources {
+    let plan = crate::plan::state(db.clone(), library);
+    let mut sources = ScheduleSources::new(db.clone(), plan.clone());
+    sources.add(crate::plan::PlannedSessions(plan));
     sources.add(crate::dinners::tonight::Tonight(db.clone()));
     sources.add(crate::money::bills::Bills::new(money));
     sources.add(crate::career::NextSteps(db));
@@ -606,7 +615,11 @@ mod tests {
     async fn an_unavailable_device_does_not_remove_the_workspaces_schedule() {
         let (db, path) = crate::foods::tests::temp_db("schedule-device");
         out_for_dinner(&db, "2026-12-02").await;
-        let mut sources = sources(db.clone(), crate::money::Money::offline(db.clone()));
+        let mut sources = sources(
+            db.clone(),
+            crate::money::Money::offline(db.clone()),
+            crate::plan::test_library(),
+        );
         sources.add(CalendarSource(WriteOnlyCalendar));
         let (_, Json(TodaysAgenda { agenda, .. })) = super::agenda(
             State(Arc::new(sources)),
@@ -659,7 +672,10 @@ mod tests {
     #[tokio::test]
     async fn a_source_that_takes_too_long_is_named_and_the_others_still_show() {
         let (db, path) = crate::foods::tests::temp_db("schedule-slow");
-        let mut sources = ScheduleSources::with_db(db.clone());
+        let mut sources = ScheduleSources::new(
+            db.clone(),
+            crate::plan::state(db.clone(), crate::plan::test_library()),
+        );
         sources.answer_within = Duration::from_millis(20);
         sources.add(Answers("slow", false));
         sources.add(Answers("quick", true));
@@ -700,6 +716,7 @@ mod tests {
             State(Arc::new(sources(
                 db.clone(),
                 crate::money::Money::offline(db.clone()),
+                crate::plan::test_library(),
             )))
         };
 
@@ -778,6 +795,7 @@ mod tests {
         let state = Arc::new(sources(
             db.clone(),
             crate::money::Money::offline(db.clone()),
+            crate::plan::test_library(),
         ));
         let steps = async || -> Vec<(String, String, bool)> {
             let query = AgendaQuery { day: None };
@@ -823,14 +841,15 @@ mod tests {
             State(Arc::new(sources(
                 db.clone(),
                 crate::money::Money::offline(db.clone()),
+                crate::plan::test_library(),
             )))
         };
-        let fitness_on = |week: &Week| -> Vec<(String, String)> {
+        let fitness_on = |week: &Week| -> Vec<String> {
             week.days
                 .iter()
                 .flat_map(|day| &day.blocks)
                 .filter(|block| block.area == "fitness")
-                .map(|block| (block.id.clone(), block.title.clone()))
+                .map(|block| block.id.clone())
                 .collect()
         };
         let query = || {
@@ -857,13 +876,9 @@ mod tests {
         .await
         .unwrap();
         let (_, Json(week)) = super::week(state(), query()).await.unwrap();
-        let title = "Workout · Home · 30 min".to_owned();
         assert_eq!(
             fitness_on(&week),
-            [
-                ("fitness:2026-11-30:workout".to_owned(), title.clone()),
-                ("fitness:2026-12-03:workout".to_owned(), title)
-            ]
+            ["fitness:2026-11-30:workout", "fitness:2026-12-03:workout"]
         );
         let monday = &week.days[0].blocks;
         let workout = monday.iter().find(|block| block.area == "fitness").unwrap();
@@ -905,6 +920,7 @@ mod tests {
         let state = Arc::new(sources(
             db.clone(),
             crate::money::Money::offline(db.clone()),
+            crate::plan::test_library(),
         ));
         let (
             _,

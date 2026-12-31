@@ -40,6 +40,36 @@ async fn plan(trip: &Trip, days: &[&str]) {
     trip.send(HOME, "PUT", "/v1/fitness/plan", plan).await;
 }
 
+/// The minutes Train says the next workout takes.
+async fn expected(trip: &Trip) -> u64 {
+    let next = trip.get(HOME, "/v1/fitness/plan/today").await;
+    let minutes = next["estimatedMinutes"].as_u64().unwrap();
+    assert!(minutes < next["minutes"].as_u64().unwrap(), "{minutes}");
+    minutes
+}
+
+/// The time set aside is a limit. Today, Train and the widget all say what the workout takes.
+#[test]
+fn a_planned_workout_says_how_long_it_takes_and_not_the_time_set_aside() {
+    on_a_trip(async |trip| {
+        plan(&trip, &["mon", "wed"]).await;
+        let minutes = expected(&trip).await;
+        let week = trip.get(HOME, "/v1/schedule/week?start=2027-03-01").await;
+        let days = week["days"].as_array().unwrap().iter();
+        let titles: Vec<&str> = days
+            .flat_map(|day| day["blocks"].as_array().unwrap())
+            .filter(|block| block["area"] == "fitness")
+            .map(|block| block["title"].as_str().unwrap())
+            .collect();
+        let next = format!("Workout · Home · {minutes} min");
+        assert_eq!(titles, [next.as_str(), "Workout · Home"]);
+        let day = today(&trip).await;
+        assert_eq!(day["blocks"][0]["title"], next);
+        let glance = trip.get(HOME, "/v1/glance").await;
+        assert_eq!(glance["workout"]["minutes"], minutes, "{glance}");
+    });
+}
+
 #[test]
 fn a_day_with_nothing_planned_says_what_makes_sense() {
     on_a_trip(async |trip| {
@@ -53,7 +83,8 @@ fn a_day_with_nothing_planned_says_what_makes_sense() {
         trip.send(HOME, "PUT", "/v1/goals", goals).await;
         let day = today(&trip).await;
         assert_eq!(ids(&day), ["nextWorkout", "dinner", "weight"]);
-        assert_eq!(day["ideas"][0]["why"], "30 min at Home.");
+        let minutes = expected(&trip).await;
+        assert_eq!(day["ideas"][0]["why"], format!("{minutes} min at Home."));
         assert_eq!(day["ideas"][2]["action"]["href"], "/train/body#weigh");
         assert_eq!((&day["blocks"], &day["ahead"]), (&json!([]), &Value::Null));
 

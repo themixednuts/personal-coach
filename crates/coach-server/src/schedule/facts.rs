@@ -9,8 +9,9 @@ use drizzle::core::{
 
 use super::{Evening, ScheduleSources};
 use crate::clock;
+use crate::dinners;
+use crate::plan::{self, PlanState};
 use crate::storage::{DbResult, Schema, SelectBodyWeight, SelectPersonalGoal, SelectRecipe, Tx};
-use crate::{dinners, plan};
 
 /// None when what is stored can't be read: then there is nothing to go by.
 pub(super) async fn ideas(
@@ -28,8 +29,9 @@ pub(super) async fn ideas(
         .any(|block| block.source == "fitness" && !block.done && block.state != BlockState::Past);
     let open = today.remaining + of_evening;
     let still_up = evening.is_some();
+    let plan = sources.plan.clone();
     let read = db.read(move |tx, s| {
-        let mut facts = read(tx, s)?;
+        let mut facts = read(tx, s, &plan)?;
         facts.open = open;
         facts.evening = still_up;
         if under_way {
@@ -46,32 +48,33 @@ pub(super) async fn ideas(
     }
 }
 
-fn read(tx: &Tx<'_>, s: Schema) -> DbResult<Facts> {
+fn read(tx: &Tx<'_>, s: Schema, state: &PlanState) -> DbResult<Facts> {
     Ok(Facts {
         unfinished: plan::active_session(tx, s)?.map(|session| Unfinished {
             id: session.id,
             title: session.title,
         }),
-        training: training(tx, s)?,
+        training: training(tx, s, state)?,
         dinner: dinner(tx, s)?,
         weight: weight(tx, s)?,
         ..Facts::default()
     })
 }
 
-fn training(tx: &Tx<'_>, s: Schema) -> DbResult<Training> {
+fn training(tx: &Tx<'_>, s: Schema, state: &PlanState) -> DbResult<Training> {
     let plan = plan::read_plan(tx, s)?.plan;
     Ok(if plan.locations.is_empty() {
         Training::NotSetUp
-    } else if plan.preferred_days.is_empty() {
+    } else if !plan.preferred_days.is_empty() {
+        Training::OnItsDays
+    } else if let Some(next) = plan::next_workout(tx, s, state)? {
         Training::AnyDay {
-            minutes: (plan.session_minutes)
-                .unwrap_or(coach_core::training::DEFAULT_SESSION_MINUTES),
+            minutes: next.estimated_minutes,
             place: plan.default_location().map(|place| place.name.clone()),
             last: plan::last_workout(tx, s)?,
         }
     } else {
-        Training::OnItsDays
+        Training::NotSetUp
     })
 }
 

@@ -365,6 +365,7 @@ mod tests {
             Arc::new(crate::schedule::sources(
                 db.clone(),
                 crate::money::Money::offline(db.clone()),
+                crate::plan::test_library(),
             )),
         );
         let before = row_counts(&db).await;

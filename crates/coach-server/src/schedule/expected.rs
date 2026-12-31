@@ -318,8 +318,11 @@ mod tests {
         })
         .await
         .unwrap();
-        let sources =
-            crate::schedule::sources(db.clone(), crate::money::Money::offline(db.clone()));
+        let sources = crate::schedule::sources(
+            db.clone(),
+            crate::money::Money::offline(db.clone()),
+            crate::plan::test_library(),
+        );
         let now: Timestamp = "2026-12-10T13:00:00Z".parse().unwrap();
         let page = load(&sources, Some(now)).await.unwrap();
         assert_eq!(

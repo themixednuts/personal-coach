@@ -150,7 +150,11 @@ async fn router(
     let plan_library: Arc<[_]> = exercise_library.exercises().into();
     let coach_exercises = coach::exercise_refs(exercise_library.exercises());
     let access = auth::Access::new(db.clone(), internal_token.as_deref());
-    let schedule = Arc::new(schedule::sources(db.clone(), money.clone()));
+    let schedule = Arc::new(schedule::sources(
+        db.clone(),
+        money.clone(),
+        plan_library.clone(),
+    ));
     let parser = coach::Coach::new(db.clone(), coach_exercises, schedule.clone());
     places::remember_home(&db)?;
     plan::remember_days(&db)?;

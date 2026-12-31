@@ -1084,7 +1084,11 @@ fn a_small_screen_names_a_bill_and_never_its_amount() {
 
 async fn a_small_screen_names_a_bill_and_never_its_amount_body() {
     let world = World::new("money-glance", Duration::ZERO).await;
-    let sources = crate::schedule::sources(world.db.clone(), world.money.clone());
+    let sources = crate::schedule::sources(
+        world.db.clone(),
+        world.money.clone(),
+        crate::plan::test_library(),
+    );
     let ahead = async || json!(crate::glance::still_ahead(&sources).await);
     assert_eq!(ahead().await, json!([]), "no budget");
 

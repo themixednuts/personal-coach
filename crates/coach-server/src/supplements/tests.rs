@@ -277,7 +277,11 @@ async fn what_the_owner_takes_is_understood_when_said() {
     let mut kitchen = kitchen("supplement-said").await;
     let db = kitchen.db.clone();
     let money = crate::money::Money::offline(db.clone());
-    let schedule = std::sync::Arc::new(crate::schedule::sources(db.clone(), money));
+    let schedule = std::sync::Arc::new(crate::schedule::sources(
+        db.clone(),
+        money,
+        crate::plan::test_library(),
+    ));
     let coach = crate::coach::Coach::new(db, Vec::new(), schedule);
     kitchen.app = std::mem::take(&mut kitchen.app).nest("/v1/coach", crate::coach::routes(coach));
     let shake = add(&kitchen, "shake-0001", shake(None)).await;

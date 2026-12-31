@@ -172,6 +172,7 @@ fn coach(db: &CoachDb) -> Coach {
         std::sync::Arc::new(crate::schedule::sources(
             db.clone(),
             crate::money::Money::offline(db.clone()),
+            crate::plan::test_library(),
         )),
     )
 }
