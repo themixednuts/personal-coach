@@ -5,6 +5,7 @@
 	import MuscleMap from '#lib/fitness/MuscleMap.svelte';
 	import { fromLb } from '#lib/fitness/units.js';
 	import { workoutWhen } from '#lib/fitness/when.js';
+	import TakeRow from '#lib/supplements/TakeRow.svelte';
 	import type { Session } from '#lib/server/plan.js';
 	import { timer } from './live.js';
 	import type { Workout } from './workout.svelte.js';
@@ -47,6 +48,11 @@
 			<div><dt class="pc-stat__label">{label}</dt><dd class="pc-stat__value">{value}{#if unit}<small>{unit}</small>{/if}</dd></div>
 		{/each}
 	</dl>
+	{#if w.data.shakes.length}
+		<ul class="pc-card is-flush pc-list shakes" aria-label="Your shakes">
+			{#each w.data.shakes as item (item.id)}<TakeRow {item} from={w.url} />{/each}
+		</ul>
+	{/if}
 	{#if message}<p class="pc-error" role="alert">{message}</p>{/if}
 	<h2 class="pc-sr">Sets</h2>
 	<div class="logged">
@@ -92,6 +98,7 @@
 	.stats dd {
 		margin: 0;
 	}
+	.shakes,
 	.pc-error,
 	.logged {
 		margin-top: var(--space-3);

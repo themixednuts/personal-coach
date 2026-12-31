@@ -34,7 +34,11 @@ import {
 	type SessionEdit,
 	type SetFields
 } from '#lib/server/plan.js';
+import { readSupplements, takeable } from '#lib/server/supplements.js';
 import type { Actions, PageServerLoad, RequestEvent } from './$types.js';
+
+/** For this long after a workout, a shake is offered with it. */
+const afterwards = 3 * 60 * 60 * 1000;
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const exerciseIdPattern = /^[a-z0-9_-]{1,120}$/i;
@@ -168,6 +172,9 @@ export const load: PageServerLoad = async (event) => {
 		};
 	});
 
+	const justNow = !!session.finishedAt && Date.now() - Date.parse(session.finishedAt) < afterwards;
+	const taking = justNow ? await runLoad(event, whenAvailable(readSupplements)) : null;
+
 	/** The logged set to correct without JavaScript (`?set=`), or `new` for one more. */
 	const asked = url.searchParams.get('set');
 	const correcting = session.logged
@@ -184,6 +191,7 @@ export const load: PageServerLoad = async (event) => {
 		selected,
 		extra,
 		correcting: correcting ?? null,
+		shakes: taking ? takeable(taking).items.filter((item) => item.kind === 'shake') : [],
 		/** For a set added on the finished workout, so sending the form twice adds one. */
 		requestId: crypto.randomUUID()
 	};

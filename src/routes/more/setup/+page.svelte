@@ -77,6 +77,7 @@
 	const food = $derived([
 		row('avoidFoods', 'Leave out', '/goals/foods', goal.avoidFoods.map(foodName).join(', '), 'Nothing'),
 		row('cuisines', 'Favorite cuisines', '/goals/foods', cuisines.filter((c) => goal.cuisinePreferences.includes(c.id)).map((c) => c.label).join(', ')),
+		row('supplements', 'Shakes & supplements', '/food/supplements', data.supplements.join(', ')),
 		// Without numbers for eating, there is nothing to ask about them.
 		...(goal.foodNumbersOff
 			? [{ title: 'Daily targets', href: '/goals/targets', value: 'Off', state: 'answered' as const }]

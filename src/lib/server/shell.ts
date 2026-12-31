@@ -149,10 +149,14 @@ function readGlance(input: {
 					label: 'Weight',
 					value: tenth(latest.weightLb),
 					unit: 'lb',
-					note:
+					note: [
 						weights?.trend.avg7dLb != null
 							? `7-day avg ${tenth(weights.trend.avg7dLb)}`
 							: 'One reading so far',
+						weights?.water && 'some may be water'
+					]
+						.filter(Boolean)
+						.join(' · '),
 					href: '/train/body',
 					known: true
 				}

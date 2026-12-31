@@ -3,6 +3,7 @@
 	import { ChevronLeft, ChevronRight } from '@lucide/svelte';
 	import { dayLabel, clockTime, weekdayName } from '#lib/dates.js';
 	import DayLine, { actionHref, dueText, splitTitle } from '#lib/schedule/DayLine.svelte';
+	import Due from '#lib/supplements/Due.svelte';
 	import AskCard from '#lib/ui/AskCard.svelte';
 	import { areaMeta } from '#lib/workspaces.js';
 	import type { PageProps } from './$types.js';
@@ -88,6 +89,7 @@
 	<div class="day">
 		{#if data.ask}<AskCard {...data.ask} />{/if}
 		{@render hero()}
+		{#if data.due.length}<Due items={data.due} />{/if}
 
 		{#if agenda && agenda.evening && stillOpen.length}
 			<section aria-labelledby="open-h">

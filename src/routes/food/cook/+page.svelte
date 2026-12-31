@@ -169,6 +169,13 @@
 			answer={{ label: 'Choose foods', href: '/goals/foods' }}
 			dismiss={{ label: 'I eat everything', action: '/goals/foods?/nothing' }}
 		/>
+	{:else if data.askSupplements}
+		<AskCard
+			title="Do you take shakes or supplements?"
+			body="A shake's protein then counts, so dinners bring what is left. Logging one is a tap."
+			answer={{ label: 'Add them', href: '/food/supplements' }}
+			dismiss={{ label: "I don't", action: '/food/supplements?/none' }}
+		/>
 	{/if}
 
 	{#if deleted}

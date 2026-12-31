@@ -46,6 +46,8 @@ export const load: PageServerLoad = async (event) => {
 			{ concurrency: 'unbounded' }
 		)
 	);
+	const open = (topic: string) =>
+		setup?.questions.some((q) => q.topic === topic && q.state === 'open') ?? false;
 	return {
 		today: today(),
 		requestId: crypto.randomUUID(),
@@ -54,7 +56,9 @@ export const load: PageServerLoad = async (event) => {
 		suggestions,
 		source,
 		/** Nobody has asked yet what to leave out. */
-		askFoods: setup?.questions.some((q) => q.topic === 'avoidFoods' && q.state === 'open') ?? false,
+		askFoods: open('avoidFoods'),
+		/** One question at a time: this one once the other has its answer. */
+		askSupplements: !open('avoidFoods') && open('supplements'),
 		filters: { meal, cookNow, quick, offset, uses },
 		/** What the pantry calls it. */
 		usesName: uses && (pantry?.find((item) => item.foodKey === uses)?.name ?? uses)
