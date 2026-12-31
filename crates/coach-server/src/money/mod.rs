@@ -12,6 +12,7 @@
 //! (`notConnected`, `budgetNotChosen`, `reauthRequired`, `scopeInsufficient`, `maintenance`,
 //! `unreachable`). No figure is ever invented, zeroed or served stale as current.
 
+pub mod bills;
 mod chain;
 mod client;
 mod groceries;

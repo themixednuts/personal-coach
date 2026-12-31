@@ -369,7 +369,6 @@ const samples: Record<
 		method: 'POST',
 		path: /^\/v1\/career\/northwind\/restore$/
 	},
-	clear_sample_leads: { input: {}, method: 'POST', path: /^\/v1\/career\/sample\/clear$/ },
 	discard_money_change: {
 		input: { id: 'c1' },
 		method: 'DELETE',
@@ -428,7 +427,6 @@ const agenda = {
 			reason: 'Muscle growth',
 			done: false,
 			kind: 'block',
-			sample: false,
 			start: 'All day',
 			minutes: null,
 			state: 'due',
@@ -441,7 +439,9 @@ const agenda = {
 	hasCurrent: false,
 	failedSources: [],
 	evening: null,
-	beforeBed: []
+	beforeBed: [],
+	ideas: [],
+	ahead: null
 };
 
 const lead = { id: 'northwind', version: 4 };
@@ -861,12 +861,7 @@ describe('actions match the API contracts', () => {
 });
 
 describe('the server applies the tier', () => {
-	for (const name of [
-		'complete_recipe_cook',
-		'undo_recipe_cook',
-		'clear_sample_leads',
-		'load_usda_source'
-	] as const)
+	for (const name of ['complete_recipe_cook', 'undo_recipe_cook', 'load_usda_source'] as const)
 		it.effect(`${name} without the owner confirming changes nothing`, () =>
 			Effect.gen(function* () {
 				const api = fakeCoachApi(answer);

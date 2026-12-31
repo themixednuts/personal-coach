@@ -875,7 +875,6 @@ pub(crate) async fn import(
         ingredients,
         steps,
         private: true,
-        sample: false,
         created_at_override: None,
     };
 
@@ -1064,7 +1063,6 @@ async fn create_variation(
             .with_area(nullable(base.area.as_deref()))
             .with_cuisine(nullable(base.cuisine.as_deref()))
             .with_private(true)
-            .with_sample(false)
             .with_created_at(&ts)
             .with_updated_at(&ts);
             tx.insert(s.recipe).values([row]).execute()?;
@@ -1734,7 +1732,6 @@ mod tests {
         assert_eq!(recipe["name"], "Weeknight Tomato Lentil Soup");
         assert_eq!(recipe["builtIn"], false);
         assert_eq!(recipe["private"], true);
-        assert_eq!(recipe["sample"], false);
         assert_eq!(recipe["version"], 1);
         assert_eq!(recipe["sourceUrl"], "https://cook.example/soup");
         assert_eq!(recipe["sourceName"], "Test Kitchen Notes");

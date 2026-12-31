@@ -164,6 +164,16 @@ pub(super) fn of_the_evening_before(
         .collect())
 }
 
+/// How many days ago the last workout was, when it was in this week or the one before.
+pub(crate) fn last_workout(tx: &Tx<'_>, s: Schema) -> DbResult<Option<i32>> {
+    let today = clock::today();
+    let days = Days::load(tx, s, today, today)?;
+    let last = (days.workouts().map(|one| one.on))
+        .filter(|day| *day <= today)
+        .max();
+    Ok(last.map(|day| (today - day).get_days()))
+}
+
 impl Days {
     /// What became of the workout planned for `day`. `None` when none was planned, and when there
     /// is nothing left to say about it: it moved, or didn't happen.

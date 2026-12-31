@@ -10,6 +10,8 @@
 //! - `GET /refused`, `PUT /refused/{dishId}`, `DELETE /refused/{dishId}` → dishes never to
 //!   suggest again.
 
+pub mod tonight;
+
 use std::collections::{HashMap, HashSet};
 
 use axum::{
@@ -289,10 +291,9 @@ fn kept(tx: &Tx<'_>, s: Schema) -> DbResult<Vec<Kept>> {
         .collect())
 }
 
-/// The recipe cooked last on a day.
-fn cooked_on(tx: &Tx<'_>, s: Schema, day: Date) -> DbResult<Option<String>> {
-    let cooks: Vec<SelectCook> = tx
-        .select(())
+/// What was cooked on a day, in order.
+pub(crate) fn cooks(tx: &Tx<'_>, s: Schema, day: Date) -> DbResult<Vec<SelectCook>> {
+    tx.select(())
         .from(s.cook)
         .r#where((
             is_not_null(s.cook.finished_at),
@@ -300,8 +301,13 @@ fn cooked_on(tx: &Tx<'_>, s: Schema, day: Date) -> DbResult<Option<String>> {
             eq(s.cook.day, day.to_string()),
         ))
         .order_by(asc(s.cook.finished_at))
-        .all()?;
-    Ok(cooks.into_iter().next_back().map(|cook| cook.recipe_id))
+        .all()
+}
+
+/// The recipe cooked last on a day.
+fn cooked_on(tx: &Tx<'_>, s: Schema, day: Date) -> DbResult<Option<String>> {
+    let last = cooks(tx, s, day)?.into_iter().next_back();
+    Ok(last.map(|cook| cook.recipe_id))
 }
 
 fn chosen(row: &SelectDinner) -> Option<Dinner> {

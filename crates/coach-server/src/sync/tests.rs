@@ -167,19 +167,12 @@ fn gym_plan() -> Value {
 fn every_mirrored_domain_is_in_the_feed() {
     on_big_stack(|| async {
         let world = world("domains").await;
-        // From the start: the catalog recipes and sample leads the server begins with.
+        // From the start: the catalog recipes the server begins with.
         let (first, mut since) = world.pull("0", 200).await;
-        let count = |entity: EntityType| {
-            first
-                .iter()
-                .filter(|change| change.entity_type == entity.as_str())
-                .count()
-        };
-        assert!(count(EntityType::Recipe) > 0 && count(EntityType::CareerLead) > 0);
-        assert_eq!(
-            count(EntityType::Recipe) + count(EntityType::CareerLead),
-            first.len()
-        );
+        assert!(!first.is_empty());
+        for change in &first {
+            assert_eq!(change.entity_type, EntityType::Recipe.as_str());
+        }
         let since = &mut since;
 
         // Fitness.
@@ -673,8 +666,8 @@ fn a_cursor_the_feed_cannot_continue_from_is_refused() {
         assert_eq!(world.pull(&fresh, 100).await.0.len(), 1);
         // Reading from the start works page by page, though early pages are older than the
         // dropped delete.
-        let (all, _) = world.pull("0", 5).await;
-        assert!(all.len() > 5);
+        let (all, _) = world.pull("0", 2).await;
+        assert!(all.len() > 2);
         assert!(all.iter().all(|change| change.entity_id != id));
     });
 }

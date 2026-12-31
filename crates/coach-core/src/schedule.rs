@@ -51,7 +51,6 @@ pub struct ScheduleItem {
     pub reason: Option<String>,
     pub time: ScheduleTime,
     pub kind: ItemKind,
-    pub sample: bool,
     pub done: bool,
     pub action: Option<AppAction>,
 }
@@ -72,6 +71,10 @@ pub enum ScheduleTime {
     DueOn {
         date: Date,
     },
+    /// Some time in the evening of a day, like a dinner: nobody said when.
+    Evening {
+        date: Date,
+    },
     /// Done, by the clock of the place it was done. It stays on that day wherever the owner is
     /// now, so it may be outside the day as this time zone has it.
     Did {
@@ -84,12 +87,17 @@ pub enum ScheduleTime {
     },
 }
 
+/// What stands in place of the time of something for the evening.
+pub const EVENING: &str = "Evening";
+
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ItemKind {
     Block,
     CalendarEvent,
     Reminder,
+    /// From the budget, and entered there: it isn't checked off here.
+    Bill,
 }
 
 #[derive(Clone, Serialize)]
@@ -114,6 +122,10 @@ impl AppAction {
             href,
         })
     }
+
+    pub fn href(&self) -> &str {
+        &self.href
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -137,7 +149,6 @@ pub struct AgendaBlock {
     pub title: String,
     pub reason: Option<String>,
     pub kind: ItemKind,
-    pub sample: bool,
     pub done: bool,
     pub start: String,
     pub minutes: Option<i64>,
@@ -163,10 +174,19 @@ enum ProjectedTiming {
     DueAt { at: Timestamp },
     AllDay,
     DueOn { date: Date },
+    Evening,
+}
+
+/// Where a row goes: what has no time leads the day, and the evening ends it.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Place {
+    AllDay,
+    Timed,
+    Evening,
 }
 
 struct ProjectedRow {
-    timed: bool,
+    place: Place,
     start: Timestamp,
     timing: ProjectedTiming,
     block: AgendaBlock,
@@ -182,7 +202,7 @@ pub fn project(
     let mut rows = items
         .into_iter()
         .filter_map(|(source, item)| {
-            let (start, timed, minutes, state, timing) = match item.time {
+            let (start, place, minutes, state, timing) = match item.time {
                 ScheduleTime::Timed { start, end }
                     if start < end && start < day.end && end > day.start =>
                 {
@@ -195,7 +215,7 @@ pub fn project(
                     };
                     (
                         start,
-                        true,
+                        Place::Timed,
                         Some(end.duration_since(start).as_secs() / 60),
                         state,
                         ProjectedTiming::Timed { start, end },
@@ -203,7 +223,7 @@ pub fn project(
                 }
                 ScheduleTime::Due { at } if day.start <= at && at < day.end => (
                     at,
-                    true,
+                    Place::Timed,
                     None,
                     if now >= at {
                         BlockState::Due
@@ -217,7 +237,7 @@ pub fn project(
                     end_exclusive,
                 } if start <= day.date && day.date < end_exclusive => (
                     day.start,
-                    false,
+                    Place::AllDay,
                     None,
                     if now >= day.end {
                         BlockState::Past
@@ -228,7 +248,7 @@ pub fn project(
                 ),
                 ScheduleTime::DueOn { date } if date == day.date => (
                     day.start,
-                    false,
+                    Place::AllDay,
                     None,
                     if item.done {
                         BlockState::Past
@@ -243,7 +263,7 @@ pub fn project(
                     let shown = at.to_zoned_datetime(day.zone.clone()).ok()?.timestamp();
                     (
                         shown,
-                        true,
+                        Place::Timed,
                         minutes,
                         BlockState::Past,
                         ProjectedTiming::DueAt { at: shown },
@@ -251,7 +271,7 @@ pub fn project(
                 }
                 ScheduleTime::Unlogged { date } if date == day.date => (
                     day.start,
-                    false,
+                    Place::AllDay,
                     None,
                     if item.done {
                         BlockState::Past
@@ -260,14 +280,28 @@ pub fn project(
                     },
                     ProjectedTiming::DueOn { date },
                 ),
+                ScheduleTime::Evening { date } if date == day.date => (
+                    day.end,
+                    Place::Evening,
+                    None,
+                    if item.done {
+                        BlockState::Past
+                    } else if now >= day.end {
+                        BlockState::Due
+                    } else {
+                        BlockState::Later
+                    },
+                    ProjectedTiming::Evening,
+                ),
                 _ => return None,
             };
             let label = match item.time {
                 ScheduleTime::Did { at, .. } => at.strftime("%H:%M").to_string(),
-                _ if timed => local_clock(start, &day.zone),
+                _ if place == Place::Timed => local_clock(start, &day.zone),
                 // Something that is done didn't take all day.
                 _ if item.done => "Done".to_owned(),
                 ScheduleTime::Unlogged { .. } => "Not logged".to_owned(),
+                ScheduleTime::Evening { .. } => EVENING.to_owned(),
                 _ => "All day".to_owned(),
             };
             let block = AgendaBlock {
@@ -277,7 +311,6 @@ pub fn project(
                 title: item.title,
                 reason: item.reason,
                 kind: item.kind,
-                sample: item.sample,
                 done: item.done,
                 start: label,
                 minutes,
@@ -285,7 +318,7 @@ pub fn project(
                 action: item.action,
             };
             Some(ProjectedRow {
-                timed,
+                place,
                 start,
                 timing,
                 block,
@@ -294,7 +327,7 @@ pub fn project(
         .collect::<Vec<_>>();
     // Include overlapping events, put all-day items first, and never depend on provider completion order.
     rows.sort_by(|left, right| {
-        (left.timed, left.start, &left.block.id).cmp(&(right.timed, right.start, &right.block.id))
+        (left.place, left.start, &left.block.id).cmp(&(right.place, right.start, &right.block.id))
     });
     let mut seen = HashSet::new();
     rows.retain(|row| seen.insert(row.block.id.clone()));
@@ -306,7 +339,7 @@ pub fn project(
     // and `nextActionId` never disagree.
     if !has_current
         && let Some(row) = rows.iter_mut().find(|row| {
-            row.timed
+            row.place == Place::Timed
                 && !row.block.done
                 && row.block.action.is_some()
                 && row.block.state == BlockState::Later
@@ -318,7 +351,7 @@ pub fn project(
     // 1. In-progress timed block (now in [start, end))
     // 2. Upcoming timed block (start > now; timed or due-at-time)
     // 3. Overdue due-at-time block (at <= now, no end/duration)
-    // 4. All-day / due-on-date block
+    // 4. All-day / due-on-date block, then the evening
     // Ties within a tier follow the block order (earliest start, then id).
     let over = |block: &AgendaBlock| {
         block.done || matches!(block.state, BlockState::Past | BlockState::Unlogged)
@@ -330,15 +363,19 @@ pub fn project(
         .or_else(|| {
             rows.iter().find(|row| {
                 actionable(row)
-                    && row.timed
+                    && row.place == Place::Timed
                     && matches!(row.block.state, BlockState::Next | BlockState::Later)
             })
         })
         .or_else(|| {
-            rows.iter()
-                .find(|row| actionable(row) && row.timed && row.block.state == BlockState::Due)
+            rows.iter().find(|row| {
+                actionable(row) && row.place == Place::Timed && row.block.state == BlockState::Due
+            })
         })
-        .or_else(|| rows.iter().find(|row| actionable(row) && !row.timed));
+        .or_else(|| {
+            rows.iter()
+                .find(|row| actionable(row) && row.place != Place::Timed)
+        });
     let next_action_id = next.map(|row| row.block.id.clone());
     let next_action_when = next.map(|row| action_when(day, now, row.timing));
     let remaining = rows.iter().filter(|row| !over(&row.block)).count();
@@ -362,13 +399,13 @@ pub fn expected(agenda: &Agenda) -> Vec<&AgendaBlock> {
         BlockState::Now => Some(0),
         BlockState::Due => Some(1),
         BlockState::Past => Some(2),
-        BlockState::Later if block.start == "All day" => Some(3),
+        BlockState::Later if block.start == "All day" || block.start == EVENING => Some(3),
         _ => None,
     };
     let mut out: Vec<(u8, &AgendaBlock)> = agenda
         .blocks
         .iter()
-        .filter(|block| !block.done)
+        .filter(|block| !block.done && !matches!(block.kind, ItemKind::Bill))
         .filter_map(|block| rank(block).map(|r| (r, block)))
         .collect();
     // Within a rank, timed before all-day, then latest first ("HH:MM" sorts as text).
@@ -427,6 +464,7 @@ fn action_when(day: &ScheduleDay, now: Timestamp, timing: ProjectedTiming) -> St
             }
         }
         ProjectedTiming::AllDay => "All day".to_owned(),
+        ProjectedTiming::Evening => "This evening".to_owned(),
         ProjectedTiming::DueOn { date } => {
             if day.start <= now && now < day.end {
                 "Due today".to_owned()
@@ -494,7 +532,6 @@ mod tests {
             reason: None,
             time: local_block(&day, 9, 0, 30).unwrap(),
             kind: ItemKind::Block,
-            sample: false,
             done: false,
             action: AppAction::new("Open", "/learn"),
         };
@@ -536,7 +573,6 @@ mod tests {
             reason: Some("Finished · 6 sets".to_owned()),
             time: local_block(&day, 9, 0, 30).unwrap(),
             kind: ItemKind::Block,
-            sample: false,
             done: true,
             action: AppAction::new("Open", "/fitness"),
         };
@@ -547,7 +583,6 @@ mod tests {
             reason: Some("Staff Engineer · Interview".to_owned()),
             time: local_block(&day, 10, 30, 30).unwrap(),
             kind: ItemKind::Block,
-            sample: false,
             done: false,
             action: AppAction::new("Open", "/career"),
         };
@@ -595,7 +630,6 @@ mod tests {
             reason: Some("Staff Engineer · Applied".to_owned()),
             time: due_at(10, 30),
             kind: ItemKind::Block,
-            sample: false,
             done: false,
             action: AppAction::new("Open", "/career?lead=northwind"),
         };
@@ -611,7 +645,6 @@ mod tests {
             reason: None,
             time: local_block(&day, 21, 30, 10).unwrap(),
             kind: ItemKind::Block,
-            sample: true,
             done: false,
             action: None,
         };
@@ -653,7 +686,6 @@ mod tests {
             reason: None,
             time: local_block(&day, 21, 30, 10).unwrap(),
             kind: ItemKind::Block,
-            sample: false,
             done: false,
             action: AppAction::new("Open", "/finance"),
         };
@@ -703,7 +735,6 @@ mod tests {
             reason: None,
             time: local_block(&day, 20, 30, 30).unwrap(),
             kind: ItemKind::Block,
-            sample: false,
             done: false,
             action: AppAction::new("Open", "/fitness"),
         };
@@ -716,7 +747,6 @@ mod tests {
                 at: "2026-12-03T10:30:00Z".parse().unwrap(),
             },
             kind: ItemKind::Block,
-            sample: false,
             done: false,
             action: AppAction::new("Open", "/career"),
         };
@@ -727,7 +757,6 @@ mod tests {
             reason: None,
             time: local_block(&day, 21, 30, 15).unwrap(),
             kind: ItemKind::Block,
-            sample: false,
             done: false,
             action: AppAction::new("Open", "/cooking"),
         };
@@ -798,7 +827,6 @@ mod tests {
                 date: date(2026, 12, 3),
             },
             kind: ItemKind::Block,
-            sample: false,
             done: false,
             action: AppAction::new("Open", "/fitness"),
         };
@@ -812,7 +840,6 @@ mod tests {
                 end_exclusive: date(2026, 12, 4),
             },
             kind: ItemKind::CalendarEvent,
-            sample: false,
             done: false,
             action: AppAction::new("Open", "/schedule"),
         };
@@ -825,7 +852,6 @@ mod tests {
                 at: "2026-12-03T10:30:00Z".parse().unwrap(),
             },
             kind: ItemKind::Block,
-            sample: false,
             done: false,
             action: AppAction::new("Open", "/career"),
         };
@@ -886,7 +912,6 @@ mod tests {
             reason: None,
             time: local_block(&day, 20, 30, 30).unwrap(),
             kind: ItemKind::Block,
-            sample: false,
             done: true,
             action: AppAction::new("Open", "/fitness"),
         };
@@ -899,7 +924,6 @@ mod tests {
                 at: "2026-12-03T10:30:00Z".parse().unwrap(),
             },
             kind: ItemKind::Block,
-            sample: false,
             done: true,
             action: AppAction::new("Open", "/career"),
         };
@@ -920,7 +944,6 @@ mod tests {
                 date: date(2026, 12, 3),
             },
             kind: ItemKind::Block,
-            sample: false,
             done: true,
             action: AppAction::new("Open", "/fitness"),
         };
@@ -987,7 +1010,6 @@ mod tests {
             reason: None,
             time: ScheduleTime::Due { at: at(10, 30) },
             kind: ItemKind::Block,
-            sample: false,
             done: false,
             action: AppAction::new("Open", "/career?lead=northwind"),
         };
@@ -998,7 +1020,6 @@ mod tests {
             reason: None,
             time: local_block(&day, 21, 30, 10).unwrap(),
             kind: ItemKind::Block,
-            sample: true,
             done: false,
             action: None,
         };
@@ -1008,7 +1029,6 @@ mod tests {
             title: "Stretch".to_owned(),
             time: local_block(&day, 22, 0, 15).unwrap(),
             action: AppAction::new("Open", "/fitness"),
-            sample: false,
             ..groceries_info.clone()
         };
         let next_ids = |agenda: &Agenda| {
@@ -1079,7 +1099,6 @@ mod tests {
             reason: None,
             time,
             kind: ItemKind::Block,
-            sample: false,
             done,
             action: None,
         };
@@ -1166,5 +1185,79 @@ mod tests {
             assert!(AppAction::new("Open", invalid).is_none(), "{invalid}");
         }
         assert!(AppAction::new("Open", "/fitness?exercise=barbell-squat#exercises").is_some());
+    }
+
+    #[test]
+    fn the_evening_ends_the_day_and_has_no_invented_time() {
+        let day = ScheduleDay::new(date(2026, 12, 3), TimeZone::UTC).unwrap();
+        let item = |id: &str, time: ScheduleTime| ScheduleItem {
+            id: id.to_owned(),
+            workspace: "cooking".to_owned(),
+            title: id.to_owned(),
+            reason: None,
+            time,
+            kind: ItemKind::Block,
+            done: false,
+            action: AppAction::new("Open", "/food"),
+        };
+        let evening = ScheduleTime::Evening { date: day.date };
+        let items = || {
+            vec![
+                ("dinner", item("stew", evening)),
+                (
+                    "fitness",
+                    item("workout", ScheduleTime::DueOn { date: day.date }),
+                ),
+                (
+                    "career",
+                    item("call", local_block(&day, 21, 30, 10).unwrap()),
+                ),
+            ]
+        };
+        let agenda = project(
+            &day,
+            "2026-12-03T18:00:00Z".parse().unwrap(),
+            items(),
+            vec![],
+        );
+        let lines: Vec<_> = (agenda.blocks.iter())
+            .map(|block| (block.title.as_str(), block.start.as_str(), block.state))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                ("workout", "All day", BlockState::Due),
+                ("call", "21:30", BlockState::Next),
+                ("stew", "Evening", BlockState::Later),
+            ]
+        );
+        let titles = |blocks: Vec<&AgendaBlock>| -> Vec<String> {
+            blocks.iter().map(|block| block.title.clone()).collect()
+        };
+        assert_eq!(titles(expected(&agenda)), ["workout", "stew"]);
+
+        // Alone, it is what comes next. After midnight it is still open.
+        let alone = || vec![("dinner", item("stew", evening))];
+        let agenda = project(
+            &day,
+            "2026-12-03T18:00:00Z".parse().unwrap(),
+            alone(),
+            vec![],
+        );
+        assert_eq!(agenda.next_action_when.as_deref(), Some("This evening"));
+        let late = project(
+            &day,
+            "2026-12-04T00:30:00Z".parse().unwrap(),
+            alone(),
+            vec![],
+        );
+        assert_eq!(still_open(&day, late)[0].start, "Thursday");
+
+        // A bill is entered in the budget, so nothing here offers to tick it off.
+        let mut bill = item("rent", ScheduleTime::DueOn { date: day.date });
+        bill.kind = ItemKind::Bill;
+        let agenda = project(&day, day.start, vec![("bills", bill)], vec![]);
+        assert_eq!(agenda.remaining, 1);
+        assert!(expected(&agenda).is_empty());
     }
 }

@@ -9,7 +9,8 @@
 	import type { PageProps } from './$types.js';
 
 	/**
-	 * Today: Up next, At a glance and the Schedule. Phones show one picked item in place
+	 * Today: what comes next, At a glance and the Schedule. With little planned, the server says what
+	 * else makes sense from what is stored (`ideas`). Phones show one picked item in place
 	 * of the day (`?item=`); wide screens keep the day on the left and the item on the right.
 	 * Everything comes from `/v1/schedule/day` and the shell's reads.
 	 */
@@ -28,17 +29,29 @@
 		open.find((b) => b.state === 'now') ??
 			open.find((b) => b.id === agenda?.nextActionId) ??
 			open.find((b) => b.state === 'next' || b.state === 'due' || b.state === 'later') ??
+			stillOpen[0] ??
 			null
 	);
 	// Wide screens open on Up next when nothing is picked.
 	const item = $derived([...(agenda?.blocks ?? []), ...stillOpen].find((b) => b.id === picked) ?? upNext);
 	const meta = $derived(item ? areaMeta(item.area) : null);
 	const text = $derived(item ? splitTitle(item.title, item.area) : null);
-	const ofEvening = $derived(!!item && stillOpen.some((b) => b.id === item.id));
-	const when = $derived(!item || !agenda ? '' : ofEvening ? weekdayName(agenda.evening!.day) : dueText(item, agenda));
-	const kindText = { block: 'Planned block', calendarEvent: 'Calendar event (read-only)', reminder: 'Reminder (read-only)' } as const;
-	const sourceText = (source: string) =>
-		source.endsWith('-preview') ? 'Preview from the schedule' : `${areaMeta(source).label} schedule`;
+	const fromEvening = (id: string | undefined) => stillOpen.some((b) => b.id === id);
+	const ofEvening = $derived(fromEvening(item?.id));
+	const whenOf = (block: NonNullable<typeof agenda>['blocks'][number] | null) =>
+		!block || !agenda ? '' : fromEvening(block.id) ? weekdayName(agenda.evening!.day) : dueText(block, agenda);
+	const when = $derived(whenOf(item));
+	const ideas = $derived(agenda?.ideas ?? []);
+	/** Under what comes next: the first idea takes that place itself when nothing is planned. */
+	const others = $derived(upNext ? ideas : ideas.slice(1));
+	const scheduled = $derived(
+		!!agenda && !!(agenda.blocks.length || agenda.beforeBed.length || agenda.failedSources.length || data.overdueSteps)
+	);
+	const later = $derived(agenda?.ahead?.blocks[0] ?? null);
+	/** An open workout that comes next is right above. */
+	const glance = $derived(
+		data.glance.filter((card) => card.id !== 'workout' || !(upNext?.source === 'fitness' || (!upNext && ideas[0]?.id === 'workout')))
+	);
 
 	/** "17:30 · in 42 min"; "Overdue since 10:30" already says the time. */
 	const timed = (start: string, when: string) =>
@@ -58,10 +71,10 @@
 	{#if upNext}
 		{@const m = areaMeta(upNext.area)}
 		{@const t = splitTitle(upNext.title, upNext.area)}
-		{@const w = agenda ? dueText(upNext, agenda) : ''}
+		{@const w = whenOf(upNext)}
 		<section class="pc-hero" aria-labelledby="up-h">
 			<div class="pc-card__head">
-				<p class="pc-caption">Up next · {m.label}</p>
+				<p class="pc-caption">{fromEvening(upNext.id) ? 'Still open' : 'Up next'} · {m.label}</p>
 				{#if /^\d/.test(upNext.start) || w}
 					<span class="pc-pill pc-pill--soon">{timed(upNext.start, w)}</span>
 				{/if}
@@ -76,20 +89,52 @@
 				{#if m.href}<a class="pc-btn pc-btn--sm pc-btn--ghost" href={m.href}>Open {m.label}</a>{/if}
 			</div>
 		</section>
+	{:else if ideas.length}
+		{@const idea = ideas[0]}
+		<section class="pc-hero" aria-labelledby="up-h">
+			<p class="pc-caption">Next · {areaMeta(idea.area).label}</p>
+			<h2 class="pc-hero__title" id="up-h">{idea.title}</h2>
+			<p class="pc-hero__sub">{idea.why}</p>
+			{#if idea.action}
+				<div class="pc-actions"><a class="pc-btn pc-btn--sm" href={idea.action.href}>{idea.action.label}</a></div>
+			{/if}
+		</section>
 	{:else if agenda}
 		<section class="pc-hero" aria-labelledby="up-h">
-			<p class="pc-caption">Up next</p>
-			<h2 class="pc-hero__title" id="up-h">Nothing else on today</h2>
-			<p class="pc-hero__sub">Capture anything that comes up with +.</p>
+			<p class="pc-caption">{agenda.evening ? 'Tonight' : 'Today'}</p>
+			<h2 class="pc-hero__title" id="up-h">{agenda.evening ? 'Nothing left for tonight' : 'Nothing left for today'}</h2>
+			{#if later && agenda.ahead}
+				<p class="pc-hero__sub">Next is {splitTitle(later.title, later.area).title}, {weekdayName(agenda.ahead.day)}.</p>
+				<div class="pc-actions"><a class="pc-btn pc-btn--sm" href="/week">See the week</a></div>
+			{/if}
 		</section>
 	{/if}
 {/snippet}
 
-<div class="page today" class:picked={!!picked && !!item}>
+<div class="page today" class:picked={!!picked && !!item} class:alone={!item}>
 	<div class="day">
 		{#if data.ask}<AskCard {...data.ask} />{/if}
 		{@render hero()}
 		{#if data.due.length}<Due items={data.due} />{/if}
+
+		{#if others.length}
+			<section class="others" aria-labelledby="others-h">
+				<h2 class="pc-sr" id="others-h">Also for today</h2>
+				<ul class="pc-card is-flush pc-list">
+					{#each others as idea (idea.id)}
+						<li>
+							<a class="pc-row" href={idea.action?.href ?? '/'}>
+								<span class="pc-row__body">
+									<span class="pc-row__title">{idea.title}</span>
+									<span class="pc-row__sub">{idea.why}</span>
+								</span>
+								<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
+							</a>
+						</li>
+					{/each}
+				</ul>
+			</section>
+		{/if}
 
 		{#if agenda && agenda.evening && stillOpen.length}
 			<section aria-labelledby="open-h">
@@ -105,11 +150,11 @@
 			</section>
 		{/if}
 
-		{#if data.glance.length}
+		{#if glance.length}
 			<section aria-labelledby="glance-h">
 				<div class="pc-sh">
 					<h2 class="pc-sh__title" id="glance-h">At a glance</h2>
-					{#if mounted}
+					{#if mounted && glance.length > 2}
 						<div class="shelf-nav">
 							<button class="pc-iconbtn is-sm" onclick={() => scrollShelf(-1)} aria-label="Scroll back"><ChevronLeft size={18} aria-hidden="true" /></button>
 							<button class="pc-iconbtn is-sm" onclick={() => scrollShelf(1)} aria-label="Scroll on"><ChevronRight size={18} aria-hidden="true" /></button>
@@ -117,7 +162,7 @@
 					{/if}
 				</div>
 				<ul class="pc-shelf glance" bind:this={shelf} aria-labelledby="glance-h">
-					{#each data.glance as g (g.id)}
+					{#each glance as g (g.id)}
 						<li>
 							<a class="pc-glance" href={g.href}>
 								<span class="pc-glance__label"><span class="pc-dot" class:pc-dot--soon={g.hot}></span>{g.label}</span>
@@ -132,7 +177,7 @@
 			</section>
 		{/if}
 
-		{#if agenda}
+		{#if agenda && scheduled}
 			<section aria-labelledby="line-h">
 				<div class="pc-sh">
 					<h2 class="pc-sh__title" id="line-h">Schedule</h2>
@@ -157,17 +202,12 @@
 				{/if}
 				{#if agenda.blocks.length}
 					<div class="pc-card is-flush"><DayLine {agenda} selected={picked} /></div>
-				{:else}
-					<div class="pc-empty">
-						<p class="pc-empty__title">Nothing scheduled</p>
-						<p class="pc-empty__body">Plan a workout or a dinner and it shows up here.</p>
-					</div>
 				{/if}
 				{#if agenda.failedSources.length}
 					<p class="pc-section-note">Couldn't load: {agenda.failedSources.join(', ')}.</p>
 				{/if}
 			</section>
-		{:else}
+		{:else if !agenda}
 			<div class="pc-empty unavailable">
 				<p class="pc-empty__title">Today's schedule is unavailable</p>
 				<p class="pc-empty__body">The schedule service didn't answer. Reload to try again.</p>
@@ -190,49 +230,15 @@
 				{/if}
 				{#if meta.href}<a class="pc-btn" href={meta.href}>Open {meta.label}</a>{/if}
 			</div>
-			<section aria-labelledby="why-h">
-				<div class="pc-sh"><h3 class="pc-sh__title" id="why-h">{ofEvening ? "Why it's still open" : 'Why it is on today'}</h3></div>
-								<dl class="pc-card is-flush">
+			{#if item.reason || item.done}
+				<dl class="pc-card is-flush about">
 					{#if item.reason}
-						<div class="pc-row is-fact"><dt class="pc-row__meta">Reason</dt><dd>{item.reason}</dd></div>
+						<div class="pc-row is-fact"><dt class="pc-row__meta">About</dt><dd>{item.reason}</dd></div>
 					{/if}
 					{#if item.done}
 						<div class="pc-row is-fact"><dt class="pc-row__meta">Status</dt><dd>Done</dd></div>
 					{/if}
-					<div class="pc-row is-fact"><dt class="pc-row__meta">Source</dt><dd>{sourceText(item.source)}{text.detail ? ` · ${text.detail}` : ''}</dd></div>
-					<div class="pc-row is-fact">
-						<dt class="pc-row__meta">Kind</dt>
-						<dd>{kindText[item.kind]}{item.minutes !== null ? ` · ${item.minutes} min` : ''}</dd>
-					</div>
-					{#if item.sample}
-						<div class="pc-row is-fact"><dt class="pc-row__meta">Data</dt><dd>Sample, until real data replaces it</dd></div>
-					{/if}
 				</dl>
-			</section>
-			{#if meta.id === 'food' && data.dinner && /dinner/i.test(item.title)}
-				{@const onHand = data.dinner.items.some((s) => s.breakdown.haveCount > 0)}
-				<section aria-labelledby="dinner-h">
-					<div class="pc-sh"><h3 class="pc-sh__title" id="dinner-h">Dinner from what is here</h3></div>
-					{#if onHand}
-						<ul class="pc-card is-flush pc-list">
-							{#each data.dinner.items as s (s.dishId)}
-								<li>
-									<a class="pc-row" href="/food/recipes/{encodeURIComponent(s.id)}">
-										<span class="pc-row__body">
-											<span class="pc-row__title">{s.name}</span>
-											<span class="pc-row__sub">{s.reasons.slice(0, 3).join(' · ')}</span>
-										</span>
-										<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
-									</a>
-								</li>
-							{/each}
-						</ul>
-					{:else}
-						<div class="pc-card">
-							<p class="pc-callout">Nothing in the pantry matches a recipe yet, so there's nothing to rank.</p>
-						</div>
-					{/if}
-				</section>
 			{/if}
 		</article>
 	{/if}
@@ -241,6 +247,10 @@
 <style>
 	.today > .day > :first-child {
 		margin-top: var(--space-2);
+	}
+	.about,
+	.others {
+		margin-top: var(--space-3);
 	}
 	.shelf-nav {
 		display: flex;
@@ -325,6 +335,10 @@
 			gap: 0 var(--space-6);
 			max-width: none;
 			padding-right: 0;
+		}
+		/* Nothing to open beside it. */
+		.today.alone {
+			grid-template-columns: minmax(0, 40rem);
 		}
 		.day,
 		.picked .day {

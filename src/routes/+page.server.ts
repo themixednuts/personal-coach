@@ -5,28 +5,20 @@ import { clockTime, isCalendarDay } from '#lib/dates.js';
 import { whenAvailable } from '#lib/server/effect/errors.js';
 import { decodeForm, requestIdOf } from '#lib/server/effect/form.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
-import { suggest } from '#lib/server/recipes.js';
 import { askSleep, isLate } from '#lib/server/sleep.js';
 import { readSupplements, takeable } from '#lib/server/supplements.js';
 import type { Actions, PageServerLoad } from './$types.js';
 
-/** Today's line comes from the layout; Today adds the dinner suggestions for its Kitchen item. */
+/** Today's line and what makes sense next come from the layout. */
 export const load: PageServerLoad = async (event) => {
 	event.depends('coach:agenda');
-	// Dinner ideas are optional on Today: unreachable recipes read as "no suggestions".
-	const [dinner, ask, taking] = await runLoad(
+	const [ask, taking] = await runLoad(
 		event,
-		Effect.all(
-			[
-				whenAvailable(suggest({ meal: 'dinner', limit: 3 })),
-				askSleep('/', isLate(clockTime(Date.now()))),
-				whenAvailable(readSupplements)
-			],
-			{ concurrency: 'unbounded' }
-		)
+		Effect.all([askSleep('/', isLate(clockTime(Date.now()))), whenAvailable(readSupplements)], {
+			concurrency: 'unbounded'
+		})
 	);
 	return {
-		dinner,
 		ask,
 		/** What belongs to this day and wasn't taken yet. */
 		due: taking ? takeable(taking).items.filter((item) => item.due) : []

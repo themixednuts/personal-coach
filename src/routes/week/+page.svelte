@@ -43,7 +43,6 @@
 		done: boolean;
 		/** A workout that isn't finished yet. */
 		open?: boolean;
-		sample: boolean;
 		href?: string;
 	};
 	type Day = (typeof week.days)[number];
@@ -59,7 +58,6 @@
 		note: w.ofEveningBefore ? `${weekdayName(plusDays(isoDay(w.startedAt), -1))}'s workout` : null,
 		done: !isOpen(w),
 		open: isOpen(w),
-		sample: false,
 		href: isOpen(w) ? `/train/workout?session=${w.id}` : `/train/history?session=${w.id}`
 	});
 	/** The plan's block that this open workout is: the day's own, or the one of the evening before. */
@@ -83,7 +81,6 @@
 				detail: text.detail,
 				note: block.reason,
 				done: block.done,
-				sample: block.sample,
 				href: block.action ? actionHref(block.action.href) : undefined
 			};
 	};
@@ -114,7 +111,6 @@
 				detail: measures(w),
 				note: 'Apple Health',
 				done: true,
-				sample: false,
 				href: '/train/history'
 			});
 		rows.sort((a, b) => a.time.localeCompare(b.time));
@@ -128,7 +124,6 @@
 				detail: null,
 				note: null,
 				done: true,
-				sample: false,
 				href: '/train/body'
 			});
 		if (log?.foods)
@@ -140,7 +135,6 @@
 				detail: log.kcal === null ? null : `${log.kcalPartial ? '≥ ' : ''}${fmt(log.kcal)} kcal`,
 				note: null,
 				done: true,
-				sample: false,
 				href: `/food?day=${day.date}`
 			});
 		// Workouts and food above come from their own records; the rest are checked-off items.
@@ -226,11 +220,10 @@
 										<span class="pc-row__title">{row.title}</span>
 										{#if row.detail}<span class="pc-row__sub">{row.detail}</span>{/if}
 										{#if row.note}<span class="pc-row__meta">{row.note}</span>{/if}
-										{#if row.open || row.sample || (row.done && !day.past)}
+										{#if row.open || (row.done && !day.past)}
 											<span class="pc-tags">
 												{#if row.open}<span class="pc-pill pc-pill--soon">Open</span>{/if}
 												{#if row.done && !day.past}<span class="pc-pill pc-pill--done">Done</span>{/if}
-												{#if row.sample}<span class="pc-tag">Sample</span>{/if}
 											</span>
 										{/if}
 									</span>

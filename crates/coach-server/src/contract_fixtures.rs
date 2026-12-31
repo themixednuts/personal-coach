@@ -503,7 +503,7 @@ async fn collect() -> Fixtures {
     world
         .send(
             "PUT",
-            "/v1/schedule/blocks/finance-preview:2031-03-12:groceries/done",
+            "/v1/schedule/blocks/dinner:2031-03-12:dinner/done",
             Value::Null,
         )
         .await;

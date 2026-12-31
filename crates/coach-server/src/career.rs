@@ -1,6 +1,5 @@
 //! Job leads: stage, next step, evidence for each requirement, and an activity log.
-//! A fresh database starts with the sample leads from `seed/career-sample.json`, flagged
-//! `sample`, until the owner clears them. Removing a lead only sets `deleted_at`.
+//! Removing a lead only sets `deleted_at`.
 //! Next steps also feed the schedule (`NextSteps`), so they show on Today and Week.
 
 use std::collections::HashMap;
@@ -18,11 +17,11 @@ use coach_core::schedule::{
 use coach_core::sync::EntityType;
 use drizzle::core::{
     asc,
-    expr::{alias, count, eq, gte, in_array, is_null, lt, neq},
+    expr::{eq, gte, in_array, is_null, lt, neq},
 };
 use drizzle::error::DrizzleError;
 use drizzle::sqlite::prelude::SQLiteUpdateValue;
-use jiff::{SignedDuration, ToSpan, civil::Date, tz::TimeZone};
+use jiff::{SignedDuration, civil::Date, tz::TimeZone};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::awake::Awake;
@@ -37,14 +36,12 @@ use crate::sync::touch;
 
 type Reply = (StatusCode, String);
 
-const SAMPLE: &str = include_str!("../seed/career-sample.json");
 const MAX_EVIDENCE: usize = 30;
 
 pub fn routes(db: CoachDb) -> Router {
     Router::new()
         .route("/", get(list).post(add))
         .route("/summary", get(summary))
-        .route("/sample/clear", post(clear_samples))
         .route("/{id}", get(one).patch(update).delete(remove))
         .route("/{id}/log", post(append_log))
         .route("/{id}/done", post(complete))
@@ -252,7 +249,6 @@ struct Lead {
     fields: Fields,
     /// Oldest first. Appending does not change `version`.
     log: Vec<LogEntry>,
-    sample: bool,
     created_at: String,
     updated_at: String,
     deleted_at: Option<String>,
@@ -284,7 +280,6 @@ fn to_lead(row: SelectCareerLead) -> DbResult<Lead> {
             next_step,
         },
         log: Vec::new(),
-        sample: row.sample,
         created_at: row.created_at,
         updated_at: row.updated_at,
         deleted_at: row.deleted_at,
@@ -499,8 +494,6 @@ struct Summary {
     /// The day before, while the owner is still up after midnight. What was due then is still open
     /// and not overdue.
     evening: Option<Date>,
-    /// Whether any active lead is sample data.
-    sample: bool,
     counts: Counts,
     /// Every stage in pipeline order, each sorted by next step due.
     stages: Vec<StageGroup>,
@@ -543,7 +536,6 @@ fn days_between(from: Date, to: Date) -> Option<i32> {
 
 fn summarize(today: Date, evening: Option<Date>, leads: Vec<Lead>) -> Summary {
     let mut counts = Counts::default();
-    let mut sample = false;
     let mut stages: Vec<StageGroup> = Stage::ALL
         .into_iter()
         .map(|stage| StageGroup {
@@ -561,7 +553,6 @@ fn summarize(today: Date, evening: Option<Date>, leads: Vec<Lead>) -> Summary {
             .and_then(|next| days_between(today, next.due_on));
         if lead.fields.stage != Stage::Closed {
             counts.active += 1;
-            sample |= lead.sample;
             counts.gaps += lead
                 .fields
                 .evidence
@@ -586,7 +577,6 @@ fn summarize(today: Date, evening: Option<Date>, leads: Vec<Lead>) -> Summary {
     Summary {
         today,
         evening,
-        sample,
         counts,
         stages,
     }
@@ -644,9 +634,8 @@ fn insert_lead(
     tx: &Tx<'_>,
     s: Schema,
     id: &str,
-    request: Option<(&str, &str)>,
+    (request_id, request_body): (&str, &str),
     fields: &Fields,
-    sample: bool,
 ) -> DbResult<()> {
     let next = fields.next_step.as_ref();
     let row = InsertCareerLead::new(
@@ -656,16 +645,15 @@ fn insert_lead(
         fields.stage.as_str(),
         fields.evidence.clone(),
     )
-    .with_request_id(nullable(request.map(|(request_id, _)| request_id)))
-    .with_request_body(nullable(request.map(|(_, body)| body)))
+    .with_request_id(request_id)
+    .with_request_body(request_body)
     .with_location(&fields.location)
     .with_comp(nullable(fields.comp.as_deref()))
     .with_fit(nullable(fields.fit.as_deref()))
     .with_next_text(nullable(next.map(|next| next.text.as_str())))
     .with_next_due_on(nullable(next.map(|next| next.due_on.to_string())))
     .with_next_time(nullable(next.and_then(|next| next.time.as_deref())))
-    .with_next_zone(nullable(next.and_then(NextStep::zone)))
-    .with_sample(sample);
+    .with_next_zone(nullable(next.and_then(NextStep::zone)));
     let leads = s.career_lead;
     match &fields.contact {
         Some(contact) => tx
@@ -725,7 +713,7 @@ async fn add(State(db): State<CoachDb>, Json(input): Json<NewLead>) -> Result<Re
                 return Ok(Saved::Existing(Box::new(lead)));
             }
             let id = uuid::Uuid::new_v4().to_string();
-            insert_lead(tx, s, &id, Some((&request_id, &body)), &fields, false)?;
+            insert_lead(tx, s, &id, (&request_id, &body), &fields)?;
             touch(tx, s, EntityType::CareerLead, &id)?;
             let lead = find(tx, s, &id)?.ok_or_else(|| vanished("the new lead"))?;
             Ok(Saved::Created(Box::new(lead)))
@@ -1301,136 +1289,6 @@ async fn restore(State(db): State<CoachDb>, Path(id): Path<String>) -> Result<St
     set_deleted(db, id, false).await
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Cleared {
-    cleared: u64,
-}
-
-/// Removes every sample lead. Each one can still be restored like any other lead.
-async fn clear_samples(State(db): State<CoachDb>) -> Result<Json<Cleared>, Reply> {
-    db.write(|tx, s| {
-        let leads = s.career_lead;
-        let at = now();
-        let samples: Vec<SelectCareerLead> = tx
-            .select(())
-            .from(leads)
-            .r#where((eq(leads.sample, true), is_null(leads.deleted_at)))
-            .all()?;
-        for sample in &samples {
-            tx.update(leads)
-                .set(
-                    UpdateCareerLead::default()
-                        .with_deleted_at(&at)
-                        .with_updated_at(&at),
-                )
-                .r#where(eq(leads.id, &sample.id))
-                .execute()?;
-            touch(tx, s, EntityType::CareerLead, &sample.id)?;
-        }
-        Ok(samples.len() as u64)
-    })
-    .await
-    .map(|cleared| Json(Cleared { cleared }))
-    .map_err(unavailable)
-}
-
-// ---- Sample data ----
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct SeedLead {
-    id: String,
-    company: String,
-    role: String,
-    stage: Stage,
-    comp: Option<String>,
-    location: String,
-    contact: Option<Contact>,
-    next_step: Option<SeedNext>,
-    fit: Option<String>,
-    evidence: Vec<Evidence>,
-    log: Vec<SeedLog>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct SeedNext {
-    text: String,
-    day_offset: i32,
-    #[serde(default)]
-    time: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct SeedLog {
-    day_offset: i32,
-    text: String,
-}
-
-/// On a database that has never held a lead, adds the sample leads with dates relative to
-/// `today`. Returns how many were added.
-pub async fn seed_samples(db: &CoachDb, today: Date) -> Result<usize, StorageError> {
-    let zone = clock::zone();
-    let mut leads = Vec::new();
-    for lead in serde_json::from_str::<Vec<SeedLead>>(SAMPLE)? {
-        let next_step = lead
-            .next_step
-            .map(|next| -> Result<NextStep, StorageError> {
-                Ok(NextStep {
-                    text: next.text,
-                    due_on: today.checked_add(next.day_offset.days())?,
-                    time: next.time,
-                    written: None,
-                })
-            })
-            .transpose()?;
-        let log = lead
-            .log
-            .into_iter()
-            .map(|entry| -> Result<(String, String), StorageError> {
-                let at = today
-                    .checked_add(entry.day_offset.days())?
-                    .at(12, 0, 0, 0)
-                    .to_zoned_datetime(zone.clone())?
-                    .timestamp();
-                Ok((time_text(at), entry.text))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let fields = Fields {
-            company: lead.company,
-            role: lead.role,
-            location: lead.location,
-            comp: lead.comp,
-            stage: lead.stage,
-            contact: lead.contact,
-            fit: lead.fit,
-            evidence: lead.evidence,
-            next_step,
-        };
-        leads.push((lead.id, fields, log));
-    }
-    db.write(move |tx, s| {
-        let any: i64 = tx
-            .select(alias(count(s.career_lead.id), "leads"))
-            .from(s.career_lead)
-            .get()?;
-        if any > 0 {
-            return Ok(0);
-        }
-        let count = leads.len();
-        for (id, fields, log) in leads {
-            insert_lead(tx, s, &id, None, &fields, true)?;
-            for (at, text) in log {
-                insert_log(tx, s, &id, None, at, &text)?;
-            }
-            touch(tx, s, EntityType::CareerLead, &id)?;
-        }
-        Ok(count)
-    })
-    .await
-}
 // ---- Schedule ----
 
 /// Each active lead's next step, on the day it is due.
@@ -1523,7 +1381,6 @@ impl ScheduleSource for NextSteps {
                     minutes: None,
                 },
                 kind: ItemKind::Block,
-                sample: lead.sample,
                 done: true,
             })
         });
@@ -1557,7 +1414,6 @@ impl ScheduleSource for NextSteps {
                     workspace: "career".to_owned(),
                     time,
                     kind: ItemKind::Block,
-                    sample: lead.sample,
                     done: false,
                 })
             })
@@ -1565,6 +1421,9 @@ impl ScheduleSource for NextSteps {
             .collect()
     }
 }
+#[cfg(test)]
+pub(crate) mod invented;
+
 #[cfg(test)]
 mod tests {
     use jiff::civil::date;
@@ -1716,19 +1575,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn samples_seed_once_and_the_summary_counts_and_groups_them() {
+    async fn the_summary_counts_and_groups_leads() {
         let (db, path) = temp_db("career-summary");
         let seeded = date(2026, 12, 2);
-        assert_eq!(seed_samples(&db, seeded).await.unwrap(), 5);
-        assert_eq!(
-            seed_samples(&db, seeded).await.unwrap(),
-            0,
-            "only an empty table is seeded"
-        );
+        invented::add_leads(&db, seeded).await;
 
         let today = summary_on(&db, seeded).await;
         assert_eq!(today["today"], "2026-12-02");
-        assert_eq!(today["sample"], true);
         assert_eq!(
             today["counts"],
             json!({"active": 5, "overdue": 0, "dueToday": 2, "dueWithin7Days": 5, "gaps": 8})
@@ -1778,7 +1631,6 @@ mod tests {
             northwind["log"][0]["text"], "Applied with software-trainee-resume.pdf",
             "oldest first"
         );
-        assert_eq!(northwind["sample"], true);
 
         let later = summary_on(&db, date(2026, 12, 5)).await;
         assert_eq!(
@@ -1797,24 +1649,6 @@ mod tests {
         assert_eq!(closed["counts"]["gaps"], 6);
         assert_eq!(ids(&closed["stages"][5]), ["arcway"]);
 
-        let (status, cleared) = body(reply(clear_samples(State(db.clone())).await)).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(cleared["cleared"], 5);
-        let empty = summary_on(&db, seeded).await;
-        assert_eq!(empty["sample"], false);
-        assert_eq!(empty["counts"]["active"], 0);
-        assert_eq!(
-            listed(&db, true).await.len(),
-            5,
-            "cleared samples are soft-deleted"
-        );
-        assert_eq!(
-            seed_samples(&db, seeded).await.unwrap(),
-            0,
-            "and not re-seeded"
-        );
-        let (_, again) = body(reply(clear_samples(State(db.clone())).await)).await;
-        assert_eq!(again["cleared"], 0);
         drop(db);
         let _ = std::fs::remove_file(path);
     }
@@ -1840,7 +1674,6 @@ mod tests {
         assert_eq!(lead["stage"], "applied");
         assert!(lead["comp"].is_null());
         assert!(lead["fit"].is_null());
-        assert_eq!(lead["sample"], false);
         assert_eq!(lead["version"], 1);
         assert_eq!(lead["log"], json!([]));
         let id = lead["id"].as_str().unwrap().to_owned();

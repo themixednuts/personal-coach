@@ -76,14 +76,6 @@ fn a_snack_at_one_is_in_the_new_day_and_in_the_evening_it_belongs_to() {
         assert_eq!(dishes["remaining"]["kcal"], 1200);
         let week = trip.get(CHICAGO, "/v1/dinners").await;
         assert_eq!(week["days"][0]["day"], "2027-03-02");
-        // Lunch comes after sleep, so what is left tonight isn't for it.
-        let lunch = async || {
-            let today = trip.get(CHICAGO, "/v1/schedule/day").await;
-            let blocks = today["blocks"].as_array().unwrap().iter();
-            let meals = blocks.filter(|block| block["start"] == "12:30");
-            meals.map(|meal| meal["reason"].clone()).collect::<Vec<_>>()
-        };
-        assert_eq!(lunch().await, [Value::Null]);
 
         // After sleeping, Tuesday starts with nothing eaten and Monday keeps its snack.
         trip.slept("2027-03-02T03:00", "2027-03-02T11:00", CHICAGO)
@@ -323,9 +315,8 @@ fn what_is_due_while_the_owner_sleeps_is_said_before_bed() {
         let today = trip.get(CHICAGO, "/v1/schedule/day").await;
         assert_eq!(today["beforeBed"], json!([]));
 
-        // Just after midnight, the day's two steps are still open. After sleep they are overdue,
-        // like the two sample ones from Monday.
-        for (now, overdue) in [("2027-03-03T01:00", 2), ("2027-03-03T12:00", 4)] {
+        // Just after midnight, the day's two steps are still open. After sleep they are overdue.
+        for (now, overdue) in [("2027-03-03T01:00", 0), ("2027-03-03T12:00", 2)] {
             it_is(now, CHICAGO);
             let summary = trip
                 .get(CHICAGO, "/v1/career/summary?today=2027-03-03")

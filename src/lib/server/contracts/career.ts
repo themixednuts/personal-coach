@@ -33,7 +33,6 @@ export const Lead = Schema.Struct({
 		})
 	),
 	log: Schema.Array(Schema.Struct({ at: Schema.String, text: Schema.String })),
-	sample: Schema.Boolean,
 	version: Schema.Number
 });
 
@@ -42,7 +41,6 @@ export const CareerSummary = Schema.Struct({
 	today: Schema.String,
 	/** The day before, while the owner is still up after midnight: what was due then isn't overdue. */
 	evening: text,
-	sample: Schema.Boolean,
 	counts: Schema.Struct({
 		active: Schema.Number,
 		overdue: Schema.Number,

@@ -243,8 +243,6 @@
 					</div>
 					<div class="title">
 						<h1 class="pc-large-title">{area?.label}</h1>
-						<!-- Sample schedule data is Today's; it is labelled once, there. -->
-						{#if data.sample && lens === 'today'}<span class="pc-tag sample">Sample day</span>{/if}
 					</div>
 				</header>
 				{#if subs.length}
@@ -346,9 +344,6 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0 var(--space-3);
-	}
-	.sample {
-		height: 24px;
 	}
 	.pc-large-title {
 		margin: var(--space-1) 0 var(--space-2);

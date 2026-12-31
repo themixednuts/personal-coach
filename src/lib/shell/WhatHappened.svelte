@@ -23,7 +23,7 @@
 
 	const here = $derived(page.url.pathname + page.url.search);
 	const when = (state: string, start: string) =>
-		state === 'now' ? 'Now' : state === 'due' ? (start === 'All day' ? 'Due today' : `Due ${start}`) : `Was ${start}`;
+		state === 'now' ? 'Now' : state === 'due' ? (start === 'All day' ? 'Due today' : `Due ${start}`) : start === 'Evening' ? 'In the evening' : `Was ${start}`;
 	const requestIds = $derived(Object.fromEntries((expected?.items ?? []).map((i) => [i.blockId, crypto.randomUUID()])));
 
 	async function undo(item: Expected['items'][number], tool: string, id: string, requestId: string) {

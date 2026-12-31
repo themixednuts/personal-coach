@@ -172,6 +172,12 @@ const REPLACED: [(&str, &str, Columns); 2] = [
 const REWORDED: [(&str, &str, &str, &str); 1] =
     [("device_token", "platform", "shortcuts", "appleHealth")];
 
+/// The migration that takes out what the app itself had made up.
+const SAMPLES_GO: &str = "20261231100859_quick_chronomancer";
+
+/// Columns that are gone on purpose: they marked what the app itself had made up.
+const DROPPED: [(&str, &str); 2] = [("career_lead", "sample"), ("recipe", "sample")];
+
 /// The training plan and its change are rewritten, so the feed's counter moves on: `dumbbell_weights_become_sizes`.
 fn without_plan(table: &str, rows: &[Row]) -> Vec<Row> {
     let plan = |row: &Row| {
@@ -184,6 +190,11 @@ fn without_plan(table: &str, rows: &[Row]) -> Vec<Row> {
 
 fn reworded(table: &str, rows: &[Row]) -> Vec<Row> {
     let mut rows = without_plan(table, rows);
+    for (_, column) in DROPPED.iter().filter(|(of, _)| *of == table) {
+        for row in &mut rows {
+            row.remove(*column);
+        }
+    }
     for (_, column, old, new) in REWORDED.iter().filter(|(of, ..)| *of == table) {
         for value in rows.iter_mut().filter_map(|row| row.get_mut(*column)) {
             if *value == format!("{old:?}") {
@@ -517,6 +528,107 @@ fn what_was_dropped_before_is_marked() {
         "active_energy apple_exercise_time heart_rate heart_rate_variability resting_heart_rate \
          sleep_analysis step_count"
     );
+}
+
+/// Every table with a column that refers to `table`, which may be itself.
+fn referring_to(conn: &Connection, table: &str) -> Vec<String> {
+    conn.prepare(
+        "SELECT DISTINCT m.name FROM sqlite_schema m, pragma_foreign_key_list(m.name) f
+         WHERE m.type = 'table' AND f.\"table\" = ?1 ORDER BY 1",
+    )
+    .unwrap()
+    .query_map([table], |row| row.get(0))
+    .unwrap()
+    .collect::<Result<_, _>>()
+    .unwrap()
+}
+
+/// `career_lead` is made anew and `recipe` loses a column. With foreign keys on, `DROP TABLE`
+/// deletes the rows first, and that would reach the tables that refer to them.
+#[test]
+fn only_cleared_invented_leads_go_and_everything_that_refers_to_the_rest_stays() {
+    let mut all = migrations();
+    let at = all
+        .iter()
+        .position(|migration| migration.tag() == SAMPLES_GO);
+    let later = all.split_off(at.unwrap());
+    let place = Place::of("samples", VERSIONS[VERSIONS.len() - 1]);
+    let db = Upgrade::new(&all).open(&place.database()).unwrap();
+    db.conn()
+        .execute_batch(
+            r#"DELETE FROM career_log; DELETE FROM career_lead;
+            INSERT INTO career_lead(id, request_id, request_body, company, role, location, comp, stage, contact, fit, evidence,
+                next_text, next_due_on, next_time, next_zone, sample, created_at, updated_at, deleted_at, version) VALUES
+                ('own', 'request-own', '{"role":"Potter"}', 'Pretend Pots', 'Potter', 'Madeupville', '$10', 'interview', 'Somebody',
+                 'Likes clay', '["a","b"]', 'Call the studio', '2027-01-04', '09:30', 'America/Chicago', 0,
+                 '2026-12-01T01:02:03.004Z', '2026-12-02T01:02:03.004Z', NULL, 7),
+                ('own-removed', 'request-removed', '{}', 'Example Works', 'Glazer', '', NULL, 'closed', NULL, NULL, '[]',
+                 NULL, NULL, NULL, NULL, 0, '2026-12-01T01:02:03.004Z', '2026-12-03T01:02:03.004Z', '2026-12-03T01:02:03.004Z', 2),
+                ('sample-kept', NULL, NULL, 'Invented Co', 'Engineer', 'Remote', '$20', 'applied', 'Nobody',
+                 'Changed by the owner', '["c"]', 'Write to them', '2027-01-05', NULL, NULL, 1,
+                 '2026-12-01T01:02:03.004Z', '2026-12-04T01:02:03.004Z', NULL, 3),
+                ('sample-cleared', NULL, NULL, 'Made-up Studio', 'Engineer', '', NULL, 'sourced', NULL, NULL, '[]',
+                 NULL, NULL, NULL, NULL, 1, '2026-12-01T01:02:03.004Z', '2026-12-05T01:02:03.004Z', '2026-12-05T01:02:03.004Z', 2);
+            INSERT INTO career_log(lead_id, at, text) SELECT id, '2026-12-10T00:00:00.000Z', 'First of ' || id FROM career_lead;
+            INSERT INTO career_log(lead_id, at, text) SELECT id, '2026-12-11T00:00:00.000Z', 'Second of ' || id FROM career_lead;
+            INSERT INTO dinner(day, kind, recipe_id, passed, updated_at) SELECT '2027-01-02', 'cook', min(id), '[]', '2026-12-11T00:00:00.000Z' FROM recipe;"#,
+        )
+        .unwrap();
+    let recipes = referring_to(db.conn(), "recipe");
+    assert_eq!(referring_to(db.conn(), "career_lead"), ["career_log"]);
+    assert!(recipes.len() > 5, "{recipes:?}");
+    for table in &recipes {
+        let count: i64 = (db.conn())
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert!(count > 0, "{table} has no data to lose");
+    }
+    drop(db);
+
+    let mut expected = rows(&place.database());
+    all.extend(later);
+    let db = Upgrade::new(&all).open(&place.database()).unwrap();
+    let on: bool = (db.conn())
+        .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
+        .unwrap();
+    assert!(on, "references are checked again");
+    check(db.conn()).unwrap();
+    assert_eq!(referring_to(db.conn(), "career_lead"), ["career_log"]);
+    assert_eq!(referring_to(db.conn(), "recipe"), recipes);
+    drop(db);
+
+    let mut left = rows(&place.database());
+    let text = |value: &str| format!("{value:?}");
+    let mut leads: Vec<&String> = (left["career_lead"].iter()).map(|row| &row["id"]).collect();
+    leads.sort();
+    assert_eq!(
+        leads,
+        ["own", "own-removed", "sample-kept"].map(text).each_ref()
+    );
+    assert_eq!(left["career_log"].len(), 6);
+    // Beside that, every value of every row of every table is what it was.
+    for (table, column) in DROPPED {
+        for row in expected.get_mut(table).unwrap() {
+            assert!(row.remove(column).is_some());
+        }
+    }
+    let gone = text("sample-cleared");
+    let mut keep = |table: &str, column: &str| {
+        let rows = expected.get_mut(table).unwrap();
+        rows.retain(|row| row[column] != gone);
+        rows.sort();
+    };
+    keep("career_lead", "id");
+    keep("career_log", "lead_id");
+    keep("recipe", "id");
+    let ran = Tracking::SQLITE.table.as_ref();
+    assert!(left.remove(ran).unwrap().len() > expected.remove(ran).unwrap().len());
+    for (table, rows) in &expected {
+        assert_eq!(Some(rows), left.get(table), "{table} changed");
+    }
+    assert_eq!(left.len(), expected.len());
 }
 
 fn assert_declared(db: &Drizzle<Schema>) {

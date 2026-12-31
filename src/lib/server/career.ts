@@ -55,5 +55,3 @@ export const reopenStep = (
 export const deleteLead = (id: string) => exec('DELETE', leadPath(id));
 
 export const restoreLead = (id: string) => exec('POST', leadPath(id, '/restore'));
-
-export const clearSamples = exec('POST', '/v1/career/sample/clear');

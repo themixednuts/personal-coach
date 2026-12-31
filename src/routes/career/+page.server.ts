@@ -215,19 +215,5 @@ export const actions: Actions = {
 			"Couldn't restore the lead.",
 			true
 		);
-	},
-
-	/** The owner's own button press is the confirmation for this confirm-tier action. */
-	clearSamples: (event) =>
-		runAction(
-			event,
-			Effect.as(invokeAction('clear_sample_leads', {}, { context: owner, confirmed: true }), {
-				cleared: true
-			}),
-			{
-				redirectTo: () => '/career',
-				redirectEnhanced: true,
-				failure: () => ({ message: "Couldn't clear the sample leads." })
-			}
-		)
+	}
 };

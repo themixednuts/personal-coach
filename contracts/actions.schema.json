@@ -48,9 +48,6 @@
                     }
                   ]
                 },
-                "sample": {
-                  "type": "boolean"
-                },
                 "start": {
                   "type": "string"
                 },
@@ -75,8 +72,7 @@
                 "start",
                 "state",
                 "done",
-                "reason",
-                "sample"
+                "reason"
               ],
               "type": "object"
             },
@@ -5860,58 +5856,6 @@
       "tier": 2,
       "tierName": "log",
       "title": "Restore a lead"
-    },
-    {
-      "annotations": {
-        "consequentialHint": true,
-        "readOnlyHint": false,
-        "untrustedContentHint": false
-      },
-      "calls": [
-        {
-          "method": "POST",
-          "path": "/v1/career/sample/clear"
-        }
-      ],
-      "description": "Removes every sample lead.",
-      "exposure": "owner",
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "requestId": {
-            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
-            "format": "uuid",
-            "type": "string"
-          }
-        },
-        "required": [],
-        "type": "object"
-      },
-      "name": "clear_sample_leads",
-      "outputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "ok": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "ok",
-          "message"
-        ],
-        "type": "object"
-      },
-      "requestId": "optional",
-      "route": null,
-      "tier": 3,
-      "tierName": "confirm",
-      "title": "Clear the sample leads"
     },
     {
       "annotations": {

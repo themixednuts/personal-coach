@@ -106,7 +106,6 @@ impl<T: CalendarReader> ScheduleSource for CalendarSource<T> {
                     },
                 },
                 kind: ItemKind::CalendarEvent,
-                sample: false,
                 done: false,
                 action: None,
             })
@@ -144,7 +143,6 @@ impl<T: ReminderReader> ScheduleSource for ReminderSource<T> {
                     reason: None,
                     time,
                     kind: ItemKind::Reminder,
-                    sample: false,
                     done: false,
                     action: None,
                 })

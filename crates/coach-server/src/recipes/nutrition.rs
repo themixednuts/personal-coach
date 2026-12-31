@@ -289,7 +289,6 @@ pub(crate) mod test_support {
                 cue: None,
             }],
             private: true,
-            sample: false,
             created_at_override: None,
         }
     }

@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{ScheduleSources, awake_now, evening, load_done_blocks, no_store, project_day};
+use crate::dinners;
 use crate::storage::{CoachDb, SelectCareerLead, SelectWorkoutSession};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -62,7 +63,6 @@ pub struct ExpectedItem {
     pub start: String,
     pub minutes: Option<i64>,
     pub state: BlockState,
-    pub sample: bool,
     pub reason: Option<String>,
     /// Every detail of `action` is known from stored state.
     pub details_known: bool,
@@ -146,22 +146,19 @@ async fn known_for(db: &CoachDb, block: &AgendaBlock, active_session: Option<&st
             }),
             why: Some("Which sets you did isn't known: log them on the workout."),
         },
-        "nutrition-preview" => Known {
-            action: None,
-            screen: Some(screen("Log food", "/food#log-food")),
-            why: Some("What you ate isn't known: log it in the diary."),
-        },
-        "cooking-preview" => Known {
-            action: None,
-            screen: Some(screen("Cook", "/food/cook")),
-            why: Some("Which recipe you cooked isn't known: open it and choose \"I cooked this\"."),
-        },
-        "finance-preview" => Known {
-            action: None,
-            screen: Some(screen("Money", "/money")),
-            why: Some(
-                "Spending comes from your budget: check it, or log grocery prices, in Money.",
-            ),
+        dinners::tonight::SOURCE => match block.action.as_ref() {
+            Some(action) if action.href().starts_with("/food/recipes/") => Known {
+                action: None,
+                screen: Some(screen("Recipe", action.href())),
+                why: Some(
+                    "What went in isn't known: open the recipe and choose \"I cooked this\".",
+                ),
+            },
+            _ => Known {
+                action: None,
+                screen: Some(screen("Log food", "/food#log-food")),
+                why: Some("What you ate isn't known: log it in the diary."),
+            },
         },
         _ => Known {
             action: None,
@@ -221,7 +218,6 @@ pub async fn load(
             start: block.start.clone(),
             minutes: block.minutes,
             state: block.state,
-            sample: block.sample,
             reason: block.reason.clone(),
             details_known: known.action.is_some(),
             check_off: action_call(
@@ -313,6 +309,11 @@ mod tests {
                 .with_next_due_on(nullable(Some("2026-12-10")))
                 .with_next_time(nullable(Some("10:30")))])
                 .execute()?;
+            let dinner =
+                crate::storage::InsertDinner::new("2026-12-10", vec![], crate::storage::now());
+            tx.insert(s.dinner)
+                .values([dinner.with_kind("out")])
+                .execute()?;
             Ok(())
         })
         .await
@@ -343,45 +344,43 @@ mod tests {
             )
         );
 
-        // The 12:30 lunch preview ended at 13:00: just past, details unknown, a screen instead.
-        let lunch = page
+        // Dinner out: what is eaten is unknown, so there is a screen instead.
+        let dinner = page
             .items
             .iter()
-            .find(|i| i.block_id.ends_with(":lunch"))
+            .find(|i| i.block_id.ends_with(":dinner"))
             .unwrap();
-        assert!(!lunch.details_known && lunch.action.is_none());
-        assert_eq!(lunch.screen.as_ref().unwrap().href, "/food#log-food");
+        assert!(!dinner.details_known && dinner.action.is_none());
+        assert_eq!(dinner.screen.as_ref().unwrap().href, "/food#log-food");
         assert_eq!(
-            lunch.why.as_deref(),
+            dinner.why.as_deref(),
             Some("What you ate isn't known: log it in the diary.")
         );
         assert_eq!(
-            (lunch.check_off.tool, &lunch.check_off.input),
+            (dinner.check_off.tool, &dinner.check_off.input),
             (
                 "mark_schedule_block_done",
-                &json!({"id": lunch.block_id, "done": true})
+                &json!({"id": dinner.block_id, "done": true})
             )
         );
-        assert!(
-            page.items
-                .iter()
-                .all(|i| !i.block_id.ends_with(":dinner") && !i.block_id.ends_with(":groceries")),
-            "19:00 and 21:30 aren't expected yet"
+        assert_eq!(
+            page.items[0].state,
+            BlockState::Due,
+            "due before the evening"
         );
-        assert_eq!(page.items[0].state, BlockState::Due, "due before past");
 
         // Checked off: no longer expected. Parser blocks mirror the items.
-        let lunch_id = lunch.block_id.clone();
+        let dinner_id = dinner.block_id.clone();
         db.write(move |tx, s| {
             tx.insert(s.schedule_block_done)
-                .values([InsertScheduleBlockDone::new(&lunch_id)])
+                .values([InsertScheduleBlockDone::new(&dinner_id)])
                 .execute()?;
             Ok(())
         })
         .await
         .unwrap();
         let page = load(&sources, Some(now)).await.unwrap();
-        assert!(page.items.iter().all(|i| !i.block_id.ends_with(":lunch")));
+        assert!(page.items.iter().all(|i| !i.block_id.ends_with(":dinner")));
         let refs = block_refs(&page);
         assert_eq!(refs.len(), page.items.len());
         assert_eq!(

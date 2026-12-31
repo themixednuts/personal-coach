@@ -344,7 +344,6 @@ pub fn parse_meal_to_draft(meal: &MealRecord) -> Option<RecipeDraft> {
         ingredients,
         steps,
         private: false,
-        sample: false,
         created_at_override: None,
     })
 }

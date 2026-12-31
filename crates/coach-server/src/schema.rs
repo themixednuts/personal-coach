@@ -714,7 +714,7 @@ pub struct ShoppingItemRecipe(ShoppingItem::recipe_id, ShoppingItem::key);
 // ---- Career and preferences ----
 
 /// Job leads. The next step is split into columns so the schedule and summary can filter on
-/// its due date. Sample leads carry no request.
+/// its due date.
 #[SQLiteTable(
     check(
         name = "career_lead_next_step",
@@ -726,7 +726,7 @@ pub struct ShoppingItemRecipe(ShoppingItem::recipe_id, ShoppingItem::key);
     ),
     check(
         name = "career_lead_request",
-        expr = "(request_id IS NULL) = (request_body IS NULL) AND (request_id IS NOT NULL OR sample = 1)"
+        expr = "(request_id IS NULL) = (request_body IS NULL)"
     )
 )]
 pub struct CareerLead {
@@ -760,8 +760,6 @@ pub struct CareerLead {
     /// The time zone `next_time` was written in: a call at 14:00 in Chicago is at 20:00 in Lisbon.
     /// Null without a time, and in rows from before zones were kept, which were written at home.
     pub next_zone: Option<String>,
-    #[column(default = false)]
-    pub sample: bool,
     #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
     pub created_at: String,
     #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
@@ -1182,8 +1180,6 @@ pub struct Recipe {
     pub content_fingerprint: String,
     #[column(default = false)]
     pub private: bool,
-    #[column(default = false)]
-    pub sample: bool,
     #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
     pub created_at: String,
     #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]

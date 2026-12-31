@@ -91,7 +91,6 @@ fn sample_draft(
             },
         ],
         private: false,
-        sample: false,
         created_at_override: None,
     }
 }

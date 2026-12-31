@@ -15,11 +15,8 @@
 			: { title, detail: null as string | null };
 	}
 
-	/** A block's one inline action. `/#dinner` predates Kitchen suggestions; it opens Cook. */
-	export const actionHref = (href: string) =>
-		href.startsWith('/#dinner')
-			? '/food/cook'
-			: href.replace(/^\/fitness(?=[/?#]|$)/, '/train').replace(/^\/cooking(?=[/?#]|$)/, '/food/cook');
+	/** Where a block's one action goes. */
+	export const actionHref = (href: string) => href.replace(/^\/fitness(?=[/?#]|$)/, '/train');
 
 	/** "in 42 min", "now", "done", "due today" or nothing, from the server's states. */
 	export function dueText(block: LineBlock, agenda: Pick<Agenda, 'nextActionId' | 'nextActionWhen'>) {
@@ -61,8 +58,10 @@
 		hrefFor?: (block: LineBlock) => string;
 	} = $props();
 
-	// All-day items lead the day, open ones first; the rest keep the server's order.
-	const allDay = (b: LineBlock) => !/^\d/.test(b.start);
+	// All-day items lead the day, open ones first; the rest keep the server's order, with the
+	// evening's at the end.
+	const untimed = (b: LineBlock) => !/^\d/.test(b.start);
+	const allDay = (b: LineBlock) => untimed(b) && b.start !== 'Evening';
 	const blocks = $derived([
 		...agenda.blocks.filter((b) => allDay(b) && !b.done),
 		...agenda.blocks.filter((b) => allDay(b) && b.done),
@@ -123,7 +122,7 @@
 		{@const sub = [text.detail, block.minutes !== null ? `${block.minutes} min` : null].filter(Boolean).join(' · ')}
 		{#if block.done}
 			<li class="pc-ag is-done folded">
-				<span class="pc-ag__time" class:all-day={!/^\d/.test(block.start)}>{block.start}</span>
+				<span class="pc-ag__time" class:all-day={untimed(block)}>{block.start}</span>
 				<span class="pc-ag__dot" aria-hidden="true"></span>
 				<div class="fold">
 					<a class="pc-ag__hit" href={hrefFor(block)}><span class="pc-ag__title">{text.title}</span></a>
@@ -133,7 +132,7 @@
 			</li>
 		{:else}
 		<li class="pc-ag {tone(block)}" class:is-sel={selected === block.id} aria-current={block.state === 'now' ? 'time' : undefined}>
-			<span class="pc-ag__time" class:all-day={!/^\d/.test(block.start)}>{block.start}</span>
+			<span class="pc-ag__time" class:all-day={untimed(block)}>{block.start}</span>
 			<span class="pc-ag__dot" aria-hidden="true"></span>
 			<div>
 				<a class="pc-ag__hit" href={hrefFor(block)} aria-current={selected === block.id ? 'true' : undefined}>
@@ -141,7 +140,7 @@
 					<span class="pc-ag__title">{text.title}</span>
 					{#if sub}<span class="pc-ag__sub">{sub}</span>{/if}
 					{#if block.reason}<span class="pc-ag__reason">{block.reason}</span>{/if}
-					{#if block.kind !== 'block'}<span class="pc-ag__sub">{block.kind === 'reminder' ? 'Reminder' : 'Calendar'} · read-only</span>{/if}
+					{#if block.kind === 'reminder' || block.kind === 'calendarEvent'}<span class="pc-ag__sub">{block.kind === 'reminder' ? 'Reminder' : 'Calendar'} · read-only</span>{/if}
 				</a>
 				{#if when || (block.action && block.state !== 'past')}
 					<div class="pc-ag__meta">
@@ -198,6 +197,8 @@
 	}
 	.pc-ag__time.all-day {
 		font-size: 12px;
+		letter-spacing: -0.02em;
+		white-space: nowrap;
 	}
 	.pc-ag__dot {
 		position: relative;

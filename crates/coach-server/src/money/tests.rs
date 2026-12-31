@@ -1039,3 +1039,40 @@ fn every_golden_fixture_is_classified() {
         );
     }
 }
+
+#[test]
+fn bills_are_on_the_schedule_the_day_they_are_due() {
+    on_big_stack(bills_are_on_the_schedule_the_day_they_are_due_body);
+}
+
+async fn bills_are_on_the_schedule_the_day_they_are_due_body() {
+    use coach_core::schedule::{ItemKind, ScheduleDay, ScheduleSource as _};
+
+    let _held = crate::clock::held::at("2026-12-28T14:00", "America/Chicago");
+    let world = World::new("money-bills", Duration::from_secs(30)).await;
+    let bills = bills::Bills::new(world.money.clone());
+    let on = async |day: &str| {
+        let day = ScheduleDay::new(day.parse().unwrap(), crate::clock::zone()).unwrap();
+        bills.read(&day).await
+    };
+    assert!(on("2027-01-01").await.unwrap().is_empty(), "no budget");
+
+    let world = world.connected_now().await;
+    let due = on("2027-01-01").await.unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!(
+        (due[0].title.as_str(), due[0].reason.as_deref()),
+        ("Landlord", Some("$900 bill"))
+    );
+    assert!(matches!(due[0].kind, ItemKind::Bill));
+    let asked = world.fake.state().requests.len();
+    for day in ["2026-12-28", "2026-12-31", "2027-01-02"] {
+        assert!(on(day).await.unwrap().is_empty(), "{day}");
+    }
+    assert_eq!(
+        world.fake.state().requests.len(),
+        asked,
+        "one answer for all"
+    );
+    world.finish();
+}

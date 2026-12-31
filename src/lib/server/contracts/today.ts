@@ -16,14 +16,16 @@ export const Block = Schema.Struct({
 	reason: Schema.NullOr(Schema.String),
 	/** Finished (a workout, a career log) or checked off. */
 	done: Schema.Boolean,
-	kind: Schema.Literals(['block', 'calendarEvent', 'reminder']),
-	sample: Schema.Boolean,
+	/** `bill`: from the budget, and entered there, so it isn't checked off here. */
+	kind: Schema.Literals(['block', 'calendarEvent', 'reminder', 'bill']),
 	start: Schema.String,
 	minutes: Schema.NullOr(Schema.Number),
 	state: Schema.Literals(blockStates),
 	action: Schema.NullOr(Schema.Struct({ label: Schema.String, href: Schema.String }))
 });
 export type Block = typeof Block.Type;
+
+const OpensAt = Schema.NullOr(Schema.Struct({ label: Schema.String, href: Schema.String }));
 
 /** `GET /v1/schedule/day`: Today's line. `evening` and `beforeBed` go by when the owner sleeps. */
 export const Agenda = Schema.Struct({
@@ -43,9 +45,21 @@ export const Agenda = Schema.Struct({
 			title: Schema.String,
 			area: Schema.String,
 			at: Schema.String,
-			action: Schema.NullOr(Schema.Struct({ label: Schema.String, href: Schema.String }))
+			action: OpensAt
 		})
-	)
+	),
+	/** What else makes sense now, from what is stored: at most three with what is planned. */
+	ideas: Schema.Array(
+		Schema.Struct({
+			id: Schema.NonEmptyString,
+			area: Schema.String,
+			title: Schema.String,
+			why: Schema.String,
+			action: OpensAt
+		})
+	),
+	/** Nothing is left today: the next day with something on it, and the first of that. */
+	ahead: Schema.NullOr(Schema.Struct({ day: Schema.String, blocks: Schema.Array(Block) }))
 });
 export type Agenda = typeof Agenda.Type;
 
@@ -95,7 +109,6 @@ export const Expected = Schema.Struct({
 			start: Schema.String,
 			minutes: Schema.NullOr(Schema.Number),
 			state: Schema.Literals(blockStates),
-			sample: Schema.Boolean,
 			reason: Schema.NullOr(Schema.String),
 			detailsKnown: Schema.Boolean,
 			action: Schema.NullOr(ProposedCall),

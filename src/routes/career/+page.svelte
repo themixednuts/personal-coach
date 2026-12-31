@@ -84,7 +84,6 @@
 
 	// ---- Actions ----
 	let busy = $state(false);
-	const samples = $derived(all.filter((l) => l.sample).length);
 	$effect(() => {
 		if (isOpen('next-step')) nextProblem = null;
 	});
@@ -199,6 +198,13 @@
 				</form>
 			{/if}
 
+			{#if !all.length}
+				<section class="first-lead" aria-labelledby="first-h">
+					<h2 class="pc-title" id="first-h">Which job are you after?</h2>
+					<p class="pc-callout">Add one, with the next thing you'll do for it. On its day it shows up on Today.</p>
+					<div class="pc-card">{@render leadForm(true)}</div>
+				</section>
+			{:else}
 			<section aria-labelledby="steps-h">
 				<div class="pc-sh first">
 					<h2 class="pc-sh__title" id="steps-h" tabindex="-1">Next steps</h2>
@@ -242,7 +248,7 @@
 				{:else}
 					<div class="pc-empty">
 						<span class="pc-empty__icon"><Briefcase size={24} aria-hidden="true" /></span>
-						<p class="pc-empty__title">{active.length ? 'No next steps set' : 'No leads yet'}</p>
+						<p class="pc-empty__title">{active.length ? 'No next steps set' : 'No open leads'}</p>
 						<p class="pc-empty__body">{active.length ? 'Open a lead and set what comes next.' : 'Add a company and role, and the step you will take.'}</p>
 						<div class="pc-actions"><a class="pc-btn pc-btn--primary" href="#add-lead">Add lead</a></div>
 					</div>
@@ -301,12 +307,6 @@
 					</ul>
 				</section>
 			{/if}
-
-			{#if summary.sample}
-				<div class="clear">
-					<p class="pc-section-note">These leads are sample data.</p>
-					<a class="pc-btn pc-btn--plain pc-btn--sm" href="#clear-samples">Clear sample leads</a>
-				</div>
 			{/if}
 		</div>
 
@@ -459,23 +459,14 @@
 	</div>
 </div>
 
-{#if summary.sample}
-	<Sheet id="clear-samples" title="Clear sample leads?">
-		<p>This removes the {samples === 1 ? 'sample lead' : `${samples} sample leads`}, with anything you changed on them. It can't be undone.</p>
-		<form method="POST" action="?/clearSamples">
-			<button class="pc-btn pc-btn--lg pc-btn--primary wide">Clear sample leads</button>
-		</form>
-	</Sheet>
-{/if}
-
-<Sheet id="add-lead" title="Add lead" initiallyOpen={!!form && 'create' in form}>
+{#snippet leadForm(first: boolean)}
 	<form class="sheet-form" method="POST" action="?/create" use:enhance={create}>
 		<input type="hidden" name="requestId" value={data.requestId} />
 		<div class="pc-fields">
 			<label class="pc-field">
 				<span>Company</span>
 				<!-- svelte-ignore a11y_autofocus (the sheet was opened to write this) -->
-				<input name="company" autofocus maxlength="120" autocomplete="off" required defaultValue={form && 'create' in form ? form.create?.company : ''} />
+				<input name="company" id={first ? 'add-lead' : undefined} autofocus={!first} maxlength="120" autocomplete="off" required defaultValue={form && 'create' in form ? form.create?.company : ''} />
 			</label>
 			<label class="pc-field">
 				<span>Role</span>
@@ -495,7 +486,13 @@
 		{#if form && 'create' in form && form.create?.message}<p class="pc-error" role="alert">{form.create.message}</p>{/if}
 		<button class="pc-btn pc-btn--lg pc-btn--primary" disabled={busy}>{busy ? 'Adding…' : 'Add'}</button>
 	</form>
-</Sheet>
+{/snippet}
+
+{#if all.length}
+	<Sheet id="add-lead" title="Add lead" initiallyOpen={!!form && 'create' in form}>
+		{@render leadForm(false)}
+	</Sheet>
+{/if}
 
 <style>
 	.undo-row {
@@ -532,9 +529,6 @@
 		font-size: 15px;
 		font-weight: 600;
 		text-decoration: none;
-	}
-	.wide {
-		width: 100%;
 	}
 	#steps-h:focus {
 		outline: none;
@@ -609,11 +603,6 @@
 	.proof-row a {
 		color: var(--done);
 		font-weight: 600;
-	}
-	.clear {
-		display: grid;
-		justify-items: center;
-		margin-top: var(--space-4);
 	}
 
 	/* ---- Detail ---- */
@@ -747,6 +736,12 @@
 		color: var(--danger);
 	}
 	.pc-error {
+		margin-top: var(--space-2);
+	}
+	.first-lead {
+		display: grid;
+		gap: var(--space-3);
+		max-width: 32rem;
 		margin-top: var(--space-2);
 	}
 	.sheet-form {

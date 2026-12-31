@@ -294,7 +294,6 @@ pub fn parse_original_myplate_html(html: &str, fallback_slug: &str) -> Option<Re
         ingredients,
         steps,
         private: false,
-        sample: false,
         created_at_override: None,
     })
 }

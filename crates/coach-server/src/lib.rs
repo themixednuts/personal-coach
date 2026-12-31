@@ -153,7 +153,6 @@ async fn router(
     let parser = coach::Coach::new(db.clone(), coach_exercises, schedule.clone());
     places::remember_home(&db)?;
     plan::remember_days(&db)?;
-    career::seed_samples(&db, foods::today()).await?;
     let foods = foods::Foods::new(db.clone(), foods);
     let recipe_images = media_dir.join("recipe-images");
     let downloads = db_path.with_file_name("downloads");

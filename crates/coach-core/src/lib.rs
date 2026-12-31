@@ -18,6 +18,7 @@ pub mod goals;
 pub mod groceries;
 pub mod health_facts;
 pub mod health_import;
+pub mod ideas;
 pub mod ingredient_line;
 pub mod intake;
 pub mod kitchen;

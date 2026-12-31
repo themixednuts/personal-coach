@@ -9,7 +9,6 @@ import { Cause, Effect, Option } from 'effect';
 import { checkBlock, readAgenda, uncheckBlock } from '#lib/server/agenda.js';
 import { deleteWeight, logWeight, restoreWeight } from '#lib/server/body.js';
 import {
-	clearSamples,
 	createLead,
 	deleteLead,
 	completeStep,
@@ -235,8 +234,7 @@ const handlers = {
 				start: b.start,
 				state: b.state,
 				done: b.done ?? false,
-				reason: b.reason ? clip(b.reason) : null,
-				sample: b.sample
+				reason: b.reason ? clip(b.reason) : null
 			})),
 			failedSources: [...agenda.failedSources]
 		})),
@@ -1202,13 +1200,6 @@ const handlers = {
 			id: input.leadId,
 			message: 'Lead restored.',
 			href: `/career?lead=${encodeURIComponent(input.leadId)}`
-		}),
-
-	clear_sample_leads: () =>
-		Effect.as(clearSamples, {
-			ok: true as const,
-			message: 'Sample leads cleared.',
-			href: '/career'
 		}),
 
 	discard_money_change: (input: { id: string }) =>

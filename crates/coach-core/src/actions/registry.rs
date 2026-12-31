@@ -257,7 +257,6 @@ fn agenda_output() -> Ty {
                     req("state", Ty::Enum(BLOCK_STATES)),
                     req("done", Ty::Boolean),
                     req("reason", nullable(string())),
-                    req("sample", Ty::Boolean),
                 ]),
                 Some(20),
             ),
@@ -1480,15 +1479,6 @@ fn build() -> Vec<ActionSpec> {
             Owner,
             &[call("POST", "/v1/career/{leadId}/restore")],
             object(vec![id_field("leadId", "The lead."), request_id()]),
-        ),
-        spec(
-            "clear_sample_leads",
-            "Clear the sample leads",
-            "Removes every sample lead.",
-            Confirm,
-            Owner,
-            &[call("POST", "/v1/career/sample/clear")],
-            object(vec![request_id()]),
         ),
         spec(
             "add_cash_entry",

@@ -52,7 +52,7 @@ mod simulations;
 
 use planned::Became;
 pub use planned::remember_days;
-pub(crate) use planned::weekday;
+pub(crate) use planned::{last_workout, weekday};
 pub(crate) use progress::weigh_ins;
 pub(crate) use running::{NoticeKind, Standing, notices, standing};
 pub use sessions::summary_routes;
@@ -427,7 +427,6 @@ impl ScheduleSource for PlannedSessions {
                 reason: Some(reason).filter(|reason| !reason.is_empty()),
                 time,
                 kind: ItemKind::Block,
-                sample: false,
                 done,
                 action: AppAction::new("Open workout", "/fitness"),
             }

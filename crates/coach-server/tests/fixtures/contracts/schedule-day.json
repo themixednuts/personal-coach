@@ -1,23 +1,27 @@
 {
+  "ahead": {
+    "blocks": [
+      {
+        "action": {
+          "href": "/food/recipes/chicken-rice-skillet",
+          "label": "Open recipe"
+        },
+        "area": "cooking",
+        "done": false,
+        "id": "dinner:2031-03-13:dinner",
+        "kind": "block",
+        "minutes": null,
+        "reason": "Dinner, leftovers",
+        "source": "dinner",
+        "start": "Evening",
+        "state": "later",
+        "title": "Chicken and rice skillet"
+      }
+    ],
+    "day": "2031-03-13"
+  },
   "beforeBed": [],
   "blocks": [
-    {
-      "action": {
-        "href": "/career?lead=moss",
-        "label": "Open Moss & Co"
-      },
-      "area": "career",
-      "done": false,
-      "id": "career:moss",
-      "kind": "block",
-      "minutes": null,
-      "reason": "Robotics integration trainee · Sourced",
-      "sample": true,
-      "source": "career",
-      "start": "All day",
-      "state": "due",
-      "title": "Moss & Co: Check travel requirements and ask what simulation tools the team uses"
-    },
     {
       "action": {
         "href": "/fitness",
@@ -29,63 +33,61 @@
       "kind": "block",
       "minutes": 8,
       "reason": "Finished · 2 sets",
-      "sample": false,
       "source": "fitness",
       "start": "06:30",
       "state": "past",
       "title": "Legs · Example Gym"
     },
     {
-      "action": null,
-      "area": "nutrition",
-      "done": false,
-      "id": "nutrition-preview:2031-03-12:lunch",
+      "action": {
+        "href": "/food/recipes/00000000-0000-4000-8000-000000000001",
+        "label": "Open recipe"
+      },
+      "area": "cooking",
+      "done": true,
+      "id": "dinner:2031-03-12:cooked:00000000-0000-4000-8000-000000000002",
       "kind": "block",
-      "minutes": 30,
-      "reason": "3 items logged",
-      "sample": true,
-      "source": "nutrition-preview",
-      "start": "12:30",
-      "state": "now",
-      "title": "Lunch: leftover lentil bowl"
+      "minutes": null,
+      "reason": "Cooked",
+      "source": "dinner",
+      "start": "Done",
+      "state": "past",
+      "title": "Example Bean Bowl"
     },
     {
       "action": {
-        "href": "/#dinner",
-        "label": "Decide dinner so prep starts by 18:45"
+        "href": "/food/recipes/chickpea-shakshuka",
+        "label": "Open recipe"
       },
       "area": "cooking",
-      "done": false,
-      "id": "cooking-preview:2031-03-12:dinner",
-      "kind": "block",
-      "minutes": 45,
-      "reason": "5 items in pantry",
-      "sample": true,
-      "source": "cooking-preview",
-      "start": "19:00",
-      "state": "later",
-      "title": "Dinner"
-    },
-    {
-      "action": null,
-      "area": "finance",
       "done": true,
-      "id": "finance-preview:2031-03-12:groceries",
+      "id": "dinner:2031-03-12:dinner",
       "kind": "block",
-      "minutes": 10,
-      "reason": null,
-      "sample": true,
-      "source": "finance-preview",
-      "start": "21:30",
-      "state": "later",
-      "title": "Grocery spend check-in"
+      "minutes": null,
+      "reason": "Dinner, leftovers",
+      "source": "dinner",
+      "start": "Done",
+      "state": "past",
+      "title": "Chickpea shakshuka with eggs"
     }
   ],
   "clock": "12:40",
   "evening": null,
   "failedSources": [],
-  "hasCurrent": true,
-  "nextActionId": "cooking-preview:2031-03-12:dinner",
-  "nextActionWhen": "in 6 h 20 min",
-  "remaining": 3
+  "hasCurrent": false,
+  "ideas": [
+    {
+      "action": {
+        "href": "/train/workout?session=00000000-0000-4000-8000-000000000003",
+        "label": "Continue"
+      },
+      "area": "fitness",
+      "id": "workout",
+      "title": "Full body · Example Gym",
+      "why": "You started it and it is still open."
+    }
+  ],
+  "nextActionId": null,
+  "nextActionWhen": null,
+  "remaining": 0
 }

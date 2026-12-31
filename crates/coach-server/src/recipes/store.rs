@@ -184,7 +184,6 @@ pub struct RecipeRecord {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub import_outcome: Option<String>,
     pub private: bool,
-    pub sample: bool,
     pub created_at: String,
     pub updated_at: String,
     pub deleted_at: Option<String>,
@@ -223,7 +222,6 @@ pub struct RecipeSummary {
     pub ingredient_count: usize,
     pub step_count: usize,
     pub private: bool,
-    pub sample: bool,
     pub updated_at: String,
     pub deleted_at: Option<String>,
 }
@@ -271,7 +269,6 @@ pub struct RecipeDraft {
     pub ingredients: Vec<IngredientDraft>,
     pub steps: Vec<StepDraft>,
     pub private: bool,
-    pub sample: bool,
     pub created_at_override: Option<String>,
 }
 
@@ -473,7 +470,6 @@ pub fn seed_catalog(tx: &Tx<'_>, s: Schema) -> DbResult<()> {
             ingredients,
             steps,
             private: false,
-            sample: false,
             // Stable early timestamps keep catalog ordering deterministic.
             created_at_override: Some(format!("2020-01-01T00:00:{idx:02}.000Z")),
         };
@@ -1092,7 +1088,6 @@ fn ingest_draft_with_cache(
         .with_area(nullable(draft.area.as_deref()))
         .with_cuisine(nullable(draft.cuisine.as_deref()))
         .with_private(draft.private)
-        .with_sample(draft.sample)
         .with_created_at(&ts)
         .with_updated_at(&ts);
         match draft.declared_nutrition {
@@ -1311,7 +1306,6 @@ fn ingest_draft_with_cache(
     .with_area(nullable(draft.area.as_deref()))
     .with_cuisine(nullable(draft.cuisine.as_deref()))
     .with_private(draft.private)
-    .with_sample(draft.sample)
     .with_created_at(&ts)
     .with_updated_at(&ts);
     match draft.declared_nutrition {
@@ -1483,7 +1477,6 @@ pub fn sync_record(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<serde_js
         "contentFingerprint": row.content_fingerprint,
         "sources": source_views(sources),
         "private": row.private,
-        "sample": row.sample,
         "createdAt": row.created_at,
         "updatedAt": row.updated_at,
         "deletedAt": row.deleted_at,
@@ -1620,7 +1613,6 @@ pub fn hydrate_recipe(
         merge_suggestions,
         import_outcome,
         private: row.private,
-        sample: row.sample,
         created_at: row.created_at,
         updated_at: row.updated_at,
         deleted_at: row.deleted_at,
@@ -1786,7 +1778,6 @@ pub fn list_recipe_summaries(
             cuisine: row.cuisine,
             tags: row.tags,
             private: row.private,
-            sample: row.sample,
             updated_at: row.updated_at,
             deleted_at: row.deleted_at,
         };

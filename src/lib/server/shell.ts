@@ -41,10 +41,12 @@ const blockFor = (agenda: Agenda | null, areas: string[]) =>
 
 /**
  * One "At a glance" card. `value` is a number to show with `unit`, or words when the number is
- * unknown (never a zero). `hot` marks something that needs a decision soon.
+ * unknown (never a zero). `hot` marks something that needs a decision soon. What the owner hasn't
+ * set up or logged has no card: Today says what to do next, and each area says how to start. Nor
+ * has what the schedule under them lists.
  */
 export type Glance = {
-	id: 'energy' | 'weight' | 'workout' | 'dinner' | 'money' | 'bills';
+	id: 'energy' | 'weight' | 'workout' | 'money' | 'bills';
 	label: string;
 	value: string;
 	unit?: string;
@@ -57,7 +59,7 @@ export type Glance = {
 /** The budget now: what's left to assign and the bills of the next week, or the word for why not. */
 type MoneyNow =
 	| { known: true; toAssign: string; bills: BillsNow | null }
-	| { known: false; word: string };
+	| { known: false; word: string; setUp: boolean };
 
 /**
  * Asks the budget, which is another server: every page waits for the shell, so after a second and a
@@ -93,7 +95,11 @@ const readMoney = Effect.gen(function* () {
 			? yield* whenAvailable(moneyStatus())
 			: null;
 	const key = gateKey({ status: read.status, configured: status?.configured ?? true });
-	return { word: gateWord[key] ?? 'Not connected', known: false } as MoneyNow;
+	return {
+		known: false,
+		word: gateWord[key] ?? 'Not connected',
+		setUp: key !== 'notConfigured' && key !== 'notConnected'
+	} as MoneyNow;
 }).pipe(
 	Effect.timeoutOrElse({
 		duration: Duration.millis(1500),
@@ -113,8 +119,10 @@ function readGlance(input: {
 	sinceWaking: boolean;
 	weights: Weights | null;
 	money: MoneyNow | null;
+	/** The plan has its own days. Without them no day is a rest day. */
+	trainingDays: boolean;
 }): Glance[] {
-	const { agenda, fitness, calories, sinceWaking, weights, money } = input;
+	const { agenda, fitness, calories, sinceWaking, weights, money, trainingDays } = input;
 	const cards: Glance[] = [];
 
 	if (calories && calories.target !== null && calories.remaining !== null && !calories.missing)
@@ -127,48 +135,55 @@ function readGlance(input: {
 			href: '/food',
 			known: true
 		});
-	else
+	else if (!calories || calories.target !== null)
 		cards.push({
 			id: 'energy',
 			label: 'Energy left',
-			...(!calories
-				? { value: 'Unknown', note: "Your diary didn't answer", href: '/food' }
-				: calories.target === null
-					? { value: 'No target', note: 'Set one in Goals', href: '/goals/targets' }
-					: { value: 'Unknown', note: 'Some entries have no energy', href: '/food' }),
+			value: 'Unknown',
+			note: calories ? 'Some entries have no energy' : "Your diary didn't answer",
+			href: '/food',
 			known: false
+		});
+	else if (calories.known)
+		cards.push({
+			id: 'energy',
+			label: 'Energy',
+			value: `${calories.missing ? '≥ ' : ''}${fmt(calories.known)}`,
+			unit: 'kcal',
+			note: sinceWaking ? 'eaten since you woke up' : 'eaten today',
+			href: '/food',
+			known: true
 		});
 
 	const latest = weights?.trend.latest ?? null;
 	const tenth = (n: number) =>
 		n.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-	cards.push(
-		latest
-			? {
-					id: 'weight',
-					label: 'Weight',
-					value: tenth(latest.weightLb),
-					unit: 'lb',
-					note: [
-						weights?.trend.avg7dLb != null
-							? `7-day avg ${tenth(weights.trend.avg7dLb)}`
-							: 'One reading so far',
-						weights?.water && 'some may be water'
-					]
-						.filter(Boolean)
-						.join(' · '),
-					href: '/train/body',
-					known: true
-				}
-			: {
-					id: 'weight',
-					label: 'Weight',
-					value: weights ? 'Not logged' : 'Unknown',
-					note: weights ? 'Log on Train · Body' : "Your log didn't answer",
-					href: '/train/body',
-					known: false
-				}
-	);
+	if (latest)
+		cards.push({
+			id: 'weight',
+			label: 'Weight',
+			value: tenth(latest.weightLb),
+			unit: 'lb',
+			note: [
+				weights?.trend.avg7dLb != null
+					? `7-day avg ${tenth(weights.trend.avg7dLb)}`
+					: 'One reading so far',
+				weights?.water && 'some may be water'
+			]
+				.filter(Boolean)
+				.join(' · '),
+			href: '/train/body',
+			known: true
+		});
+	else if (!weights)
+		cards.push({
+			id: 'weight',
+			label: 'Weight',
+			value: 'Unknown',
+			note: "Your log didn't answer",
+			href: '/train/body',
+			known: false
+		});
 
 	const workout = blockFor(agenda, ['fitness']);
 	const done = fitness && workoutsNow(fitness, !!agenda?.evening);
@@ -196,15 +211,6 @@ function readGlance(input: {
 			href: '/train/history',
 			known: true
 		});
-	else if (workout)
-		cards.push({
-			id: 'workout',
-			label: 'Workout',
-			value: workout.start,
-			note: workout.title,
-			href: '/train',
-			known: true
-		});
 	else if (!agenda || !fitness || agenda.failedSources.includes('fitness'))
 		cards.push({
 			id: 'workout',
@@ -214,7 +220,7 @@ function readGlance(input: {
 			href: '/train',
 			known: false
 		});
-	else
+	else if (trainingDays && !workout && !agenda.evening)
 		cards.push({
 			id: 'workout',
 			label: 'Workout',
@@ -224,38 +230,23 @@ function readGlance(input: {
 			known: false
 		});
 
-	// TODO(server): no dinner-plan state; the schedule's dinner block is all there is.
-	const dinner = blockFor(agenda, ['cooking', 'kitchen']);
-	cards.push({
-		id: 'dinner',
-		label: 'Dinner',
-		value: agenda ? 'Not planned' : 'Unknown',
-		note: !agenda
-			? "Your schedule didn't answer"
-			: dinner && /^\d/.test(dinner.start)
-				? `Decide by ${dinner.start}`
-				: 'Pick from what is here',
-		href: '/food/cook',
-		hot: !!dinner && dinner.state !== 'past',
-		known: false
-	});
-
-	cards.push({
-		id: 'money',
-		label: 'Money',
-		value: money ? (money.known ? money.toAssign : money.word) : 'Unknown',
-		note: money?.known ? 'to assign' : money ? 'Your budget' : "Your budget didn't answer",
-		href: '/money',
-		known: !!money?.known
-	});
-	cards.push({
-		id: 'bills',
-		label: 'Bills due',
-		href: '/money/bills',
-		...(money && !money.known
-			? { value: money.word, note: 'Your budget', known: false }
-			: billsText(money?.bills ?? null))
-	});
+	const budget = money && !money.known ? { value: money.word, note: 'Your budget' } : null;
+	if (!money || money.known || money.setUp) {
+		cards.push({
+			id: 'money',
+			label: 'Money',
+			value: money?.known ? money.toAssign : (budget?.value ?? 'Unknown'),
+			note: money?.known ? 'to assign' : (budget?.note ?? "Your budget didn't answer"),
+			href: '/money',
+			known: !!money?.known
+		});
+		cards.push({
+			id: 'bills',
+			label: 'Bills due',
+			href: '/money/bills',
+			...(budget ? { ...budget, known: false } : billsText(money?.known ? money.bills : null))
+		});
+	}
 
 	return cards;
 }
@@ -347,7 +338,8 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 		calories,
 		sinceWaking: !!diary?.whileUp,
 		weights,
-		money
+		money,
+		trainingDays: !!plan?.preferredDays.length
 	});
 
 	return {
@@ -363,7 +355,6 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 		glance,
 		/** Career steps from earlier days: the schedule lists only the day's own. */
 		overdueSteps: career?.counts.overdue ?? 0,
-		sample: !!agenda?.blocks.some((b) => b.sample),
 		clock: {
 			date: dayName(day),
 			time: agenda?.clock ?? null,

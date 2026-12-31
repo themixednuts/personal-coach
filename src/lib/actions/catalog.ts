@@ -182,8 +182,7 @@ export const AgendaOutput = Schema.Struct({
 			start: Schema.String,
 			state: Schema.Literals(blockStates),
 			done: Schema.Boolean,
-			reason: Schema.NullOr(Schema.String),
-			sample: Schema.Boolean
+			reason: Schema.NullOr(Schema.String)
 		})
 	).check(Schema.isMaxLength(20)),
 	failedSources: Schema.Array(Schema.String)
@@ -1287,14 +1286,6 @@ export const actions = {
 		tier: 'log',
 		exposure: 'owner',
 		input: Schema.Struct({ leadId: Id('The lead.'), requestId: Schema.optionalKey(RequestId) })
-	}),
-	clear_sample_leads: action({
-		name: 'clear_sample_leads',
-		title: 'Clear the sample leads',
-		description: 'Removes every sample lead.',
-		tier: 'confirm',
-		exposure: 'owner',
-		input: Schema.Struct({ requestId: Schema.optionalKey(RequestId) })
 	}),
 	discard_money_change: action({
 		name: 'discard_money_change',

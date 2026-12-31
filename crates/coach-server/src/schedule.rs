@@ -6,6 +6,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     routing::{get, put},
 };
+use coach_core::ideas::Idea;
 use coach_core::schedule::{
     Agenda, AgendaBlock, AppAction, ScheduleDay, ScheduleItem, ScheduleSource, ScheduleTime,
     project, still_open,
@@ -25,7 +26,7 @@ use crate::storage::{
 };
 
 pub mod expected;
-mod sample;
+mod facts;
 
 type ReadFuture<'a> = Pin<Box<dyn Future<Output = Result<Vec<ScheduleItem>, ()>> + Send + 'a>>;
 type ReadDay = Box<dyn for<'a> Fn(&'a ScheduleDay) -> ReadFuture<'a> + Send + Sync>;
@@ -77,16 +78,13 @@ pub fn routes(sources: Arc<ScheduleSources>) -> Router {
         .with_state(sources)
 }
 
-#[cfg(test)]
-pub fn preview_sources() -> ScheduleSources {
-    sample::sources()
-}
-
-/// The preview blocks (with factual reasons from stored state), the plan's workout days and each
-/// career lead's next step.
+/// Everything on the schedule: the plan's workout days, dinners, bills when a budget is
+/// connected, and each career lead's next step.
 pub fn sources(db: CoachDb, money: crate::money::Money) -> ScheduleSources {
-    let mut sources = sample::sources_with_db(db.clone(), money);
+    let mut sources = ScheduleSources::with_db(db.clone());
     sources.add(crate::plan::PlannedSessions(db.clone()));
+    sources.add(crate::dinners::tonight::Tonight(db.clone()));
+    sources.add(crate::money::bills::Bills::new(money));
     sources.add(crate::career::NextSteps(db));
     sources
 }
@@ -183,9 +181,14 @@ struct TodaysAgenda {
     agenda: Agenda,
     evening: Option<Evening>,
     before_bed: Vec<BeforeBed>,
+    /// What else makes sense now, when little or nothing is planned.
+    ideas: Vec<Idea>,
+    /// The next thing planned on a later day, when nothing is left for this one.
+    ahead: Option<Evening>,
 }
 
-/// After midnight, before the owner sleeps: the day before, and what is still open from it.
+/// A day that isn't today, and what is open on it. After midnight, before the owner sleeps: the
+/// day before.
 #[derive(Serialize)]
 pub(crate) struct Evening {
     pub day: Date,
@@ -229,6 +232,23 @@ async fn evening(
         day: day.date,
         blocks,
     })
+}
+
+/// The next day of the coming week with something to do on it, and the first of that.
+async fn ahead(sources: &ScheduleSources, now: Timestamp, today: Date) -> Option<Evening> {
+    let done_ids = HashSet::new();
+    for days in 1..=6 {
+        let day = ScheduleDay::new(today.checked_add(days.days()).ok()?, clock::zone()).ok()?;
+        let agenda = project_day(sources, &day, now, &done_ids).await;
+        let first = agenda.blocks.into_iter().find(|block| !block.done);
+        if let Some(block) = first {
+            return Some(Evening {
+                day: day.date,
+                blocks: vec![block],
+            });
+        }
+    }
+    None
 }
 
 async fn before_bed(
@@ -291,12 +311,25 @@ async fn agenda(
         ),
         None => (None, Vec::new()),
     };
+    let (ideas, ahead) = if day.date == clock::today() {
+        let ideas = facts::ideas(&sources, &agenda, evening.as_ref()).await;
+        let open = agenda.remaining + evening.as_ref().map_or(0, |evening| evening.blocks.len());
+        let ahead = match open {
+            0 => ahead(&sources, now, day.date).await,
+            _ => None,
+        };
+        (ideas, ahead)
+    } else {
+        (Vec::new(), None)
+    };
     Ok((
         no_store(),
         Json(TodaysAgenda {
             agenda,
             evening,
             before_bed,
+            ideas,
+            ahead,
         }),
     ))
 }
@@ -521,6 +554,9 @@ async fn clear_done(
 }
 
 #[cfg(test)]
+mod today_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use coach_core::calendar::{
@@ -552,7 +588,9 @@ mod tests {
 
     #[tokio::test]
     async fn an_unavailable_device_does_not_remove_the_workspaces_schedule() {
-        let mut sources = preview_sources();
+        let (db, path) = crate::foods::tests::temp_db("schedule-device");
+        out_for_dinner(&db, "2026-12-02").await;
+        let mut sources = sources(db.clone(), crate::money::Money::offline(db.clone()));
         sources.add(CalendarSource(WriteOnlyCalendar));
         let (_, Json(TodaysAgenda { agenda, .. })) = super::agenda(
             State(Arc::new(sources)),
@@ -568,8 +606,20 @@ mod tests {
             .iter()
             .map(|block| block.area.as_str())
             .collect();
-        assert_eq!(areas, ["nutrition", "cooking", "finance"]);
-        assert!(agenda.blocks.iter().all(|block| block.sample));
+        assert_eq!(areas, ["cooking"]);
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+
+    async fn out_for_dinner(db: &CoachDb, day: &'static str) {
+        db.write_fixture(move |tx, s| {
+            let dinner = crate::storage::InsertDinner::new(day, vec![], crate::storage::now());
+            tx.insert(s.dinner)
+                .values([dinner.with_kind("out")])
+                .execute()
+        })
+        .await
+        .unwrap();
     }
 
     fn json<T: Serialize>(value: &T) -> serde_json::Value {
@@ -581,7 +631,7 @@ mod tests {
         let _held = clock::held::at("2026-12-02T08:00", "UTC");
         let (db, path) = crate::foods::tests::temp_db("schedule-career");
         let seeded = jiff::civil::date(2026, 12, 2);
-        assert_eq!(crate::career::seed_samples(&db, seeded).await.unwrap(), 5);
+        crate::career::invented::add_leads(&db, seeded).await;
         let state = || {
             State(Arc::new(sources(
                 db.clone(),
@@ -606,7 +656,6 @@ mod tests {
         );
         assert_eq!(career[0]["id"], "career:northwind");
         assert_eq!(career[0]["start"], "10:30");
-        assert_eq!(career[0]["sample"], true);
         assert_eq!(career[0]["action"]["href"], "/career?lead=northwind");
         assert!(
             career[0]["title"]
@@ -653,14 +702,6 @@ mod tests {
         for index in [0, 1, 3, 5, 6] {
             assert!(career_on(index).is_empty(), "day {index}");
         }
-        assert!(
-            days.iter().all(|day| day["blocks"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|block| block["area"] == "cooking")),
-            "every day comes from the same projection as /day"
-        );
         drop(db);
         let _ = std::fs::remove_file(path);
     }
@@ -669,7 +710,7 @@ mod tests {
     async fn checking_a_career_step_finishes_that_step_and_no_later_one() {
         let (db, path) = crate::foods::tests::temp_db("schedule-career-check");
         let today = clock::today();
-        assert_eq!(crate::career::seed_samples(&db, today).await.unwrap(), 5);
+        crate::career::invented::add_leads(&db, today).await;
         let state = Arc::new(sources(
             db.clone(),
             crate::money::Money::offline(db.clone()),
@@ -762,7 +803,6 @@ mod tests {
         );
         let monday = &week.days[0].blocks;
         let workout = monday.iter().find(|block| block.area == "fitness").unwrap();
-        assert!(!workout.sample);
         assert_eq!(json(workout)["action"]["href"], "/fitness");
         assert_eq!(workout.reason.as_deref(), Some("General fitness"));
         assert!(!workout.done);
@@ -775,33 +815,10 @@ mod tests {
         let _held = clock::held::at("2026-12-03T08:00", "UTC");
         let (db, path) = crate::foods::tests::temp_db("schedule-reasons-done");
         let day = jiff::civil::date(2026, 12, 3); // Thursday
-        assert_eq!(crate::career::seed_samples(&db, day).await.unwrap(), 5);
+        crate::career::invented::add_leads(&db, day).await;
 
-        // Save a goal (2000 kcal), log 500 kcal on `day`, add 2 pantry items, and set a Thursday workout plan.
-        db.save_goal(
-            0,
-            coach_core::goals::Goal {
-                calories: Some(2000),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-        db.log_food(
-            "sched-food-1".into(),
-            day.to_string(),
-            coach_core::nutrition::FoodEntry {
-                name: "Oats".into(),
-                portion: "1 bowl".into(),
-                source: coach_core::nutrition::FoodSource::Estimate,
-                calories: Some(500),
-                protein_g: Some(20),
-                carbs_g: Some(60),
-                fat_g: Some(10),
-            },
-        )
-        .await
-        .unwrap();
+        // A Thursday workout, and dinner out.
+        out_for_dinner(&db, "2026-12-03").await;
         let plan: coach_core::plan::PlanVersion = serde_json::from_value(serde_json::json!({
             "version": 0,
             "goal": "strength",
@@ -815,18 +832,6 @@ mod tests {
         db.write_fixture(move |tx, s| {
             tx.insert(s.training_plan)
                 .values([crate::storage::InsertTrainingPlan::new(1u32, plan.plan).with_id(1)])
-                .execute()?;
-            tx.insert(s.pantry_item)
-                .values([
-                    crate::storage::InsertPantryItem::new(
-                        "p1", "p-req-1", "{}", "Rice", "g", "pantry",
-                    )
-                    .with_quantity_milli(500_000),
-                    crate::storage::InsertPantryItem::new(
-                        "p2", "p-req-2", "{}", "Beans", "g", "pantry",
-                    )
-                    .with_quantity_milli(240_000),
-                ])
                 .execute()?;
             Ok(())
         })
@@ -848,15 +853,11 @@ mod tests {
 
         let by_id =
             |agenda: &Agenda, id: &str| agenda.blocks.iter().find(|block| block.id == id).cloned();
-        let lunch = by_id(&initial, "nutrition-preview:2026-12-03:lunch").unwrap();
-        assert_eq!(lunch.reason.as_deref(), Some("1,500 kcal remaining"));
-        assert!(!lunch.done);
-
-        let dinner = by_id(&initial, "cooking-preview:2026-12-03:dinner").unwrap();
-        assert_eq!(dinner.reason.as_deref(), Some("2 items in pantry"));
-
-        let groceries = by_id(&initial, "finance-preview:2026-12-03:groceries").unwrap();
-        assert_eq!(groceries.reason, None, "no Groceries budget category yet");
+        let dinner = by_id(&initial, "dinner:2026-12-03:dinner").unwrap();
+        assert_eq!(
+            (dinner.title.as_str(), dinner.start.as_str(), dinner.done),
+            ("Eating out", "Evening", false)
+        );
 
         let workout = by_id(&initial, "fitness:2026-12-03:workout").unwrap();
         assert_eq!(workout.reason.as_deref(), Some("Strength · Upper"));
@@ -872,14 +873,14 @@ mod tests {
         // Explicit check-off via PUT /blocks/{id}/done (idempotent) updates /day and /week.
         let (_, Json(done_view)) = mark_done(
             State(state.clone()),
-            Path("cooking-preview:2026-12-03:dinner".to_owned()),
+            Path("dinner:2026-12-03:dinner".to_owned()),
         )
         .await
         .unwrap();
         assert!(done_view.done);
         let (_, Json(done_repeat)) = mark_done(
             State(state.clone()),
-            Path("cooking-preview:2026-12-03:dinner".to_owned()),
+            Path("dinner:2026-12-03:dinner".to_owned()),
         )
         .await
         .unwrap();
@@ -955,11 +956,7 @@ mod tests {
         ) = super::agenda(State(state.clone()), Query(AgendaQuery { day: Some(day) }))
             .await
             .unwrap();
-        assert!(
-            by_id(&updated, "cooking-preview:2026-12-03:dinner")
-                .unwrap()
-                .done
-        );
+        assert!(by_id(&updated, "dinner:2026-12-03:dinner").unwrap().done);
         let finished_workout = by_id(&updated, "fitness:2026-12-03:workout").unwrap();
         assert!(finished_workout.done);
         assert_eq!(
@@ -984,7 +981,7 @@ mod tests {
         // DELETE /blocks/{id}/done clears explicit check-off idempotently.
         let (_, status) = clear_done(
             State(state.clone()),
-            Path("cooking-preview:2026-12-03:dinner".to_owned()),
+            Path("dinner:2026-12-03:dinner".to_owned()),
             Query(ClearQuery::default()),
         )
         .await
@@ -992,7 +989,7 @@ mod tests {
         assert_eq!(status, StatusCode::NO_CONTENT);
         let (_, status_again) = clear_done(
             State(state.clone()),
-            Path("cooking-preview:2026-12-03:dinner".to_owned()),
+            Path("dinner:2026-12-03:dinner".to_owned()),
             Query(ClearQuery::default()),
         )
         .await
@@ -1009,7 +1006,7 @@ mod tests {
             .await
             .unwrap();
         assert!(
-            !by_id(&after_clear, "cooking-preview:2026-12-03:dinner")
+            !by_id(&after_clear, "dinner:2026-12-03:dinner")
                 .unwrap()
                 .done
         );
