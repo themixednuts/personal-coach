@@ -543,7 +543,8 @@ const session = {
 		exercises: [],
 		changes: [],
 		canLower: [],
-		weighted: []
+		weighted: [],
+		watchTip: false
 	}
 };
 

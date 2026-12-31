@@ -40,6 +40,9 @@ use crate::storage::{
 
 const LONGEST_RANGE: SignedDuration = SignedDuration::from_hours(400 * 24);
 
+/// A watch that sent nothing for longer may be gone.
+const WORN_LATELY: SignedDuration = SignedDuration::from_hours(14 * 24);
+
 pub fn routes(db: CoachDb) -> Router {
     Router::new()
         .route("/", get(list))
@@ -332,6 +335,16 @@ pub(crate) fn activities(tx: &Tx<'_>, s: Schema, from: Timestamp) -> DbResult<Ve
             })
         })
         .collect())
+}
+
+/// Whether an Apple Watch is worn but has never recorded strength training: outside a workout most
+/// of them measure the heart rate only now and then.
+pub(crate) fn watch_unused(tx: &Tx<'_>, s: Schema) -> DbResult<bool> {
+    let workouts: Vec<SelectHealthWorkout> = tx.select(()).from(s.health_workout).all()?;
+    if workouts.iter().any(|row| is_strength(&row.activity)) {
+        return Ok(false);
+    }
+    super::readings::watch_since(tx, s, clock::now() - WORN_LATELY)
 }
 
 // ---- Reading ----

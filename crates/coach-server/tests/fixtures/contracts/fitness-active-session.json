@@ -455,6 +455,7 @@
     },
     "title": "Full body · Example Gym",
     "variant": 0,
+    "watchTip": false,
     "weighted": [
       "barbell-squat",
       "dumbbell-bench-press",

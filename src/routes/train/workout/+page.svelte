@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { Watch } from '@lucide/svelte';
 	import { tick } from 'svelte';
 	import Keypad from '#lib/fitness/Keypad.svelte';
 	import ActionsSheet from '#lib/workout/ActionsSheet.svelte';
@@ -55,6 +56,8 @@
 		return `${what} for ${whose}${from}`;
 	});
 	const together = $derived((w.block?.length ?? 0) > 1);
+	/** The rows know of a set as soon as it is logged. */
+	const begun = $derived(w.exercises.some((move) => move.rows.some((row) => row.done)));
 </script>
 
 <svelte:head><title>{data.session.workout.title} · Workout</title></svelte:head>
@@ -78,6 +81,11 @@
 		<SessionBar {w} />
 		<MoveStrip {w} />
 		{#if form?.message}<p class="pc-error" role="alert">{form.message}</p>{/if}
+		{#if data.session.workout.watchTip && !begun}
+			<p class="watch pc-footnote">
+				<Watch size={16} aria-hidden="true" />On your Watch, start Traditional Strength Training in the Workout app. It then measures your heart rate the whole time.
+			</p>
+		{/if}
 		{#if !w.block}
 			<div class="pc-empty">
 				<p class="pc-empty__title">No moves left</p>
@@ -139,7 +147,18 @@
 	.workout > :global(section) {
 		padding-bottom: var(--space-6);
 	}
-	/* The keypad has its own button for it. */
+	.watch {
+		display: flex;
+		gap: var(--space-2);
+		max-width: 60ch;
+		margin-top: var(--space-3);
+	}
+	.watch :global(svg) {
+		flex: none;
+		margin-top: 1px;
+	}
+	/* The keypad needs the room, and has its own button to log. */
+	.entering .watch,
 	.entering :global(.dock) {
 		display: none;
 	}

@@ -362,8 +362,7 @@ fn an_apple_health_key_reaches_nothing_else() {
 }
 
 impl World {
-    /// A finished session in Train, from now until its one set. Answers with its id.
-    async fn train(&self) -> String {
+    async fn plan(&self) {
         let plan = json!({
             "version": 0, "goal": "muscleGrowth", "experience": "intermediate",
             "daysPerWeek": 3, "preferredDays": ["mon", "wed", "fri"], "sessionMinutes": 45,
@@ -373,12 +372,28 @@ impl World {
         });
         let (status, saved) = self.owner("PUT", "/v1/fitness/plan", Some(plan)).await;
         assert_eq!(status, 200, "{saved}");
+    }
+
+    /// A workout started now.
+    async fn start(&self) -> Value {
         let start = json!({ "requestId": uuid::Uuid::new_v4() });
         let (status, session) = self
             .owner("POST", "/v1/fitness/plan/sessions", Some(start))
             .await;
         assert!(status < 300, "{session}");
-        let id = session["id"].as_str().unwrap().to_owned();
+        session
+    }
+
+    /// A finished session in Train, from now until its one set. Answers with its id.
+    async fn train(&self) -> String {
+        self.plan().await;
+        let id = self.start().await["id"].as_str().unwrap().to_owned();
+        self.finish(&id).await;
+        id
+    }
+
+    /// With one set.
+    async fn finish(&self, id: &str) {
         let set = json!({
             "requestId": uuid::Uuid::new_v4(), "exerciseId": "pushups",
             "reps": 8, "workoutSessionId": id,
@@ -388,8 +403,45 @@ impl World {
         let path = format!("/v1/fitness/plan/sessions/{id}/finish");
         let (status, done) = self.owner("POST", &path, Some(json!({}))).await;
         assert!(status < 300, "{done}");
-        id
     }
+}
+
+#[test]
+fn one_workout_ever_says_that_the_watch_can_record_it() {
+    on_a_big_stack(|| async {
+        for (name, source, recorded, says) in [
+            ("tip-watch", Some("Apple Watch"), None, true),
+            ("tip-strap", Some("Chest strap"), None, false),
+            ("tip-none", None, None, false),
+            ("tip-walks", Some("Apple Watch"), Some("Walking"), true),
+            (
+                "tip-known",
+                Some("Apple Watch"),
+                Some("Traditional Strength Training"),
+                false,
+            ),
+        ] {
+            let world = world(name).await;
+            let key = world.header().await;
+            if let Some(source) = source {
+                let mut one = beat(1);
+                one["source"] = json!(source);
+                let page = app_metric("heart_rate", "count/min", vec![one]);
+                world.page(&key, &page).await;
+            }
+            if let Some(activity) = recorded {
+                let mut page = app_workout("W", ago(50), ago(49));
+                page["workouts"][0]["type"] = json!(activity);
+                assert_eq!(world.page(&key, &page).await, "1 workout added.");
+            }
+            world.plan().await;
+            let first = world.start().await;
+            assert_eq!(first["workout"]["watchTip"], says, "{name}");
+            world.finish(first["id"].as_str().unwrap()).await;
+            let second = world.start().await;
+            assert_eq!(second["workout"]["watchTip"], false, "{name}");
+        }
+    });
 }
 
 #[test]

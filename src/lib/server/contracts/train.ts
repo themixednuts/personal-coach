@@ -473,7 +473,9 @@ export const Session = Schema.Struct({
 		/** Exercises that can be done as only their lowering part: pull-ups and push-ups. */
 		canLower: Schema.Array(Schema.String),
 		/** Exercises whose sets say nothing without a weight. 0 is "no weight". */
-		weighted: Schema.Array(Schema.String)
+		weighted: Schema.Array(Schema.String),
+		/** This one says that the watch can record it too. */
+		watchTip: Schema.Boolean
 	}),
 	/** Sets logged against this session, grouped by exercise in the workout's order. */
 	logged: Schema.Array(

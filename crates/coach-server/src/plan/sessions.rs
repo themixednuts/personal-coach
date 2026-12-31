@@ -368,6 +368,7 @@ fn view(
     if workout["changes"].is_null() {
         workout["changes"] = json!([]);
     }
+    workout["watchTip"] = json!(workout["watchTip"] == true);
     Ok(SessionView {
         summary: row.finished_at.as_ref().map(|_| summarize(&logged)),
         logged,
@@ -588,6 +589,15 @@ enum Started {
     Unavailable(Unavailable),
 }
 
+/// Whether to say that the watch can record this workout too. One workout ever says it.
+fn watch_tip(tx: &Tx<'_>, s: Schema) -> DbResult<bool> {
+    if !health::workouts::watch_unused(tx, s)? {
+        return Ok(false);
+    }
+    let rows: Vec<SelectWorkoutSession> = tx.select(()).from(s.workout_session).all()?;
+    Ok(rows.iter().all(|row| row.workout["watchTip"] != true))
+}
+
 pub(super) async fn start(State(state): State<Arc<PlanState>>, body: Bytes) -> Response {
     let body: StartBody = match parse_body(&body) {
         Ok(body) => body,
@@ -667,7 +677,10 @@ pub(super) async fn start(State(state): State<Arc<PlanState>>, body: Bytes) -> R
             }
             workout.context.zone = Some(clock::zone_name());
             let id = Uuid::new_v4().to_string();
-            let snapshot = serde_json::to_value(&workout)?;
+            let mut snapshot = serde_json::to_value(&workout)?;
+            if noon.is_none() && watch_tip(tx, s)? {
+                snapshot["watchTip"] = json!(true);
+            }
             tx.insert(sessions)
                 .values([InsertWorkoutSession::new(
                     &id,

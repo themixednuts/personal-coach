@@ -17,8 +17,9 @@ use coach_core::health_import::{
 };
 use drizzle::core::{
     asc, desc,
-    expr::{eq, in_array},
+    expr::{eq, gte, in_array},
 };
+use jiff::Timestamp;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -31,10 +32,12 @@ use crate::storage::{
 /// Rows in one statement. SQLite takes 32,766 values, and a row has six.
 const ROWS: usize = 1000;
 
+const HEART_RATE: i64 = 1;
+
 /// How `HealthReading::kind` says it, or `None` for a kind with a table of its own.
 pub fn code(kind: Kind) -> Option<i64> {
     match kind {
-        Kind::HeartRate => Some(1),
+        Kind::HeartRate => Some(HEART_RATE),
         Kind::RestingHeartRate => Some(2),
         Kind::HeartRateVariability => Some(3),
         Kind::Steps => Some(4),
@@ -214,6 +217,31 @@ pub fn forget_sleep(tx: &Tx<'_>, s: Schema, ids: &[String]) -> DbResult<usize> {
         );
     }
     Ok(removed)
+}
+
+/// Whether an Apple Watch measured a heart rate after `from`. It goes by the name in Apple Health,
+/// so a watch that was given another name isn't known as one.
+pub(super) fn watch_since(tx: &Tx<'_>, s: Schema, from: Timestamp) -> DbResult<bool> {
+    let table = s.health_reading;
+    let sources: Vec<SelectHealthSource> = tx.select(()).from(s.health_source).all()?;
+    let watches: Vec<i64> = (sources.into_iter())
+        .filter(|source| source.name.to_lowercase().contains("watch"))
+        .map(|source| source.id)
+        .collect();
+    if watches.is_empty() {
+        return Ok(false);
+    }
+    let beat: Option<SelectHealthReading> = tx
+        .select(())
+        .from(table)
+        .r#where((
+            eq(table.kind, HEART_RATE),
+            gte(table.started_at, from.as_second()),
+            in_array(table.source_id, watches),
+        ))
+        .limit(1)
+        .get()?;
+    Ok(beat.is_some())
 }
 
 /// When the oldest and the newest sample that is here started.
