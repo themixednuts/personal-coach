@@ -2,7 +2,7 @@
   "looks": [
     {
       "does": "Sets the next reps and weight. All reps done means more next time, fewer means the same again. Nothing better in 8 sessions brings another exercise, because holding on is progress while you lose fat.",
-      "found": "7 sets on 1 day in the last 4 weeks.",
+      "found": "3 sets on 1 day in the last 4 weeks.",
       "from": "owner",
       "id": "sets",
       "more": "Log every set you do, also the ones that went badly.",
@@ -12,7 +12,7 @@
     },
     {
       "does": "Reps go up by about what you had left, and stay when nothing was.",
-      "found": "Known for 2 of 7 sets in the last 4 weeks.",
+      "found": "Known for 1 of 3 sets in the last 4 weeks.",
       "from": "owner",
       "id": "effort",
       "more": "Note it for the last set of each exercise: 10 is nothing left, 8 is two more reps. Light weights then get hard sooner.",

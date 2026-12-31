@@ -41,7 +41,7 @@
   "version": 1,
   "workout": {
     "day": "2031-03-14",
-    "minutes": 41,
+    "minutes": 43,
     "path": "/train",
     "place": "Example Gym",
     "state": "next",
