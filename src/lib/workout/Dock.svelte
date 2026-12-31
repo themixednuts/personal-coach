@@ -187,6 +187,16 @@
 	.ready small::first-letter {
 		text-transform: capitalize;
 	}
+	/* A phone on its side: the rest beside its button. */
+	@media (max-height: 32rem) {
+		.dock:has(.rest) {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			align-items: center;
+		}
+		.track {
+			display: none;
+		}
+	}
 	@media (min-width: 48rem) {
 		.dock {
 			width: min(40rem, 100%);

@@ -108,7 +108,7 @@
 				</fieldset>
 			{/each}
 			{#if offer.workout}
-				<label class="line">
+				<label class="line workout">
 					<input type="checkbox" name="workout" value={offer.workout.id} defaultChecked />
 					<span class="name">New targets for the open workout, {offer.workout.title}</span>
 				</label>
@@ -161,6 +161,11 @@
 		gap: var(--space-3);
 		min-height: var(--tap);
 		cursor: pointer;
+	}
+	.line.workout {
+		margin-top: var(--space-3);
+		padding-top: var(--space-2);
+		border-top: 1px solid var(--hairline);
 	}
 	.line input {
 		flex: none;
