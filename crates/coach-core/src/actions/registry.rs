@@ -208,7 +208,9 @@ fn fdc_id() -> Field {
 fn agenda_output() -> Ty {
     object(vec![
         req("ok", Ty::True),
+        req("today", string()),
         req("clock", string()),
+        req("stillUpFrom", nullable(string())),
         req("nextActionId", nullable(string())),
         req(
             "blocks",
@@ -387,7 +389,7 @@ fn build() -> Vec<ActionSpec> {
             ..spec(
                 "get_today_agenda",
                 "Today's schedule",
-                "Reads today's schedule: each block's id, area, title, start, state (past, now, next, later, due) and whether it is done. Use a block id with mark_schedule_block_done.",
+                "Reads today's schedule: each block's id, area, title, start, state (past, now, next, later, due) and whether it is done, for mark_schedule_block_done. stillUpFrom: it's after midnight and the owner hasn't slept since that day, so ask which day yesterday or last night means.",
                 Read,
                 Agents,
                 &[call("GET", "/v1/schedule/day")],
@@ -430,6 +432,7 @@ fn build() -> Vec<ActionSpec> {
                 opt("time", pattern(r"^\d{2}:\d{2}$")).describe(
                     "With done: false, the time a career step was due, to bring it back.",
                 ),
+                opt("day", day()).describe("With done: false, the day it was due."),
                 request_id(),
             ]),
         ),

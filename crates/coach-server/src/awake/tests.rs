@@ -288,6 +288,62 @@ fn what_is_due_while_the_owner_sleeps_is_said_before_bed() {
 }
 
 #[test]
+fn an_evenings_step_goes_back_to_its_own_day() {
+    on_a_trip(async |trip| {
+        says(&trip, "03:00", "11:00").await;
+        let lead = json!({
+            "requestId": Uuid::new_v4(), "company": "Night Oven", "role": "Baker",
+            "stage": "screen", "nextStep": { "text": "Call", "dueOn": "2027-03-01", "time": "18:00" }
+        });
+        let lead = trip.send(CHICAGO, "POST", "/v1/career", lead).await;
+        let id = format!("career:{}", lead["id"].as_str().unwrap());
+        it_is("2027-03-02T01:30", CHICAGO);
+        let happened = trip.get(CHICAGO, "/v1/schedule/expected").await;
+        let items = happened["items"].as_array().unwrap();
+        let item = items.iter().find(|item| item["blockId"] == id).unwrap();
+        assert_eq!(item["day"], "2027-03-01");
+        let done = format!("/v1/schedule/blocks/{id}/done");
+        let done = trip.send(CHICAGO, "PUT", &done, Value::Null).await;
+        let undo = format!(
+            "/v1/schedule/blocks/{}/done?time=18:00&day=2027-03-01",
+            done["id"].as_str().unwrap()
+        );
+        trip.send(CHICAGO, "DELETE", &undo, Value::Null).await;
+        let path = format!("/v1/career/{}", lead["id"].as_str().unwrap());
+        let step = trip.get(CHICAGO, &path).await["nextStep"].clone();
+        assert_eq!(
+            (&step["dueOn"], &step["time"]),
+            (&json!("2027-03-01"), &json!("18:00"))
+        );
+    });
+}
+
+#[test]
+fn the_coach_asks_which_day_yesterday_is_only_until_the_owner_sleeps() {
+    on_a_trip(async |trip| {
+        says(&trip, "03:00", "11:00").await;
+        let read = async |text: &str| {
+            let said = json!({ "text": text });
+            trip.send(CHICAGO, "POST", "/v1/coach/parse", said).await
+        };
+        it_is("2027-03-02T01:30", CHICAGO);
+        let asked = read("spent 5 dollars yesterday").await;
+        let days: Vec<&Value> = (asked["choices"].as_array().unwrap().iter())
+            .map(|choice| &choice["id"])
+            .collect();
+        assert_eq!(days, [&json!("2027-03-01"), &json!("2027-02-28")]);
+        let weighed = read("weighed 180 tonight").await;
+        assert_eq!(
+            weighed["proposals"][0]["savedAs"],
+            json!({ "day": "2027-03-02", "time": "01:30" })
+        );
+        it_is("2027-03-02T12:00", CHICAGO);
+        let known = read("spent 5 dollars yesterday").await;
+        assert_eq!(known["proposals"][0]["input"]["spentOn"], "2027-03-01");
+    });
+}
+
+#[test]
 fn the_usual_hours_are_learned_said_or_switched_off() {
     on_a_trip(async |trip| {
         let question = async || {

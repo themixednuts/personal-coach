@@ -13,7 +13,7 @@
           "path": "/v1/schedule/day"
         }
       ],
-      "description": "Reads today's schedule: each block's id, area, title, start, state (past, now, next, later, due) and whether it is done. Use a block id with mark_schedule_block_done.",
+      "description": "Reads today's schedule: each block's id, area, title, start, state (past, now, next, later, due) and whether it is done, for mark_schedule_block_done. stillUpFrom: it's after midnight and the owner hasn't slept since that day, so ask which day yesterday or last night means.",
       "exposure": "agents",
       "inputSchema": {
         "additionalProperties": false,
@@ -104,11 +104,26 @@
           },
           "ok": {
             "const": true
+          },
+          "stillUpFrom": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "today": {
+            "type": "string"
           }
         },
         "required": [
           "ok",
+          "today",
           "clock",
+          "stillUpFrom",
           "nextActionId",
           "blocks",
           "failedSources"
@@ -270,6 +285,11 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "day": {
+            "description": "With done: false, the day it was due.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
           "done": {
             "type": "boolean"
           },

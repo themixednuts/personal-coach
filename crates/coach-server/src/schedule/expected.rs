@@ -22,7 +22,7 @@ use coach_core::{
     schedule::{AgendaBlock, BlockState, ScheduleDay, expected},
 };
 use drizzle::core::expr::{eq, is_null};
-use jiff::Timestamp;
+use jiff::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -57,6 +57,8 @@ pub struct ExpectedItem {
     pub block_id: String,
     pub area: String,
     pub title: String,
+    /// Today, or the evening before while the owner is still up.
+    pub day: Date,
     pub start: String,
     pub minutes: Option<i64>,
     pub state: BlockState,
@@ -140,7 +142,7 @@ async fn known_for(db: &CoachDb, block: &AgendaBlock, active_session: Option<&st
             action: None,
             screen: Some(match active_session {
                 Some(id) => screen("Your workout", format!("/train/workout?session={id}")),
-                None => screen("Today's workout", "/train"),
+                None => screen("Workout", "/train"),
             }),
             why: Some("Which sets you did isn't known: log them on the workout."),
         },
@@ -173,8 +175,13 @@ async fn active_session(db: &CoachDb) -> Option<SelectWorkoutSession> {
     db.read(crate::plan::active_session).await.ok().flatten()
 }
 
-/// The expected items for the day containing `now`.
-pub async fn load(sources: &ScheduleSources, now: Timestamp) -> Result<ExpectedPage, StatusCode> {
+/// The expected items for the day containing `around`. `None` is now, and then what is still open
+/// from the evening is there too, just after midnight.
+pub async fn load(
+    sources: &ScheduleSources,
+    around: Option<Timestamp>,
+) -> Result<ExpectedPage, StatusCode> {
+    let now = around.unwrap_or_else(crate::clock::now);
     let zone = crate::clock::zone();
     let date = now.to_zoned_datetime(zone.clone()).date();
     let day = ScheduleDay::new(date, zone.clone()).map_err(|_| StatusCode::BAD_REQUEST)?;
@@ -184,16 +191,20 @@ pub async fn load(sources: &ScheduleSources, now: Timestamp) -> Result<ExpectedP
         Some(db) => active_session(db).await,
         None => None,
     };
-    // Just after midnight, also what is still open from the evening.
-    let evening = match awake_now(sources).await {
-        Some(awake) if now == crate::clock::now() => {
-            evening(sources, &awake, &agenda, now, &done_ids).await
-        }
-        _ => None,
+    let evening = match around {
+        Some(_) => None,
+        None => match awake_now(sources).await {
+            Some(awake) => evening(sources, &awake, &agenda, now, &done_ids).await,
+            None => None,
+        },
     };
-    let still_open = evening.map(|evening| evening.blocks).unwrap_or_default();
+    let (before, still_open) = match evening {
+        Some(evening) => (evening.day, evening.blocks),
+        None => (date, Vec::new()),
+    };
     let mut items = Vec::new();
-    for block in expected(&agenda).into_iter().chain(&still_open) {
+    let todays = expected(&agenda).into_iter().map(|block| (date, block));
+    for (day, block) in todays.chain(still_open.iter().map(|block| (before, block))) {
         let known = match sources.db.as_ref() {
             Some(db) => known_for(db, block, session.as_ref().map(|s| s.id.as_str())).await,
             None => Known {
@@ -206,6 +217,7 @@ pub async fn load(sources: &ScheduleSources, now: Timestamp) -> Result<ExpectedP
             block_id: block.id.clone(),
             area: block.area.clone(),
             title: block.title.clone(),
+            day,
             start: block.start.clone(),
             minutes: block.minutes,
             state: block.state,
@@ -239,6 +251,7 @@ pub fn block_refs(page: &ExpectedPage) -> Vec<BlockRef> {
             id: item.block_id.clone(),
             title: item.title.clone(),
             area: item.area.clone(),
+            day: item.day,
             start: item.start.clone(),
             known: item.action.as_ref().map(|action| KnownAction {
                 tool: action.tool,
@@ -255,11 +268,11 @@ pub(super) struct ExpectedQuery {
     around: Option<String>,
 }
 
-/// `around`: `now` (default) or an RFC 3339 time.
-pub(super) fn around(value: Option<&str>) -> Result<Timestamp, StatusCode> {
+/// `around`: `now` (default, `None`) or an RFC 3339 time.
+pub(super) fn around(value: Option<&str>) -> Result<Option<Timestamp>, StatusCode> {
     match value.map(str::trim) {
-        None | Some("" | "now") => Ok(crate::clock::now()),
-        Some(text) => text.parse().map_err(|_| StatusCode::UNPROCESSABLE_ENTITY),
+        None | Some("" | "now") => Ok(None),
+        Some(text) => (text.parse().map(Some)).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY),
     }
 }
 
@@ -267,8 +280,8 @@ pub(super) async fn expected_items(
     State(sources): State<Arc<ScheduleSources>>,
     Query(query): Query<ExpectedQuery>,
 ) -> Result<(HeaderMap, Json<ExpectedPage>), StatusCode> {
-    let now = around(query.around.as_deref())?;
-    Ok((no_store(), Json(load(&sources, now).await?)))
+    let around = around(query.around.as_deref())?;
+    Ok((no_store(), Json(load(&sources, around).await?)))
 }
 
 #[cfg(test)]
@@ -307,7 +320,7 @@ mod tests {
         let sources =
             crate::schedule::sources(db.clone(), crate::money::Money::offline(db.clone()));
         let now: Timestamp = "2026-12-10T13:00:00Z".parse().unwrap();
-        let page = load(&sources, now).await.unwrap();
+        let page = load(&sources, Some(now)).await.unwrap();
         assert_eq!(
             (page.around.as_str(), page.day.as_str()),
             ("13:00", "2026-12-10")
@@ -367,7 +380,7 @@ mod tests {
         })
         .await
         .unwrap();
-        let page = load(&sources, now).await.unwrap();
+        let page = load(&sources, Some(now)).await.unwrap();
         assert!(page.items.iter().all(|i| !i.block_id.ends_with(":lunch")));
         let refs = block_refs(&page);
         assert_eq!(refs.len(), page.items.len());
@@ -381,7 +394,7 @@ mod tests {
                 .tool,
             "complete_career_step"
         );
-        assert_eq!(around(Some("2026-12-10T13:00:00Z")), Ok(now));
+        assert_eq!(around(Some("2026-12-10T13:00:00Z")), Ok(Some(now)));
         assert_eq!(around(Some("soon")), Err(StatusCode::UNPROCESSABLE_ENTITY));
         drop(sources);
         drop(db);

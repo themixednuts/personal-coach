@@ -3,6 +3,7 @@
 //! or stored data); every proposal validates against its registry schema; parsing never panics
 //! and ignores case and spacing.
 
+use jiff::civil::{Date, DateTime, date};
 use serde_json::{Value, json};
 
 use super::parse::*;
@@ -63,6 +64,7 @@ fn blocks() -> Vec<BlockRef> {
             id: "fitness:2026-12-10:workout".into(),
             title: "Workout · Home · 30 min".into(),
             area: "fitness".into(),
+            day: date(2026, 12, 10),
             start: "All day".into(),
             known: None,
             screen: Some(Screen {
@@ -74,6 +76,7 @@ fn blocks() -> Vec<BlockRef> {
             id: "career:northwind".into(),
             title: "Northwind Freight: Send 2 samples".into(),
             area: "career".into(),
+            day: date(2026, 12, 10),
             start: "10:30".into(),
             known: Some(KnownAction {
                 tool: "complete_career_step",
@@ -86,6 +89,7 @@ fn blocks() -> Vec<BlockRef> {
             id: "nutrition-preview:2026-12-10:lunch".into(),
             title: "Lunch: leftover lentil bowl".into(),
             area: "nutrition".into(),
+            day: date(2026, 12, 10),
             start: "12:30".into(),
             known: None,
             screen: Some(Screen {
@@ -100,6 +104,8 @@ struct World {
     exercises: Vec<ExerciseRef>,
     blocks: Vec<BlockRef>,
     session: Option<SessionRef>,
+    now: DateTime,
+    evening: Option<Date>,
 }
 
 impl World {
@@ -108,6 +114,17 @@ impl World {
             exercises: library(),
             blocks: blocks(),
             session: None,
+            now: date(2026, 12, 10).at(13, 5, 0, 0),
+            evening: None,
+        }
+    }
+
+    /// 1:30 on the 11th, and not asleep since the 10th.
+    fn still_up() -> Self {
+        Self {
+            now: date(2026, 12, 11).at(1, 30, 0, 0),
+            evening: Some(date(2026, 12, 10)),
+            ..Self::new()
         }
     }
 
@@ -125,6 +142,8 @@ impl World {
             units,
             blocks: &self.blocks,
             foods: &Foods,
+            now: self.now,
+            evening: self.evening,
             choice,
         };
         let out = parse(text, &ctx);
@@ -718,5 +737,105 @@ fn what_the_owner_says_about_themselves() {
                 .all(|p| p.tool != "set_gear" && p.tool != "set_training_profile"),
             "{text}"
         );
+    }
+}
+
+/// What it is saved as: "2026-12-10 13:05", or the day alone.
+fn saved_as(out: &ParseOutcome) -> String {
+    let saved = out.proposals[0].saved_as.as_ref().unwrap();
+    let time = saved.time.as_deref().map(|time| format!(" {time}"));
+    format!("{}{}", saved.day, time.unwrap_or_default())
+}
+
+#[test]
+fn what_happens_now_is_saved_as_of_now() {
+    let day = World::new();
+    let night = World::still_up();
+    for text in [
+        "2 eggs",
+        "2 eggs today",
+        "tonight I had 2 eggs",
+        "i had 2 eggs this evening",
+        "weighed 182.4",
+        "pushups 12",
+    ] {
+        for (world, expected) in [(&day, "2026-12-10 13:05"), (&night, "2026-12-11 01:30")] {
+            let out = world.parse(text);
+            assert_eq!(one(&out).1.get("day"), None, "{text}");
+            assert_eq!(saved_as(&out), expected, "{text}");
+        }
+    }
+    assert_eq!(saved_as(&day.parse("$5 coffee")), "2026-12-10");
+    // A list isn't of a day.
+    assert_eq!(day.parse("+2 limes").proposals[0].saved_as, None);
+}
+
+#[test]
+fn yesterday_is_the_day_before_once_the_owner_has_slept() {
+    let w = World::new();
+    for text in [
+        "last night I had 2 eggs",
+        "2 eggs yesterday",
+        "yesterday: 2 eggs",
+        "dinner last night was 2 eggs",
+        "2 eggs, last night",
+    ] {
+        let out = w.parse(text);
+        let (tool, input) = one(&out);
+        assert_eq!((tool, &input["day"]), ("log_food", &json!("2026-12-09")));
+        assert_eq!(input["name"], "eggs", "{text}");
+        assert_eq!(saved_as(&out), "2026-12-09");
+    }
+    let out = w.parse("spent 5 dollars on coffee yesterday");
+    let (_, input) = one(&out);
+    assert_eq!(
+        (&input["spentOn"], &input["memo"]),
+        (&json!("2026-12-09"), &json!("coffee"))
+    );
+    // Without known nutrition, the diary opens on that day.
+    let out = w.parse("yesterday I had 1 mystery stew");
+    let href = "/food?day=2026-12-09#log-food";
+    assert_eq!(out.screen.as_ref().map(|s| s.href.as_str()), Some(href));
+    // What only knows now says so, and isn't saved on the wrong day.
+    for (text, screen) in [
+        ("weighed 182 yesterday", None),
+        ("pushups 12 yesterday", Some("/week")),
+        ("did the workout last night", Some("/week")),
+    ] {
+        let out = w.parse(text);
+        assert_eq!(out.status, Status::Incomplete, "{text}");
+        assert!(out.proposals.is_empty() && out.missing.is_empty());
+        assert_eq!(out.screen.as_ref().map(|s| s.href.as_str()), screen);
+    }
+}
+
+#[test]
+fn after_midnight_yesterday_can_be_two_days_so_it_is_asked() {
+    let w = World::still_up();
+    let stew = w.parse("yesterday I had 1 mystery stew");
+    assert_eq!(stew.choices.len(), 2);
+    for text in ["yesterday I had 2 eggs", "2 eggs last night"] {
+        let out = w.parse(text);
+        assert_eq!(out.status, Status::Ambiguous, "{text}");
+        assert!(out.proposals.is_empty());
+        let choices: Vec<&str> = out.choices.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(choices, ["Thu, Dec 10", "Wed, Dec 9"]);
+        for choice in &out.choices {
+            let out = w.parse_with(text, None, Some(&choice.id), WeightUnit::Lb);
+            assert_eq!(one(&out).1["day"], json!(choice.id));
+            assert_eq!(saved_as(&out), choice.id);
+        }
+    }
+    // The workout still open is the evening's, however it is called.
+    for text in [
+        "did the workout",
+        "did last night's workout",
+        "finished the workout tonight",
+        "did my workout yesterday",
+    ] {
+        let out = w.parse(text);
+        let (tool, input) = one(&out);
+        assert_eq!(tool, "mark_schedule_block_done");
+        assert_eq!(input["id"], "fitness:2026-12-10:workout", "{text}");
     }
 }

@@ -480,7 +480,8 @@ async fn mark_done(
 
 #[derive(Default, Deserialize)]
 struct ClearQuery {
-    /// The time a career step was due at, for its Undo.
+    /// The day and time a career step was due, for its Undo.
+    day: Option<Date>,
     time: Option<String>,
 }
 
@@ -499,7 +500,7 @@ async fn clear_done(
         ));
     };
     if let Some(StepBlock::Done(entry)) = StepBlock::parse(&id) {
-        let step = career::uncheck(db, entry, query.time).await;
+        let step = career::uncheck(db, entry, query.day, query.time).await;
         step_answer(step.map_err(done_unavailable)?)?;
         return Ok((no_store(), StatusCode::NO_CONTENT));
     }
@@ -698,6 +699,7 @@ mod tests {
 
         // Undo brings the step back as it was, with its time.
         let undo = Query(ClearQuery {
+            day: None,
             time: Some("10:30".into()),
         });
         let undone = clear_done(State(state.clone()), Path(done.id.clone()), undo).await;

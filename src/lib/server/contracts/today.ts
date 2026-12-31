@@ -88,6 +88,8 @@ export const Expected = Schema.Struct({
 	items: Schema.Array(
 		Schema.Struct({
 			blockId: Schema.String,
+			/** Today, or the evening before while the owner is still up. */
+			day: Schema.String,
 			area: Schema.String,
 			title: Schema.String,
 			start: Schema.String,

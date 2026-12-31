@@ -23,6 +23,7 @@ import { CoachValidationError, type CoachError } from '#lib/server/effect/errors
 import { validationError } from '#lib/server/effect/form.js';
 import type { CoachApi } from '#lib/server/effect/http.js';
 import { cashText } from '#lib/cash.js';
+import { dayLabel } from '#lib/dates.js';
 import { moneyError } from '#lib/server/money/errors.js';
 import { addCash, completeCash, discardChange, restoreChange } from '#lib/server/money/api.js';
 import { logFood, today } from '#lib/server/nutrition.js';
@@ -163,9 +164,12 @@ const handlers = {
 	get_today_agenda: () =>
 		Effect.map(readAgenda, (agenda) => ({
 			ok: true as const,
+			today: today(),
 			clock: agenda.clock,
+			stillUpFrom: agenda.evening?.day ?? null,
 			nextActionId: agenda.nextActionId,
-			blocks: agenda.blocks.slice(0, 20).map((b) => ({
+			// What is open from the evening says its day: "Wed 18:00".
+			blocks: [...(agenda.evening?.blocks ?? []), ...agenda.blocks].slice(0, 20).map((b) => ({
 				id: b.id,
 				area: b.area,
 				title: clip(b.title),
@@ -209,11 +213,17 @@ const handlers = {
 			})
 		),
 
-	mark_schedule_block_done: (input: { id: string; done: boolean; time?: string }) =>
+	mark_schedule_block_done: (input: { id: string; done: boolean; day?: string; time?: string }) =>
 		Effect.map(
 			input.done
 				? checkBlock(input.id)
-				: Effect.as(uncheckBlock(input.id, input.time), { id: input.id }),
+				: Effect.as(
+						uncheckBlock(input.id, {
+							...(input.day ? { day: input.day } : {}),
+							...(input.time ? { time: input.time } : {})
+						}),
+						{ id: input.id }
+					),
 			({ id }) => ({
 				ok: true as const,
 				id,
@@ -311,7 +321,7 @@ const handlers = {
 			}),
 			{
 				ok: true as const,
-				message: `Logged ${clip(input.name, 60)}.`,
+				message: `Logged ${clip(input.name, 60)} on ${dayLabel(day)}.`,
 				href: `/food?day=${day}#diary`
 			}
 		);

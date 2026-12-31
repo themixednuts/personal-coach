@@ -10,6 +10,7 @@
 	import { page } from '$app/state';
 	import { Sparkles } from '@lucide/svelte';
 	import TellField from '#lib/shell/TellField.svelte';
+	import { dayLabel } from '#lib/dates.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import type { PageProps } from './$types.js';
@@ -99,6 +100,7 @@
 						}}
 					>
 						<p class="pc-title">{proposal.line}</p>
+						{#if proposal.savedAs}<p class="pc-body">Saved as {dayLabel(proposal.savedAs.day)}{proposal.savedAs.time ? `, ${proposal.savedAs.time}` : ''}</p>{/if}
 						{#each proposal.numbers as n, k (k)}
 							<p class="pc-row__meta">{field(n.field)}: {n.value} · {source[n.source]}{n.detail && n.detail !== 'said' ? ` (${n.detail})` : ''}</p>
 						{/each}
@@ -118,14 +120,14 @@
 				{/each}
 				{#if outcome.screen}<p class="pc-row__meta">Details: <a href={outcome.screen.href}>{outcome.screen.label}</a></p>{/if}
 			{:else if outcome.status === 'ambiguous'}
-				<p class="pc-body">Which one?</p>
-				<div class="pc-tags choices">
+				<p class="pc-body">{outcome.choices[0]?.kind === 'day' ? 'Which day?' : 'Which one?'}</p>
+				<div class="pc-actions">
 					{#each outcome.choices as choice (choice.id)}
-						<a class="pc-pill" href={choiceHref(choice.id)}>{choice.label}{choice.inSession ? ' · in this workout' : ''}</a>
+						<a class="pc-btn" href={choiceHref(choice.id)}>{choice.label}{choice.inSession ? ' · in this workout' : ''}</a>
 					{/each}
 				</div>
 			{:else if outcome.status === 'incomplete'}
-				<p class="pc-body">Missing: {outcome.missing.map(field).join(', ')}. The coach doesn't guess it.</p>
+				{#if outcome.missing.length}<p class="pc-body">Missing: {outcome.missing.map(field).join(', ')}. The coach doesn't guess it.</p>{/if}
 				{#if outcome.screen}<div class="pc-actions"><a class="pc-btn pc-btn--primary" href={outcome.screen.href}>{outcome.screen.label}</a></div>{/if}
 			{:else}
 				<!-- No screen on a no-match: a screen picked from loose words would be a guess. -->
@@ -172,9 +174,6 @@
 		display: grid;
 		gap: var(--space-2);
 		margin-top: var(--space-2);
-	}
-	.pc-tags {
-		flex-wrap: wrap;
 	}
 	[aria-disabled='true'] {
 		opacity: 0.5;

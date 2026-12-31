@@ -1235,8 +1235,13 @@ pub async fn check_off(db: &CoachDb, lead: String) -> Result<Step, StorageError>
     .await
 }
 
-/// Clears that check: the step is due again on the day it was finished.
-pub async fn uncheck(db: &CoachDb, entry: i64, time: Option<String>) -> Result<Step, StorageError> {
+/// Clears that check: the step is due again, on the day it was finished unless `day` says which.
+pub async fn uncheck(
+    db: &CoachDb,
+    entry: i64,
+    day: Option<Date>,
+    time: Option<String>,
+) -> Result<Step, StorageError> {
     db.write(move |tx, s| {
         let logs = s.career_log;
         let entry: Option<SelectCareerLog> =
@@ -1245,7 +1250,7 @@ pub async fn uncheck(db: &CoachDb, entry: i64, time: Option<String>) -> Result<S
             return Ok(Step::Missing);
         };
         let at: jiff::Timestamp = (entry.at.parse()).map_err(|_| vanished("the entry's time"))?;
-        let day = at.to_zoned_datetime(clock::zone()).date();
+        let day = day.unwrap_or_else(|| at.to_zoned_datetime(clock::zone()).date());
         let time = time.filter(|time| valid_time(time));
         take_back(tx, s, entry, day, time.as_deref())
     })

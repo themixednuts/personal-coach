@@ -19,9 +19,11 @@
 //! nothing is scored; voice and typing take the same path.
 
 mod setup;
+mod when;
 
 use std::collections::BTreeSet;
 
+use jiff::civil::{Date, DateTime};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -79,6 +81,8 @@ pub struct BlockRef {
     pub id: String,
     pub title: String,
     pub area: String,
+    /// Today, or the evening before while the owner is still up.
+    pub day: Date,
     /// "17:30" or "All day".
     pub start: String,
     /// What confirming it runs, when its details are known.
@@ -137,6 +141,10 @@ pub struct ParseContext<'a> {
     pub units: WeightUnit,
     pub blocks: &'a [BlockRef],
     pub foods: &'a dyn FoodResolver,
+    /// The owner's clock.
+    pub now: DateTime,
+    /// The day before, when it is after midnight and the owner hasn't slept since.
+    pub evening: Option<Date>,
     /// An id the owner picked from earlier `choices`.
     pub choice: Option<&'a str>,
 }
@@ -188,6 +196,15 @@ pub struct Proposal {
     /// Labelled assumptions and conversions the owner should see.
     pub assumptions: Vec<String>,
     pub numbers: Vec<NumberSource>,
+    /// The day and time it gets, for what is kept with one.
+    pub saved_as: Option<SavedAs>,
+}
+
+/// `time` is `None` when only the day is known.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SavedAs {
+    pub day: Date,
+    pub time: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -195,6 +212,7 @@ pub struct Proposal {
 pub enum ChoiceKind {
     Exercise,
     Block,
+    Day,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -521,6 +539,7 @@ impl Draft {
             reason: self.reason,
             assumptions: self.assumptions,
             numbers: self.numbers,
+            saved_as: None,
         }
     }
 }
@@ -897,9 +916,7 @@ const DONE_CUES: &[&[&str]] = &[
     &["done", "with"],
     &["done"],
 ];
-const DONE_STOP: &[&str] = &[
-    "the", "my", "a", "an", "with", "at", "today", "this", "morning", "tonight",
-];
+const DONE_STOP: &[&str] = &["the", "my", "a", "an", "with", "at"];
 
 fn area_words(area: &str) -> &'static [&'static str] {
     match area {
@@ -923,7 +940,7 @@ fn block_words(block: &BlockRef) -> BTreeSet<String> {
     words
 }
 
-fn block_proposal(block: &BlockRef) -> Proposal {
+fn block_proposal(block: &BlockRef, evening: Option<Date>) -> Proposal {
     let (tool, input, line, mut assumptions) = match &block.known {
         Some(known) => (
             known.tool,
@@ -944,10 +961,18 @@ fn block_proposal(block: &BlockRef) -> Proposal {
     let mut draft = Draft::new(
         tool,
         line,
-        format!(
-            "Rule D1: \"{}\" is on today's schedule and not done.",
-            block.title
-        ),
+        if evening == Some(block.day) {
+            format!(
+                "Rule D1: \"{}\" is still open from {}.",
+                block.title,
+                block.day.strftime("%A")
+            )
+        } else {
+            format!(
+                "Rule D1: \"{}\" is on today's schedule and not done.",
+                block.title
+            )
+        },
     );
     if let Value::Object(map) = input {
         draft.input = map;
@@ -966,9 +991,14 @@ fn block_proposal(block: &BlockRef) -> Proposal {
     draft.done()
 }
 
-fn rule_done(t: &[String], transcript: &str, ctx: &ParseContext<'_>) -> Option<ParseOutcome> {
+fn rule_done(
+    t: &[String],
+    transcript: &str,
+    ctx: &ParseContext<'_>,
+    blocks: &[&BlockRef],
+) -> Option<ParseOutcome> {
     let cue = DONE_CUES.iter().find(|cue| starts(t, cue))?;
-    if ctx.blocks.is_empty() {
+    if blocks.is_empty() {
         return None;
     }
     let wanted: Vec<String> = t[cue.len()..]
@@ -976,9 +1006,9 @@ fn rule_done(t: &[String], transcript: &str, ctx: &ParseContext<'_>) -> Option<P
         .filter(|w| !DONE_STOP.contains(&w.as_str()))
         .map(|w| singular(w))
         .collect();
-    let candidates: Vec<&BlockRef> = ctx
-        .blocks
+    let candidates: Vec<&BlockRef> = blocks
         .iter()
+        .copied()
         .filter(|block| {
             let words = block_words(block);
             wanted.iter().all(|w| words.contains(w))
@@ -1011,7 +1041,7 @@ fn rule_done(t: &[String], transcript: &str, ctx: &ParseContext<'_>) -> Option<P
             )
         });
     };
-    let proposal = block_proposal(block);
+    let proposal = block_proposal(block, ctx.evening);
     Some(ParseOutcome {
         screen: if block.known.is_none() {
             block.screen.clone()
@@ -1634,6 +1664,8 @@ fn food_proposal(item: &FoodItem, found: &FoodMatch, meal: Option<&str>) -> Opti
     any.then(|| draft.done())
 }
 
+const LOG_FOOD: &str = "/food#log-food";
+
 fn rule_food(t: &[String], transcript: &str, ctx: &ParseContext<'_>) -> Option<ParseOutcome> {
     let mut rest = t;
     let mut meal = None;
@@ -1668,7 +1700,7 @@ fn rule_food(t: &[String], transcript: &str, ctx: &ParseContext<'_>) -> Option<P
                 "F1",
                 "No food was said.".into(),
                 &["name"],
-                screen("Log food", "/food#log-food"),
+                screen("Log food", LOG_FOOD),
             )
         });
     }
@@ -1719,7 +1751,7 @@ fn rule_food(t: &[String], transcript: &str, ctx: &ParseContext<'_>) -> Option<P
                 if unknown.len() == 1 { "it" } else { "them" }
             ),
             &["nutrition"],
-            screen("Log food", "/food#log-food"),
+            screen("Log food", LOG_FOOD),
         )
     })
 }
@@ -1727,14 +1759,49 @@ fn rule_food(t: &[String], transcript: &str, ctx: &ParseContext<'_>) -> Option<P
 // ---- Parse ----
 
 fn single(t: &[String], transcript: &str, ctx: &ParseContext<'_>) -> Option<ParseOutcome> {
-    rule_weight(t, transcript)
-        .or_else(|| setup::rule(t, transcript, ctx))
-        .or_else(|| rule_money(t, transcript))
-        .or_else(|| rule_pantry(t, transcript))
-        .or_else(|| rule_shopping(t, transcript))
-        .or_else(|| rule_done(t, transcript, ctx))
-        .or_else(|| rule_set(t, transcript, ctx))
-        .or_else(|| rule_food(t, transcript, ctx))
+    let rules = |t: &[String], blocks: &[&BlockRef]| {
+        rule_weight(t, transcript)
+            .or_else(|| setup::rule(t, transcript, ctx))
+            .or_else(|| rule_money(t, transcript))
+            .or_else(|| rule_pantry(t, transcript))
+            .or_else(|| rule_shopping(t, transcript))
+            .or_else(|| rule_done(t, transcript, ctx, blocks))
+            .or_else(|| rule_set(t, transcript, ctx))
+            .or_else(|| rule_food(t, transcript, ctx))
+    };
+    match when::take(t) {
+        Some((rest, _)) if rest.is_empty() => None,
+        Some((rest, when::Said::Before)) => {
+            // What is open from the evening the owner is still in. Which day it is doesn't matter
+            // then: there is one.
+            let blocks: Vec<&BlockRef> = (ctx.blocks.iter())
+                .filter(|block| Some(block.day) == ctx.evening)
+                .collect();
+            let found = rules(&rest, &blocks).or_else(|| past_workout(&rest, transcript))?;
+            Some(match found.rule {
+                Some("D1") => when::as_of_now(found, ctx),
+                _ => when::before(found, transcript, ctx),
+            })
+        }
+        said => {
+            let rest = said.map(|(rest, _)| rest);
+            let blocks: Vec<&BlockRef> = ctx.blocks.iter().collect();
+            let found = rules(rest.as_deref().unwrap_or(t), &blocks)?;
+            Some(when::as_of_now(found, ctx))
+        }
+    }
+}
+
+/// "Did the workout yesterday", after a night: today's schedule no longer has it.
+fn past_workout(t: &[String], transcript: &str) -> Option<ParseOutcome> {
+    let cue = DONE_CUES.iter().find(|cue| starts(t, cue))?;
+    let mut words = (t[cue.len()..].iter()).filter(|w| !DONE_STOP.contains(&w.as_str()));
+    let is_workout = |w: &String| area_words("fitness").contains(&w.as_str());
+    let first = words.next().is_some_and(is_workout);
+    (first && words.all(is_workout)).then(|| {
+        let why = "Log a workout of an earlier day from its day in the week.";
+        when::elsewhere(transcript, "D1", why, Some(when::week()))
+    })
 }
 
 /// A screen or area the words clearly name, for text no rule matched. `strong` words name it on
@@ -1825,7 +1892,13 @@ pub fn parse(text: &str, ctx: &ParseContext<'_>) -> ParseOutcome {
 pub fn is_id_field(field: &str) -> bool {
     matches!(
         field,
-        "id" | "requestId" | "exerciseId" | "workoutSessionId" | "leadId" | "recipeId" | "day"
+        "id" | "requestId"
+            | "exerciseId"
+            | "workoutSessionId"
+            | "leadId"
+            | "recipeId"
+            | "day"
+            | "spentOn"
     )
 }
 

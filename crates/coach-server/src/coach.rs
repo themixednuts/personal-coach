@@ -29,6 +29,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
+    awake::Awake,
+    clock,
     recipes::nutrition::load_foods,
     schedule::{ScheduleSources, expected},
     storage::{CoachDb, Schema, SelectCanonicalIngredient, StorageError, Tx},
@@ -172,7 +174,7 @@ pub(crate) async fn parse_request(
     {
         return Err(invalid("Unknown exercise."));
     }
-    let page = expected::load(&coach.schedule, crate::clock::now())
+    let page = expected::load(&coach.schedule, None)
         .await
         .map_err(|_| invalid("Couldn't read today's schedule."))?;
     let blocks = expected::block_refs(&page);
@@ -197,6 +199,7 @@ pub(crate) async fn parse_request(
                 id: row.id,
             });
             let foods = StoredFoods { tx, s };
+            let today = clock::today();
             let ctx = ParseContext {
                 exercises: &exercises,
                 session: session.as_ref(),
@@ -204,6 +207,8 @@ pub(crate) async fn parse_request(
                 units,
                 blocks: &blocks,
                 foods: &foods,
+                now: clock::now().to_zoned_datetime(clock::zone()).datetime(),
+                evening: Awake::load(tx, s, today, today)?.evening(),
                 choice: input.choice.as_deref(),
             };
             Ok(parse(&text, &ctx))

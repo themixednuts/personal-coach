@@ -150,7 +150,9 @@ export const WriteResult = Schema.Struct({
 
 export const AgendaOutput = Schema.Struct({
 	ok: Schema.Literal(true),
+	today: Schema.String,
 	clock: Schema.String,
+	stillUpFrom: Schema.NullOr(Schema.String),
 	nextActionId: Schema.NullOr(Schema.String),
 	/** At most 20 blocks; titles come from the owner's own entries and imported leads. */
 	blocks: Schema.Array(
@@ -303,7 +305,7 @@ export const actions = {
 		name: 'get_today_agenda',
 		title: "Today's schedule",
 		description:
-			"Reads today's schedule: each block's id, area, title, start, state (past, now, next, later, due) and whether it is done. Use a block id with mark_schedule_block_done.",
+			"Reads today's schedule: each block's id, area, title, start, state (past, now, next, later, due) and whether it is done, for mark_schedule_block_done. stillUpFrom: it's after midnight and the owner hasn't slept since that day, so ask which day yesterday or last night means.",
 		tier: 'read',
 		untrusted: true,
 		// No arguments: an empty object and nothing else (an empty Struct would accept any value).
@@ -343,6 +345,9 @@ export const actions = {
 				Schema.String.check(Schema.isPattern(/^\d{2}:\d{2}$/u)).annotate({
 					description: 'With done: false, the time a career step was due, to bring it back.'
 				})
+			),
+			day: Schema.optionalKey(
+				Day.annotate({ description: 'With done: false, the day it was due.' })
 			),
 			requestId: Schema.optionalKey(RequestId)
 		})

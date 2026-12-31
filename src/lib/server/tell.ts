@@ -34,12 +34,14 @@ export const ParseOutcome = Schema.Struct({
 					source: Schema.Literals(['text', 'conversion', 'assumed', 'stored']),
 					detail: Schema.String
 				})
-			)
+			),
+			/** The day and time it gets; no time when only its day is known. Null: it isn't of a day. */
+			savedAs: Schema.NullOr(Schema.Struct({ day: Schema.String, time: text }))
 		})
 	),
 	choices: Schema.Array(
 		Schema.Struct({
-			kind: Schema.Literals(['exercise', 'block']),
+			kind: Schema.Literals(['exercise', 'block', 'day']),
 			id: Schema.String,
 			label: Schema.String,
 			inSession: Schema.Boolean
