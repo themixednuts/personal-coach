@@ -50,17 +50,17 @@ fn strings(all: &[&str]) -> Vec<String> {
 
 fn people() -> Vec<Person> {
     vec![
-        // Muscle, 3 x 20 minutes, nothing known, up until 4.
+        // Muscle and less fat, 4 x 30 minutes, nothing known, up until 4.
         Person {
             name: "Night owl, nothing known yet",
-            trains: &[0, 2, 4],
+            trains: &[0, 1, 3, 5],
             lifts: true,
             ..Person::default()
         },
         Person {
             name: "Night owl, one weigh-in and receipts",
             protein: Some(130),
-            trains: &[0, 2, 4],
+            trains: &[0, 1, 3, 5],
             cuisines: strings(&["dominican", "mexican"]),
             receipts: true,
             ..Person::default()
