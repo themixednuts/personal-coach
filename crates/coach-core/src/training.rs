@@ -40,6 +40,7 @@ pub mod gear;
 pub mod generate;
 pub mod history;
 pub mod live;
+pub mod pace;
 mod pick;
 pub mod progress;
 pub mod rounds;
@@ -2168,7 +2169,9 @@ mod tests {
                 variant: 0,
                 easier: None,
                 exercises: vec!["barbell-squat".into()],
+                passed_over: Vec::new(),
                 context: None,
+                took: None,
             });
             let log = days.iter().map(done).collect();
             History::new(
@@ -2183,7 +2186,9 @@ mod tests {
                         variant: 2,
                         easier: None,
                         exercises: Vec::new(),
+                        passed_over: Vec::new(),
                         context: None,
+                        took: None,
                     }])
                     .collect(),
                 BTreeMap::new(),

@@ -36,7 +36,7 @@ use axum::{
     routing::get,
 };
 use coach_core::exercises::{self, Exercise, ExerciseEquipment, ExerciseQuery};
-use coach_core::fitness::{LibrarySet, SetEffort, SetKind, working_sets};
+use coach_core::fitness::{LibrarySet, SetEffort, SetKind, Side, working_sets};
 use coach_core::goals::Goal;
 use coach_core::plan::DayType;
 use coach_core::schedule::ScheduleDay;
@@ -44,7 +44,8 @@ use coach_core::sync::EntityType;
 use coach_core::training::{
     self, GeneratedWorkout, PlannedExercise, Prescription, SessionContext, Today, Unavailable, aim,
     history::{Easier, History, PastSession, Version},
-    signals::{LegCardio, ShortSleep, Signals},
+    pace::{Timed, Took},
+    signals::{ActiveDay, LegCardio, ShortSleep, Signals},
 };
 use drizzle::core::{
     asc,
@@ -146,6 +147,49 @@ struct PlannedAs {
     easier: Option<Easier>,
 }
 
+/// What was done of a workout, and what the owner went past to do something after it.
+fn done_and_passed_over(
+    row: &SelectWorkoutSession,
+    done: &HashSet<&str>,
+) -> (Vec<String>, Vec<String>) {
+    let ids: Vec<String> = planned(row)
+        .into_iter()
+        .map(|one| one.exercise_id)
+        .collect();
+    let is_done = |id: &String| done.contains(id.as_str());
+    let end = ids.iter().rposition(is_done).unwrap_or(0);
+    let passed = ids[..end].iter().filter(|id| !is_done(id));
+    let passed = passed.cloned().collect();
+    (ids.into_iter().filter(is_done).collect(), passed)
+}
+
+/// How long a finished workout took. One logged on a later day has no times that say so.
+fn took(row: &SelectWorkoutSession, sets: &[SelectTrainingSet]) -> Option<Took> {
+    if row.logged_at.is_some() {
+        return None;
+    }
+    let mut timed: Vec<Timed> = Vec::new();
+    for set in sets {
+        // The second side belongs to the set of the first.
+        let other_side = timed
+            .last()
+            .filter(|_| super::sets::side(set) == Some(Side::Right));
+        if other_side.is_some_and(|last| last.exercise_id == set.exercise_id) {
+            timed.pop();
+        }
+        timed.push(Timed {
+            exercise_id: set.exercise_id.clone(),
+            at: super::sets::performed(set)?,
+            amount: set.reps.or(set.duration_sec).unwrap_or(0),
+        });
+    }
+    let warm_up = training::live::warm_up_sec(
+        serde_json::from_value(row.workout["minutes"].clone()).ok()?,
+        row.workout["includeWarmup"] == true,
+    );
+    Took::of(&planned(row), row.started_at.parse().ok()?, warm_up, &timed)
+}
+
 /// The workout the plan has for now.
 pub(super) fn plan_today(
     tx: &Tx<'_>,
@@ -200,9 +244,18 @@ fn signals(tx: &Tx<'_>, s: Schema) -> DbResult<Signals> {
         // Off jiff's calendar.
         Err(_) => Vec::new(),
     };
+    let mut trained = HashSet::new();
+    for day in [yesterday, today] {
+        if let Ok(day) = ScheduleDay::new(day, clock::zone())
+            && !started_on(tx, s, &day)?.is_empty()
+        {
+            trained.insert(day.date);
+        }
+    }
     Ok(Signals {
         short_sleep: ShortSleep::find(&facts),
         leg_cardio: LegCardio::find(&activities, today),
+        active_day: ActiveDay::find(&facts, |day| trained.contains(&day)),
     })
 }
 
@@ -230,9 +283,11 @@ pub(super) fn history_before(
         sets.retain(|set| set.workout_session_id.as_deref() != without);
     }
     let mut done: HashMap<&str, HashSet<&str>> = HashMap::new();
+    let mut of_session: HashMap<&str, Vec<SelectTrainingSet>> = HashMap::new();
     for set in &sets {
         if let Some(session) = set.workout_session_id.as_deref() {
             done.entry(session).or_default().insert(&set.exercise_id);
+            of_session.entry(session).or_default().push(set.clone());
         }
     }
     let mut versions: HashMap<(String, String), Version> = HashMap::new();
@@ -250,19 +305,20 @@ pub(super) fn history_before(
         }
         if let Some(done) = done.get(row.id.as_str())
             && let Ok(at) = row.started_at.parse()
-            && row.finished_at.is_some()
         {
+            let (all, passed_over) = done_and_passed_over(row, done);
             past.push(PastSession {
                 at,
                 day_type: as_planned.day_type,
                 variant: as_planned.variant,
                 easier: as_planned.easier,
-                exercises: planned(row)
-                    .into_iter()
-                    .map(|one| one.exercise_id)
-                    .filter(|id| done.contains(id.as_str()))
-                    .collect(),
+                exercises: all,
+                passed_over,
                 context: Some(row.context.clone()),
+                took: of_session
+                    .get(row.id.as_str())
+                    .filter(|_| row.finished_at.is_some())
+                    .and_then(|sets| took(row, sets)),
             });
         }
     }

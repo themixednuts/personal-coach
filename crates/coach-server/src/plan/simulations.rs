@@ -422,7 +422,9 @@ fn simulate_body(
                     .iter()
                     .map(|e| e.exercise_id.clone())
                     .collect(),
+                passed_over: Vec::new(),
                 context: Some(workout.context.clone()),
+                took: None,
             });
             run.sessions.push((week, workout));
         }

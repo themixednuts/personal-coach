@@ -6,6 +6,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use super::SessionContext;
+use super::pace::Took;
 use super::progress::Exposure;
 use crate::exercises::{Exercise, ExerciseEquipment, MuscleArea};
 use crate::plan::DayType;
@@ -37,7 +38,7 @@ pub enum Easier {
     Week,
 }
 
-/// A finished workout.
+/// A workout something was done in.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PastSession {
     pub at: Timestamp,
@@ -45,9 +46,15 @@ pub struct PastSession {
     /// Which of the day type's sessions it was.
     pub variant: u8,
     pub easier: Option<Easier>,
+    /// What was done of it.
     pub exercises: Vec<String>,
+    /// What was planned and not done, although something after it was. The end of a workout that
+    /// was cut short isn't in here: that was the time.
+    pub passed_over: Vec<String>,
     /// What it was planned with, when that was kept.
     pub context: Option<SessionContext>,
+    /// How long it took, when its sets have times that say so.
+    pub took: Option<Took>,
 }
 
 /// What the owner said about a change, by its key.
@@ -224,6 +231,15 @@ impl History {
         u8::try_from((self.days_trained(HABIT_DAYS) + 2) / 4)
             .ok()
             .map(|days| days.max(1))
+    }
+
+    /// How many times in a row the owner went past an exercise, in the workouts that had it.
+    pub fn passed_over(&self, id: &str) -> usize {
+        let sessions = self.sessions.iter().rev();
+        sessions
+            .take_while(|one| !one.exercises.iter().any(|done| done == id))
+            .filter(|one| one.passed_over.iter().any(|not| not == id))
+            .count()
     }
 
     /// Days with a logged set in the last `days`.

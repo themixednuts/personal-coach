@@ -6,6 +6,7 @@ use jiff::Timestamp;
 
 use super::aim::{Change, ChangeKind};
 use super::history::{Easier, HABIT_DAYS, History, Version};
+use super::pace::Pace;
 use super::pick::{Candidate, Picker};
 use super::*;
 
@@ -145,6 +146,21 @@ fn days_used(plan: &TrainingPlan, history: &History) -> (u8, Option<Change>) {
     (if change.applied { trained } else { chosen }, Some(change))
 }
 
+/// Less in a session when the last ones took longer than planned. After a no the plan counts as
+/// before, and the owner rests shorter or trains longer.
+fn slower(history: &History, minutes: u16) -> Option<(Pace, Change)> {
+    let pace = Pace::of(history)?.slower()?;
+    let text = format!(
+        "Your last {} workouts took about {} as long as planned, so this one has less in it to end in {minutes} minutes. With shorter rests more fits.",
+        pace.workouts,
+        pace.text()
+    );
+    // An answer holds until it is slower by another quarter.
+    let key = format!("pace:{}", pace.percent / 25);
+    let change = Change::new(history, key, ChangeKind::Pace, None, text);
+    Some((pace, change))
+}
+
 /// One note for everything today that a heavier weight would help, named by the heaviest one
 /// there is, so it comes back only when that changes. Another for what a vest would help.
 fn heavier_gear(
@@ -259,22 +275,35 @@ fn less_today(signals: Signals, day_type: DayType, history: &History) -> Option<
     let hours = |minutes: u32| format!("{} h {} min", minutes / 60, minutes % 60);
     let legs = matches!(day_type, DayType::FullBody | DayType::Lower | DayType::Legs);
     let (key, text) = if let Some(sleep) = signals.short_sleep {
+        let nights = match sleep.nights {
+            1 => "last night".to_owned(),
+            nights => format!("the last {nights} nights"),
+        };
         (
             format!("sleep:{}", sleep.since),
             format!(
-                "You slept about {} the last {} nights; {} is usual for you. Do one set less of everything?",
+                "You slept about {} {nights}; {} is usual for you. Do one set less of everything?",
                 hours(sleep.average_min),
-                sleep.nights,
                 hours(sleep.usual_min)
             ),
         )
-    } else {
-        let cardio = signals.leg_cardio.filter(|_| legs)?;
+    } else if let Some(cardio) = signals.leg_cardio.filter(|_| legs) {
         (
             format!("cardio:{}", cardio.day),
             format!(
                 "Your legs did {} minutes of cardio since yesterday. Do one set less of everything?",
                 cardio.minutes
+            ),
+        )
+    } else {
+        let active = signals.active_day.filter(|_| legs)?;
+        (
+            format!("active:{}", active.day),
+            format!(
+                "Apple Health counted {} active minutes {}; {} is usual for you. If that was in your legs, do one set less of everything?",
+                active.minutes,
+                if active.today { "today" } else { "yesterday" },
+                active.usual_min
             ),
         )
     };
@@ -385,7 +414,16 @@ pub fn generate(
         .iter()
         .map(|exercise| (exercise.id.as_str(), exercise))
         .collect();
-    let mut workout = session(plan, library, &index, history, today, None)?;
+    let counted = Pace {
+        percent: 100,
+        workouts: 0,
+    };
+    let minutes = (today.minutes.or(plan.session_minutes)).unwrap_or(DEFAULT_SESSION_MINUTES);
+    let slower = slower(history, minutes);
+    let pace = slower.as_ref().filter(|(_, change)| change.applied);
+    let pace = pace.map_or(counted, |(pace, _)| *pace);
+    let mut workout = session(plan, library, &index, history, today, pace, None)?;
+    workout.changes.extend(slower.map(|(_, change)| change));
     // What a whole week gives, however much of this one is done.
     let fresh = History::new(library, history.now, [], Vec::new(), BTreeMap::new());
     let all = |minutes| {
@@ -394,7 +432,7 @@ pub fn generate(
             ..*today
         };
         (0..workout.day_type.slots().len())
-            .filter_map(|nth| session(plan, library, &index, &fresh, &today, Some(nth)).ok())
+            .filter_map(|nth| session(plan, library, &index, &fresh, &today, pace, Some(nth)).ok())
             .collect()
     };
     if let Some(note) = more_time(plan, &workout, all, &index, history) {
@@ -410,6 +448,7 @@ fn session(
     index: &HashMap<&str, &Exercise>,
     history: &History,
     today: &Today,
+    pace: Pace,
     nth: Option<usize>,
 ) -> Result<GeneratedWorkout, Unavailable> {
     let (location, location_source) = match today.location {
@@ -593,17 +632,13 @@ fn session(
         let amounts = one.aim.as_ref().map(|aim| aim.amounts.as_slice());
         let amount = amounts.and_then(|amounts| amounts.iter().max().copied());
         options.push(budget::Candidate {
-            work: match one.prescription {
-                Prescription::Reps { high, .. } => {
-                    let reps = amount.unwrap_or(high.into());
-                    if one.version == Version::Full {
-                        budget::Work::Reps(reps)
-                    } else {
-                        budget::Work::SlowReps(reps)
-                    }
-                }
-                Prescription::Seconds { low, .. } => budget::Work::Seconds(amount.unwrap_or(low)),
-            },
+            work: budget::Work::of(
+                &one,
+                amount.unwrap_or(match one.prescription {
+                    Prescription::Reps { high, .. } => high.into(),
+                    Prescription::Seconds { low, .. } => low,
+                }),
+            ),
             one_sided: one.per_side,
             rest_sec: one.rest_sec,
             most_sets,
@@ -613,11 +648,25 @@ fn session(
         });
         planned.push((one, change.or(pick.change)));
     }
-    let mut session = budget::fit(&options, minutes, plan.include_warmup, most, &mut open);
+    let mut session = budget::fit(
+        &options,
+        minutes,
+        pace.percent,
+        plan.include_warmup,
+        most,
+        &mut open,
+    );
     if session.is_empty() {
         // Every muscle has had enough this week, and the owner wants to train anyway.
         let mut a_little = ALL_AREAS.map(|area| (area, 4));
-        session = budget::fit(&options, minutes, plan.include_warmup, 3, &mut a_little);
+        session = budget::fit(
+            &options,
+            minutes,
+            pace.percent,
+            plan.include_warmup,
+            3,
+            &mut a_little,
+        );
     }
     if minutes > budget::PAIR_UP_TO_MINUTES {
         session.sort_by_key(|one| session_order_tier(planned[one.option].0.pattern));
@@ -648,7 +697,7 @@ fn session(
     } else {
         0
     };
-    let seconds = budget::seconds(&options, &session) + warm_up;
+    let seconds = (budget::seconds(&options, &session) + warm_up) * pace.percent / 100;
     let mut changes = setup::changes(&context, history, library);
     changes.extend([less, fewer_days, back, easier_week].into_iter().flatten());
     // Said for a week, then it's just out.

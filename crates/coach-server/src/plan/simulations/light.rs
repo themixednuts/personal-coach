@@ -8,7 +8,9 @@ use coach_core::plan::{
     Ability, AbilityMove, Experience, Limitation, LimitationRegion, PlanGoal, Severity,
     TrainingPlan,
 };
+use coach_core::training::aim::ChangeKind;
 use coach_core::training::history::{History, PastSession, Version};
+use coach_core::training::pace::Took;
 use coach_core::training::progress::{DoneSet, Exposure};
 use coach_core::training::{
     self, GeneratedWorkout, MovementPattern, PlannedExercise, Prescription, Today,
@@ -35,11 +37,15 @@ pub(super) enum Habit {
     Unfinished,
     /// Says how hard each set was.
     SaysHowHard,
+    /// Rests so long that everything takes half as long again.
+    Slow,
+    /// Never does the goblet squat.
+    GoesPastOne,
     /// Goes past the number where the plan says so, until two are left.
     UntilHard,
 }
 
-pub(super) const HABITS: [Habit; 8] = [
+pub(super) const HABITS: [Habit; 10] = [
     Habit::Good,
     Habit::Stalled,
     Habit::Irregular,
@@ -47,6 +53,8 @@ pub(super) const HABITS: [Habit; 8] = [
     Habit::BarelyLogs,
     Habit::Unfinished,
     Habit::SaysHowHard,
+    Habit::Slow,
+    Habit::GoesPastOne,
     Habit::UntilHard,
 ];
 
@@ -150,7 +158,15 @@ pub(super) fn live(who: &Someone, habit: Habit, weeks: i64) -> Life {
                 Habit::Unfinished => all.div_ceil(2),
                 _ => all,
             };
-            for planned in workout.exercises.iter().take(done) {
+            let passes = |one: &PlannedExercise| {
+                habit == Habit::GoesPastOne && one.exercise_id == "goblet-squat"
+            };
+            let (passed, done): (Vec<_>, Vec<_>) = workout
+                .exercises
+                .iter()
+                .take(done)
+                .partition(|one| passes(one));
+            for planned in &done {
                 let exercise = index[planned.exercise_id.as_str()];
                 let own = own_weight(exercise);
                 let strength = most.entry(exercise.id.clone()).or_insert_with(|| {
@@ -192,10 +208,13 @@ pub(super) fn live(who: &Someone, habit: Habit, weeks: i64) -> Life {
                 day_type: workout.day_type,
                 variant: workout.variant,
                 easier: workout.easier,
-                exercises: (workout.exercises.iter().take(done))
-                    .map(|one| one.exercise_id.clone())
-                    .collect(),
+                exercises: done.iter().map(|one| one.exercise_id.clone()).collect(),
+                passed_over: passed.iter().map(|one| one.exercise_id.clone()).collect(),
                 context: Some(workout.context.clone()),
+                took: Some(Took {
+                    planned_sec: 1000,
+                    real_sec: if habit == Habit::Slow { 1500 } else { 1000 },
+                }),
             });
             life.sessions.push((week, workout));
         }
@@ -420,6 +439,43 @@ fn every_life_keeps_changing_and_nobody_is_sent_to_one_arm_push_ups() {
         let same = life.longest_repeat();
         assert!(same <= most, "{habit:?}: the same session {same} times");
     }
+}
+
+/// The estimate is the owner's own time, so a slow lifter gets less and still ends on time.
+#[test]
+fn a_slow_lifter_gets_a_workout_that_ends_on_time() {
+    let sets = |habit| {
+        let life = live(&light_gear(), habit, 6);
+        for (_, one) in &life.sessions {
+            assert!(one.estimated_minutes <= one.minutes);
+        }
+        let told = life.sessions.iter().flat_map(|(_, one)| &one.changes);
+        let told = told.filter(|one| one.kind == ChangeKind::Pace).count();
+        let after = life.sessions.iter().skip(2);
+        let all = after.flat_map(|(_, one)| &one.exercises);
+        (all.map(|one| u32::from(one.sets)).sum::<u32>(), told)
+    };
+    let ((usual, never), (slow, told)) = (sets(Habit::Good), sets(Habit::Slow));
+    assert_eq!(never, 0);
+    assert!(
+        told > 0 && slow < usual && slow * 2 > usual,
+        "{slow} of {usual}"
+    );
+}
+
+#[test]
+fn what_the_owner_always_goes_past_is_swapped() {
+    let life = live(&light_gear(), Habit::GoesPastOne, 12);
+    let squats = |weeks: std::ops::RangeInclusive<i64>| {
+        let sessions = life
+            .sessions
+            .iter()
+            .filter(|(week, _)| weeks.contains(week));
+        let all = sessions.flat_map(|(_, one)| &one.exercises);
+        all.filter(|one| one.exercise_id == "goblet-squat").count()
+    };
+    assert_eq!((squats(1..=12), squats(8..=12)), (3, 0));
+    assert!(life.weekly(Area::Quadriceps, 8..=12, 5.0) >= 2.0);
 }
 
 #[test]

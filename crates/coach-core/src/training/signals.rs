@@ -3,7 +3,9 @@
 //!
 //! Sleep loss costs about 7.6% of performance on average
 //! (<https://pubmed.ncbi.nlm.nih.gov/35708888/>), so short nights are worth asking about. When to
-//! ask, and to offer one set less, is coaching practice. Heart rate variability isn't here: it
+//! ask, and to offer one set less, is coaching practice. Training in the evening is no reason to
+//! ask: on average it doesn't cost sleep, short of hard work in the last hour before bed
+//! (<https://pubmed.ncbi.nlm.nih.gov/30374942/>). Heart rate variability isn't here: it
 //! has only been tested for planning endurance training, not lifting
 //! (<https://pubmed.ncbi.nlm.nih.gov/33143175/>).
 
@@ -15,8 +17,14 @@ use crate::health_facts::HealthFacts;
 /// row that also miss this much sleep come up by chance on about one day in a hundred.
 const SHORT_NIGHTS: usize = 3;
 const SHORT_BY_MIN: u32 = 45;
+/// One night is enough when it was this short, and this much shorter than usual: about one
+/// ordinary night in two hundred.
+const VERY_SHORT_MIN: u32 = 270;
+const VERY_SHORT_BY_MIN: u32 = 150;
 /// Cardio for the legs since yesterday morning that makes leg work worth a question.
 const LONG_LEG_CARDIO_MIN: u16 = 60;
+/// A day with so many times the active minutes of a busy ordinary one stands out.
+const ACTIVE_TIMES: u32 = 2;
 
 /// Words in Apple Health's names for activities that tire the legs.
 const LEG_ACTIVITIES: [&str; 13] = [
@@ -45,6 +53,17 @@ const NOT_CARDIO: [&str; 8] = [
 pub struct Signals {
     pub short_sleep: Option<ShortSleep>,
     pub leg_cardio: Option<LegCardio>,
+    pub active_day: Option<ActiveDay>,
+}
+
+/// A day with far more active minutes than usual, and no workout here that explains them. For
+/// someone whose walks and rides nobody records as such.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActiveDay {
+    pub day: Date,
+    pub today: bool,
+    pub minutes: u32,
+    pub usual_min: u32,
 }
 
 /// Nights in a row, up to the last one, well under what is usual for this owner.
@@ -93,12 +112,38 @@ impl ShortSleep {
             .collect();
         let nights = u32::try_from(short.len()).ok()?;
         let (since, _) = *short.last()?;
-        (short.len() >= SHORT_NIGHTS).then(|| Self {
+        let (last, asleep) = *short.first()?;
+        let very_short = facts.days.last().is_some_and(|today| today.day == last)
+            && asleep < VERY_SHORT_MIN
+            && asleep + VERY_SHORT_BY_MIN <= usual.middle;
+        (short.len() >= SHORT_NIGHTS || very_short).then(|| Self {
             since,
             nights,
             average_min: short.iter().map(|(_, asleep)| asleep).sum::<u32>() / nights,
             usual_min: usual.middle,
         })
+    }
+}
+
+impl ActiveDay {
+    /// Today or yesterday. `trained` says whether a workout was logged here on a day: its minutes
+    /// count as active too. `None` until it is known what is usual.
+    pub fn find(facts: &HealthFacts, trained: impl Fn(Date) -> bool) -> Option<Self> {
+        let usual = facts.usual.exercise_min?;
+        let today = facts.days.last()?.day;
+        let lately = facts.days.iter().rev().take(2);
+        lately
+            .filter(|day| !trained(day.day))
+            .filter_map(|day| Some((day.day, day.exercise_min?)))
+            .find(|(_, minutes)| {
+                *minutes >= LONG_LEG_CARDIO_MIN.into() && *minutes >= usual.high * ACTIVE_TIMES
+            })
+            .map(|(day, minutes)| Self {
+                day,
+                today: day == today,
+                minutes,
+                usual_min: usual.middle,
+            })
     }
 }
 
@@ -195,6 +240,42 @@ mod tests {
         // Last night hasn't arrived.
         let waiting = [Some(330), Some(340), Some(320), None];
         assert!(ShortSleep::find(&facts(&waiting, Some(USUAL))).is_some());
+    }
+
+    #[test]
+    fn one_very_short_night_is_enough_when_it_was_the_last() {
+        let find = |nights: &[Option<u32>]| ShortSleep::find(&facts(nights, Some(USUAL)));
+        let found = find(&[Some(430), Some(200)]).unwrap();
+        assert_eq!((found.nights, found.average_min), (1, 200));
+        assert_eq!(find(&[Some(430), Some(290)]), None);
+        // The night before, and nothing known of the last one.
+        assert_eq!(find(&[Some(200), None]), None);
+        assert_eq!(find(&[Some(200), Some(430)]), None);
+    }
+
+    #[test]
+    fn a_day_with_far_more_active_minutes_than_usual_stands_out() {
+        let find = |minutes: [Option<u32>; 3], trained: bool| {
+            let mut facts = facts(&[None; 3], None);
+            for (day, minutes) in facts.days.iter_mut().zip(minutes) {
+                day.exercise_min = minutes;
+            }
+            facts.usual.exercise_min = Some(UsualRange {
+                low: 10,
+                middle: 20,
+                high: 35,
+                days: 20,
+            });
+            ActiveDay::find(&facts, |_| trained)
+        };
+        let yesterday = find([None, Some(95), Some(5)], false).unwrap();
+        assert_eq!((yesterday.minutes, yesterday.today), (95, false));
+        assert!(find([None, None, Some(80)], false).unwrap().today);
+        // Not that much for this owner, too long ago, and a workout that explains it.
+        assert_eq!(find([None, Some(65), None], false), None);
+        assert_eq!(find([Some(95), None, None], false), None);
+        assert_eq!(find([None, Some(95), None], true), None);
+        assert_eq!(ActiveDay::find(&facts(&[None], None), |_| false), None);
     }
 
     #[test]

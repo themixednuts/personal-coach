@@ -178,16 +178,18 @@ fn take_back(option: &Candidate, open: &mut Open) {
 
 /// The session that fits the time and what the muscles may still get: as many movements as get
 /// `FEWEST_SETS`, in order of importance and up to `most_moves`, then more sets for the most
-/// important ones. A session too short for one movement gets a single one anyway.
+/// important ones. A session too short for one movement gets a single one anyway. `percent` is how
+/// long everything takes the owner, 100 being as counted here (`pace`).
 pub fn fit(
     options: &[Candidate],
     minutes: u16,
+    percent: u32,
     warm_up: bool,
     most_moves: usize,
     open: &mut Open,
 ) -> Vec<Fitted> {
     let warm_up = if warm_up { warm_up_sec(minutes) } else { 0 };
-    let budget = (u32::from(minutes) * 60).saturating_sub(warm_up);
+    let budget = (u32::from(minutes) * 6_000 / percent.max(1)).saturating_sub(warm_up);
     let arrange = |chosen: &[usize]| {
         if minutes <= PAIR_UP_TO_MINUTES {
             pair_up(options, chosen)
@@ -285,7 +287,7 @@ mod tests {
     #[test]
     fn twenty_minutes_hold_a_leg_a_pull_and_a_push_in_pairs() {
         let options = full_body();
-        let session = fit(&options, 20, true, 6, &mut plenty());
+        let session = fit(&options, 20, 100, true, 6, &mut plenty());
         assert!(session.len() >= 4, "{session:?}");
         for needed in 0..3 {
             assert!(session.iter().any(|one| one.option == needed));
@@ -302,7 +304,7 @@ mod tests {
         let options = full_body();
         let mut before = 0;
         for minutes in 10..=180 {
-            let session = fit(&options, minutes, true, 6, &mut plenty());
+            let session = fit(&options, minutes, 100, true, 6, &mut plenty());
             assert!(!session.is_empty());
             let total = seconds(&options, &session) + warm_up_sec(minutes);
             assert!(total <= u32::from(minutes) * 60, "{minutes} min: {total} s");
@@ -319,7 +321,7 @@ mod tests {
     fn movements_for_the_same_muscles_are_never_paired() {
         let press = option(&[A::Chest], &[A::Triceps], 10, false);
         let dips = option(&[A::Triceps], &[A::Chest], 10, false);
-        let session = fit(&[press, dips], 30, false, 2, &mut plenty());
+        let session = fit(&[press, dips], 30, 100, false, 2, &mut plenty());
         assert!(session.iter().all(|one| one.pair.is_none()), "{session:?}");
     }
 
@@ -334,7 +336,7 @@ mod tests {
                 *left = 6;
             }
         }
-        let session = fit(&options, 60, true, 6, &mut open);
+        let session = fit(&options, 60, 100, true, 6, &mut open);
         assert!(session.iter().all(|one| one.option != 0));
         let press = session.iter().find(|one| one.option == 2);
         assert_eq!(press.map(|one| one.sets), Some(3));

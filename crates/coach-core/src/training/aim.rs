@@ -75,6 +75,8 @@ pub enum ChangeKind {
     EasierWeek,
     AfterBreak,
     FewerDays,
+    /// Workouts take longer than planned, so less goes into one.
+    Pace,
     /// A question: one set less today? The plan only does it after a yes.
     LessToday,
     /// Nothing in the plan changes: heavier gear would help.

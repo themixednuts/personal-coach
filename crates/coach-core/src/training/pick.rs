@@ -17,6 +17,9 @@ use super::{
 use crate::exercises::{Exercise, ExerciseEquipment, Force, Level, Mechanic, MediaKind, fold};
 use crate::plan::Experience;
 
+/// Going past an exercise this often is no accident. The number is coaching practice.
+const PASSED_OVER: usize = 3;
+
 pub(super) struct Candidate<'a> {
     pub exercise: &'a Exercise,
     pub pattern: MovementPattern,
@@ -186,6 +189,22 @@ impl<'c, 'a> Picker<'c, 'a> {
                 && !aim::harder(&c.exercise.id).contains(&of.exercise.id.as_str())
                 && (aim::is_ballistic(of.exercise) || !aim::is_ballistic(c.exercise))
                 && (!rested || self.history.sets_within(&c.exercise.id, HABIT_DAYS) == 0)
+                && self.history.passed_over(&c.exercise.id) < PASSED_OVER
+        })
+    }
+
+    /// Something the owner may like better for the same muscles, the same movement first. An easier
+    /// exercise that gets done beats a harder one that doesn't.
+    fn stand_in(
+        &self,
+        slot: &Slot,
+        of: &Candidate,
+        used: &HashSet<&str>,
+    ) -> Option<&'c Candidate<'a>> {
+        self.best(slot, used, |c| {
+            c.exercise.id != of.exercise.id
+                && c.staple_or_preferred()
+                && self.history.passed_over(&c.exercise.id) < PASSED_OVER
         })
     }
 
@@ -294,6 +313,32 @@ impl<'c, 'a> Picker<'c, 'a> {
             .find(|rung| self.is_harder(rung.exercise, exercise));
         let harder = rung.map(|rung| rung.exercise);
         let outgrown = aim::is_outgrown(exercise, self.context, self.history, harder);
+        let passed = self.history.passed_over(&exercise.id);
+        if passed >= PASSED_OVER
+            && !chosen.preferred
+            && let Some(candidate) = self.stand_in(slot, chosen, used)
+        {
+            let next = candidate.exercise;
+            let mut swap = Change::new(
+                self.history,
+                format!("passed:{}:{}", exercise.id, next.id),
+                ChangeKind::Swap,
+                Some(&next.id),
+                format!(
+                    "{} instead of {}: you went past it {passed} times in a row.",
+                    next.name, exercise.name
+                ),
+            );
+            if swap.applied {
+                return Pick {
+                    candidate,
+                    version: None,
+                    change: Some(swap),
+                };
+            }
+            swap.exercise_id = Some(exercise.id.clone());
+            return stay(Some(swap));
+        }
         // What the owner aims for stays: a stall brings it more sets, not another exercise.
         let stays = self.context.target(&exercise.id).is_some();
         let stalled = !outgrown && aim::is_stalled(self.history, exercise, self.context);

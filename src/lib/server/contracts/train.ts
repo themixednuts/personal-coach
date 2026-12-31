@@ -173,6 +173,8 @@ export const PlanChange = Schema.Struct({
 		'easierWeek',
 		'afterBreak',
 		'fewerDays',
+		/** Workouts take longer than planned, so less goes into one. */
+		'pace',
 		/** A question: one set less today? */
 		'lessToday',
 		/** Said once: the plan stays as it is. */

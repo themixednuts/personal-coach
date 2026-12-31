@@ -15,6 +15,7 @@ const answers: Record<Kind, Answers> = {
 	easierWeek: { yes: 'OK', no: 'Train as usual' },
 	afterBreak: { yes: 'OK', no: 'Train as usual' },
 	fewerDays: { yes: 'OK', no: 'Plan for every day' },
+	pace: { yes: 'OK', no: 'Plan as before' },
 	lessToday: { yes: 'Yes, less today', no: 'No' },
 	setup: { yes: 'Got it' },
 	gear: { yes: 'Got it' },
