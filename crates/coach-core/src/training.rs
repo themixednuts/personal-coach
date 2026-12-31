@@ -35,6 +35,7 @@ use crate::plan::{
 
 mod ability;
 pub mod aim;
+pub mod basis;
 pub mod budget;
 pub mod gear;
 pub mod generate;
@@ -61,12 +62,14 @@ use slots::Slot;
 
 pub const POLICY: &str = "training-context";
 /// ACSM position stand, "Progression models in resistance training for healthy adults"
-/// (Med Sci Sports Exerc 2009;41(3):687–708): goal rep ranges and rest intervals,
-/// multi-joint before single-joint order, and local muscular endurance loading (novice and
-/// intermediate 10–15 repetitions, advanced 10–25).
+/// (Med Sci Sports Exerc 2009;41(3):687-708): goal rep ranges and rest intervals and local muscular
+/// endurance loading (novice and intermediate 10–15 repetitions, advanced 10–25). The one of 2026
+/// (<https://pmc.ncbi.nlm.nih.gov/articles/PMC12965823/>) puts 137 reviews together and finds that
+/// rest between sets makes no consistent difference, so these are coaching practice now.
 pub const ACSM_PROGRESSION: &str = "https://pubmed.ncbi.nlm.nih.gov/19204579/";
-/// Simão et al., "Exercise order in resistance training" (Sports Med 2012;42(3):251–265):
-/// large-muscle multi-joint exercises before single-joint and trunk exercises.
+/// Simão et al., "Exercise order in resistance training" (Sports Med 2012;42(3):251-265): what
+/// comes first gains the most strength, so the most important goes first, however large the muscle.
+/// That the big movements are the most important is coaching practice.
 pub const EXERCISE_ORDER_REVIEW: &str = "https://pubmed.ncbi.nlm.nih.gov/22292516/";
 /// Schoenfeld et al., "Loading recommendations for muscle strength, hypertrophy, and local
 /// endurance: A re-examination of the repetition continuum" (Sports 2021;9(2):32): heavy
@@ -78,8 +81,8 @@ pub const REPETITION_CONTINUUM: &str = "https://pmc.ncbi.nlm.nih.gov/articles/PM
 /// 3 sets of 8–12 reps with 1 minute of rest.
 pub const NSCA_FITNESS_PROGRAMMING: &str = "https://www.nsca.com/contentassets/8323553f698a466a98220b21d9eb9a65/foundationsoffitnessprogramming_201508.pdf";
 /// Lee & McGill, "Effect of long-term isometric training on core/torso stiffness"
-/// (J Strength Cond Res 2015;29(6):1515–1526): plank, side bridge and bird dog trained as
-/// repeated holds of at most 10 seconds.
+/// (J Strength Cond Res 2015;29(6):1515-1526): holding exercises stiffen the torso more than moving
+/// ones do. Its abstract doesn't say how long they were held, so the length is coaching practice.
 pub const ISOMETRIC_CORE_TRAINING: &str = "https://pubmed.ncbi.nlm.nih.gov/26010794/";
 
 /// Pelland et al. 2026: weekly sets per muscle for growth and strength (`volume`).
@@ -87,16 +90,6 @@ pub const WEEKLY_SETS: &str = "https://pubmed.ncbi.nlm.nih.gov/41343037/";
 /// Zhang et al. 2025: supersets (`budget`).
 pub const SUPERSETS: &str = "https://pubmed.ncbi.nlm.nih.gov/39903375/";
 
-pub const EVIDENCE: [&str; 8] = [
-    "https://pmc.ncbi.nlm.nih.gov/articles/PMC12965823/",
-    WEEKLY_SETS,
-    SUPERSETS,
-    ACSM_PROGRESSION,
-    EXERCISE_ORDER_REVIEW,
-    REPETITION_CONTINUUM,
-    NSCA_FITNESS_PROGRAMMING,
-    ISOMETRIC_CORE_TRAINING,
-];
 pub const WINDOW_DAYS: i64 = 7;
 /// The session length the onboarding pre-selects; used only when neither today nor the plan
 /// gives one.
@@ -234,7 +227,7 @@ fn endurance_reps(experience: Experience) -> (u8, u8) {
 /// coaching practice.
 pub const LIGHTER_REPS: (u8, u8) = (12, 20);
 
-/// Holds start at the 10 s of `ISOMETRIC_CORE_TRAINING`. Building up to 30 s is coaching
+/// Short holds (`ISOMETRIC_CORE_TRAINING`). Starting at 10 s and building up to 30 s is coaching
 /// practice.
 pub const ISOMETRIC_HOLD_SEC: (u16, u16) = (10, 30);
 
@@ -1214,7 +1207,6 @@ pub struct PlannedExercise {
 #[serde(rename_all = "camelCase")]
 pub struct Rationale {
     pub policy: &'static str,
-    pub evidence: &'static [&'static str],
     pub inputs: Inputs,
     pub split: Split,
     pub day_type_source: Source,
@@ -2608,7 +2600,6 @@ mod tests {
         assert_eq!(first, again);
         let json: serde_json::Value = serde_json::from_str(&first).unwrap();
         assert_eq!(json["rationale"]["policy"], "training-context");
-        assert_eq!(json["rationale"]["evidence"].as_array().unwrap().len(), 8);
         assert_eq!(json["dayType"], "lower");
         assert!(json["exercises"][0]["lighterLoadNote"].is_null());
         assert!(json["exercises"][0]["prescription"]["kind"].is_string());

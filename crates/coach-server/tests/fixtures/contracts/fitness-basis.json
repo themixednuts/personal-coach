@@ -1,0 +1,311 @@
+{
+  "looks": [
+    {
+      "does": "Sets the next reps and weight. All reps done means more next time, fewer means the same again. Nothing better in 8 sessions brings another exercise, because holding on is progress while you lose fat.",
+      "found": "7 sets on 1 day in the last 4 weeks.",
+      "from": "owner",
+      "id": "sets",
+      "more": "Log every set you do, also the ones that went badly.",
+      "now": [],
+      "title": "Sets you logged",
+      "uses": "changes"
+    },
+    {
+      "does": "Reps go up by about what you had left, and stay when nothing was.",
+      "found": "Known for 2 of 7 sets in the last 4 weeks.",
+      "from": "owner",
+      "id": "effort",
+      "more": "Note it for the last set of each exercise: 10 is nothing left, 8 is two more reps. Light weights then get hard sooner.",
+      "now": [],
+      "title": "How hard a set was (RPE)",
+      "uses": "changes"
+    },
+    {
+      "does": "When they run long, less goes into the next one, so it still ends in your time. Breaks over 5 minutes don't count.",
+      "found": null,
+      "from": "owner",
+      "id": "pace",
+      "more": "Two finished workouts of five sets or more, each set logged when it's done.",
+      "now": [],
+      "title": "How long your workouts take",
+      "uses": "changes"
+    },
+    {
+      "does": "A missed workout just comes next. After four weeks the plan is made for the days you really train. After two weeks off it starts lighter.",
+      "found": "1 day in the last week, 3 planned.",
+      "from": "owner",
+      "id": "days",
+      "more": null,
+      "now": [],
+      "title": "Days you train",
+      "uses": "changes"
+    },
+    {
+      "does": "Only exercises your gear allows, as many as fit your time. Something that hurts, added under Limitations, takes out what loads it. An open workout stays as it is.",
+      "found": "3 places, 45 minutes each time, 2 limitations.",
+      "from": "owner",
+      "id": "answers",
+      "more": null,
+      "now": [],
+      "title": "Gear, time and pain",
+      "uses": "changes"
+    },
+    {
+      "does": "After one very short night or three short ones it asks whether to do one set less of everything.",
+      "found": "1 night of the last 28.",
+      "from": "appleHealth",
+      "id": "sleep",
+      "more": "Wear the Watch at night for 13 more days. Then it knows what is usual for you.",
+      "now": [],
+      "title": "Sleep",
+      "uses": "asks"
+    },
+    {
+      "does": "Before a leg day it asks about one set less after a long run or ride, or a day with far more active minutes than usual.",
+      "found": "61 minutes of recorded cardio this week.",
+      "from": "appleHealth",
+      "id": "activity",
+      "more": "Wear the Watch by day for 14 more days. Then it knows what is usual for you.",
+      "now": [],
+      "title": "Activity on other days",
+      "uses": "asks"
+    },
+    {
+      "does": "Shown as measured. It says how hard your heart worked, not how many reps you had left, so it doesn't change the plan.",
+      "found": null,
+      "from": "appleHealth",
+      "id": "heart",
+      "more": "Start Strength Training on the Watch too. It then measures all the time instead of every few minutes.",
+      "now": [],
+      "title": "Heart rate in a workout",
+      "uses": "nothing"
+    },
+    {
+      "does": "Says whether your weight goal comes in time, and when you lose too fast. Workouts stay the same.",
+      "found": "5 weigh-ins in the last 6 weeks.",
+      "from": "appleHealth",
+      "id": "weight",
+      "more": null,
+      "now": [],
+      "title": "Weigh-ins",
+      "uses": "nothing"
+    },
+    {
+      "does": "Left out on purpose. Plans that follow HRV were tested for running and cycling, not for lifting.",
+      "found": null,
+      "from": "appleHealth",
+      "id": "heartRest",
+      "more": null,
+      "now": [],
+      "title": "Resting heart rate and HRV",
+      "uses": "nothing"
+    },
+    {
+      "does": "Left out on purpose. Watches measure the heart well in lifting, but not the calories.",
+      "found": "1 day of the last 28.",
+      "from": "appleHealth",
+      "id": "steps",
+      "more": null,
+      "now": [],
+      "title": "Steps and active calories",
+      "uses": "nothing"
+    },
+    {
+      "does": "Workouts don't change with it. Losing fat and eating enough protein are planned in Food.",
+      "found": null,
+      "from": "owner",
+      "id": "food",
+      "more": null,
+      "now": [],
+      "title": "What you ate",
+      "uses": "nothing"
+    }
+  ],
+  "rules": [
+    {
+      "backing": "studies",
+      "papers": [
+        {
+          "name": "Pelland 2026",
+          "url": "https://pubmed.ncbi.nlm.nih.gov/41343037/"
+        },
+        {
+          "name": "ACSM 2026",
+          "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12965823/"
+        }
+      ],
+      "text": "About 4 sets a week build a muscle. 5 to 10 give the most for the time, and more adds a little."
+    },
+    {
+      "backing": "studies",
+      "papers": [
+        {
+          "name": "Lopez 2021",
+          "url": "https://pubmed.ncbi.nlm.nih.gov/33433148/"
+        },
+        {
+          "name": "Lasevicius 2022",
+          "url": "https://pubmed.ncbi.nlm.nih.gov/31895290/"
+        }
+      ],
+      "text": "Light weights build as much muscle as heavy ones when the last reps are hard."
+    },
+    {
+      "backing": "studies",
+      "papers": [
+        {
+          "name": "Lopez 2021",
+          "url": "https://pubmed.ncbi.nlm.nih.gov/33433148/"
+        },
+        {
+          "name": "ACSM 2026",
+          "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12965823/"
+        }
+      ],
+      "text": "For strength, heavier weights are better."
+    },
+    {
+      "backing": "studies",
+      "papers": [
+        {
+          "name": "Zhang 2025",
+          "url": "https://pubmed.ncbi.nlm.nih.gov/39903375/"
+        }
+      ],
+      "text": "Two exercises for different muscles go back to back: about the same result in less time."
+    },
+    {
+      "backing": "studies",
+      "papers": [
+        {
+          "name": "Murphy 2022",
+          "url": "https://pubmed.ncbi.nlm.nih.gov/34623696/"
+        }
+      ],
+      "text": "While you lose fat, holding on is progress. Eating far less stops muscle from growing, not strength."
+    },
+    {
+      "backing": "partly",
+      "papers": [
+        {
+          "name": "Robinson 2024",
+          "url": "https://pubmed.ncbi.nlm.nih.gov/38970765/"
+        },
+        {
+          "name": "Refalo 2023",
+          "url": "https://pubmed.ncbi.nlm.nih.gov/36334240/"
+        }
+      ],
+      "text": "Sets end 1 or 2 reps before you can't go on. Closer seems better for muscle. Going all the way isn't clearly better."
+    },
+    {
+      "backing": "partly",
+      "papers": [
+        {
+          "name": "Singer 2024",
+          "url": "https://pubmed.ncbi.nlm.nih.gov/39205815/"
+        }
+      ],
+      "text": "Rest a minute or more. Past a minute and a half nothing more was found for muscle."
+    },
+    {
+      "backing": "partly",
+      "papers": [
+        {
+          "name": "Simão 2012",
+          "url": "https://pubmed.ncbi.nlm.nih.gov/22292516/"
+        },
+        {
+          "name": "ACSM 2026",
+          "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12965823/"
+        }
+      ],
+      "text": "What matters most comes first, because the first exercise gains the most strength."
+    },
+    {
+      "backing": "partly",
+      "papers": [
+        {
+          "name": "Amdi 2025",
+          "url": "https://pubmed.ncbi.nlm.nih.gov/40692176/"
+        }
+      ],
+      "text": "Lowering for 3 seconds when a weight is too light. It makes the set harder, but slow reps don't build more by themselves."
+    },
+    {
+      "backing": "partly",
+      "papers": [
+        {
+          "name": "Spudic 2025",
+          "url": "https://pubmed.ncbi.nlm.nih.gov/40839186/"
+        }
+      ],
+      "text": "Only lowering yourself until you can do pull-ups. Lowering builds strength about as well as lifting, on machines."
+    },
+    {
+      "backing": "partly",
+      "papers": [
+        {
+          "name": "Craven 2022",
+          "url": "https://pubmed.ncbi.nlm.nih.gov/35708888/"
+        }
+      ],
+      "text": "Asking after a short night. One bad night costs some strength. One set less as the answer is practice."
+    },
+    {
+      "backing": "partly",
+      "papers": [
+        {
+          "name": "Stutz 2019",
+          "url": "https://pubmed.ncbi.nlm.nih.gov/30374942/"
+        }
+      ],
+      "text": "Training in the evening is fine for sleep. Hard training in the last hour before bed may not be."
+    },
+    {
+      "backing": "partly",
+      "papers": [
+        {
+          "name": "Garthe 2011",
+          "url": "https://pubmed.ncbi.nlm.nih.gov/21558571/"
+        }
+      ],
+      "text": "Losing about 0.7% of your weight a week left room for muscle. At 1% it stayed the same."
+    },
+    {
+      "backing": "partly",
+      "papers": [
+        {
+          "name": "Granero-Gallegos 2020",
+          "url": "https://pubmed.ncbi.nlm.nih.gov/33143175/"
+        }
+      ],
+      "text": "HRV doesn't change a workout: it was tested for endurance."
+    },
+    {
+      "backing": "practice",
+      "papers": [
+        {
+          "name": "ACSM 2009",
+          "url": "https://pubmed.ncbi.nlm.nih.gov/19204579/"
+        }
+      ],
+      "text": "The reps and rests for each goal."
+    },
+    {
+      "backing": "practice",
+      "papers": [],
+      "text": "How many reps are added, when the weight goes up, and when another exercise takes over."
+    },
+    {
+      "backing": "practice",
+      "papers": [],
+      "text": "An easier week when two exercises get worse, and a lighter start after two weeks off."
+    },
+    {
+      "backing": "practice",
+      "papers": [],
+      "text": "Less in a workout when yours take longer, and how long to hold a plank."
+    }
+  ]
+}

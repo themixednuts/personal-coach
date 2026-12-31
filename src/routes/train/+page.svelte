@@ -279,6 +279,12 @@
 					</a>
 				</li>
 				<li>
+					<a class="pc-row" href="/train/basis">
+						<span class="pc-row__body"><span class="pc-row__title">What the plan looks at</span><span class="pc-row__sub">Your sets, Apple Health, and the studies behind it</span></span>
+						<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
+					</a>
+				</li>
+				<li>
 					<a class="pc-row" href="/train/progress">
 						<span class="pc-row__body"><span class="pc-row__title">Clips and photos</span><span class="pc-row__sub">Your technique and how you change</span></span>
 						<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
@@ -344,8 +350,7 @@
 		<p class="pc-section-note">
 			Fixed rules make this from your answers and what you logged. You add reps first, then weight. An exercise that hasn't improved in {data.progress?.loseFat
 				? 8
-				: 4} sessions is swapped. You can say no to every change.
-			{#each r.evidence as url, i (url)}{i ? ' · ' : 'Sources: '}<a href={url} rel="noreferrer">{new URL(url).hostname.replace(/^www\./, '')}</a>{/each}
+				: 4} sessions is swapped. You can say no to every change. <a href="/train/basis">What the plan looks at, and its sources</a>
 		</p>
 	</Sheet>
 {/if}

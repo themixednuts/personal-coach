@@ -37,6 +37,7 @@ import {
 	ExerciseChoices,
 	ExercisePage,
 	Plan,
+	PlanBasis,
 	SetHistory,
 	TrainProgress,
 	Workout
@@ -91,6 +92,7 @@ const contracts: [Schema.Codec<unknown, unknown>, ...string[]][] = [
 	[Workout, 'fitness-today.json'],
 	[Workout, 'fitness-today-changed.json'],
 	[TrainProgress, 'fitness-progress.json'],
+	[PlanBasis, 'fitness-basis.json'],
 	[ExercisePage, 'fitness-exercises.json'],
 	[ExerciseChoices, 'fitness-choices.json'],
 	[Exercise, 'fitness-exercise.json', 'fitness-exercise-photos.json'],

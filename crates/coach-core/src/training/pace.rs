@@ -138,6 +138,15 @@ impl Pace {
         })
     }
 
+    /// Fit for "Your workouts took ...".
+    pub fn beside_the_plan(self) -> String {
+        match self.percent {
+            0..=90 => "less time than planned".to_owned(),
+            91..SLOWER_PERCENT => "about as long as planned".to_owned(),
+            _ => format!("about {} as long as planned", self.text()),
+        }
+    }
+
     /// "1.3 times".
     pub fn text(self) -> String {
         format!("{} times", f64::from((self.percent + 5) / 10) / 10.0)
@@ -244,7 +253,7 @@ mod tests {
     fn a_long_interruption_is_no_pace() {
         let mut late = sets(90, 6);
         for set in &mut late[3..] {
-            set.at = set.at + jiff::SignedDuration::from_mins(40);
+            set.at += jiff::SignedDuration::from_mins(40);
         }
         let took = Took::of(&[planned("a", None)], at(0), 180, &late).unwrap();
         assert_eq!(took.real_sec, 180 + 5 * 90 + 300);

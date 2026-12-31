@@ -222,16 +222,6 @@
           "setsInWindow": 0
         }
       ],
-      "evidence": [
-        "https://pmc.ncbi.nlm.nih.gov/articles/PMC12965823/",
-        "https://pubmed.ncbi.nlm.nih.gov/41343037/",
-        "https://pubmed.ncbi.nlm.nih.gov/39903375/",
-        "https://pubmed.ncbi.nlm.nih.gov/19204579/",
-        "https://pubmed.ncbi.nlm.nih.gov/22292516/",
-        "https://pmc.ncbi.nlm.nih.gov/articles/PMC7927075/",
-        "https://www.nsca.com/contentassets/8323553f698a466a98220b21d9eb9a65/foundationsoffitnessprogramming_201508.pdf",
-        "https://pubmed.ncbi.nlm.nih.gov/26010794/"
-      ],
       "excluded": [
         {
           "count": 254,

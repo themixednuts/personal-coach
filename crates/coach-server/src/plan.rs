@@ -41,6 +41,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
 
 mod answers;
+mod basis;
 mod glance;
 mod planned;
 mod progress;
@@ -96,6 +97,7 @@ pub fn routes(db: CoachDb, library: Arc<[Exercise]>) -> Router {
         .route("/today", get(today))
         .route("/answers", put(answers::save))
         .route("/progress", get(progress::read))
+        .route("/basis", get(basis::read))
         .route("/skipped/{day}", put(planned::skip).delete(planned::unskip))
         .route("/sets", get(sets::history).post(sets::record))
         .route("/sets/{id}", put(sets::correct).delete(sets::remove))
@@ -803,7 +805,6 @@ mod tests {
         let rationale = &workout["rationale"];
         assert_eq!(rationale["policy"], "training-context");
         assert_eq!(rationale["split"], "fullBody");
-        assert_eq!(rationale["evidence"].as_array().unwrap().len(), 8);
         // Same inputs, same session.
         let (_, again) = send(addr, "GET", "/v1/fitness/plan/today", None).await;
         assert_eq!(again, workout);

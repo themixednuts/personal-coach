@@ -3,7 +3,7 @@
 	 * Train · Health: what the iPhone sends from Apple Health, day by day beside the owner's own
 	 * usual range. No score and no diagnosis: only what was measured, and where nothing was.
 	 */
-	import { ChevronRight, HeartPulse, Printer, Scale, Smartphone, Timer } from '@lucide/svelte';
+	import { ChevronRight, Dumbbell, HeartPulse, Printer, Scale, Smartphone, Timer } from '@lucide/svelte';
 	import { dayTime, fullDate, isoDay } from '#lib/dates.js';
 	import DayChart from '#lib/health/DayChart.svelte';
 	import DaysTable from '#lib/health/DaysTable.svelte';
@@ -104,6 +104,11 @@
 		<a class="pc-row" href="/train/health/doctor">
 			<span class="pc-row__lead"><Printer size={20} aria-hidden="true" /></span>
 			<span class="pc-row__body"><span class="pc-row__title">For a doctor's visit</span><span class="pc-row__sub">A page to print or save as a PDF, with your questions</span></span>
+			<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
+		</a>
+		<a class="pc-row" href="/train/basis">
+			<span class="pc-row__lead"><Dumbbell size={20} aria-hidden="true" /></span>
+			<span class="pc-row__body"><span class="pc-row__title">What it changes in your workouts</span><span class="pc-row__sub">And what it doesn't, on purpose</span></span>
 			<ChevronRight class="pc-row__chev" size={18} aria-hidden="true" />
 		</a>
 		<a class="pc-row" href="/train/body">

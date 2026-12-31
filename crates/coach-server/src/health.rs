@@ -35,6 +35,7 @@ mod readings;
 pub(crate) mod workouts;
 
 pub(crate) use import::Imported;
+pub(crate) use readings::heart_rate;
 
 const DEFAULT_DEVICE_ID: &str = "primary";
 const DEFAULT_DEVICE_NAME: &str = "Apple Health";

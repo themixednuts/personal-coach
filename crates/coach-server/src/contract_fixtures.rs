@@ -525,6 +525,10 @@ async fn collect() -> Fixtures {
     notifications(&world).await;
     live_timer(&world).await;
     glance(&world).await;
+    // Says something about all of the above.
+    world
+        .keep("fitness-basis.json", 200, "/v1/fitness/plan/basis")
+        .await;
     std::mem::take(&mut *world.fixtures.lock().unwrap())
 }
 

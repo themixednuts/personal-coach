@@ -20,11 +20,11 @@ use crate::plan::{Measure, Target, Units};
 const DAYS_TO_TELL: i64 = 14;
 /// Days looked back on.
 const WINDOW_DAYS: i64 = 42;
-const WEIGH_INS_TO_TELL: usize = 4;
+pub(super) const WEIGH_INS_TO_TELL: usize = 4;
 /// Later than this is no date worth naming.
 const FAR_DAYS: f64 = 730.0;
-/// Losing more than this share of body weight in a week cost muscle that 0.7% a week kept
-/// (Garthe et al. 2011, <https://pubmed.ncbi.nlm.nih.gov/21558571/>).
+/// Athletes who lost 0.7% of their weight a week gained muscle meanwhile. Those who lost 1% kept
+/// what they had (Garthe et al. 2011, <https://pubmed.ncbi.nlm.nih.gov/21558571/>).
 const FAST_LOSS_A_WEEK: f64 = 0.01;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -346,7 +346,7 @@ pub fn weight(
         .filter(|weekly| losing && *weekly > last * FAST_LOSS_A_WEEK)
     {
         text.push_str(&format!(
-            " You're losing {weekly:.1} lb a week. Slower keeps more muscle."
+            " You're losing {weekly:.1} lb a week. Slower leaves more room to build muscle."
         ));
     }
     progress.outlook = outlook;
@@ -472,11 +472,7 @@ mod tests {
         let steady = read(&falling(1.0));
         assert_eq!(steady.outlook, Outlook::OnTrack);
         assert!(!steady.text.contains("Slower"));
-        assert!(
-            read(&falling(3.0))
-                .text
-                .contains("Slower keeps more muscle")
-        );
+        assert!(read(&falling(3.0)).text.contains("Slower leaves more room"));
         let none = Goal::default();
         assert_eq!(weight(&none, &[], now(), today()), None);
     }

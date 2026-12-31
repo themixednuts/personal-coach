@@ -208,7 +208,6 @@ export const Workout = Schema.Struct({
 	gaps: Schema.Array(Schema.Struct({ area: Schema.String, helpedBy: text })),
 	rationale: Schema.Struct({
 		policy: Schema.String,
-		evidence: Schema.Array(Schema.String),
 		inputs: Schema.Struct({
 			goal: Goal,
 			experienceUsed: Experience,
@@ -258,6 +257,33 @@ const outlook = Schema.Literals([
 	/** No closer than weeks ago. */
 	'level'
 ]);
+
+/** `GET /v1/fitness/plan/basis`: what the plan looks at, and what its rules are based on. */
+export const PlanBasis = Schema.Struct({
+	looks: Schema.Array(
+		Schema.Struct({
+			id: Schema.String,
+			title: Schema.String,
+			from: Schema.Literals(['owner', 'appleHealth']),
+			/** What it does to a workout. */
+			uses: Schema.Literals(['changes', 'asks', 'nothing']),
+			/** What is known; null when nothing is. */
+			found: text,
+			/** What today's workout does or asks because of it. */
+			now: Schema.Array(Schema.String),
+			does: Schema.String,
+			/** What more of it would do. */
+			more: text
+		})
+	),
+	rules: Schema.Array(
+		Schema.Struct({
+			text: Schema.String,
+			backing: Schema.Literals(['studies', 'partly', 'practice']),
+			papers: Schema.Array(Schema.Struct({ name: Schema.String, url: Schema.String }))
+		})
+	)
+});
 
 /** `GET /v1/fitness/plan/progress`: how it goes, from logged sets and weigh-ins only. */
 export const TrainProgress = Schema.Struct({

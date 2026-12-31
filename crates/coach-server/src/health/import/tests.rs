@@ -1020,6 +1020,138 @@ fn a_month_of_health_data_alone_changes_no_workout() {
     });
 }
 
+/// Two workouts with three minutes from one set to the next, and heart rate in the last one.
+#[test]
+fn the_plan_learns_how_long_workouts_take_and_shows_their_heart_rate() {
+    on_a_big_stack(|| async {
+        let world = world("pace").await;
+        let (_, mut plan) = world.owner("GET", "/v1/fitness/plan", None).await;
+        plan["locations"] = json!([{
+            "id": "home", "name": "Home", "isDefault": true,
+            "equipment": ["kettlebell", "pullUpBar", "yogaMat"], "without": [],
+            "sizes": { "kettlebells": [{ "weight": 35, "unit": "lb", "count": 1 }] },
+        }]);
+        plan["daysPerWeek"] = json!(3);
+        plan["sessionMinutes"] = json!(20);
+        let (status, said) = world.owner("PUT", "/v1/fitness/plan", Some(plan)).await;
+        assert!(status < 300, "{said}");
+        let basis = async |id: &str| {
+            let (status, basis) = world.owner("GET", "/v1/fitness/plan/basis", None).await;
+            assert_eq!(status, 200, "{basis}");
+            let looks = basis["looks"].as_array().unwrap().iter();
+            looks.clone().find(|look| look["id"] == id).unwrap().clone()
+        };
+        let sessions = "/v1/fitness/plan/sessions";
+        let mut last_start = Timestamp::now();
+        for (nth, days) in [4_i64, 2].into_iter().enumerate() {
+            assert_eq!(basis("pace").await["found"], Value::Null, "after {nth}");
+            let ask = json!({ "requestId": uuid::Uuid::new_v4() });
+            let (_, session) = world.owner("POST", sessions, Some(ask)).await;
+            let id = session["id"].as_str().unwrap().to_owned();
+            let start = Timestamp::now() - SignedDuration::from_hours(days * 24);
+            let text =
+                |second: i64| crate::storage::time_text(start + SignedDuration::from_secs(second));
+            let mut done = 0;
+            for exercise in session["workout"]["exercises"].as_array().unwrap() {
+                let hold = exercise["prescription"]["kind"] == "seconds";
+                for _ in 0..2 {
+                    let set = uuid::Uuid::new_v4().to_string();
+                    let mut body = json!({
+                        "requestId": set, "exerciseId": exercise["exerciseId"], "workoutSessionId": id
+                    });
+                    body[if hold { "durationSec" } else { "reps" }] = json!(10);
+                    let weighted = session["workout"]["weighted"].as_array().unwrap();
+                    if weighted.contains(&exercise["exerciseId"]) {
+                        body["loadLb"] = json!(35);
+                    }
+                    let (status, said) = world
+                        .owner("POST", "/v1/fitness/plan/sets", Some(body))
+                        .await;
+                    assert!(status < 300, "{said}");
+                    done += 1;
+                    world
+                        .db()
+                        .execute(
+                            "UPDATE training_set SET performed_at = ?1 WHERE request_id = ?2",
+                            [
+                                crate::plan::sql_time(
+                                    start + SignedDuration::from_secs(180 + done * 180),
+                                ),
+                                set,
+                            ],
+                        )
+                        .unwrap();
+                }
+            }
+            assert!(done >= 5, "{done} sets");
+            let (status, said) = world
+                .owner("POST", &format!("{sessions}/{id}/finish"), None)
+                .await;
+            assert_eq!(status, 200, "{said}");
+            world
+                .db()
+                .execute(
+                    "UPDATE workout_session SET started_at = ?1, finished_at = ?2 WHERE id = ?3",
+                    [text(0), text(200 + done * 180), id],
+                )
+                .unwrap();
+            last_start = start;
+        }
+
+        let pace = basis("pace").await;
+        assert!(
+            pace["found"].as_str().unwrap().contains("times as long"),
+            "{pace}"
+        );
+        let (_, today) = world.owner("GET", "/v1/fitness/plan/today", None).await;
+        let of = |today: &Value| {
+            let changes = today["changes"].as_array().unwrap().iter();
+            changes
+                .clone()
+                .find(|one| one["kind"] == "pace")
+                .unwrap()
+                .clone()
+        };
+        let sets = |today: &Value| -> u64 {
+            let all = today["exercises"].as_array().unwrap().iter();
+            all.map(|one| one["sets"].as_u64().unwrap()).sum()
+        };
+        let change = of(&today);
+        assert_eq!(
+            (&change["applied"], &pace["now"][0]),
+            (&json!(true), &change["text"])
+        );
+        assert!(today["estimatedMinutes"].as_u64().unwrap() <= 20);
+        let no = json!({ "key": change["key"], "answer": "refused" });
+        world
+            .owner("PUT", "/v1/fitness/plan/answers", Some(no))
+            .await;
+        let (_, as_before) = world.owner("GET", "/v1/fitness/plan/today", None).await;
+        assert_eq!(of(&as_before)["applied"], false);
+        assert!(sets(&as_before) > sets(&today));
+
+        assert_eq!(basis("heart").await["found"], Value::Null);
+        let key = world.header().await;
+        let beats = [(-60, 200), (60, 71), (600, 140), (900, 118)].map(|(second, rate)| {
+            let at = last_start + SignedDuration::from_secs(second);
+            json!({ "id": uuid::Uuid::new_v4(), "date": app_time(at), "qty": rate, "source": "Apple Watch" })
+        });
+        world
+            .page(&key, &app_metric("heart_rate", "count/min", beats.to_vec()))
+            .await;
+        let heart = basis("heart").await;
+        let found = heart["found"].as_str().unwrap();
+        assert!(
+            found.contains("71 to 140 beats a minute, from 3 readings"),
+            "{found}"
+        );
+        assert_eq!(
+            (&heart["uses"], &heart["now"]),
+            (&json!("nothing"), &json!([]))
+        );
+    });
+}
+
 #[test]
 fn every_kind_is_kept_once_and_goes_when_apple_health_deletes_it() {
     on_a_big_stack(|| async {

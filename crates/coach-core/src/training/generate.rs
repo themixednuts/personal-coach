@@ -423,7 +423,17 @@ pub fn generate(
     let pace = slower.as_ref().filter(|(_, change)| change.applied);
     let pace = pace.map_or(counted, |(pace, _)| *pace);
     let mut workout = session(plan, library, &index, history, today, pace, None)?;
-    workout.changes.extend(slower.map(|(_, change)| change));
+    if let Some((slow, change)) = slower {
+        // Only said when it leaves something out: a short session may fit at any pace.
+        let other = if change.applied { counted } else { slow };
+        let other = session(plan, library, &index, history, today, other, None)?;
+        let sets = |one: &GeneratedWorkout| -> u32 {
+            one.exercises.iter().map(|one| u32::from(one.sets)).sum()
+        };
+        if sets(&other) != sets(&workout) {
+            workout.changes.push(change);
+        }
+    }
     // What a whole week gives, however much of this one is done.
     let fresh = History::new(library, history.now, [], Vec::new(), BTreeMap::new());
     let all = |minutes| {
@@ -758,7 +768,6 @@ fn session(
         gaps: gaps(&candidates),
         rationale: Rationale {
             policy: POLICY,
-            evidence: &EVIDENCE,
             inputs: Inputs {
                 goal: plan.goal,
                 experience: plan.experience,

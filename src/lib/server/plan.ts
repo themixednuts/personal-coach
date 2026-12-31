@@ -15,6 +15,7 @@ import {
 	Live,
 	LocationPreset,
 	Plan,
+	PlanBasis,
 	Session,
 	SetHistory,
 	SetResult,
@@ -33,6 +34,7 @@ export type SplitMode = Plan['splitMode'];
 export type Region = Plan['limitations'][number]['region'];
 export type Workout = typeof Workout.Type;
 export type PlanChange = Workout['changes'][number];
+export type PlanBasis = typeof PlanBasis.Type;
 export type TrainProgress = typeof TrainProgress.Type;
 export type PlannedExercise = Workout['exercises'][number];
 export type Prescription = PlannedExercise['prescription'];
@@ -100,6 +102,8 @@ export function readToday(options: {
 		)
 	);
 }
+
+export const planBasis = get('/v1/fitness/plan/basis', PlanBasis);
 
 export const trainProgress = get('/v1/fitness/plan/progress', TrainProgress);
 

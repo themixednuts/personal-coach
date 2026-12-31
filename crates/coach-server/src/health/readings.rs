@@ -17,7 +17,7 @@ use coach_core::health_import::{
 };
 use drizzle::core::{
     asc, desc,
-    expr::{eq, gte, in_array},
+    expr::{eq, gte, in_array, lte},
 };
 use jiff::Timestamp;
 use sha2::{Digest, Sha256};
@@ -45,6 +45,26 @@ pub fn code(kind: Kind) -> Option<i64> {
         Kind::ExerciseMinutes => Some(6),
         Kind::Weight | Kind::Workout | Kind::Sleep => None,
     }
+}
+
+/// The heart rate readings from one second to another, in beats a minute.
+pub fn heart_rate(tx: &Tx<'_>, s: Schema, start: i64, end: i64) -> DbResult<Vec<u32>> {
+    let table = s.health_reading;
+    let rows: Vec<(i64,)> = tx
+        .select((table.value,))
+        .from(table)
+        .r#where((
+            eq(table.kind, code(Kind::HeartRate)),
+            gte(table.started_at, start),
+            lte(table.started_at, end),
+        ))
+        .all()?;
+    let beats = rows
+        .into_iter()
+        .map(|(thousandths,)| (thousandths + 500) / 1000);
+    Ok(beats
+        .filter_map(|beats| u32::try_from(beats).ok())
+        .collect())
 }
 
 /// How many rows a statement changed.
