@@ -8,15 +8,7 @@
     {
       "area": "Mexican",
       "breakdown": {
-        "amountUnknown": [
-          {
-            "key": "pretendoil",
-            "line": "1 to 2 tbsp pretendoil",
-            "name": "pretendoil",
-            "position": 1,
-            "state": "amountUnknown"
-          }
-        ],
+        "amountUnknown": [],
         "costCents": 320,
         "haveCount": 2,
         "lastEatenDays": null,
@@ -25,6 +17,13 @@
           "fit": "fits",
           "kcal": 413,
           "proteinG": 45
+        },
+        "made": {
+          "batch": false,
+          "evenings": 2,
+          "few": false,
+          "portions": 2,
+          "scaleMilli": 500
         },
         "mainFood": null,
         "minutes": 35,
@@ -53,10 +52,20 @@
             "usage": "optional"
           }
         ],
+        "odd": [],
+        "past": {
+          "cooked": 0,
+          "days": null,
+          "swapped": 0,
+          "thrown": false
+        },
         "preferredCuisineRank": null,
         "pricedCents": 320,
+        "shared": 0,
+        "shares": [],
         "unpricedCount": 0,
-        "usesSoon": []
+        "usesSoon": [],
+        "wholeDish": null
       },
       "course": "main",
       "cuisine": "mexican",
@@ -68,7 +77,7 @@
       "reasons": [
         "Have 2 of 3",
         "$3.20 to buy",
-        "+45 g protein",
+        "about 45 g protein",
         "Fits 2,300 kcal left",
         "35 min"
       ],
@@ -96,6 +105,7 @@
         "haveCount": 1,
         "lastEatenDays": null,
         "macroFit": null,
+        "made": null,
         "mainFood": null,
         "minutes": null,
         "missing": [
@@ -109,10 +119,20 @@
         ],
         "needCount": 2,
         "notCounted": [],
+        "odd": [],
+        "past": {
+          "cooked": 0,
+          "days": null,
+          "swapped": 0,
+          "thrown": false
+        },
         "preferredCuisineRank": null,
         "pricedCents": null,
+        "shared": 0,
+        "shares": [],
         "unpricedCount": 1,
-        "usesSoon": []
+        "usesSoon": [],
+        "wholeDish": null
       },
       "course": null,
       "cuisine": null,
@@ -139,6 +159,7 @@
   "nextOffset": null,
   "offset": 0,
   "remaining": {
+    "about": false,
     "kcal": 2300,
     "proteinG": 150
   },

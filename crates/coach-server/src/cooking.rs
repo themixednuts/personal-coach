@@ -50,7 +50,7 @@ use crate::storage::{
 
 mod cooks;
 
-pub(crate) use cooks::{Ate, correct};
+pub(crate) use cooks::{Ate, correct, usual_shares};
 
 type Reply = (StatusCode, String);
 

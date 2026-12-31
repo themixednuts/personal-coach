@@ -2,7 +2,10 @@
 //! by the words of their ingredient lines, so this can miss what a line doesn't name. Screens say
 //! so; nothing here calls a recipe safe.
 
-use crate::recipe_identity::ingredient_name_key;
+use crate::{
+    foods::{self, Kind},
+    recipe_identity::ingredient_name_key,
+};
 
 const MAX_AVOIDED: usize = 40;
 const MAX_NAME: usize = 40;
@@ -27,6 +30,16 @@ const PORK: &[&str] = &[
     "sausage",
     "guanciale",
     "longaniza",
+    "jamon",
+    "serrano",
+    "gammon",
+    "morcilla",
+    "black pudding",
+    "nduja",
+    "mortadella",
+    "lardon",
+    "speck",
+    "chicharron",
 ];
 const BEEF: &[&str] = &[
     "beef",
@@ -133,6 +146,8 @@ const GROUPS: &[Group] = &[
             "salmon",
             "tuna",
             "cod",
+            "codfish",
+            "monkfish",
             "tilapia",
             "anchovy",
             "sardine",
@@ -299,6 +314,24 @@ const GROUPS: &[Group] = &[
     },
 ];
 
+/// Whether a food of this kind is in a group. The table of foods knows names the words above don't.
+fn is_in(group: &str, kind: Kind) -> bool {
+    match group {
+        "pork" => kind == Kind::Pork,
+        "beef" => kind == Kind::Beef,
+        "meat" => matches!(
+            kind,
+            Kind::Beef | Kind::Lamb | Kind::Pork | Kind::Chicken | Kind::Bird | Kind::Meat
+        ),
+        "fish" => kind == Kind::Fish,
+        "shellfish" => kind == Kind::Shellfish,
+        "eggs" => kind == Kind::Egg,
+        "milk" => kind == Kind::Dairy,
+        "alcohol" => kind == Kind::Alcohol,
+        _ => false,
+    }
+}
+
 /// Trims, and drops repeats and empty names. The id of a group stays as it is; anything else is a
 /// food in the owner's words.
 pub fn avoided_foods(names: &[String]) -> Result<Vec<String>, &'static str> {
@@ -404,7 +437,9 @@ impl Avoided {
                         .not
                         .iter()
                         .fold(part.clone(), |rest, not| rest.replace(not.as_str(), " | "));
+                    let kind = || foods::find(part.trim()).map(|(known, _)| known.kind);
                     food.words.iter().any(|word| rest.contains(word.as_str()))
+                        || rest == *part && kind().is_some_and(|kind| is_in(&food.name, kind))
                 })
             })
             .map(|food| food.name.clone())
@@ -436,6 +471,10 @@ mod tests {
             ("treeNuts", "1/4 cup chopped walnuts"),
             ("meat", "4 slices bacon"),
             ("meat", "2 chicken thighs"),
+            ("fish", "250 g codfish"),
+            ("fish", "Hake"),
+            ("meat", "Jamon"),
+            ("shellfish", "Conch, shelled"),
         ] {
             assert!(found(food, line), "{food}: {line}");
         }

@@ -28,6 +28,7 @@ export const actions: Actions = {
 				...form.getAll('avoid').map(String).filter(isGroup),
 				...String(form.get('avoidOther') ?? '').split(/[,\n]/)
 			],
+			eaters: String(form.get('eaters') ?? ''),
 			cuisinePreferences: [...new Set(form.getAll('cuisine').map(String))]
 		})),
 

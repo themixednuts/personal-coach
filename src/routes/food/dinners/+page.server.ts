@@ -6,7 +6,8 @@ import { whenAvailable, type CoachError } from '#lib/server/effect/errors.js';
 import type { CoachApi } from '#lib/server/effect/http.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
 import { allowDish, readDinners, refuseDish } from '#lib/server/dinners.js';
-import { loadSource } from '#lib/server/ingredients.js';
+import { getFoodList, loadSource, readFoodList } from '#lib/server/ingredients.js';
+import { goalInput, readGoal, saveGoal } from '#lib/server/goals.js';
 import { sayServings } from '#lib/server/kitchen-forms.js';
 import { today } from '#lib/server/nutrition.js';
 import { readRecipeSource } from '#lib/server/recipes.js';
@@ -22,14 +23,15 @@ const minutesOf = (url: URL) => {
 export const load: PageServerLoad = async (event) => {
 	event.depends('coach:kitchen');
 	const minutes = minutesOf(event.url);
-	const [week, source] = await runLoad(
+	const [week, source, foods] = await runLoad(
 		event,
-		Effect.all([readDinners(minutes), whenAvailable(readRecipeSource)], {
-			concurrency: 'unbounded'
-		}),
+		Effect.all(
+			[readDinners(minutes), whenAvailable(readRecipeSource), whenAvailable(readFoodList)],
+			{ concurrency: 'unbounded' }
+		),
 		{ unavailable: 'Dinners are unavailable. Reload to try again.' }
 	);
-	return { today: today(), minutes, limits, week, source, requestId: crypto.randomUUID() };
+	return { today: today(), minutes, limits, week, source, foods, requestId: crypto.randomUUID() };
 };
 
 const back = (event: RequestEvent) => {
@@ -85,6 +87,20 @@ export const actions: Actions = {
 		return run(event, 'skip_dinner', { day, skip: false });
 	},
 
+	/** Dinner is for this many from now on. */
+	eaters: async (event) => {
+		const { form } = await fields(event);
+		const eaters = String(form.get('eaters') ?? '');
+		return act(
+			event,
+			Effect.gen(function* () {
+				const profile = yield* readGoal;
+				yield* saveGoal({ ...goalInput(profile), eaters });
+				return eaters === '1' ? 'Dinner is for you.' : `Dinner is for ${eaters}.`;
+			})
+		);
+	},
+
 	serves: (event) => sayServings(event, () => back(event)),
 
 	refuse: async (event) => {
@@ -103,6 +119,13 @@ export const actions: Actions = {
 		if (!foods.length) return fail(422, { message: 'Choose what to put on the list.' });
 		const maxMinutes = minutesOf(event.url);
 		return run(event, 'shop_for_dinners', { foods, ...(maxMinutes ? { maxMinutes } : {}) });
+	},
+
+	/** The press is the confirmation: it downloads the USDA's foods to the coach server. */
+	foods: async (event) => {
+		const { form } = await fields(event);
+		const requestId = String(form.get('requestId') ?? '') || crypto.randomUUID();
+		return act(event, Effect.as(getFoodList(requestId), 'Getting the food list.'));
 	},
 
 	/** The press is the confirmation: it downloads TheMealDB's recipes to the coach server. */

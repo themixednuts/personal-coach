@@ -124,6 +124,14 @@ export const Suggestion = Schema.Struct({
 				fit: Schema.NullOr(Schema.Literals(['fits', 'over']))
 			})
 		),
+		/** Instead, for a dish nobody says the servings of: `fit` holds however it is divided. */
+		wholeDish: Schema.NullOr(
+			Schema.Struct({
+				kcal: num,
+				proteinG: num,
+				fit: Schema.NullOr(Schema.Literals(['fits', 'over']))
+			})
+		),
 		preferredCuisineRank: num,
 		minutes: num
 	})
@@ -140,7 +148,8 @@ export const SuggestPage = Schema.Struct({
 	limit: Schema.Number,
 	offset: Schema.Number,
 	nextOffset: num,
-	remaining: Schema.Struct({ kcal: num, proteinG: num }),
+	/** `about`: some of what was eaten is only estimated. */
+	remaining: Schema.Struct({ kcal: num, proteinG: num, about: Schema.Boolean }),
 	items: Schema.Array(Suggestion)
 });
 

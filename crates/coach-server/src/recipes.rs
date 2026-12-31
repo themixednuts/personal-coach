@@ -7,6 +7,7 @@
 //! only sets `deleted_at`.
 
 pub mod fetch;
+pub(crate) mod happened;
 pub(crate) mod nutrition;
 pub(crate) mod schema_org;
 pub(crate) mod store;

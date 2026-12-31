@@ -1,5 +1,5 @@
 /** How groceries read: where they are in the store, what is sold, and what it was last time. */
-import type { Dinners, Purchase, aisles } from '#lib/server/contracts/food.js';
+import type { Dinners, PlannedDish, Purchase, aisles } from '#lib/server/contracts/food.js';
 import { monthDay } from '#lib/dates.js';
 import { amountText } from './amounts.js';
 
@@ -138,6 +138,26 @@ export function shopText(
 	const pick = line.purchase ? packText(line.purchase) : buyText(line, line.reason === 'manual');
 	const needs = needsText(line, line.purchase);
 	return { pick, needs, paid: line.purchase && paidText(line.purchase) };
+}
+
+/** The recipe's own word beside the store's: "aubergine" in the recipe. */
+export const saidText = (said: string) => `"${said}" in the recipe`;
+
+/** "Half the recipe, 2 portions", "8 portions, 4 to freeze". Null when there is nothing to say. */
+export function madeText({ part, portions, freeze }: NonNullable<PlannedDish['made']>) {
+	const much =
+		part === null
+			? null
+			: part === 'half'
+				? 'half the recipe'
+				: part === 'double'
+					? 'double the recipe'
+					: part === 'three times'
+						? 'three times the recipe'
+						: `${part} of the recipe`;
+	const many = portions && `${portions} ${portions === 1 ? 'portion' : 'portions'}`;
+	const text = [much, many, freeze ? `${freeze} to freeze` : null].filter(Boolean).join(', ');
+	return text ? text[0].toUpperCase() + text.slice(1) : null;
 }
 
 /** "2.2 lb beef and 14 oz potatoes". */

@@ -138,6 +138,10 @@ pub struct ShoppingLine {
 struct Listed {
     #[serde(flatten)]
     line: ShoppingLine,
+    /// What the store calls it. What the owner typed stays in their words.
+    shown: String,
+    /// The recipe's own word, when that is another one.
+    said: Option<String>,
     recipe_name: Option<String>,
     /// The planned dishes that need it.
     dishes: Vec<String>,
@@ -258,7 +262,14 @@ async fn list(State(db): State<CoachDb>) -> Result<Json<Vec<Listed>>, Reply> {
                     .map_or(0, |day| (day - today).get_days());
                 let need = need_of(&row);
                 let purchase = bought_as(&row, &need, &sold, &weights);
+                let (shown, said) = if row.reason == RECIPE {
+                    need.on_a_list()
+                } else {
+                    (row.name.clone(), None)
+                };
                 Listed {
+                    shown,
+                    said,
                     aisle: groceries::aisle(&row.name, row.unit.as_deref()),
                     freeze: groceries::freeze(&need, purchase.as_ref(), last_cooked_in),
                     dishes: needed_by
@@ -475,6 +486,8 @@ fn lacking(tx: &Tx<'_>, s: Schema, recipe_id: &str) -> DbResult<Vec<Wanted>> {
         recipe_id,
         lines: &lines,
         on: clock::today(),
+        // As much as cooking it starts with.
+        scale_milli: crate::dinners::scale_of(tx, s, recipe_id)?,
     };
     let needs = groceries::needs(&[cooking], &mut pantry.open(), &staples);
     Ok(needs.buy.into_iter().map(Wanted::from).collect())

@@ -53,7 +53,7 @@
 <div class="feeds" role="group" aria-labelledby="{uid}-h">
 	<p id="{uid}-h">
 		<b>How many does {name} feed?</b>
-		<span class="pc-row__meta">{said === null ? "The recipe doesn't say." : `You said ${said}.`}{takes.length ? ` It takes ${takesText(takes)}.` : ''}</span>
+		<span class="pc-row__meta">{said !== null ? `You said ${said}.` : "The recipe doesn't say."}{takes.length ? ` It takes ${takesText(takes)}.` : ''}</span>
 	</p>
 	<form class="numbers" method="POST" {action} use:enhance={submit}>
 		<input type="hidden" name="recipeId" value={recipeId} />

@@ -521,6 +521,14 @@ fn live_count(tx: &Tx<'_>, s: Schema, source_id: &str) -> DbResult<i64> {
     Ok(i64::try_from(foods.len()).unwrap_or(i64::MAX))
 }
 
+/// About how many foods a list has, as of December 2026, to show how far along it is.
+fn about(source_id: &str) -> Option<i64> {
+    match Dataset::parse(source_id)? {
+        Dataset::Foundation => Some(424),
+        Dataset::SrLegacy => Some(7_793),
+    }
+}
+
 async fn progress(
     db: &CoachDb,
     source_id: &'static str,
@@ -528,13 +536,15 @@ async fn progress(
     done: usize,
 ) -> Result<(), String> {
     let done = i64::try_from(done).unwrap_or(i64::MAX);
+    // Only a file that was read to its end says how many it has.
+    let total = (phase == Some("foods")).then(|| about(source_id)).flatten();
     db.write(move |tx, s| {
         tx.update(s.data_source)
             .set(
                 UpdateDataSource::default()
                     .with_phase(set_nullable(phase))
                     .with_done(done)
-                    .with_total(set_nullable(None::<i64>)),
+                    .with_total(set_nullable(total)),
             )
             .r#where(eq(s.data_source.id, source_id))
             .execute()?;

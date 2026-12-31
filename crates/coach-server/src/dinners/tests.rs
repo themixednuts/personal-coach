@@ -76,7 +76,7 @@ async fn three_recipes_make_six_evenings_and_one_open_one() {
     }
     let onions = week["buy"].as_array().unwrap();
     let onions = onions.iter().find(|need| need["food"] == "onion").unwrap();
-    assert_eq!(onions["amount"], json!({"quantity": 2.0, "unit": "each"}));
+    assert_eq!(onions["amount"], json!({"quantity": 1.0, "unit": "each"}));
     assert_eq!(
         onions["purchase"],
         Value::Null,
@@ -118,7 +118,7 @@ async fn a_list_is_made_only_when_asked_and_only_once() {
         .unwrap();
     assert_eq!(
         (&onion["quantity"], &onion["aisle"]),
-        (&json!(2.0), &json!("produce"))
+        (&json!(1.0), &json!("produce"))
     );
     assert_eq!(onion["dishes"].as_array().unwrap().len(), 2);
 
@@ -224,7 +224,7 @@ async fn how_many_a_dish_feeds_is_the_owners_to_say_and_makes_leftovers() {
 #[tokio::test]
 async fn swapping_and_refusing_are_remembered_and_can_be_taken_back() {
     let kitchen = with_dinners("dinners-swap").await;
-    kitchen.recipe("stew", &["2 lb beef"]).await;
+    kitchen.recipe("stew", &["4 lb beef"]).await;
     kitchen.recipe("soup", &["1 lb lentils"]).await;
     kitchen.recipe("bowl", &["1 lb tofu"]).await;
     let first = week(&kitchen).await;
@@ -339,7 +339,7 @@ async fn line_of(kitchen: &Kitchen, food: &str) -> String {
 #[tokio::test]
 async fn a_removed_line_put_back_after_the_list_was_remade_is_there_once() {
     let kitchen = with_dinners("dinners-restore").await;
-    kitchen.recipe("stew", &["2 lb beef"]).await;
+    kitchen.recipe("stew", &["4 lb beef"]).await;
     let line = put_on_the_list(&kitchen, "beef").await;
     kitchen.send("DELETE", &line, Value::Null).await;
     put_on_the_list(&kitchen, "beef").await;
@@ -361,7 +361,7 @@ async fn a_removed_line_put_back_after_the_list_was_remade_is_there_once() {
 #[tokio::test]
 async fn an_unticked_line_is_there_once_and_asks_for_what_left_the_kitchen_with_it() {
     let kitchen = with_dinners("dinners-untick").await;
-    kitchen.recipe("stew", &["2 lb beef"]).await;
+    kitchen.recipe("stew", &["4 lb beef"]).await;
     let line = put_on_the_list(&kitchen, "beef").await;
     let untick = format!("{line}/untick");
 
@@ -382,7 +382,7 @@ async fn an_unticked_line_is_there_once_and_asks_for_what_left_the_kitchen_with_
     let fridge = json!({"location": "fridge"});
     kitchen.send("POST", &format!("{line}/tick"), fridge).await;
     assert_eq!(kitchen.pantry().await.len(), 1);
-    kitchen.recipe("chili", &["1 lb beef"]).await;
+    kitchen.recipe("chili", &["2 lb beef"]).await;
     put_on_the_list(&kitchen, "beef").await;
     assert_eq!(
         asked_for(&kitchen, "beef").await,
@@ -402,7 +402,7 @@ async fn an_unticked_line_is_there_once_and_asks_for_what_left_the_kitchen_with_
 #[tokio::test]
 async fn the_owners_own_line_put_back_takes_the_place_of_the_lists() {
     let kitchen = with_dinners("dinners-restore-own").await;
-    kitchen.recipe("stew", &["2 lb beef"]).await;
+    kitchen.recipe("stew", &["4 lb beef"]).await;
     let typed = json!({"requestId": "typed-beef-1", "name": "Beef", "quantity": 3, "unit": "lb",
         "reason": "manual"});
     kitchen.send("POST", "/v1/shopping", typed).await;
@@ -445,10 +445,10 @@ async fn undoing_a_removal_changes_nothing_when_nothing_happened_since() {
 async fn what_a_recipe_measures_is_bought_as_stores_sell_it_and_the_rest_stays_in_the_kitchen() {
     let kitchen = with_dinners("dinners-shop-sizes").await;
     let lines = &[
-        "240 g Chickpeas, drained",
-        "7 cloves garlic",
-        "4 eggs",
-        "190 g long-grain rice",
+        "480 g Chickpeas, drained",
+        "14 cloves garlic",
+        "8 eggs",
+        "380 g long-grain rice",
     ];
     kitchen.recipe("shakshuka", lines).await;
     let foods = json!({"foods": ["chickpea", "garlic", "egg", "rice"]});
@@ -512,4 +512,155 @@ async fn what_a_recipe_measures_is_bought_as_stores_sell_it_and_the_rest_stays_i
     let mut typed = list.as_array().unwrap().iter();
     let typed = typed.find(|line| line["reason"] == "manual").unwrap();
     assert_eq!(typed["purchase"], Value::Null, "they know what they meant");
+}
+
+async fn eats(kitchen: &mut Kitchen, eaters: &str) {
+    if kitchen.send("GET", "/v1/goals", Value::Null).await.0 == 404 {
+        let goals = crate::goals::routes(kitchen.db.clone());
+        kitchen.app = std::mem::take(&mut kitchen.app).nest("/v1/goals", goals);
+    }
+    let (_, profile) = kitchen.send("GET", "/v1/goals", Value::Null).await;
+    let goal = json!({"version": profile["version"], "weightLb": "", "heightIn": "", "exercise": "", "calories": "",
+        "proteinG": "", "fatG": "", "cuisinePreferences": [], "avoidFoods": [], "eaters": eaters});
+    let (status, answer) = kitchen.send("PUT", "/v1/goals", goal).await;
+    assert!((200..300).contains(&status), "{answer}");
+}
+
+fn day_of<'a>(week: &'a Value, recipe: &str) -> &'a Value {
+    let mut days = week["days"].as_array().unwrap().iter();
+    let found = days.find(|day| day["dish"]["recipeId"] == recipe && day["kind"] == "cook");
+    found.unwrap_or_else(|| panic!("{recipe} isn't in {week}"))
+}
+
+/// A recipe for four is half of it for one, twice; and what is bought and cooked is that half.
+#[tokio::test]
+async fn as_much_is_made_and_bought_as_these_people_eat() {
+    let mut kitchen = with_dinners("dinners-eaters").await;
+    let lines = &["2 lb chicken thighs", "2 onions", "2 cups rice"];
+    kitchen.recipe("stew", lines).await;
+    let alone = week(&kitchen).await;
+    assert_eq!(
+        (&alone["eaters"], &alone["eatersSaid"]),
+        (&json!(1), &json!(false))
+    );
+    assert_eq!(
+        day_of(&alone, "stew")["dish"]["made"],
+        json!({"scale": 0.5, "part": "half", "portions": 2, "freeze": 0})
+    );
+    let onion = |week: &Value| {
+        let mut buy = week["buy"].as_array().unwrap().iter();
+        buy.find(|need| need["food"] == "onion").unwrap()["amount"].clone()
+    };
+    assert_eq!(onion(&alone), json!({"quantity": 1.0, "unit": "each"}));
+
+    // Cooking it starts at what was planned and shopped for.
+    let foods = json!({"foods": ["chickenthigh"]});
+    kitchen.send("POST", "/v1/dinners/list", foods).await;
+    let start = json!({"requestId": "cook-stew-01"});
+    let path = "/v1/cooking/recipes/stew/start";
+    let (status, cook) = kitchen.send("POST", path, start).await;
+    assert!((200..300).contains(&status), "{cook}");
+    let scale = |tx: &Tx<'_>, s: Schema| scale_of(tx, s, "stew");
+    assert_eq!(kitchen.db.read(scale).await.unwrap(), 500);
+
+    eats(&mut kitchen, "4").await;
+    let family = week(&kitchen).await;
+    assert_eq!(
+        (&family["eaters"], &family["eatersSaid"]),
+        (&json!(4), &json!(true))
+    );
+    let made = &day_of(&family, "stew")["dish"]["made"];
+    assert_eq!(
+        (&made["scale"], &made["portions"]),
+        (&json!(2.0), &json!(8))
+    );
+}
+
+#[tokio::test]
+async fn a_pot_for_a_crowd_is_offered_apart_and_never_planned() {
+    let kitchen = with_dinners("dinners-big").await;
+    let crowd = |tx: &Tx<'_>, s: Schema| {
+        use crate::recipes::{nutrition::test_support::draft, store::ingest_draft};
+        let lines = &["1 (5 lb) pork shoulder", "2 onions"];
+        ingest_draft(tx, s, draft("asado", "asado", Some(12), lines)).map(|_| ())
+    };
+    kitchen.db.write(crowd).await.unwrap();
+    kitchen.recipe("soup", &["1 lb lentils", "1 onion"]).await;
+    let week = week(&kitchen).await;
+    assert!(dinners(&week).iter().all(|(_, recipe)| recipe != "asado"));
+    let big = &week["big"][0];
+    assert_eq!(big["dish"]["recipeId"], "asado", "{week}");
+    assert_eq!(big["dish"]["made"]["freeze"], 8);
+    let day = big["day"].as_str().unwrap();
+    let choice = json!({"kind": "cook", "recipeId": "asado"});
+    let path = format!("/v1/dinners/{day}");
+    assert_eq!(kitchen.send("PUT", &path, choice).await.0, 204);
+    let chosen = self::week(&kitchen).await;
+    assert_eq!(day_of(&chosen, "asado")["day"], day);
+    assert_eq!(chosen["big"], json!([]), "one is enough");
+}
+
+#[tokio::test]
+async fn a_food_has_one_name_and_the_recipes_own_word_beside_it() {
+    let kitchen = with_dinners("dinners-names").await;
+    kitchen.recipe("moussaka", &["2 aubergines"]).await;
+    kitchen.recipe("caponata", &["1 large egg plant"]).await;
+    let week = week(&kitchen).await;
+    let buy = week["buy"].as_array().unwrap();
+    let eggplant: Vec<_> = buy.iter().filter(|n| n["food"] == "eggplant").collect();
+    assert_eq!(eggplant.len(), 1, "{buy:?}");
+    assert_eq!(eggplant[0]["name"], "Eggplant");
+    assert_eq!(eggplant[0]["dishes"].as_array().unwrap().len(), 2);
+    let foods = json!({"foods": ["eggplant"]});
+    kitchen.send("POST", "/v1/dinners/list", foods).await;
+    let typed = json!({"requestId": "typed-auberg", "name": "courgettes", "reason": "manual"});
+    kitchen.send("POST", "/v1/shopping", typed).await;
+    let (_, list) = kitchen.send("GET", "/v1/shopping", Value::Null).await;
+    let shown: Vec<_> = (list.as_array().unwrap().iter())
+        .map(|line| (line["shown"].as_str().unwrap(), line["said"].is_null()))
+        .collect();
+    assert!(shown.contains(&("Eggplant", false)), "{shown:?}");
+    assert!(
+        shown.contains(&("courgettes", true)),
+        "the owner's own word stays"
+    );
+}
+
+#[tokio::test]
+async fn protein_is_known_with_the_usda_foods_and_said_to_be_about() {
+    let kitchen = with_dinners("dinners-protein").await;
+    let lines = &["500 g chicken breast", "200 g rice", "1 tbsp olive oil"];
+    without_servings(&kitchen, "bowl", lines).await;
+    let before = week(&kitchen).await;
+    assert_eq!(before["foodsKnown"], false);
+    let dish = |week: &Value| {
+        let mut days = week["days"].as_array().unwrap().iter();
+        days.find(|day| day["dish"]["recipeId"] == "bowl").unwrap()["dish"].clone()
+    };
+    assert_eq!(dish(&before)["proteinG"], Value::Null);
+    assert_eq!(dish(&before)["whole"], Value::Null);
+    kitchen
+        .db
+        .write(|tx, s| {
+            let known: Vec<_> = coach_core::amounts::descriptions()
+                .map(|name| match name {
+                    name if name.starts_with("Chicken") => (name, 120.0, 22.5),
+                    name if name.starts_with("Oil") => (name, 884.0, 0.0),
+                    name => (name, 360.0, 7.0),
+                })
+                .collect();
+            crate::recipes::nutrition::test_support::usda(tx, s, &known)
+        })
+        .await
+        .unwrap();
+    let after = week(&kitchen).await;
+    assert_eq!(after["foodsKnown"], true);
+    // 113 g from the chicken and 14 g from the rice, in all of it. Nobody says how many that feeds,
+    // so nothing is said of a portion.
+    let bowl = dish(&after);
+    assert_eq!(bowl["whole"]["proteinG"], 127, "{bowl}");
+    assert_eq!(
+        (&bowl["proteinG"], &bowl["made"]["portions"]),
+        (&Value::Null, &Value::Null)
+    );
 }

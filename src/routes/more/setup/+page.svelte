@@ -77,6 +77,12 @@
 	const food = $derived([
 		row('avoidFoods', 'Leave out', '/goals/foods', goal.avoidFoods.map(foodName).join(', '), 'Nothing'),
 		row('cuisines', 'Favorite cuisines', '/goals/foods', cuisines.filter((c) => goal.cuisinePreferences.includes(c.id)).map((c) => c.label).join(', ')),
+		{
+			title: 'Dinner is for',
+			href: '/goals/foods',
+			value: goal.eaters === null ? 'One, until you say' : goal.eaters === 1 ? 'Just you' : `${goal.eaters} people`,
+			state: 'answered' as const
+		},
 		row('supplements', 'Shakes & supplements', '/food/supplements', data.supplements.join(', ')),
 		// Without numbers for eating, there is nothing to ask about them.
 		...(goal.foodNumbersOff

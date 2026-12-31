@@ -44,7 +44,7 @@
       "blocks": [
         {
           "action": {
-            "href": "/food/recipes/chicken-rice-skillet",
+            "href": "/food/recipes/chickpea-shakshuka",
             "label": "Open recipe"
           },
           "area": "cooking",
@@ -52,11 +52,11 @@
           "id": "dinner:2031-03-11:dinner",
           "kind": "block",
           "minutes": null,
-          "reason": "Dinner, 45 min to make",
+          "reason": "Dinner, 35 min to make",
           "source": "dinner",
           "start": "Evening",
           "state": "due",
-          "title": "Chicken and rice skillet"
+          "title": "Chickpea shakshuka with eggs"
         }
       ],
       "date": "2031-03-11",
@@ -124,7 +124,7 @@
       "blocks": [
         {
           "action": {
-            "href": "/food/recipes/chicken-rice-skillet",
+            "href": "/food/recipes/chickpea-shakshuka",
             "label": "Open recipe"
           },
           "area": "cooking",
@@ -136,7 +136,7 @@
           "source": "dinner",
           "start": "Evening",
           "state": "later",
-          "title": "Chicken and rice skillet"
+          "title": "Chickpea shakshuka with eggs"
         }
       ],
       "date": "2031-03-13",
@@ -188,7 +188,7 @@
       "blocks": [
         {
           "action": {
-            "href": "/food/recipes/chickpea-shakshuka",
+            "href": "/food/recipes/chicken-rice-skillet",
             "label": "Open recipe"
           },
           "area": "cooking",
@@ -196,11 +196,11 @@
           "id": "dinner:2031-03-15:dinner",
           "kind": "block",
           "minutes": null,
-          "reason": "Dinner, 35 min to make",
+          "reason": "Dinner, 45 min to make",
           "source": "dinner",
           "start": "Evening",
           "state": "later",
-          "title": "Chickpea shakshuka with eggs"
+          "title": "Chicken and rice skillet"
         }
       ],
       "date": "2031-03-15",

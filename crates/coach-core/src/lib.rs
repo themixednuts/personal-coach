@@ -29,6 +29,7 @@ pub mod lesson;
 pub mod nutrition;
 pub mod packages;
 pub mod plan;
+pub mod portions;
 pub mod pricing;
 pub mod recipe;
 pub mod recipe_identity;

@@ -15,21 +15,22 @@ use axum::{
     extract::{Query, State},
 };
 use coach_core::{
+    amounts::{self, Usda},
     diet::Avoided,
     dinners::LATELY_DAYS,
     goals::{CUISINES, Goal},
-    ingredient_line::IngredientUsage,
     intake::{DayTargets, beside_shakes, meal_protein_g},
     kitchen::Stock,
-    nutrition::totals,
+    nutrition::{Nutrient, totals},
     plan::TrainingPlan,
+    portions::{Made, made},
     recipe_identity::fold_text,
+    step_timer,
     suggest::{
-        Breakdown, Candidate, Line, MainFood, Meal, PackagePrice, Pantry, PerServing, Remaining,
-        Request, Soon, compact_key, left_out, suggest,
+        Breakdown, Candidate, Library, Line, MainFood, Meal, NutritionBasis, PackagePrice, Pantry,
+        PerServing, Remaining, Request, Soon, Whole, compact_key, left_out, suggest,
     },
     supplements::{Supplement, shake_protein},
-    units::Quantity,
 };
 use drizzle::core::{
     asc, desc,
@@ -38,12 +39,14 @@ use drizzle::core::{
 use jiff::{ToSpan, civil::Date};
 use serde::{Deserialize, Serialize};
 
-use super::{Recipes, Reply, invalid, nutrition, store::image_url, unavailable};
+use super::{
+    Recipes, Reply, happened::Happened, invalid, nutrition, store::image_url, unavailable,
+};
 use crate::awake::Awake;
 use crate::intake::Numbers;
 use crate::storage::{
     DbResult, Schema, SelectCook, SelectDish, SelectRecipe, SelectRecipeIngredient,
-    SelectRecipeSource, SelectRefusedDish, Tx,
+    SelectRecipeSource, SelectRecipeStep, SelectRefusedDish, Tx,
 };
 
 const DEFAULT_LIMIT: usize = 6;
@@ -70,6 +73,8 @@ pub(super) struct SuggestQuery {
 pub(super) struct RemainingView {
     kcal: Option<u64>,
     protein_g: Option<u64>,
+    /// Some of what was eaten is only estimated.
+    about: bool,
 }
 
 #[derive(Serialize)]
@@ -141,10 +146,11 @@ pub(crate) struct Loaded {
     pub plan: TrainingPlan,
     pub targets: DayTargets,
     /// The day the owner got up on: after midnight, and before sleep, the day before.
-    up: Date,
+    pub up: Date,
     prices: Vec<PackagePrice>,
     /// Of that day, as the diary has it.
-    remaining: Remaining,
+    pub energy: Nutrient,
+    pub protein: Nutrient,
     preferences: Vec<String>,
     pub pantry_staples: Vec<String>,
     avoid: Avoided,
@@ -152,6 +158,14 @@ pub(crate) struct Loaded {
     refused: Vec<String>,
     soon: Vec<Soon>,
     last_main: Option<MainFood>,
+    /// How many people dinner is for.
+    pub eaters: u32,
+    /// The owner said how many.
+    pub eaters_said: bool,
+    library: Library,
+    happened: Happened,
+    /// The USDA foods recipes need. Empty until the owner turns them on.
+    pub usda: Usda,
     meal_protein_g: Option<u32>,
     /// Shakes bring some of a day's protein, so its meals bring less.
     supplements: Vec<Supplement>,
@@ -162,7 +176,11 @@ impl Loaded {
     /// Everything known, for a dinner or any other meal.
     pub fn request(&self) -> Request<'_> {
         Request {
-            remaining: self.remaining,
+            remaining: Remaining {
+                kcal: self.energy.remaining,
+                protein_g: self.protein.remaining,
+                kcal_off: self.energy.off(),
+            },
             preferences: &self.preferences,
             pantry_staples: &self.pantry_staples,
             avoid: Some(&self.avoid),
@@ -170,10 +188,23 @@ impl Loaded {
             refused: &self.refused,
             soon: &self.soon,
             last_main: self.last_main,
+            eaters: Some(self.eaters),
+            library: Some(&self.library),
+            past: Some(&self.happened.past),
+            wasted: &self.happened.wasted,
+            not_mains: &self.happened.not_mains,
             meal_protein_g: self.meal_protein_g,
+            meal_kcal: (self.targets.kcal).map(|kcal| kcal.low * DINNER_KCAL.0 / DINNER_KCAL.1),
             turn: self.turn,
             ..Request::default()
         }
+    }
+
+    /// How a recipe is made for who eats.
+    pub fn made(&self, recipe: &Candidate) -> Option<Made> {
+        let past = self.happened.past.get(&recipe.dish_id);
+        let evenings = past.copied().unwrap_or_default().evenings();
+        made(recipe, self.eaters, evenings)
     }
 
     /// Protein from shakes on a day, in grams.
@@ -187,6 +218,9 @@ impl Loaded {
             .contains(&crate::plan::weekday(day))
     }
 }
+
+/// Dinner's share of a day's calories.
+pub(crate) const DINNER_KCAL: (u32, u32) = (2, 5);
 
 /// How near its date food is "used up first".
 const SOON_DAYS: i32 = 3;
@@ -233,6 +267,42 @@ fn cooked(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Vec<(String, u8)>> {
         .collect())
 }
 
+/// The times its steps state, together, in minutes. `None` when they state none.
+fn steps_minutes(tx: &Tx<'_>, s: Schema) -> DbResult<HashMap<String, u32>> {
+    let steps: Vec<SelectRecipeStep> = tx.select(()).from(s.recipe_step).all()?;
+    let mut out: HashMap<String, u32> = HashMap::new();
+    for step in steps {
+        let seconds: u32 = (step_timer::for_step(&step.text).iter())
+            .map(|timer| timer.seconds)
+            .fold(0, u32::saturating_add);
+        if seconds > 0 {
+            let all = out.entry(step.recipe_id).or_default();
+            *all = all.saturating_add(seconds.div_ceil(60));
+        }
+    }
+    Ok(out)
+}
+
+/// What all of a recipe brings, where the USDA lists are loaded.
+fn whole_of(
+    lines: &[Line],
+    rows: &[SelectRecipeIngredient],
+    usda: &Usda,
+    foods: &nutrition::FoodIndex,
+) -> Option<Whole> {
+    if usda.is_empty() {
+        return None;
+    }
+    let all = amounts::in_all(lines, usda, |line| foods.chosen(rows, line.position));
+    Some(Whole {
+        kcal: all.energy(),
+        protein_g: all.protein(),
+        protein_most: all.protein_most(),
+        kcal_between: all.kcal_between(),
+    })
+    .filter(|whole| *whole != Whole::default())
+}
+
 pub(crate) fn load(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Loaded> {
     let recipes: Vec<SelectRecipe> = tx
         .select(())
@@ -260,14 +330,7 @@ pub(crate) fn load(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Loaded> {
         lines
             .entry(row.recipe_id.clone())
             .or_default()
-            .push(Line::read(
-                row.position,
-                row.line.clone(),
-                row.item.clone(),
-                row.quantity_milli.and_then(Quantity::from_milli),
-                row.unit.clone(),
-                IngredientUsage::parse(&row.usage).unwrap_or(IngredientUsage::Needed),
-            ));
+            .push(nutrition::line(&row));
         rows_by_recipe
             .entry(row.recipe_id.clone())
             .or_default()
@@ -292,13 +355,14 @@ pub(crate) fn load(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Loaded> {
         targets,
         ..
     } = crate::intake::numbers(tx, s, today)?;
+    let usda = nutrition::usda(tx, s)?;
+    let mut stated = steps_minutes(tx, s)?;
+    let usual = crate::cooking::usual_shares(tx, s)?;
     let mut candidates = Vec::with_capacity(recipes.len());
     let mut rows = HashMap::with_capacity(recipes.len());
     for row in recipes {
-        let computed = nutrition::compute(
-            rows_by_recipe.get(&row.id).map_or(&[][..], Vec::as_slice),
-            &foods,
-        );
+        let ingredients = rows_by_recipe.get(&row.id).map_or(&[][..], Vec::as_slice);
+        let computed = nutrition::compute(ingredients, &foods);
         let per_serving = nutrition::effective(&computed, &row)
             .filter(|_| !goal.food_numbers_off)
             .and_then(|effective| {
@@ -308,6 +372,22 @@ pub(crate) fn load(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Loaded> {
                     basis: effective.basis,
                 })
             });
+        let lines = lines.remove(&row.id).unwrap_or_default();
+        let servings = nutrition::servings(&row);
+        let whole = whole_of(&lines, ingredients, &usda, &foods);
+        let worked_out = || {
+            let whole = whole.filter(|_| !goal.food_numbers_off)?;
+            // One portion, or as much of it as they said they ate, twice in a row.
+            let part = match servings.filter(|feeds| *feeds > 0) {
+                Some(feeds) => 1.0 / f64::from(feeds),
+                None => *usual.get(&row.id)?,
+            };
+            Some(PerServing {
+                kcal: whole.kcal.map(|kcal| kcal * part),
+                protein_g: whole.protein_g.map(|grams| grams * part),
+                basis: NutritionBasis::Estimated,
+            })
+        };
         candidates.push(Candidate {
             recipe_id: row.id.clone(),
             dish_id: row.dish_id.clone(),
@@ -315,10 +395,20 @@ pub(crate) fn load(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Loaded> {
             course: row.course.clone(),
             cuisine: row.cuisine.clone(),
             total_minutes: row.total_minutes,
-            servings: nutrition::servings(&row),
-            per_serving,
+            steps_minutes: stated.remove(&row.id),
+            servings,
+            per_serving: per_serving
+                .filter(|per| per.protein_g.is_some())
+                .or_else(worked_out)
+                .or(per_serving),
+            // Switched off, it still tells how big a pot is.
+            whole: whole.map(|whole| Whole {
+                kcal: whole.kcal.filter(|_| !goal.food_numbers_off),
+                protein_g: whole.protein_g.filter(|_| !goal.food_numbers_off),
+                ..whole
+            }),
             search_text: row.search_text.clone(),
-            lines: lines.remove(&row.id).unwrap_or_default(),
+            lines,
         });
         let source_name = source_names.remove(&row.id).flatten();
         rows.insert(row.id.clone(), (row, source_name));
@@ -332,7 +422,7 @@ pub(crate) fn load(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Loaded> {
         protein_g: targets.protein_g.and_then(|grams| grams.try_into().ok()),
         ..Goal::default()
     };
-    let [kcal, protein, ..] = totals(&entries, &planned);
+    let [energy, protein, ..] = totals(&entries, &planned);
 
     let pantry_staples = crate::preferences::current_pantry_staples(tx, s)?;
     let prices = crate::prices::usable(tx, s, today)?;
@@ -349,15 +439,19 @@ pub(crate) fn load(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Loaded> {
         .filter_map(|(recipe, days)| Some((of(recipe)?.dish_id.clone(), *days)))
         .collect();
     let refused: Vec<SelectRefusedDish> = tx.select(()).from(s.refused_dish).all()?;
+    let refused: Vec<String> = refused.into_iter().map(|row| row.dish_id).collect();
 
     Ok(Loaded {
+        eaters: goal.eats(),
+        eaters_said: goal.eaters.is_some(),
+        library: Library::of(&candidates),
+        happened: Happened::load(tx, s, today, &candidates, &refused)?,
+        usda,
         rows,
         dish_names,
         prices,
-        remaining: Remaining {
-            kcal: kcal.remaining,
-            protein_g: protein.remaining,
-        },
+        energy,
+        protein,
         meal_protein_g: meal_protein_g(&goal, &targets, plan.goal),
         supplements: crate::supplements::all(tx, s)?,
         up,
@@ -370,7 +464,7 @@ pub(crate) fn load(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Loaded> {
         stocks,
         last_main,
         lately,
-        refused: refused.into_iter().map(|row| row.dish_id).collect(),
+        refused,
         turn: today.day_of_year().unsigned_abs().into(),
         candidates,
     })
@@ -490,8 +584,9 @@ pub(super) async fn suggest_dishes(
         meal,
         courses: meal.map(|meal| meal.courses().to_vec()).unwrap_or_default(),
         remaining: RemainingView {
-            kcal: loaded.remaining.kcal,
-            protein_g: loaded.remaining.protein_g,
+            kcal: loaded.energy.remaining,
+            protein_g: loaded.protein.remaining,
+            about: loaded.energy.estimated + loaded.protein.estimated > 0,
         },
         cuisine_preferences: loaded.preferences,
         left_out,
@@ -522,6 +617,8 @@ mod tests {
         HttpFetcher,
         store::{IngredientDraft, RecipeDraft, StepDraft, ingest_draft},
     };
+    use coach_core::units::Quantity;
+
     use super::*;
     use crate::foods::tests::temp_db;
     use crate::storage::{CoachDb, InsertPantryItem};
@@ -748,7 +845,10 @@ mod tests {
         let (status, page) = get(&recipes, json!({"meal": "dinner", "day": DAY})).await;
         assert_eq!(status, StatusCode::OK, "{page}");
         assert_eq!(page["meal"], "dinner");
-        assert_eq!(page["remaining"], json!({"kcal": 500, "proteinG": 50}));
+        assert_eq!(
+            page["remaining"],
+            json!({"kcal": 500, "proteinG": 50, "about": true})
+        );
         assert_eq!(page["cuisinePreferences"], json!(["dominican"]));
         assert_eq!(page["limit"], 6);
         let (_, page) = get(
@@ -804,7 +904,12 @@ mod tests {
         let tacos = &items[tacos_at];
         assert_eq!(
             tacos["reasons"],
-            json!(["Have 0 of 2", "+35 g protein", "600 kcal", "20 min"])
+            json!([
+                "Have 0 of 2",
+                "about 35 g protein",
+                "about 600 kcal",
+                "20 min"
+            ])
         );
         assert_eq!(
             tacos["breakdown"]["costCents"],
@@ -812,7 +917,11 @@ mod tests {
             "no prices stored"
         );
         assert_eq!(tacos["breakdown"]["missing"][0]["key"], "ground beef");
-        assert_eq!(tacos["breakdown"]["macroFit"]["fit"], "over");
+        assert_eq!(
+            tacos["breakdown"]["macroFit"]["fit"],
+            Value::Null,
+            "about 600 may be under the about 500 that are left"
+        );
         assert!(!ids(&page).contains(&"omelette"));
 
         let (_, ready) = get(

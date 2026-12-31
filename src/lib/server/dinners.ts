@@ -8,7 +8,8 @@ export const readDinners = (minutes: number | null) =>
 	get(`/v1/dinners${minutes ? `?minutes=${minutes}` : ''}`, Dinners).pipe(
 		Effect.map((week) => ({
 			...week,
-			days: week.days.map((day) => ({ ...day, dish: day.dish && proxied(day.dish) }))
+			days: week.days.map((day) => ({ ...day, dish: day.dish && proxied(day.dish) })),
+			big: week.big.map((one) => ({ ...one, dish: proxied(one.dish) }))
 		}))
 	);
 

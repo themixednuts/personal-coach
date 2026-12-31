@@ -354,6 +354,9 @@ pub(crate) mod test_support {
     use coach_core::ingredient_line;
 
     use crate::recipes::store::{IngredientDraft, RecipeDraft, StepDraft};
+    use crate::storage::{
+        DbResult, InsertDataSource, InsertFdcFood, InsertFdcNutrient, Schema, Tx,
+    };
 
     /// An imported main-course recipe with these lines as written.
     pub fn draft(id: &str, name: &str, servings: Option<u32>, lines: &[&str]) -> RecipeDraft {
@@ -399,6 +402,37 @@ pub(crate) mod test_support {
             private: true,
             created_at_override: None,
         }
+    }
+
+    /// Pretend USDA foods: a description the table of foods asks for, and the calories and grams of
+    /// protein of 100 g.
+    pub fn usda(tx: &Tx<'_>, s: Schema, foods: &[(&str, f64, f64)]) -> DbResult<()> {
+        let source = "fdcSrLegacy";
+        tx.insert(s.data_source)
+            .values([InsertDataSource::new(
+                source, "foods", source, "USDA", "CC0 1.0", true,
+            )])
+            .on_conflict_do_nothing()
+            .execute()?;
+        for (id, (description, kcal, protein)) in (900_000..).zip(foods) {
+            let keys = coach_core::fdc::description_keys(description).unwrap();
+            tx.insert(s.fdc_food)
+                .values([InsertFdcFood::new(
+                    source,
+                    *description,
+                    &keys.name_key,
+                    &keys.head_key,
+                    keys.qualifiers.clone(),
+                )
+                .with_fdc_id(id)])
+                .execute()?;
+            for (nutrient, amount) in [(1008, *kcal), (1003, *protein)] {
+                tx.insert(s.fdc_nutrient)
+                    .values([InsertFdcNutrient::new(id, nutrient, amount)])
+                    .execute()?;
+            }
+        }
+        Ok(())
     }
 
     /// Lines whose ingredients the FDC excerpts cover (onion, garlic, canola oil) or don't

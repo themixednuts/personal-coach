@@ -10,6 +10,7 @@
     "cuisinePreferences": [
       "thai"
     ],
+    "eaters": null,
     "exercise": "Pretend lifting",
     "fatG": null,
     "foodNumbersOff": false,

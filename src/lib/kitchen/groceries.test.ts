@@ -3,6 +3,7 @@ import {
 	buyText,
 	byAisle,
 	costLines,
+	madeText,
 	needsText,
 	shopText,
 	sizesNote,
@@ -27,6 +28,19 @@ describe('groceries', () => {
 		expect(needsText(each(2, 'tbsp'))).toBe('needs 2 tbsp');
 		expect(needsText(each(4500, 'g'))).toBeNull();
 		expect(buyText({ quantity: null, unit: null })).toBeNull();
+	});
+
+	test('how much is made is said in portions, and what goes in the freezer', () => {
+		const made = { scale: 1, part: null, portions: 4, freeze: 0 };
+		expect(madeText(made)).toBe('4 portions');
+		expect(madeText({ ...made, part: 'half', portions: 2 })).toBe('Half the recipe, 2 portions');
+		expect(madeText({ ...made, part: 'a third', portions: 1 })).toBe(
+			'A third of the recipe, 1 portion'
+		);
+		expect(madeText({ ...made, portions: 8, freeze: 4 })).toBe('8 portions, 4 to freeze');
+		// Nobody said how many it feeds.
+		expect(madeText({ ...made, part: 'half', portions: null })).toBe('Half the recipe');
+		expect(madeText({ ...made, portions: null })).toBeNull();
 	});
 
 	test('weights and volumes are in ounces and pounds, never less than needed', () => {

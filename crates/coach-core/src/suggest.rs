@@ -1,23 +1,30 @@
 //! Recipe suggestions: which dishes to cook now, ranked by facts the owner can check. There is
 //! no score. Variations are ordered lexicographically by
 //! 1. not eaten in the last days, so a week isn't one dish,
-//! 2. how many foods that go off soon it uses,
-//! 3. not far too little protein for a meal, when it is known what a meal should bring,
-//! 4. what there is to buy, in steps (nothing, one or two things, a few, many): an exact count
-//!    would leave nothing for the rest to decide,
-//! 5. quick ones on a training day,
-//! 6. another main food than last time,
-//! 7. known cost to buy them (known before unknown, in steps of a few dollars),
-//! 8. fit with the day: calories left (when known), then enough protein for a meal,
-//! 9. the owner's cuisine preferences (a boost, never a filter),
-//! 10. total time in quarters of an hour (unknown last),
-//! 11. a turn that changes with the day, so equals take turns.
+//! 2. not swapped away again and again,
+//! 3. how many foods that go off soon it uses,
+//! 4. not more than these people eat before it goes off,
+//! 5. not far too little protein for a dinner, where the protein is known,
+//! 6. a dish the owner makes again and again, when the week has none of those yet,
+//! 7. no long cooking on a training day,
+//! 8. what there is to buy that no other dish of these days needs, in steps (an exact count would
+//!    leave nothing for the rest to decide), after things hardly any other recipe uses,
+//! 9. another main food than last time,
+//! 10. known cost to buy them (known before unknown, in steps of a few dollars),
+//! 11. fit with the day: calories left (when known), then enough protein for a meal,
+//! 12. the owner's cuisine preferences (a boost, never a filter),
+//! 13. total time in quarters of an hour (unknown last),
+//! 14. a turn that changes with the day, so equals take turns.
+//!
+//! What isn't known never counts against a dish as if it were bad: protein nobody could work out
+//! stands between enough and too little.
 //!
 //! Each dish is represented by its best variation for the request. Pantry matching is exact on
 //! a deterministic name key ([`match_key`]); anything else is missing, never guessed. Amounts
 //! are compared by the same rules cooking takes them by (`crate::kitchen`).
 
 use std::{
+    borrow::Cow,
     cmp::{Ordering, Reverse},
     collections::{HashMap, HashSet},
 };
@@ -26,9 +33,12 @@ use serde::Serialize;
 
 use crate::{
     diet::Avoided,
+    dinners::EVENINGS_A_DISH,
     foods,
     ingredient_line::{self, IngredientUsage},
     kitchen::{self, COUNT_UNIT, Stock, norm_unit},
+    nutrition::ESTIMATE_OFF,
+    portions::{Made, made},
     recipe_identity::{ingredient_name_key, without_descriptors},
     units::Quantity,
 };
@@ -296,6 +306,20 @@ impl Line {
         }
     }
 
+    /// That part of it, in thousandths.
+    pub fn scaled(&self, milli: u32) -> Cow<'_, Self> {
+        if milli == 1000 {
+            return Cow::Borrowed(self);
+        }
+        let quantity = self
+            .quantity
+            .and_then(|quantity| Quantity::from_f64(quantity.as_f64() * f64::from(milli) / 1000.0));
+        Cow::Owned(Self {
+            quantity,
+            ..self.clone()
+        })
+    }
+
     /// The food as the recipe calls it, else the whole line.
     pub fn name(&self) -> &str {
         self.item.as_deref().unwrap_or(&self.line)
@@ -329,6 +353,17 @@ impl NutritionBasis {
     }
 }
 
+/// What is in the whole recipe, worked out line by line (`crate::amounts`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Whole {
+    pub kcal: Option<f64>,
+    pub protein_g: Option<f64>,
+    /// The most protein it can have, also when `protein_g` isn't known well enough.
+    pub protein_most: Option<f64>,
+    /// The least and the most calories it can have, known well enough to tell or not.
+    pub kcal_between: Option<(f64, f64)>,
+}
+
 /// Per-serving values from the variation's nutrition basis. Absent values are unknown.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PerServing {
@@ -338,7 +373,7 @@ pub struct PerServing {
 }
 
 /// One non-deleted variation and the facts its rank depends on.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Candidate {
     pub recipe_id: String,
     pub dish_id: String,
@@ -346,11 +381,84 @@ pub struct Candidate {
     pub course: Option<String>,
     pub cuisine: Option<String>,
     pub total_minutes: Option<u32>,
+    /// The waits its steps state, together, when it doesn't say how long it takes in all. It
+    /// takes at least that.
+    pub steps_minutes: Option<u32>,
     pub servings: Option<u32>,
     pub per_serving: Option<PerServing>,
+    pub whole: Option<Whole>,
     /// Folded search text (`recipe.search_text`).
     pub search_text: String,
     pub lines: Vec<Line>,
+}
+
+/// What happened with a dish before.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Past {
+    /// Times it was cooked.
+    pub cooked: u32,
+    /// Times it was swapped for something else since it was last cooked.
+    pub swapped: u32,
+    /// Leftovers of it were thrown away, the last time there were any.
+    pub thrown: bool,
+    /// Days since it was cooked last.
+    pub days: Option<u16>,
+}
+
+impl Past {
+    /// They come back to it.
+    /// How many dinners to make of it: what was thrown away last time isn't made again.
+    pub fn evenings(self) -> u32 {
+        if self.thrown {
+            1
+        } else {
+            EVENINGS_A_DISH as u32
+        }
+    }
+
+    pub fn liked(self) -> bool {
+        self.cooked >= LIKED && self.cooked > self.swapped
+    }
+}
+
+/// Once may be chance.
+const LIKED: u32 = 2;
+/// A dish made once comes back after this many days, when there are others.
+const TURN_DAYS: u16 = 35;
+
+/// How many recipes use each food, to know which ones hardly any other dish needs.
+#[derive(Debug, Default)]
+pub struct Library {
+    recipes: usize,
+    uses: HashMap<String, usize>,
+}
+
+/// With fewer recipes than this, every food looks rare.
+const FEW_RECIPES: usize = 60;
+
+impl Library {
+    pub fn of(candidates: &[Candidate]) -> Self {
+        let mut uses: HashMap<String, usize> = HashMap::new();
+        for candidate in candidates {
+            let foods: HashSet<String> = (candidate.lines.iter())
+                .filter_map(|line| line.key().map(|key| compact_key(&key)))
+                .collect();
+            for food in foods {
+                *uses.entry(food).or_default() += 1;
+            }
+        }
+        Self {
+            recipes: candidates.len(),
+            uses,
+        }
+    }
+
+    /// Hardly any recipe uses it: one in a hundred at most.
+    pub fn is_rare(&self, food: &str) -> bool {
+        self.recipes >= FEW_RECIPES
+            && self.uses.get(food).copied().unwrap_or(0) <= (self.recipes / 100).max(2)
+    }
 }
 
 /// What's left of today's targets; each is `None` unless its target is set and every logged
@@ -359,6 +467,8 @@ pub struct Candidate {
 pub struct Remaining {
     pub kcal: Option<u64>,
     pub protein_g: Option<u64>,
+    /// How far off `kcal` may be, either way, because some of what was eaten is an estimate.
+    pub kcal_off: u64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -393,10 +503,25 @@ pub struct Request<'a> {
     pub trains: bool,
     /// What one meal should bring of the day's protein.
     pub meal_protein_g: Option<u32>,
+    /// And of its calories, where the day has a target.
+    pub meal_kcal: Option<u32>,
     /// They go to the store before cooking, so a few things to buy don't matter.
     pub shops_first: bool,
     /// It is cooked so long after the shop that tender vegetables bought there have gone off.
     pub long_after_shop: bool,
+    /// How many people eat. Without it a recipe is made as it is.
+    pub eaters: Option<u32>,
+    /// Foods bought for other dishes of these days anyway (space-folded keys).
+    pub buying: &'a [String],
+    /// Foods of which some was thrown away lately (space-folded keys).
+    pub wasted: &'a [String],
+    pub library: Option<&'a Library>,
+    /// By dish.
+    pub past: Option<&'a HashMap<String, Past>>,
+    /// A dish they come back to is wanted now.
+    pub liked_first: bool,
+    /// Main foods the owner said no to again and again.
+    pub not_mains: &'a [MainFood],
     /// Any number that is another one tomorrow.
     pub turn: u64,
 }
@@ -473,6 +598,16 @@ pub(crate) fn main_food_of(key: &str) -> Option<MainFood> {
 }
 
 impl Candidate {
+    /// How many it feeds, when the recipe or the owner says.
+    pub fn feeds(&self) -> Option<u32> {
+        self.servings.filter(|servings| *servings > 0)
+    }
+
+    /// How long it takes, or at least takes.
+    pub fn minutes(&self) -> Option<u32> {
+        self.total_minutes.filter(|m| *m > 0).or(self.steps_minutes)
+    }
+
     /// Meat, fish or tofu first, then beans, then eggs: chili with beans is a meat dish.
     pub fn main_food(&self) -> Option<MainFood> {
         let foods: Vec<MainFood> = self
@@ -551,9 +686,30 @@ pub struct MacroFit {
     pub kcal: Option<u32>,
     pub protein_g: Option<u32>,
     pub basis: NutritionBasis,
-    /// Null when the day's remaining calories or this recipe's calories are unknown.
+    /// Null when the day's remaining calories or this recipe's calories are unknown, or too
+    /// roughly known to say.
     pub fit: Option<Fit>,
 }
+
+/// What is in all of a dish whose servings nobody says. What a portion of it brings isn't told.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WholeDish {
+    pub kcal: Option<u32>,
+    pub protein_g: Option<u32>,
+    /// Only when it holds however they divide it.
+    pub fit: Option<Fit>,
+    /// Protein in as much of it as has a dinner's calories: how rich it is, however it is divided.
+    #[serde(skip)]
+    pub rich_g: Option<u32>,
+}
+
+/// From all of it on one evening to the four that it keeps.
+const FEWEST_EVENINGS: f64 = 1.0;
+const MOST_EVENINGS: f64 = 4.0;
+/// A dinner for someone without a calorie target: a third of 2,000. Only to compare how rich in
+/// protein dishes are.
+const DINNER_KCAL: u32 = 650;
 
 /// Every fact behind a variation's rank.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -577,6 +733,8 @@ pub struct Breakdown {
     pub unpriced_count: usize,
     /// Null until per-serving nutrition and servings are known.
     pub macro_fit: Option<MacroFit>,
+    /// Instead, for a dish nobody says the servings of.
+    pub whole_dish: Option<WholeDish>,
     /// Position in the owner's cuisine preferences; null when not preferred.
     pub preferred_cuisine_rank: Option<usize>,
     pub minutes: Option<u32>,
@@ -585,6 +743,18 @@ pub struct Breakdown {
     /// Days since it was eaten, when that was lately.
     pub last_eaten_days: Option<u8>,
     pub main_food: Option<MainFood>,
+    /// How it is made for the people who eat. Null when nobody knows how many it feeds.
+    pub made: Option<Made>,
+    /// How much of what is missing is bought for another dish anyway.
+    pub shared: usize,
+    /// The ones that would go off or be left over: nobody has to hear about oil.
+    pub shares: Vec<String>,
+    /// Names of what is missing that hardly any other recipe uses, or that was thrown away lately.
+    pub odd: Vec<String>,
+    pub past: Past,
+    /// The most protein a portion can have, when it isn't known well enough to tell.
+    #[serde(skip)]
+    pub protein_most: Option<f64>,
 }
 
 /// A dish, represented by its best variation for this request.
@@ -717,7 +887,9 @@ pub fn suggest<'c>(
 }
 
 fn avoided(candidate: &Candidate, request: &Request<'_>) -> bool {
-    let lines = candidate.lines.iter().map(|line| line.line.as_str());
+    let lines = (candidate.lines.iter())
+        .flat_map(|line| [Some(line.line.as_str()), line.item.as_deref()])
+        .flatten();
     request
         .avoid
         .is_some_and(|avoid| !avoid.found_in(lines).is_empty())
@@ -774,9 +946,7 @@ fn passes_filters(candidate: &Candidate, request: &Request<'_>) -> bool {
         return false;
     }
     if let Some(max) = request.max_minutes
-        && !candidate
-            .total_minutes
-            .is_some_and(|minutes| minutes <= max)
+        && !within(candidate, max)
     {
         return false;
     }
@@ -787,6 +957,24 @@ fn passes_filters(candidate: &Candidate, request: &Request<'_>) -> bool {
     }
     true
 }
+
+/// Whether it takes no longer than that. Where the recipe doesn't say, a short one whose steps
+/// state no longer waits may: the screen says that its time isn't stated.
+fn within(candidate: &Candidate, max: u32) -> bool {
+    match candidate.total_minutes.filter(|minutes| *minutes > 0) {
+        Some(minutes) => minutes <= max,
+        None => {
+            candidate.lines.len() <= SHORT_LINES
+                && candidate
+                    .steps_minutes
+                    .is_some_and(|minutes| minutes <= max.saturating_sub(CUTTING_MINUTES))
+        }
+    }
+}
+
+const SHORT_LINES: usize = 10;
+/// Before anything is in the pan.
+const CUTTING_MINUTES: u32 = 10;
 
 /// The pantry state of one line, and the shortfall in the line's unit when it is known
 /// (`Short`, or `None` with an amount). It takes what the line needs from the shelf, so two
@@ -861,7 +1049,17 @@ fn assess(
     let mut shelf = pantry.open();
     let mut need_count = 0;
     let mut have_count = 0;
+    let (mut shared, mut shares, mut odd) = (0, Vec::new(), Vec::new());
+    let past = request
+        .past
+        .and_then(|past| past.get(&candidate.dish_id).copied())
+        .unwrap_or_default();
+    let made = request
+        .eaters
+        .and_then(|eaters| made(candidate, eaters, past.evenings()));
+    let scale = made.map_or(1000, |made| made.scale_milli);
     for line in &candidate.lines {
+        let line = &*line.scaled(scale);
         let key = line.key();
         if let Some(reason) = staples.not_counted(line, key.as_deref()) {
             not_counted.push(LineRef {
@@ -889,6 +1087,18 @@ fn assess(
                 amount_unknown.push(fact);
             }
             LineState::Short | LineState::None => {
+                let food = fact.key.as_deref().map(compact_key).unwrap_or_default();
+                let kept = !request.long_after_shop || !is_tender(&fact.name.to_lowercase());
+                let rare = request.library.is_some_and(|all| all.is_rare(&food));
+                if kept && request.buying.contains(&food) {
+                    shared += 1;
+                    let known = fact.key.as_deref().and_then(foods::find);
+                    if rare || known.is_some_and(|(known, _)| !known.kind.keeps()) {
+                        shares.push(foods::shown(&fact.name, false).0.to_lowercase());
+                    }
+                } else if request.wasted.contains(&food) || rare {
+                    odd.push(fact.name.clone());
+                }
                 fact.cost_cents = line_cost(line, fact.key.as_deref(), shortfall, prices);
                 missing.push(fact);
             }
@@ -912,6 +1122,7 @@ fn assess(
         priced_cents,
         unpriced_count,
         macro_fit: macro_fit(candidate, request.remaining),
+        whole_dish: whole_dish(candidate, request),
         preferred_cuisine_rank: candidate
             .cuisine
             .as_deref()
@@ -925,6 +1136,16 @@ fn assess(
             .map(|(_, days)| *days)
             .min(),
         main_food: candidate.main_food(),
+        made,
+        shared,
+        shares,
+        odd,
+        past,
+        protein_most: candidate
+            .whole
+            .and_then(|whole| whole.protein_most)
+            // Nobody has more of it than what is there for each of them.
+            .map(|most| most / f64::from(candidate.feeds().unwrap_or_else(|| eaters(request)))),
     }
 }
 
@@ -942,19 +1163,70 @@ fn whole(value: f64) -> Option<u32> {
         .then(|| value.round() as u32)
 }
 
+fn eaters(request: &Request<'_>) -> u32 {
+    request.eaters.unwrap_or(1).max(1)
+}
+
+fn whole_dish(candidate: &Candidate, request: &Request<'_>) -> Option<WholeDish> {
+    // What they usually eat of it says more.
+    if candidate
+        .per_serving
+        .is_some_and(|per| per.kcal.or(per.protein_g).is_some())
+    {
+        return None;
+    }
+    let dish = candidate.whole.filter(|_| candidate.feeds().is_none())?;
+    if dish.kcal.is_none() && dish.protein_g.is_none() {
+        return None;
+    }
+    let people = f64::from(eaters(request));
+    let remaining = request.remaining;
+    let fit = remaining.kcal.zip(dish.kcal).and_then(|(left, kcal)| {
+        let (left, left_off) = (left as f64, remaining.kcal_off as f64);
+        let most = kcal / people / FEWEST_EVENINGS * (1.0 + ESTIMATE_OFF);
+        let least = kcal / people / MOST_EVENINGS * (1.0 - ESTIMATE_OFF);
+        if most <= left - left_off {
+            Some(Fit::Fits)
+        } else if least > left + left_off {
+            Some(Fit::Over)
+        } else {
+            None
+        }
+    });
+    let rich_g = dish.kcal.zip(dish.protein_g).and_then(|(kcal, grams)| {
+        let dinner = f64::from(request.meal_kcal.unwrap_or(DINNER_KCAL));
+        // With fewer calories than a dinner, there is only what is there.
+        whole(grams * (dinner / kcal.max(1.0)).min(1.0 / people))
+    });
+    Some(WholeDish {
+        kcal: dish.kcal.and_then(whole),
+        protein_g: dish.protein_g.and_then(whole),
+        fit,
+        rich_g,
+    })
+}
+
 fn macro_fit(candidate: &Candidate, remaining: Remaining) -> Option<MacroFit> {
-    candidate.servings?;
+    candidate.feeds()?;
     let per_serving = candidate.per_serving?;
     let kcal = per_serving.kcal.and_then(whole);
     let protein_g = per_serving.protein_g.and_then(whole);
     if kcal.is_none() && protein_g.is_none() {
         return None;
     }
-    let fit = remaining.kcal.zip(kcal).map(|(left, kcal)| {
-        if u64::from(kcal) <= left {
-            Fit::Fits
+    let off = if per_serving.basis.is_about() {
+        f64::from(kcal.unwrap_or(0)) * ESTIMATE_OFF
+    } else {
+        0.0
+    };
+    let fit = remaining.kcal.zip(kcal).and_then(|(left, kcal)| {
+        let (kcal, left, left_off) = (f64::from(kcal), left as f64, remaining.kcal_off as f64);
+        if kcal + off <= left - left_off {
+            Some(Fit::Fits)
+        } else if kcal - off > left + left_off {
+            Some(Fit::Over)
         } else {
-            Fit::Over
+            None
         }
     });
     Some(MacroFit {
@@ -971,21 +1243,30 @@ fn order(
     request: &Request<'_>,
 ) -> Ordering {
     let key = |candidate: &Candidate, facts: &Breakdown| {
-        let quick = facts
-            .minutes
-            .is_some_and(|minutes| minutes <= QUICK_MINUTES);
         (
-            Reverse(facts.last_eaten_days.unwrap_or(u8::MAX)),
-            Reverse(facts.uses_soon.len().min(2)),
-            protein_step(facts, request) >= TOO_LITTLE,
-            request.long_after_shop
-                && facts
-                    .missing
-                    .iter()
-                    .any(|line| line.key.as_deref().is_some_and(is_tender)),
-            to_buy(facts, request.shops_first),
-            request.trains && !quick,
+            (
+                Reverse(facts.last_eaten_days.unwrap_or(u8::MAX)),
+                unwanted(facts, request),
+                Reverse(facts.uses_soon.len().min(2)),
+                request.long_after_shop
+                    && facts
+                        .missing
+                        .iter()
+                        .any(|line| line.key.as_deref().is_some_and(is_tender)),
+                facts.made.is_some_and(|made| made.batch),
+                protein_step(facts, request) >= TOO_LITTLE,
+                request.liked_first && !facts.past.liked(),
+                // What isn't a favorite yet waits until others had their turn.
+                !(facts.past.liked() && request.liked_first)
+                    && facts.past.days.is_some_and(|days| days < TURN_DAYS),
+            ),
+            evening(candidate, request.trains),
             facts.main_food.is_some() && facts.main_food == request.last_main,
+            // Cooking now, a dish that is all here comes before one to go out for.
+            !request.shops_first && !(facts.need_count > 0 && facts.missing.is_empty()),
+            protein_step(facts, request),
+            to_buy(facts, request.shops_first),
+            request.trains && !candidate.total_minutes.is_some_and(|m| m <= QUICK_MINUTES),
             (
                 facts.cost_cents.is_none(),
                 facts.cost_cents.map(|cents| cents / COST_STEP_CENTS),
@@ -993,8 +1274,9 @@ fn order(
             fit_key(facts, request),
             facts.preferred_cuisine_rank.unwrap_or(usize::MAX),
             (
-                candidate.total_minutes.is_none(),
-                candidate.total_minutes.map(|minutes| minutes.div_ceil(15)),
+                candidate.minutes().is_none(),
+                effort(candidate),
+                candidate.minutes().map(|minutes| minutes.div_ceil(15)),
             ),
         )
     };
@@ -1004,8 +1286,38 @@ fn order(
         .then_with(|| a.recipe_id.cmp(&b.recipe_id))
 }
 
+/// Swapped away since they last made it, in steps, or built on what they always say no to.
+fn unwanted(facts: &Breakdown, request: &Request<'_>) -> u32 {
+    let main = facts.main_food;
+    let never =
+        main.is_some_and(|food| request.not_mains.contains(&food)) && facts.past.cooked == 0;
+    facts.past.swapped.min(3) + u32::from(never)
+}
+
 /// What counts as quick on a training day.
 pub const QUICK_MINUTES: u32 = 30;
+/// More than this is an evening of cooking, and twice as much one to choose for oneself.
+const LONG_MINUTES: u32 = 75;
+
+/// How much work it is, in steps. Many ingredients take long to cut, whatever the steps say.
+fn effort(candidate: &Candidate) -> u8 {
+    let minutes = candidate.minutes().unwrap_or(0);
+    let lines = candidate.lines.len();
+    if minutes > LONG_MINUTES * 2 {
+        3
+    } else if minutes > LONG_MINUTES || lines > 16 {
+        2
+    } else {
+        u8::from(minutes > LONG_MINUTES / 2 || lines > 12)
+    }
+}
+
+/// On a training day every step of it counts before the shopping, on others only what takes hours.
+fn evening(candidate: &Candidate, trains: bool) -> u8 {
+    let effort = effort(candidate);
+    if trains { effort } else { u8::from(effort > 2) }
+}
+
 const COST_STEP_CENTS: u64 = 500;
 
 /// Vegetables and fruit that keep 5 days or less in the fridge (FoodKeeper; UF/IFAS FY699).
@@ -1025,7 +1337,7 @@ const TENDER: &[&str] = &[
     "zucchini",
 ];
 
-fn is_tender(key: &str) -> bool {
+pub(crate) fn is_tender(key: &str) -> bool {
     let kept = ["frozen", "canned", "dried", "soup"];
     TENDER.iter().any(|name| key.ends_with(name))
         && !key.split_whitespace().any(|word| kept.contains(&word))
@@ -1037,13 +1349,19 @@ fn to_buy(facts: &Breakdown, shops_first: bool) -> u8 {
     if facts.need_count == 0 {
         return u8::MAX;
     }
+    // What is bought for another dish anyway is no extra shopping, and what no other recipe uses
+    // stays in the cupboard.
+    let more = facts.missing.len() - facts.shared;
     if shops_first {
-        return match facts.missing.len() {
+        let step = match more {
             0 => 0,
-            1..=5 => 1,
-            6..=9 => 2,
+            1..=8 => 1,
+            9..=12 => 2,
             _ => 3,
         };
+        // A cuisine they like is worth a longer list.
+        let liked = u8::from(facts.preferred_cuisine_rank.is_some());
+        return (step + facts.odd.len().min(3) as u8).saturating_sub(liked);
     }
     let step = match facts.missing.len() {
         0 => 0,
@@ -1055,30 +1373,54 @@ fn to_buy(facts: &Breakdown, shops_first: bool) -> u8 {
     step + u8::from(facts.have_count == 0)
 }
 
-/// Within the calories left before over them; then enough protein for a meal, a main food whose
-/// protein isn't known, too little, and nothing known.
+/// Within the calories left, then not known, then over them; then enough protein for a meal, a main
+/// food whose protein isn't known, too little, and nothing known.
 fn fit_key(facts: &Breakdown, request: &Request<'_>) -> (u8, u8) {
-    let fit = facts.macro_fit.as_ref().and_then(|fit| fit.fit);
+    let fit = (facts.macro_fit.as_ref().and_then(|fit| fit.fit))
+        .or_else(|| facts.whole_dish.as_ref()?.fit);
     let energy = match (request.remaining.kcal, fit) {
         (None, _) | (_, Some(Fit::Fits)) => 0,
-        (_, Some(Fit::Over)) => 1,
-        (_, None) => 2,
+        (_, None) => 1,
+        (_, Some(Fit::Over)) => 2,
     };
     (energy, protein_step(facts, request))
 }
 
-/// From here on a dish brings too little protein, or nothing says it brings any.
-const TOO_LITTLE: u8 = 2;
+/// From here on a dish brings too little protein.
+const TOO_LITTLE: u8 = 3;
+/// Less than either is something beside a dinner: a pickle, a plate of peppers.
+const BARELY_G: u32 = 15;
+const BARELY_KCAL: u32 = 300;
 
+/// Enough, nearly, not known, too little. What isn't known is said as such, not held against it.
 fn protein_step(facts: &Breakdown, request: &Request<'_>) -> u8 {
-    let protein = facts.macro_fit.as_ref().and_then(|fit| fit.protein_g);
+    let fit = facts.macro_fit.as_ref();
+    let dish = facts.whole_dish.as_ref();
+    let protein = (fit.and_then(|fit| fit.protein_g)).or_else(|| dish?.rich_g);
+    let about = dish.is_some() || fit.is_some_and(|fit| fit.basis.is_about());
+    let dinner = matches!(request.meal, Some(Meal::Lunch | Meal::Dinner));
+    // It may not be known how much there is, and still be known that it isn't enough.
+    let most = facts
+        .protein_most
+        .map_or(u32::MAX, |most| most.round() as u32);
+    let light = (fit.and_then(|fit| fit.kcal))
+        .or_else(|| Some(dish?.kcal? / eaters(request)))
+        .is_some_and(|kcal| kcal < BARELY_KCAL);
+    let has = protein.unwrap_or(most);
     match (request.meal_protein_g, protein) {
+        _ if dinner && (light || has < BARELY_G) => TOO_LITTLE,
+        (Some(wanted), None) if most < wanted * 2 / 3 => TOO_LITTLE,
         (None, _) => 0,
         (Some(wanted), Some(has)) if has >= wanted => 0,
         (Some(wanted), Some(has)) if has * 3 >= wanted * 2 => 1,
-        (Some(_), None) if facts.main_food.is_some() => 1,
+        (Some(_), None) => 2,
+        // An estimate is too little only when it is however far off it may be.
+        (Some(wanted), Some(has))
+            if about && f64::from(has) * (1.0 + ESTIMATE_OFF) * 3.0 >= f64::from(wanted) * 2.0 =>
+        {
+            2
+        }
         (Some(_), Some(_)) => TOO_LITTLE,
-        (Some(_), None) => TOO_LITTLE + 1,
     }
 }
 
@@ -1139,6 +1481,9 @@ pub fn why(candidate: &Candidate, facts: &Breakdown, request: &Request<'_>) -> S
             days => format!("Uses the {name}, {days} days left"),
         });
     }
+    if facts.past.liked() {
+        out.push(format!("You made it {} times", facts.past.cooked));
+    }
     let missing = facts.missing.len();
     match missing {
         0 if facts.need_count > 0 => out.push("You have everything".to_owned()),
@@ -1151,11 +1496,30 @@ pub fn why(candidate: &Candidate, facts: &Breakdown, request: &Request<'_>) -> S
     {
         out.push(format!("{minutes} min, for a training day"));
     }
-    let protein = facts.macro_fit.as_ref().and_then(|fit| fit.protein_g);
-    if let (Some(wanted), Some(has)) = (request.meal_protein_g, protein)
-        && has >= wanted
+    let fit = facts.macro_fit.as_ref();
+    if let (Some(wanted), Some(fit)) = (request.meal_protein_g, fit)
+        && let Some(has) = fit.protein_g.filter(|has| *has >= wanted)
     {
-        out.push(format!("{has} g protein"));
+        let about = match fit.basis {
+            NutritionBasis::Estimated => "About ",
+            _ => "",
+        };
+        out.push(format!("{about}{has} g protein"));
+    }
+    // How much it is stands beside it, of all that is made.
+    if facts.whole_dish.is_some()
+        && request.meal_protein_g.is_some()
+        && protein_step(facts, request) == 0
+    {
+        out.push("Enough protein for its calories".to_owned());
+    }
+    if facts.past.thrown && facts.made.is_some() {
+        out.push("Only enough for one evening: leftovers were thrown away last time".to_owned());
+    }
+    match facts.shares.as_slice() {
+        [] => {}
+        [one] => out.push(format!("Shares the {one} with another dish")),
+        [one, two, ..] => out.push(format!("Shares the {one} and {two} with other dishes")),
     }
     if facts.preferred_cuisine_rank.is_some()
         && let Some(label) = candidate.cuisine.as_deref().and_then(cuisine_label)
@@ -1194,14 +1558,34 @@ pub fn reasons(candidate: &Candidate, facts: &Breakdown, request: &Request<'_>) 
         });
     }
     if let Some(fit) = &facts.macro_fit {
+        let about = fit.basis.is_about();
         if let Some(protein) = fit.protein_g {
-            out.push(format!("+{protein} g protein"));
+            out.push(if about {
+                format!("about {protein} g protein")
+            } else {
+                format!("+{protein} g protein")
+            });
         }
         if let (Some(left), Some(kcal)) = (request.remaining.kcal, fit.kcal) {
+            let word = |about: bool| if about { "about " } else { "" };
             out.push(match fit.fit {
-                Some(Fit::Over) => format!("{} kcal", grouped(u64::from(kcal))),
-                _ => format!("Fits {} kcal left", grouped(left)),
+                Some(Fit::Fits) => {
+                    let left_about = word(request.remaining.kcal_off > 0);
+                    format!("Fits {left_about}{} kcal left", grouped(left))
+                }
+                _ => format!("{}{} kcal", word(about), grouped(u64::from(kcal))),
             });
+        }
+    }
+    if let Some(dish) = &facts.whole_dish {
+        if let Some(grams) = dish.protein_g {
+            out.push(format!("about {grams} g protein in the whole dish"));
+        }
+        if let (Some(left), Some(Fit::Fits)) = (request.remaining.kcal, dish.fit) {
+            out.push(format!("Fits {} kcal left, all of it", grouped(left)));
+        } else if let Some(kcal) = dish.kcal {
+            let kcal = grouped(u64::from(kcal));
+            out.push(format!("about {kcal} kcal in the whole dish"));
         }
     }
     if facts.preferred_cuisine_rank.is_some()
@@ -1270,12 +1654,9 @@ mod tests {
             dish_id: dish.to_owned(),
             name: id.to_owned(),
             course: Some("main".to_owned()),
-            cuisine: None,
-            total_minutes: None,
-            servings: None,
-            per_serving: None,
             search_text: id.to_owned(),
             lines,
+            ..Candidate::default()
         }
     }
 
@@ -1290,7 +1671,7 @@ mod tests {
         Some(PerServing {
             kcal,
             protein_g,
-            basis: NutritionBasis::Page,
+            basis: NutritionBasis::Computed,
         })
     }
 
@@ -1681,20 +2062,50 @@ mod tests {
             remaining: Remaining {
                 kcal: Some(600),
                 protein_g: Some(90),
+                ..Remaining::default()
             },
             ..Request::default()
         };
         let out = suggest(&candidates, &Pantry::default(), &[], &known);
         assert_eq!(
             ids(&out),
-            ["c-fits-protein", "b-fits-lean", "a-over", "d-unknown"]
+            ["c-fits-protein", "b-fits-lean", "d-unknown", "a-over"]
         );
         assert_eq!(
             out[0].reasons,
             ["+40 g protein", "Fits 600 kcal left"],
             "no lines, so no coverage reason"
         );
-        assert_eq!(out[2].reasons, ["+60 g protein", "900 kcal"]);
+        assert_eq!(out[3].reasons, ["+60 g protein", "900 kcal"]);
+
+        // An estimate fits, or is over, only when it does however far off it is.
+        let about = candidates.clone().map(|c| Candidate {
+            per_serving: c.per_serving.map(|per| PerServing {
+                basis: NutritionBasis::Estimated,
+                ..per
+            }),
+            ..c
+        });
+        let out = suggest(&about, &Pantry::default(), &[], &known);
+        assert_eq!((ids(&out)[0], ids(&out)[3]), ("b-fits-lean", "a-over"));
+        assert_eq!(out[2].reasons, ["about 40 g protein", "about 500 kcal"]);
+        // The same for what was eaten: "about 600 left" may be 400.
+        let guessed = Request {
+            remaining: Remaining {
+                kcal_off: 200,
+                ..known.remaining
+            },
+            ..known.clone()
+        };
+        let out = suggest(&candidates, &Pantry::default(), &[], &guessed);
+        assert_eq!(
+            out[0].reasons,
+            ["+10 g protein", "Fits about 600 kcal left"]
+        );
+        let near = out
+            .iter()
+            .find(|s| s.candidate.recipe_id == "c-fits-protein");
+        assert_eq!(near.unwrap().reasons, ["+40 g protein", "500 kcal"]);
 
         let unknown = suggest(&candidates, &Pantry::default(), &[], &Request::default());
         let over = unknown.iter().find(|s| s.candidate.recipe_id == "a-over");
@@ -1708,7 +2119,7 @@ mod tests {
         let request = Request {
             remaining: Remaining {
                 kcal: Some(600),
-                protein_g: None,
+                ..Remaining::default()
             },
             ..Request::default()
         };
@@ -1716,6 +2127,55 @@ mod tests {
         let out = suggest(&candidates, &Pantry::default(), &[], &request);
         assert_eq!(out[0].breakdown.macro_fit, None);
         assert!(out[0].reasons.is_empty());
+    }
+
+    #[test]
+    fn a_dish_nobody_says_the_servings_of_is_told_whole_and_fits_only_however_it_is_divided() {
+        let pan = |id: &str, kcal: f64, grams: f64| {
+            let mut c = candidate(id, id, vec![]);
+            c.whole = Some(Whole {
+                kcal: Some(kcal),
+                protein_g: Some(grams),
+                ..Whole::default()
+            });
+            c
+        };
+        let one = |c: &Candidate, left: u64, eaters: u32| {
+            let request = Request {
+                remaining: Remaining {
+                    kcal: Some(left),
+                    ..Remaining::default()
+                },
+                eaters: Some(eaters),
+                ..Request::default()
+            };
+            let candidates = [c.clone()];
+            let out = suggest(&candidates, &Pantry::default(), &[], &request);
+            let dish = out[0].breakdown.whole_dish.clone().unwrap();
+            assert_eq!(out[0].breakdown.macro_fit, None, "nothing of a portion");
+            (dish.fit, out[0].reasons.clone())
+        };
+        let big = pan("pan", 1900.0, 120.0);
+        let (fit, reasons) = one(&big, 700, 1);
+        assert_eq!(fit, None, "a quarter would fit and half would not");
+        assert_eq!(
+            reasons,
+            [
+                "about 120 g protein in the whole dish",
+                "about 1,900 kcal in the whole dish"
+            ]
+        );
+        // All of it and a third more is still within what is left, or a quarter of it is too much.
+        assert_eq!(one(&pan("soup", 400.0, 20.0), 600, 1).0, Some(Fit::Fits));
+        assert_eq!(one(&big, 250, 1).0, Some(Fit::Over));
+        assert_eq!(one(&big, 250, 4).0, None);
+        // Once they said their share, it is about theirs again.
+        let mut said = big.clone();
+        said.per_serving = per_serving(Some(950.0), Some(60.0));
+        let candidates = [said];
+        let request = Request::default();
+        let out = suggest(&candidates, &Pantry::default(), &[], &request);
+        assert_eq!(out[0].breakdown.whole_dish, None);
     }
 
     #[test]
@@ -1908,6 +2368,7 @@ mod tests {
             remaining: Remaining {
                 kcal: Some(640),
                 protein_g: Some(52),
+                ..Remaining::default()
             },
             ..Request::default()
         };
@@ -1951,7 +2412,7 @@ mod tests {
         assert_eq!(json["missing"][0]["state"], "short");
         assert_eq!(json["amountUnknown"][0]["state"], "amountUnknown");
         assert_eq!(json["macroFit"]["fit"], "fits");
-        assert_eq!(json["macroFit"]["basis"], "page");
+        assert_eq!(json["macroFit"]["basis"], "computed");
         assert_eq!(json["costCents"], serde_json::Value::Null);
         assert_eq!(json["preferredCuisineRank"], 0);
     }

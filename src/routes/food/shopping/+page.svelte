@@ -4,7 +4,7 @@
 	import { Check, CloudOff, ShoppingCart, Snowflake, X } from '@lucide/svelte';
 
 	import { Changes, refreshKitchen, type Changed } from '#lib/kitchen/changes.svelte.js';
-	import { byAisle, costLines, shopText, sizesNote } from '#lib/kitchen/groceries.js';
+	import { byAisle, costLines, saidText, shopText, sizesNote } from '#lib/kitchen/groceries.js';
 	import { Taps } from '#lib/kitchen/taps.svelte.js';
 	import { capital } from '#lib/text.js';
 	import { postAction, problemText } from '#lib/ui/action.js';
@@ -67,7 +67,8 @@
 
 {#snippet name(line: Line)}
 	{@const { pick } = shopText(line)}
-	<span class="pc-row__title">{capital(line.name)}{#if pick}<span class="amount pc-num">{pick}</span>{/if}</span>
+	<span class="pc-row__title">{capital(line.shown)}{#if pick}<span class="amount pc-num">{pick}</span>{/if}</span>
+	{#if line.said}<span class="pc-row__meta">{saidText(line.said)}</span>{/if}
 {/snippet}
 
 <div class="page shopping">
@@ -93,7 +94,7 @@
 					<li class="line">
 						<form method="POST" action="?/tick" onsubmit={tap(line, true)}>
 							{#if line.goesTo}<input type="hidden" name="location" value={line.goesTo} />{/if}
-							<button class="pc-row got" name="id" value={line.id} aria-label="Got {line.name}{line.recipeName ? ` for ${line.recipeName}` : ''}">
+							<button class="pc-row got" name="id" value={line.id} aria-label="Got {line.shown}{line.recipeName ? ` for ${line.recipeName}` : ''}">
 								<span class="pc-radio"></span>
 								<span class="pc-row__body">
 									{@render name(line)}
@@ -103,7 +104,7 @@
 							</button>
 						</form>
 						<form method="POST" action="?/remove" use:enhance={changes.submit(say('restore', line.id))}>
-							<button class="pc-iconbtn" name="id" value={line.id} aria-label="Take {line.name} off the list"><X size={16} aria-hidden="true" /></button>
+							<button class="pc-iconbtn" name="id" value={line.id} aria-label="Take {line.shown} off the list"><X size={16} aria-hidden="true" /></button>
 						</form>
 					</li>
 				{/each}
@@ -130,7 +131,7 @@
 				{#each ticked as line (line.id)}
 					<li class="line">
 						<form method="POST" action="?/untick" onsubmit={tap(line, false)}>
-							<button class="pc-row is-done got" name="id" value={line.id} aria-label="Put {line.name} back on the list">
+							<button class="pc-row is-done got" name="id" value={line.id} aria-label="Put {line.shown} back on the list">
 								<span class="pc-radio is-on"><Check size={14} strokeWidth={3} aria-hidden="true" /></span>
 								<span class="pc-row__body">{@render name(line)}</span>
 							</button>
@@ -140,7 +141,7 @@
 						{:else if !line.itemId}
 							<form method="POST" action="?/putAway" use:enhance={changes.submit(say('untick', line.id))}>
 								<input type="hidden" name="location" value={line.goesTo ?? 'pantry'} />
-								<button class="pc-btn pc-btn--sm" name="id" value={line.id} aria-label="Put {line.name} in the {line.goesTo ?? 'pantry'}">Put in {line.goesTo ?? 'pantry'}</button>
+								<button class="pc-btn pc-btn--sm" name="id" value={line.id} aria-label="Put {line.shown} in the {line.goesTo ?? 'pantry'}">Put in {line.goesTo ?? 'pantry'}</button>
 							</form>
 						{/if}
 					</li>

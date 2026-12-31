@@ -52,6 +52,15 @@
 			</p>
 		</section>
 
+		<section aria-labelledby="eaters-h">
+			<h2 class="pc-sh" id="eaters-h">Dinner</h2>
+			<label class="pc-field">
+				<span>How many eat</span>
+				<input class="pc-num" name="eaters" type="number" inputmode="numeric" min="1" max="12" autocomplete="off" placeholder="1" defaultValue={goal.eaters ?? ''} />
+			</label>
+			<p class="pc-section-note">Dinners and the shopping list are made for this many. Until you say, that is one.</p>
+		</section>
+
 		<section aria-labelledby="cuisines-h">
 			<div class="pc-sh">
 				<h2 class="pc-sh__title" id="cuisines-h">Favorite cuisines</h2>

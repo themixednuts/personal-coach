@@ -31,7 +31,7 @@
     },
     {
       "action": {
-        "href": "/food/recipes/chicken-rice-skillet",
+        "href": "/food/recipes/chickpea-shakshuka",
         "label": "Open recipe"
       },
       "area": "cooking",
@@ -43,7 +43,7 @@
       "source": "dinner",
       "start": "Evening",
       "state": "later",
-      "title": "Chicken and rice skillet"
+      "title": "Chickpea shakshuka with eggs"
     }
   ],
   "clock": "01:20",

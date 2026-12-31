@@ -52,6 +52,9 @@ pub struct Goal {
     /// No calorie or protein numbers anywhere, and none are worked out.
     #[serde(default)]
     pub food_numbers_off: bool,
+    /// How many people dinner is for. `None` until the owner says: then it is for them alone.
+    #[serde(default)]
+    pub eaters: Option<u8>,
 }
 
 #[derive(Deserialize)]
@@ -78,7 +81,12 @@ pub struct GoalInput {
     pub sex: Option<Sex>,
     #[serde(default)]
     pub food_numbers_off: bool,
+    #[serde(default)]
+    pub eaters: String,
 }
+
+/// More than this is catering.
+const EATERS: std::ops::RangeInclusive<u8> = 1..=12;
 
 impl GoalInput {
     pub fn validate(&self) -> Result<Goal, &'static str> {
@@ -118,6 +126,10 @@ impl GoalInput {
             .ok_or("Enter the year you were born, like 1990.")?,
             sex: self.sex,
             food_numbers_off: self.food_numbers_off,
+            eaters: optional_number(&self.eaters, |value| {
+                value.parse().ok().filter(|eaters| EATERS.contains(eaters))
+            })
+            .ok_or("Enter how many eat, from 1 to 12.")?,
         };
         if goal.weight_lb.is_none() {
             goal.weight_by = None;
@@ -165,6 +177,11 @@ fn optional_number<T>(value: &str, parse: impl FnOnce(&str) -> Option<T>) -> Opt
 }
 
 impl Goal {
+    /// How many people dinner is for.
+    pub fn eats(&self) -> u32 {
+        self.eaters.unwrap_or(1).max(1).into()
+    }
+
     pub fn carbs_g(&self) -> Option<i32> {
         let energy = i32::from(self.calories?);
         let used = 4 * i32::from(self.protein_g?) + 9 * i32::from(self.fat_g?);
@@ -192,7 +209,23 @@ mod tests {
             birth_year: String::new(),
             sex: None,
             food_numbers_off: false,
+            eaters: String::new(),
         }
+    }
+
+    #[test]
+    fn dinner_is_for_one_until_the_owner_says() {
+        let eaters = |text: &str| {
+            GoalInput {
+                eaters: text.into(),
+                ..input(&[])
+            }
+            .validate()
+            .map(|goal| goal.eats())
+        };
+        assert_eq!(eaters(""), Ok(1));
+        assert_eq!(eaters("4"), Ok(4));
+        assert!(eaters("0").is_err() && eaters("13").is_err() && eaters("two").is_err());
     }
 
     #[test]

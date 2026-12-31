@@ -9,21 +9,28 @@
 //!
 //! A dish is dinner twice at most: what is left after that is lunch. Nobody has to follow it.
 
-use jiff::civil::Date;
+use jiff::{ToSpan, civil::Date};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     groceries::{self, Cooking, FoodWeights, Sold},
     intake::beside_shakes,
     kitchen::Stock,
-    suggest::{Candidate, MainFood, PackagePrice, Pantry, Request, Staples, suggest},
+    portions::{Made, made},
+    suggest::{
+        Candidate, MainFood, PackagePrice, Pantry, Past, Request, Staples, is_tender, suggest,
+    },
 };
 
 /// How long cooked food keeps in the fridge (USDA: 3 to 4 days).
 pub const LEFTOVER_DAYS: i32 = 4;
+/// How long it keeps its taste in the freezer (USDA: 2 to 6 months).
+pub const FROZEN_DAYS: i32 = 90;
 /// A dish comes back after this many days.
 pub const LATELY_DAYS: u8 = 10;
-const EVENINGS_A_DISH: usize = 2;
+pub(crate) const EVENINGS_A_DISH: usize = 2;
+/// Dishes a week that may be ones they come back to.
+const LIKED_A_WEEK: usize = 2;
 /// From this many days after the shop, tender vegetables from it are at the end of their days.
 const TENDER_DAYS: i32 = 5;
 
@@ -50,6 +57,8 @@ pub struct Evening {
     pub chosen: Option<Dinner>,
     /// Recipes swapped away for this evening.
     pub not: Vec<String>,
+    /// They were out on this day of the last weeks, so many in a row: nothing is planned for it.
+    pub often_out: Option<u8>,
 }
 
 /// A cooked dish with servings left.
@@ -58,6 +67,9 @@ pub struct Kept {
     pub recipe_id: String,
     pub servings: u32,
     pub cooked: Date,
+    pub frozen: bool,
+    /// Evenings it was dinner already, with the one it was cooked.
+    pub evenings: usize,
 }
 
 pub struct Ahead<'a> {
@@ -81,6 +93,15 @@ pub struct Planned {
     pub dinner: Dinner,
     pub why: String,
     pub chosen: bool,
+    /// For a dish to cook: how much of the recipe, and what that makes.
+    pub made: Option<Made>,
+}
+
+impl Planned {
+    /// How much of the recipe is made, in thousandths.
+    pub fn scale_milli(&self) -> u32 {
+        self.made.map_or(1000, |made| made.scale_milli)
+    }
 }
 
 struct Cooked {
@@ -88,6 +109,7 @@ struct Cooked {
     left: u32,
     cooked: Date,
     evenings: usize,
+    frozen: bool,
 }
 
 struct State<'a> {
@@ -97,9 +119,41 @@ struct State<'a> {
     lately: Vec<(String, u8)>,
     main: Option<MainFood>,
     yesterday: Option<String>,
+    /// Foods bought for these days.
+    buying: Vec<String>,
+    /// Dishes in it that they come back to.
+    liked: usize,
+    /// Names of the dishes in it (`spelling`).
+    names: Vec<String>,
+}
+
+/// "Fettuccine Alfredo" and "Fettucine alfredo" are one dish to whoever eats them.
+fn spelling(name: &str) -> String {
+    let mut letters: Vec<char> = name
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect();
+    letters.dedup();
+    letters.into_iter().collect()
 }
 
 impl State<'_> {
+    fn eaters(&self) -> u32 {
+        self.ahead.request.eaters.unwrap_or(1).max(1)
+    }
+
+    fn made(&self, recipe: &Candidate) -> Option<Made> {
+        let evenings = self.past(&recipe.dish_id).evenings();
+        made(recipe, self.ahead.request.eaters?, evenings)
+    }
+
+    fn past(&self, dish: &str) -> Past {
+        let past = self.ahead.request.past;
+        past.and_then(|past| past.get(dish).copied())
+            .unwrap_or_default()
+    }
+
     fn candidate(&self, recipe_id: &str) -> Option<&Candidate> {
         let mut all = self.ahead.candidates.iter();
         all.find(|candidate| candidate.recipe_id == recipe_id)
@@ -115,23 +169,29 @@ impl State<'_> {
         match dinner {
             Dinner::Leftovers { recipe_id } => {
                 let mut all = self.cooked.iter();
-                all.any(|dish| dish.recipe_id == *recipe_id && dish.left > 0)
+                all.any(|dish| dish.recipe_id == *recipe_id && dish.left >= self.eaters())
             }
             Dinner::Cook { .. } | Dinner::Out => true,
         }
     }
 
     fn leftovers(&self, evening: &Evening) -> Option<&Cooked> {
+        // The freezer is for an evening with training: it can wait for one.
+        let keeps = |dish: &Cooked| match dish.frozen {
+            true if evening.trains => FROZEN_DAYS,
+            true => 0,
+            false => LEFTOVER_DAYS,
+        };
         self.cooked
             .iter()
             .filter(|dish| {
-                dish.left > 0
+                dish.left >= self.eaters()
                     && dish.evenings < EVENINGS_A_DISH
-                    && (evening.date - dish.cooked).get_days() <= LEFTOVER_DAYS
+                    && (evening.date - dish.cooked).get_days() <= keeps(dish)
                     && self.yesterday.as_ref() != Some(&dish.recipe_id)
                     && !evening.not.contains(&dish.recipe_id)
             })
-            .min_by_key(|dish| dish.cooked)
+            .min_by_key(|dish| (dish.frozen, dish.cooked))
     }
 
     fn first(&self, evening: &Evening) -> Option<(String, String)> {
@@ -152,6 +212,8 @@ impl State<'_> {
             long_after_shop: self.ahead.shops_first && self.after_shop(evening.date) >= TENDER_DAYS,
             max_minutes: evening.minutes.or(self.ahead.request.max_minutes),
             turn: self.ahead.request.turn ^ u64::from(day),
+            buying: &self.buying,
+            liked_first: self.liked < LIKED_A_WEEK,
             meal_protein_g: beside_shakes(self.ahead.request.meal_protein_g, evening.shakes_g),
             ..self.ahead.request.clone()
         };
@@ -173,40 +235,64 @@ impl State<'_> {
             .collect();
         suggest(self.ahead.candidates, &pantry, &prices, &request)
             .into_iter()
-            // A dish of the last days is better than none, but not one of this very plan.
+            // A pot for a crowd is something to choose, not what an evening brings.
+            .filter(|found| {
+                let made = found.breakdown.made;
+                made.is_none_or(|made| !made.batch && !made.few)
+            })
+            // A dish of the last days is better than none, but not one of this very plan, nor the
+            // same under another spelling.
             .find(|found| {
-                !self
-                    .lately
-                    .iter()
-                    .any(|(dish, _)| *dish == found.candidate.dish_id)
+                let name = spelling(&found.candidate.name);
+                !self.names.contains(&name)
+                    && !(self.lately.iter()).any(|(dish, _)| *dish == found.candidate.dish_id)
             })
             .map(|found| (found.candidate.recipe_id.clone(), found.why))
     }
 
     /// Cooking takes its ingredients, and what is bought for it leaves the rest of its packages.
-    fn cook(&mut self, recipe_id: &str, date: Date) {
-        let Some(candidate) = self.candidate(recipe_id).cloned() else {
-            return;
-        };
+    fn cook(&mut self, recipe_id: &str, date: Date) -> Option<Made> {
+        let candidate = self.candidate(recipe_id)?.clone();
+        let made = self.made(&candidate);
+        let scale = made.map_or(1000, |made| made.scale_milli);
         let staples = Staples::new(self.ahead.request.pantry_staples);
         let pantry = Pantry::new(std::mem::take(&mut self.stocks));
         let mut shelf = pantry.open();
-        let needs = groceries::needs(&[Cooking::of(&candidate, date)], &mut shelf, &staples);
+        let cooking = Cooking::of(&candidate, date).times(scale);
+        let needs = groceries::needs(&[cooking], &mut shelf, &staples);
         self.stocks = shelf.left();
         for need in needs.buy {
             let (sold, weights) = (self.ahead.sold, self.ahead.weights);
             let bought = groceries::purchase_of(&need, sold, weights);
-            self.stocks
-                .extend(bought.and_then(|bought| groceries::rest(&need, &bought, weights)));
+            self.buying.push(need.food.clone());
+            let rest = bought.and_then(|bought| groceries::rest(&need, &bought, weights));
+            self.stocks.extend(rest.map(|rest| Stock {
+                // Half a head of broccoli from Monday is no dinner on Sunday.
+                expires_on: is_tender(&rest.key).then(|| {
+                    let bought = date.saturating_sub(self.after_shop(date).days());
+                    bought.saturating_add((TENDER_DAYS - 1).days()).to_string()
+                }),
+                ..rest
+            }));
         }
         self.main = candidate.main_food().or(self.main);
+        self.liked += usize::from(self.past(&candidate.dish_id).liked());
         self.lately.push((candidate.dish_id.clone(), 0));
+        self.names.push(spelling(&candidate.name));
+        let eaters = self.eaters();
+        // Without a number of portions there is another evening only where one can't take it all.
+        let portions = match made {
+            Some(made) => made.portions.unwrap_or(made.evenings * eaters),
+            None => candidate.servings.unwrap_or(eaters),
+        };
         self.cooked.push(Cooked {
             recipe_id: recipe_id.to_owned(),
-            left: candidate.servings.unwrap_or(1).saturating_sub(1),
+            left: portions.saturating_sub(eaters),
             cooked: date,
             evenings: 1,
+            frozen: false,
         });
+        made
     }
 }
 
@@ -221,12 +307,17 @@ pub fn plan(ahead: &Ahead<'_>) -> Vec<Planned> {
                 recipe_id: kept.recipe_id.clone(),
                 left: kept.servings,
                 cooked: kept.cooked,
-                evenings: 1,
+                // After weeks in the freezer it is something else again.
+                evenings: if kept.frozen { 1 } else { kept.evenings },
+                frozen: kept.frozen,
             })
             .collect(),
         lately: Vec::new(),
         main: ahead.request.last_main,
         yesterday: ahead.yesterday.clone(),
+        buying: Vec::new(),
+        liked: 0,
+        names: Vec::new(),
         ahead,
     };
     // A dish chosen for later isn't offered before it.
@@ -244,13 +335,19 @@ pub fn plan(ahead: &Ahead<'_>) -> Vec<Planned> {
             .chosen
             .as_ref()
             .filter(|dinner| state.has_left(dinner));
-        let (dinner, why, chosen) = match chosen {
-            Some(dinner) => (dinner.clone(), String::new(), true),
-            None => {
+        let (dinner, why, chosen) = match (chosen, evening.often_out) {
+            (Some(dinner), _) => (dinner.clone(), String::new(), true),
+            (None, Some(weeks)) => {
+                let day = evening.date.strftime("%A");
+                let why = format!("You didn't cook on the last {weeks} {day}s");
+                (Dinner::Out, why, false)
+            }
+            (None, None) => {
                 if let Some(dish) = state.leftovers(evening) {
                     let recipe_id = dish.recipe_id.clone();
                     let days = (evening.date - dish.cooked).get_days();
                     let why = match days {
+                        _ if dish.frozen => "From your freezer, for a training day".to_owned(),
                         1 => "Cooked the day before".to_owned(),
                         days => format!("Cooked {days} days before"),
                     };
@@ -263,15 +360,17 @@ pub fn plan(ahead: &Ahead<'_>) -> Vec<Planned> {
                 }
             }
         };
+        let eaters = state.eaters();
+        let mut made = None;
         match &dinner {
             Dinner::Cook { recipe_id } => {
-                state.cook(recipe_id, evening.date);
+                made = state.cook(recipe_id, evening.date);
                 state.yesterday = Some(recipe_id.clone());
             }
             Dinner::Leftovers { recipe_id } => {
                 let dish = state.cooked.iter_mut().find(|d| d.recipe_id == *recipe_id);
                 if let Some(dish) = dish {
-                    dish.left = dish.left.saturating_sub(1);
+                    dish.left = dish.left.saturating_sub(eaters);
                     dish.evenings += 1;
                 }
                 state.yesterday = Some(recipe_id.clone());
@@ -284,18 +383,19 @@ pub fn plan(ahead: &Ahead<'_>) -> Vec<Planned> {
             .iter_mut()
             .filter(|dish| {
                 // Enough stays for its second evening.
-                let kept = u32::from(dish.evenings < EVENINGS_A_DISH);
-                dish.left > kept && dish.cooked < evening.date
+                let kept = eaters * u32::from(dish.evenings < EVENINGS_A_DISH);
+                dish.left > kept && dish.cooked < evening.date && !dish.frozen
             })
             .min_by_key(|dish| dish.cooked);
         if let Some(dish) = lunch {
-            dish.left -= 1;
+            dish.left = dish.left.saturating_sub(eaters);
         }
         out.push(Planned {
             date: evening.date,
             dinner,
             why,
             chosen,
+            made,
         });
     }
     out

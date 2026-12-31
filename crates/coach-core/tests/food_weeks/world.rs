@@ -52,7 +52,7 @@ pub fn recipes() -> Vec<Candidate> {
                 servings: servings.parse().ok(),
                 per_serving,
                 search_text: name.to_lowercase(),
-                lines: Vec::new(),
+                ..Candidate::default()
             });
         } else {
             let parsed = ingredient_line::parse(line);
@@ -134,6 +134,8 @@ pub struct Leftover {
     pub recipe_id: String,
     pub servings: u32,
     pub cooked: i64,
+    /// It was dinner.
+    pub evenings: usize,
 }
 
 #[derive(Clone, Debug, Default)]

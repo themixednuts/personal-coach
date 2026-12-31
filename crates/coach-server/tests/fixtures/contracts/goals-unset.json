@@ -5,6 +5,7 @@
     "birthYear": null,
     "calories": null,
     "cuisinePreferences": [],
+    "eaters": null,
     "exercise": "",
     "fatG": null,
     "foodNumbersOff": false,

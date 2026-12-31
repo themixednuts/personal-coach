@@ -315,8 +315,11 @@ pub async fn start(
                 return Ok(Err(conflict("That cook has ended. Reload to start again.")));
             }
             let at = now();
+            // As much as was planned and shopped for.
+            let scale = crate::dinners::scale_of(tx, s, &recipe_id)?;
             tx.insert(s.cook)
                 .values([InsertCook::new(&input.request_id, &recipe_id, Vec::new())
+                    .with_scale_milli(scale)
                     .with_started_at(&at)
                     .with_updated_at(&at)
                     .with_zone(clock::zone_name())])
@@ -838,12 +841,9 @@ fn meal_of(
 
 // ---- The share they usually eat ----
 
-/// The share of a dish the owner said twice in a row, by the recipe. Read from its cooks, so undoing or correcting one changes it.
-fn usual_of(
-    tx: &Tx<'_>,
-    s: Schema,
-    recipe_id: Option<&str>,
-) -> DbResult<HashMap<String, Quantity>> {
+/// The share of a dish the owner said twice in a row, by the recipe, and how much of the recipe was
+/// made. Read from its cooks, so undoing or correcting one changes it.
+fn usual_of(tx: &Tx<'_>, s: Schema, recipe_id: Option<&str>) -> DbResult<HashMap<String, Usual>> {
     let cooks: Vec<SelectCook> = tx
         .select(())
         .from(s.cook)
@@ -854,26 +854,43 @@ fn usual_of(
         ))
         .order_by(desc(s.cook.finished_at))
         .all()?;
-    let mut said: HashMap<String, Vec<Quantity>> = HashMap::new();
+    let mut said: HashMap<String, Vec<Usual>> = HashMap::new();
     for cook in cooks {
         let entry = cook.response.and_then(|receipt| receipt.food_log_entry);
         let share = entry.and_then(|entry| entry.of_dish?.share);
         if let Some(share) = share {
-            said.entry(cook.recipe_id).or_default().push(share);
+            said.entry(cook.recipe_id).or_default().push(Usual {
+                share,
+                scale_milli: cook.scale_milli,
+            });
         }
     }
     Ok(said
         .into_iter()
         .filter_map(|(recipe, said)| match said[..] {
-            [last, before, ..] if last == before => Some((recipe, last)),
+            [last, before, ..] if last.share == before.share => Some((recipe, last)),
             _ => None,
         })
         .collect())
 }
 
+#[derive(Clone, Copy)]
+struct Usual {
+    share: Quantity,
+    scale_milli: u32,
+}
+
 pub fn usual(tx: &Tx<'_>, s: Schema, recipe_id: &str) -> DbResult<Option<Quantity>> {
     let usual = usual_of(tx, s, Some(recipe_id))?;
-    Ok(usual.get(recipe_id).copied())
+    Ok(usual.get(recipe_id).map(|usual| usual.share))
+}
+
+/// How much of the recipe as it is written the owner usually eats, by the recipe.
+pub(crate) fn usual_shares(tx: &Tx<'_>, s: Schema) -> DbResult<HashMap<String, f64>> {
+    let part = |usual: Usual| exact(usual.share) * f64::from(usual.scale_milli) / 1000.0;
+    Ok((usual_of(tx, s, None)?.into_iter())
+        .map(|(recipe, usual)| (recipe, part(usual)))
+        .collect())
 }
 
 fn log_meal(tx: &Tx<'_>, s: Schema, cook_id: &str, day: &str, entry: &FoodEntry) -> DbResult<()> {

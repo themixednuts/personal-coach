@@ -16,6 +16,7 @@ use jiff::civil::Date;
 use serde::Serialize;
 
 use crate::{
+    foods,
     kitchen::{self, COUNT_UNIT, Size, SizeSource, Stock, Weights, norm_unit},
     packages,
     pricing::{MAX_AGE_DAYS, Observation},
@@ -45,6 +46,15 @@ pub struct Need {
     pub amount: Option<Amount>,
     /// The recipes that need it, in the order they are cooked.
     pub recipes: Vec<String>,
+}
+
+impl Need {
+    /// The store's name for it, and the recipe's own word when that is another one.
+    pub fn on_a_list(&self) -> (String, Option<String>) {
+        let amount = self.amount.as_ref();
+        let amount = amount.map(|amount| (amount.quantity.as_f64(), amount.unit.as_str()));
+        foods::on_a_list(&self.name, amount)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -89,6 +99,8 @@ pub struct Cooking<'a> {
     pub recipe_id: &'a str,
     pub lines: &'a [Line],
     pub on: Date,
+    /// How much of the recipe is made, in thousandths.
+    pub scale_milli: u32,
 }
 
 impl<'a> Cooking<'a> {
@@ -97,6 +109,14 @@ impl<'a> Cooking<'a> {
             recipe_id: &recipe.recipe_id,
             lines: &recipe.lines,
             on,
+            scale_milli: 1000,
+        }
+    }
+
+    pub fn times(self, scale_milli: u32) -> Self {
+        Self {
+            scale_milli,
+            ..self
         }
     }
 }
@@ -107,6 +127,7 @@ pub fn needs(recipes: &[Cooking<'_>], shelf: &mut Shelf<'_>, staples: &Staples) 
     for recipe in recipes {
         let day = recipe.on.to_string();
         for line in recipe.lines {
+            let line = &*line.scaled(recipe.scale_milli);
             let key = line.key();
             if staples.not_counted(line, key.as_deref()).is_some() {
                 continue;
@@ -139,6 +160,9 @@ pub fn needs(recipes: &[Cooking<'_>], shelf: &mut Shelf<'_>, staples: &Staples) 
                         .map(|quantity| Amount {
                             quantity,
                             unit: line.unit.clone().unwrap_or_else(|| COUNT_UNIT.to_owned()),
+                        })
+                        .filter(|amount| {
+                            amount.unit != COUNT_UNIT || foods::comes_in_pieces(&food)
                         });
                     let mut buy = out.buy.iter_mut();
                     match buy.find(|need| one_purchase(&need.food, &food)) {
@@ -614,12 +638,6 @@ mod tests {
             recipe_id: id.into(),
             dish_id: id.into(),
             name: id.into(),
-            course: None,
-            cuisine: None,
-            total_minutes: None,
-            servings: None,
-            per_serving: None,
-            search_text: String::new(),
             lines: lines
                 .iter()
                 .map(|line| {
@@ -634,6 +652,7 @@ mod tests {
                     }
                 })
                 .collect(),
+            ..Candidate::default()
         }
     }
 

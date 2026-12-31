@@ -5,10 +5,13 @@
 	import { dayName, plusDays } from '#lib/dates.js';
 
 	import { Changes, refreshKitchen, type Changed } from '#lib/kitchen/changes.svelte.js';
-	import { byAisle, costLines, shopText, sizesNote } from '#lib/kitchen/groceries.js';
+	import { byAisle, costLines, madeText, saidText, shopText, sizesNote } from '#lib/kitchen/groceries.js';
+	import Eaters from '#lib/kitchen/Eaters.svelte';
 	import Feeds from '#lib/kitchen/Feeds.svelte';
+	import FoodList from '#lib/kitchen/FoodList.svelte';
 	import MoreRecipes from '#lib/kitchen/MoreRecipes.svelte';
 	import type { DinnerDay } from '#lib/server/contracts/food.js';
+	import { wholeDishText } from '#lib/recipes.js';
 	import { capital } from '#lib/text.js';
 	import { postAction, problemText } from '#lib/ui/action.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
@@ -32,6 +35,13 @@
 		[day.done ? 'Cooked today' : day.why, day.kind === 'cook' && day.dish?.totalMinutes && !day.why.includes(' min') ? `${day.dish.totalMinutes} min` : null, day.trains ? 'Training day' : null]
 			.filter(Boolean)
 			.join(' · ');
+	/** How much of it is made, and what is in all of that when nobody says how many it feeds. */
+	const much = (day: DinnerDay) => {
+		if (day.kind !== 'cook' || day.done || !day.dish) return '';
+		const { made, whole } = day.dish;
+		const all = data.numbersOff ? null : wholeDishText(whole, made && madeText(made) ? 'that' : 'the whole dish');
+		return capital([made && madeText(made), all?.toLowerCase()].filter(Boolean).join(', '));
+	};
 
 	const undo = (action: string, fields: Record<string, string>) => ({
 		label: 'Undo',
@@ -49,9 +59,9 @@
 	const sizes = $derived(sizesNote(groups.flatMap((group) => group.lines)));
 	const listed = $derived([...week.buy, ...week.check].filter((line) => line.listed).length);
 	const cooks = $derived(week.days.filter((day) => day.kind === 'cook').length);
-	const unknownProtein = $derived(week.days.some((day) => day.dish) && week.days.every((day) => day.dish === null || day.dish.proteinG === null));
-	/** No leftovers can be planned from a dish that doesn't say how many it feeds. One is asked about at a time, the next to be cooked. */
-	const asked = $derived(week.days.find((day) => day.kind === 'cook' && !day.done && day.dish?.servings === null));
+	/** How much to make of a dish can't be told without how many it feeds or what is in it. One is asked about at a time, the next to be cooked. */
+	const asked = $derived(week.days.find((day) => day.kind === 'cook' && !day.done && day.dish?.servings === null && !day.dish.whole));
+	const worked = $derived(!data.numbersOff && week.days.some((day) => day.dish?.whole || (day.dish?.about && day.dish.proteinG !== null)));
 	const forDishes = (dishes: readonly string[]) => (dishes.length > 2 ? `for ${dishes.length} dishes` : `for ${dishes.join(' and ')}`);
 </script>
 
@@ -73,13 +83,16 @@
 		{/each}
 	</nav>
 	{#if form?.message ?? changes.problem}<p class="pc-error" role="alert">{form?.message ?? changes.problem}</p>{/if}
+	{#if data.foods && !data.numbersOff && !data.source}<FoodList list={data.foods} requestId={data.requestId} {changes} />{/if}
 
 	<div class="cols">
 		<section aria-labelledby="days-h">
 			<div class="pc-sh">
 				<h2 class="pc-sh__title" id="days-h">Next 7 days</h2>
 				{#if cooks}<span class="pc-sh__meta">cook {cooks} {cooks === 1 ? 'time' : 'times'}</span>{/if}
+				{#if week.eatersSaid}<a class="pc-sh__link" href="#eaters">For {week.eaters === 1 ? 'you' : week.eaters}</a>{/if}
 			</div>
+			{#if cooks && !week.eatersSaid}<div class="pc-card who"><Eaters eaters={week.eaters} said={false} {query} /></div>{/if}
 			<ol class="pc-card is-flush pc-list">
 				{#each week.days as day (day.day)}
 					<li class="day">
@@ -93,6 +106,7 @@
 								<a class="pc-row__title dish" href="/food/recipes/{encodeURIComponent(day.dish.recipeId)}">{title(day)}</a>
 							{:else}<span class="pc-row__title quiet">{title(day)}</span>{/if}
 							{#if about(day)}<span class="pc-row__meta">{about(day)}</span>{/if}
+							{#if much(day)}<span class="pc-row__meta">{much(day)}</span>{/if}
 						</div>
 						{#if !day.done}
 							{#if day.dish}
@@ -112,10 +126,31 @@
 			</ol>
 			<p class="pc-section-note">
 				Only a suggestion: skip or swap any of it. A dish is dinner twice at most, and leftovers count for 4 days.
-				{#if asked}Until you say how many a dish feeds, it counts as one dinner.{/if}
-				{#if unknownProtein && !data.numbersOff}Protein isn't known for these recipes. <a href="/food/ingredients">USDA foods</a> fill it in.{/if}
+				{#if worked}"About" is worked out from the ingredients with USDA data. For the whole dish it was within a third for 9 of 10 recipes we could check.{/if}
 			</p>
-			{#if data.source}<MoreRecipes source={data.source} requestId={data.requestId} {changes} />{/if}
+			{#if data.source}
+				<MoreRecipes source={data.source} requestId={data.requestId} {changes} />
+				{#if data.foods && !data.numbersOff}<FoodList list={data.foods} requestId={data.requestId} {changes} />{/if}
+			{/if}
+			{#if week.big.length}
+				<section aria-labelledby="big-h">
+					<div class="pc-sh"><h2 class="pc-sh__title" id="big-h">Big pots, for a day with time</h2></div>
+					<ul class="pc-card is-flush pc-list">
+						{#each week.big as { dish, day } (dish.dishId)}
+							<li class="day">
+								<div class="what big">
+									<a class="pc-row__title dish" href="/food/recipes/{encodeURIComponent(dish.recipeId)}">{dish.name}</a>
+									{#if dish.made && madeText(dish.made)}<span class="pc-row__meta">{madeText(dish.made)}</span>{/if}
+								</div>
+								<form method="POST" action="?/choose{query}" use:enhance={changes.submit(() => showToast(`${dish.name} is planned.`, undo('suggest', { day })))}>
+									<input type="hidden" name="day" value={day} />
+									<button class="pc-btn pc-btn--sm" name="recipeId" value={dish.recipeId} aria-label="Cook {dish.name} {label(day)}">{label(day)}</button>
+								</form>
+							</li>
+						{/each}
+					</ul>
+				</section>
+			{/if}
 		</section>
 
 		<section aria-labelledby="buy-h">
@@ -138,6 +173,7 @@
 										<input type="checkbox" name="food" value={line.food} defaultChecked />
 										<span class="pc-row__body">
 											<span class="pc-row__title">{capital(line.name)}{#if pick}<span class="amount pc-num">{pick}</span>{/if}</span>
+											{#if line.said}<span class="pc-row__meta">{saidText(line.said)}</span>{/if}
 											<span class="pc-row__meta">{capital([needs, paid, forDishes(line.dishes)].filter(Boolean).join(' · '))}</span>
 											{#if line.freeze}<span class="pc-row__meta cold"><Snowflake size={12} aria-hidden="true" /> Freeze what isn't cooked in 2 days</span>{/if}
 										</span>
@@ -189,6 +225,9 @@
 		</div>
 	</Sheet>
 {/each}
+<Sheet id="eaters" title="Who eats">
+	<Eaters eaters={week.eaters} said={week.eatersSaid} {query} onsaid={closeSheet} />
+</Sheet>
 
 <style>
 	.day {
@@ -204,6 +243,12 @@
 		padding: 0 var(--space-4) var(--space-2);
 		border-top: 0;
 	}
+	.who {
+		margin-bottom: var(--space-3);
+	}
+	.what.big {
+		padding-left: 0;
+	}
 	.what {
 		flex: 1;
 		min-width: 0;
@@ -212,7 +257,10 @@
 	.what .pc-caption {
 		color: var(--ink-3);
 	}
+	/* As tall as a finger, without a taller row. */
 	.dish {
+		margin-block: -11px;
+		padding-block: 11px;
 		color: inherit;
 		text-decoration: none;
 	}
@@ -268,9 +316,6 @@
 	.buy .pc-btn--lg {
 		width: 100%;
 		margin-top: var(--space-4);
-	}
-	.pc-section-note a {
-		color: var(--done);
 	}
 	.pc-error {
 		padding-top: var(--space-2);

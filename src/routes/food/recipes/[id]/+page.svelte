@@ -2,7 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { goto } from '$app/navigation';
 	import { Check, CookingPot, ExternalLink, ShoppingCart, Timer } from '@lucide/svelte';
-	import { macroFitText, nutritionGap, recipeFacts, variationName } from '#lib/recipes.js';
+	import { macroFitText, nutritionGap, recipeFacts, variationName, wholeDishText } from '#lib/recipes.js';
 	import { capital } from '#lib/text.js';
 	import { once } from '#lib/ui/action.js';
 	import { foodName } from '#lib/foods-avoided.js';
@@ -84,7 +84,7 @@
 			: [];
 	});
 	const protein = $derived(per?.proteinG ?? each(estimate?.proteinG ?? null));
-	const fits = $derived(macroFitText(b?.macroFit ?? null));
+	const fits = $derived(macroFitText(b?.macroFit ?? null) ?? wholeDishText(b?.wholeDish ?? null));
 	/** What it makes. An own version keeps the original's words, which no longer say how much. */
 	const madeText = $derived(recipe.derivedFromRecipeId ? (recipe.servings ? `serves ${recipe.servings}` : '') : (recipe.yieldText ?? ''));
 </script>

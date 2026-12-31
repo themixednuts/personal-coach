@@ -23,6 +23,7 @@ export interface GoalInput {
 	birthYear: string;
 	sex: 'female' | 'male' | null;
 	foodNumbersOff: boolean;
+	eaters: string;
 }
 
 export const readGoal = get('/v1/goals', Goal);
@@ -49,7 +50,8 @@ export function goalInput(profile: Goal): GoalInput {
 		avoidFoods: [...g.avoidFoods],
 		birthYear: text(g.birthYear),
 		sex: g.sex,
-		foodNumbersOff: g.foodNumbersOff
+		foodNumbersOff: g.foodNumbersOff,
+		eaters: text(g.eaters)
 	};
 }
 

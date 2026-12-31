@@ -22,11 +22,15 @@ use axum::{
 };
 use coach_core::actions::parse::{DinnersAhead, EveningKind, EveningRef, FoodRef};
 use coach_core::dinners::{self, Ahead, Dinner, Evening, Kept};
+use coach_core::foods;
 use coach_core::groceries::{
     self, Aisle, Amount, Cooking, Cost, Doubt, FoodWeights, Need, Needs, Purchase, Sold,
 };
 use coach_core::kitchen::{COUNT_UNIT, SizeSource};
-use coach_core::suggest::{Candidate, Meal, Pantry, Remaining, Request, Staples};
+use coach_core::portions::{Made, part_name};
+use coach_core::suggest::{
+    Candidate, Meal, NutritionBasis, Pantry, Remaining, Request, Staples, suggest,
+};
 use coach_core::units::{Quantity, canonical_unit};
 use drizzle::core::{
     asc, desc,
@@ -38,8 +42,9 @@ use serde::{Deserialize, Serialize};
 use crate::clock;
 use crate::money::Money;
 use crate::pantry::stock::{self, Products};
+use crate::recipes::happened::often_out;
 use crate::recipes::store::image_url;
-use crate::recipes::suggest::{Loaded, load};
+use crate::recipes::suggest::{DINNER_KCAL, Loaded, load};
 use crate::shopping;
 use crate::storage::{
     CoachDb, DbResult, InsertDinner, InsertRefusedDish, Schema, SelectCook, SelectDinner,
@@ -49,8 +54,6 @@ use crate::storage::{
 type Reply = (StatusCode, String);
 
 const DAYS: i32 = 7;
-/// Dinner's share of a day's calories.
-const DINNER_KCAL: (u64, u64) = (2, 5);
 
 pub fn routes(db: CoachDb, money: Money) -> Router {
     Router::new()
@@ -153,11 +156,38 @@ struct DishView {
     servings: Option<u32>,
     /// The owner said how many it feeds; the recipe doesn't.
     servings_said: bool,
+    /// About what is in all of it as it is made, when nobody says how many it feeds.
+    whole: Option<WholeView>,
+    /// How much of it is made, for a dish to cook.
+    made: Option<MadeView>,
+    /// Protein and calories are worked out where the recipe leaves something open.
+    about: bool,
     /// What it takes most of by weight, to say how many it feeds from. Empty when the recipe
     /// says that itself.
     takes: Vec<Takes>,
     protein_g: Option<u32>,
     kcal: Option<u32>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WholeView {
+    kcal: Option<u32>,
+    protein_g: Option<u32>,
+}
+
+/// How much of a recipe is made for who eats.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MadeView {
+    /// Against what the recipe says: 0.5 is half of it.
+    scale: f64,
+    /// "half", or null for all of it.
+    part: Option<&'static str>,
+    /// Null when neither the recipe nor the owner says how many it feeds.
+    portions: Option<u32>,
+    /// Portions for the freezer.
+    freeze: u32,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -224,7 +254,10 @@ struct DayView {
 #[serde(rename_all = "camelCase")]
 struct BuyView {
     food: String,
+    /// What a store calls it.
     name: String,
+    /// The recipe's own word, when that is another one.
+    said: Option<String>,
     amount: Option<Amount>,
     /// The dishes that need it.
     dishes: Vec<String>,
@@ -251,7 +284,14 @@ struct CheckView {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct WeekView {
+    /// How many people it is for, and whether the owner said so.
+    eaters: u32,
+    eaters_said: bool,
+    /// The USDA foods protein and calories are worked out from are here.
+    foods_known: bool,
     days: Vec<DayView>,
+    /// Pots for many evenings, to choose for a day with time.
+    big: Vec<BigView>,
     /// By aisle.
     buy: Vec<BuyView>,
     /// There, but maybe not enough or not good any more.
@@ -261,8 +301,20 @@ struct WeekView {
     budget_left_cents: Option<i64>,
 }
 
+/// A dish that makes more than is eaten from the fridge.
+#[derive(Debug, Serialize)]
+struct BigView {
+    dish: DishView,
+    /// The first day without training that nothing is settled for.
+    day: Date,
+}
+
 /// The week as it was worked out, to show it or to make a list of it.
 struct Week {
+    eaters: u32,
+    eaters_said: bool,
+    foods_known: bool,
+    big: Vec<BigView>,
     days: Vec<DayView>,
     needs: Needs,
     bought: Vec<Option<Purchase>>,
@@ -271,7 +323,7 @@ struct Week {
     names: HashMap<String, String>,
 }
 
-fn kept(tx: &Tx<'_>, s: Schema) -> DbResult<Vec<Kept>> {
+fn kept(tx: &Tx<'_>, s: Schema, today: Date, dinners: &[SelectDinner]) -> DbResult<Vec<Kept>> {
     let rows: Vec<(SelectPantryItem, SelectCook)> = tx
         .select(())
         .from(s.pantry_item)
@@ -282,10 +334,19 @@ fn kept(tx: &Tx<'_>, s: Schema) -> DbResult<Vec<Kept>> {
         .into_iter()
         .filter_map(|(item, cook)| {
             let servings = item.quantity_milli.unwrap_or(0) / 1000;
+            let day = cook.day?;
+            let again = |dinner: &&SelectDinner| {
+                dinner.kind.as_deref() == Some(Kind::Leftovers.as_str())
+                    && dinner.recipe_id.as_ref() == Some(&cook.recipe_id)
+                    && dinner.day > day
+                    && dinner.day < today.to_string()
+            };
             Some(Kept {
-                recipe_id: cook.recipe_id,
+                evenings: 1 + dinners.iter().filter(again).count(),
                 servings: u32::try_from(servings).ok().filter(|left| *left > 0)?,
-                cooked: cook.day?.parse().ok()?,
+                cooked: day.parse().ok()?,
+                recipe_id: cook.recipe_id,
+                frozen: item.location == "freezer",
             })
         })
         .collect())
@@ -323,7 +384,41 @@ fn chosen(row: &SelectDinner) -> Option<Dinner> {
     }
 }
 
-fn dish_view(loaded: &Loaded, candidate: &Candidate) -> DishView {
+fn made_view(loaded: &Loaded, made: Made) -> MadeView {
+    MadeView {
+        scale: f64::from(made.scale_milli) / 1000.0,
+        part: part_name(made.scale_milli),
+        portions: made.portions,
+        freeze: made.to_freeze(loaded.eaters),
+    }
+}
+
+/// How much of a recipe to make, in thousandths: as planned when it is one of the dinners ahead,
+/// else all of it.
+pub fn scale_of(tx: &Tx<'_>, s: Schema, recipe_id: &str) -> DbResult<u32> {
+    let today = clock::today();
+    // A dinner of yesterday is still cooked after midnight.
+    let rows: Vec<SelectDinner> = tx
+        .select(())
+        .from(s.dinner)
+        .r#where((
+            gte(s.dinner.day, today.saturating_sub(1.day()).to_string()),
+            eq(s.dinner.recipe_id, recipe_id),
+            eq(s.dinner.kind, "cook"),
+        ))
+        .all()?;
+    if rows.is_empty() {
+        return Ok(1000);
+    }
+    let loaded = load(tx, s, today)?;
+    let mut all = loaded.candidates.iter();
+    let recipe = all.find(|candidate| candidate.recipe_id == recipe_id);
+    Ok(recipe
+        .and_then(|recipe| loaded.made(recipe))
+        .map_or(1000, |made| made.scale_milli))
+}
+
+fn dish_view(loaded: &Loaded, candidate: &Candidate, made: Option<Made>) -> DishView {
     let row = loaded.rows.get(&candidate.recipe_id).map(|(row, _)| row);
     let whole = |value: Option<f64>| value.map(|value| value.round() as u32);
     let per = candidate.per_serving;
@@ -338,6 +433,18 @@ fn dish_view(loaded: &Loaded, candidate: &Candidate) -> DishView {
         total_minutes: candidate.total_minutes.filter(|minutes| *minutes > 0),
         servings: candidate.servings,
         servings_said: row.is_some_and(|row| row.servings_owner.is_some()),
+        whole: (candidate.whole.filter(|_| candidate.feeds().is_none()))
+            .filter(|dish| dish.kcal.is_some() || dish.protein_g.is_some())
+            .map(|dish| {
+                let part = made.map_or(1.0, |made| f64::from(made.scale_milli) / 1000.0);
+                let of = |value: Option<f64>| whole(value.map(|value| value * part));
+                WholeView {
+                    kcal: of(dish.kcal),
+                    protein_g: of(dish.protein_g),
+                }
+            }),
+        made: made.map(|made| made_view(loaded, made)),
+        about: per.is_some_and(|per| per.basis == NutritionBasis::Estimated),
         takes: if recipe_says {
             Vec::new()
         } else {
@@ -355,7 +462,10 @@ fn week(tx: &Tx<'_>, s: Schema, today: Date, minutes: Option<u32>) -> DbResult<W
     let rows: Vec<SelectDinner> = tx
         .select(())
         .from(s.dinner)
-        .r#where(gte(s.dinner.day, today.saturating_sub(1.day()).to_string()))
+        .r#where(gte(
+            s.dinner.day,
+            today.saturating_sub(28.days()).to_string(),
+        ))
         .all()?;
     let row_of = |day: Date| rows.iter().find(|row| row.day == day.to_string());
 
@@ -379,6 +489,8 @@ fn week(tx: &Tx<'_>, s: Schema, today: Date, minutes: Option<u32>) -> DbResult<W
                     Dinner::Out => true,
                 }),
                 not: row.map(|row| row.passed.clone()).unwrap_or_default(),
+                // They asked for a suggestion that day after all.
+                often_out: often_out(&rows, date).filter(|_| row.is_none()),
             }
         })
         .collect();
@@ -402,7 +514,7 @@ fn week(tx: &Tx<'_>, s: Schema, today: Date, minutes: Option<u32>) -> DbResult<W
         stocks: loaded.stocks.clone(),
         sold: &sold,
         weights: &weights,
-        kept: kept(tx, s)?,
+        kept: kept(tx, s, today, &rows)?,
         yesterday,
         evenings,
         // Once the list is made, a gap is filled with what is there.
@@ -414,8 +526,9 @@ fn week(tx: &Tx<'_>, s: Schema, today: Date, minutes: Option<u32>) -> DbResult<W
                 kcal: loaded
                     .targets
                     .kcal
-                    .map(|kcal| u64::from(kcal.high) * DINNER_KCAL.0 / DINNER_KCAL.1),
+                    .map(|kcal| u64::from(kcal.high * DINNER_KCAL.0 / DINNER_KCAL.1)),
                 protein_g: loaded.targets.protein_g.map(u64::from),
+                ..Remaining::default()
             },
             ..known
         },
@@ -428,7 +541,7 @@ fn week(tx: &Tx<'_>, s: Schema, today: Date, minutes: Option<u32>) -> DbResult<W
             day: today,
             trains: loaded.trains_on(today),
             kind: Some(Kind::Cook),
-            dish: Some(dish_view(&loaded, done)),
+            dish: Some(dish_view(&loaded, done, None)),
             why: String::new(),
             chosen: true,
             done: true,
@@ -443,19 +556,22 @@ fn week(tx: &Tx<'_>, s: Schema, today: Date, minutes: Option<u32>) -> DbResult<W
             Some(Dinner::Out) => (Some(Kind::Out), None),
             None => (None, None),
         };
+        let made = found.and_then(|one| one.made);
         if let (Some(Kind::Cook), Some(dish)) = (kind, dish) {
-            cooking.push(Cooking::of(dish, evening.date));
+            let scale = made.map_or(1000, |made| made.scale_milli);
+            cooking.push(Cooking::of(dish, evening.date).times(scale));
         }
         days.push(DayView {
             day: evening.date,
             trains: evening.trains,
             kind,
-            dish: dish.map(|dish| dish_view(&loaded, dish)),
+            dish: dish.map(|dish| dish_view(&loaded, dish, made)),
             why: found.map(|one| one.why.clone()).unwrap_or_default(),
             chosen: found.is_some_and(|one| one.chosen),
             done: false,
         });
     }
+    let big = big(&loaded, &ahead, &days);
     let pantry = Pantry::new(loaded.stocks.iter().cloned());
     let mut needs = groceries::needs(&cooking, &mut pantry.open(), &staples);
     let unit = |need: &Need| need.amount.as_ref().map(|amount| amount.unit.clone());
@@ -468,6 +584,10 @@ fn week(tx: &Tx<'_>, s: Schema, today: Date, minutes: Option<u32>) -> DbResult<W
         .map(|need| groceries::purchase_of(need, &sold, &weights))
         .collect();
     Ok(Week {
+        eaters: loaded.eaters,
+        eaters_said: loaded.eaters_said,
+        foods_known: !loaded.usda.is_empty(),
+        big,
         cooked_on: cooking
             .iter()
             .map(|dish| (dish.recipe_id.to_owned(), dish.on))
@@ -483,6 +603,38 @@ fn week(tx: &Tx<'_>, s: Schema, today: Date, minutes: Option<u32>) -> DbResult<W
         needs,
         bought,
     })
+}
+
+/// How many pots to offer. A week has one day for one, if any.
+const BIG: usize = 3;
+
+/// The best dishes that make more than these people eat from the fridge, for the first free day
+/// without training.
+fn big(loaded: &Loaded, ahead: &Ahead<'_>, days: &[DayView]) -> Vec<BigView> {
+    let free = |day: &&DayView| !day.trains && !day.chosen && !day.done;
+    let Some(day) = days.iter().find(free).map(|day| day.day) else {
+        return Vec::new();
+    };
+    let shown = |id: &str| {
+        let mut all = days.iter().filter_map(|day| day.dish.as_ref());
+        all.any(|dish| dish.dish_id == id)
+    };
+    let pantry = Pantry::new(loaded.stocks.iter().cloned());
+    let request = Request {
+        shops_first: true,
+        ..ahead.request.clone()
+    };
+    suggest(ahead.candidates, &pantry, &[], &request)
+        .into_iter()
+        .filter(|found| found.breakdown.made.is_some_and(|made| made.batch))
+        .filter(|found| found.breakdown.last_eaten_days.is_none())
+        .filter(|found| !shown(&found.candidate.dish_id))
+        .take(BIG)
+        .map(|found| BigView {
+            dish: dish_view(loaded, found.candidate, found.breakdown.made),
+            day,
+        })
+        .collect()
 }
 
 impl Week {
@@ -510,9 +662,11 @@ impl Week {
             .buy
             .iter()
             .zip(&self.bought)
-            .map(|(need, bought)| BuyView {
+            .map(|(need, bought)| (need, bought, need.on_a_list()))
+            .map(|(need, bought, (name, said))| BuyView {
                 food: need.food.clone(),
-                name: need.name.clone(),
+                name,
+                said,
                 amount: need.amount.clone(),
                 dishes: self.names(&need.recipes),
                 aisle: groceries::aisle(
@@ -530,7 +684,7 @@ impl Week {
             .iter()
             .map(|check| CheckView {
                 food: check.food.clone(),
-                name: check.name.clone(),
+                name: foods::on_a_list(&check.name, None).0,
                 line: check.line.clone(),
                 doubt: check.doubt,
                 dishes: self.names(&check.recipes),
@@ -538,7 +692,11 @@ impl Week {
             })
             .collect();
         WeekView {
+            eaters: self.eaters,
+            eaters_said: self.eaters_said,
+            foods_known: self.foods_known,
             days: self.days,
+            big: self.big,
             buy,
             check,
             cost,
@@ -769,7 +927,7 @@ struct MakeList {
 }
 
 #[derive(Debug, Serialize)]
-struct Made {
+struct ListMade {
     added: usize,
     /// On the list before, whatever put it there.
     already: usize,
@@ -778,7 +936,7 @@ struct Made {
 async fn make_list(
     State(planner): State<Planner>,
     Json(input): Json<MakeList>,
-) -> Result<Json<Made>, Reply> {
+) -> Result<Json<ListMade>, Reply> {
     let minutes = check_minutes(input.minutes)?;
     planner
         .db
@@ -797,7 +955,7 @@ async fn make_list(
                 amount: None,
                 recipes: check.recipes.clone(),
             });
-            let mut made = Made {
+            let mut made = ListMade {
                 added: 0,
                 already: 0,
             };
@@ -892,4 +1050,8 @@ async fn take_back(
 }
 
 #[cfg(test)]
+mod library_amounts;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod weeks;

@@ -51,6 +51,8 @@ struct SourceSpec {
     locked_enabled: bool,
     refreshable: bool,
     autoload: bool,
+    /// What it downloads, in megabytes, as of December 2026. The owner is told before.
+    megabytes: Option<f64>,
 }
 
 const SOURCES: &[SourceSpec] = &[
@@ -65,6 +67,7 @@ const SOURCES: &[SourceSpec] = &[
         locked_enabled: true,
         refreshable: false,
         autoload: false,
+        megabytes: None,
     },
     SourceSpec {
         id: "import",
@@ -77,6 +80,7 @@ const SOURCES: &[SourceSpec] = &[
         locked_enabled: true,
         refreshable: false,
         autoload: false,
+        megabytes: None,
     },
     SourceSpec {
         id: "owner",
@@ -89,6 +93,7 @@ const SOURCES: &[SourceSpec] = &[
         locked_enabled: true,
         refreshable: false,
         autoload: false,
+        megabytes: None,
     },
     SourceSpec {
         id: "themealdb",
@@ -101,6 +106,7 @@ const SOURCES: &[SourceSpec] = &[
         locked_enabled: false,
         refreshable: true,
         autoload: true,
+        megabytes: None,
     },
     SourceSpec {
         id: "myplate",
@@ -115,6 +121,7 @@ const SOURCES: &[SourceSpec] = &[
         locked_enabled: false,
         refreshable: true,
         autoload: false,
+        megabytes: None,
     },
     // USDA FoodData Central (CC0): downloaded only after the owner enables a source and
     // refreshes it (PATCH enabled + POST /v1/library/refresh); never autoloaded.
@@ -129,6 +136,7 @@ const SOURCES: &[SourceSpec] = &[
         locked_enabled: false,
         refreshable: true,
         autoload: false,
+        megabytes: Some(0.7),
     },
     SourceSpec {
         id: "fdcSrLegacy",
@@ -141,6 +149,7 @@ const SOURCES: &[SourceSpec] = &[
         locked_enabled: false,
         refreshable: true,
         autoload: false,
+        megabytes: Some(13.5),
     },
 ];
 
@@ -619,12 +628,14 @@ pub struct DataSourceView {
     pub finished_at: Option<String>,
     pub last_success_at: Option<String>,
     pub item_count: i64,
+    pub megabytes: Option<f64>,
     pub version: u32,
 }
 
 impl From<SelectDataSource> for DataSourceView {
     fn from(row: SelectDataSource) -> Self {
         Self {
+            megabytes: find_spec(&row.id).and_then(|spec| spec.megabytes),
             id: row.id,
             kind: row.kind,
             name: row.name,

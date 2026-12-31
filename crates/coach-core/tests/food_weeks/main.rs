@@ -210,6 +210,7 @@ fn cook(kitchen: &mut Kitchen, recipe: &Candidate, staples: &Staples, day: i64) 
         recipe_id: recipe.recipe_id.clone(),
         servings: recipe.servings.unwrap_or(1),
         cooked: day,
+        evenings: 0,
     });
 }
 
@@ -218,7 +219,12 @@ fn eat(kitchen: &mut Kitchen, recipe_id: &str) -> bool {
     let found = kept
         .filter(|l| l.recipe_id == recipe_id)
         .min_by_key(|l| l.cooked);
-    found.map(|left| left.servings -= 1).is_some()
+    found
+        .map(|left| {
+            left.servings -= 1;
+            left.evenings += 1;
+        })
+        .is_some()
 }
 
 /// Four weeks: plan and shop on the first day of each, then cook what the plan says.
@@ -257,6 +263,8 @@ fn live(person: &Person) -> Month {
                         recipe_id: left.recipe_id.clone(),
                         servings: left.servings,
                         cooked: START.checked_add(left.cooked.days()).unwrap(),
+                        frozen: false,
+                        evenings: left.evenings,
                     })
                     .collect(),
                 yesterday: month.yesterday.clone(),
@@ -273,6 +281,7 @@ fn live(person: &Person) -> Month {
                             minutes: person.minutes,
                             chosen: planned.map(|planned| planned.dinner.clone()),
                             not: vec![],
+                            often_out: None,
                         }
                     })
                     .collect(),
@@ -281,6 +290,7 @@ fn live(person: &Person) -> Month {
                     remaining: Remaining {
                         kcal: person.kcal.map(|kcal| kcal * 2 / 5),
                         protein_g: person.protein.map(u64::from),
+                        ..Remaining::default()
                     },
                     preferences: &person.cuisines,
                     pantry_staples: &staple_names,

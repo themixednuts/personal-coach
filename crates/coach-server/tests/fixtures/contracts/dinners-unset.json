@@ -1,10 +1,11 @@
 {
+  "big": [],
   "budgetLeftCents": null,
   "buy": [
     {
       "aisle": "produce",
       "amount": {
-        "quantity": 3.0,
+        "quantity": 1.5,
         "unit": "each"
       },
       "dishes": [
@@ -15,13 +16,14 @@
       "food": "onion",
       "freeze": false,
       "listed": false,
-      "name": "Yellow onion",
-      "purchase": null
+      "name": "Onions",
+      "purchase": null,
+      "said": null
     },
     {
       "aisle": "produce",
       "amount": {
-        "quantity": 7.0,
+        "quantity": 3.5,
         "unit": "clove"
       },
       "dishes": [
@@ -47,12 +49,13 @@
         "packages": 1,
         "paidOn": null,
         "source": "Food Network Kitchen"
-      }
+      },
+      "said": null
     },
     {
       "aisle": "produce",
       "amount": {
-        "quantity": 1.0,
+        "quantity": 0.5,
         "unit": "each"
       },
       "dishes": [
@@ -62,12 +65,13 @@
       "freeze": false,
       "listed": false,
       "name": "Cubanelle pepper",
-      "purchase": null
+      "purchase": null,
+      "said": null
     },
     {
       "aisle": "produce",
       "amount": {
-        "quantity": 1.0,
+        "quantity": 0.5,
         "unit": "each"
       },
       "dishes": [
@@ -77,12 +81,13 @@
       "freeze": false,
       "listed": false,
       "name": "Lime",
-      "purchase": null
+      "purchase": null,
+      "said": null
     },
     {
       "aisle": "shelves",
       "amount": {
-        "quantity": 240.0,
+        "quantity": 120.0,
         "unit": "g"
       },
       "dishes": [
@@ -91,7 +96,7 @@
       "food": "chickpea",
       "freeze": false,
       "listed": false,
-      "name": "Chickpeas, drained",
+      "name": "Chickpeas",
       "purchase": {
         "approximate": true,
         "cents": null,
@@ -106,12 +111,13 @@
         "packages": 1,
         "paidOn": null,
         "source": "USDA FoodData Central 173800"
-      }
+      },
+      "said": null
     },
     {
       "aisle": "shelves",
       "amount": {
-        "quantity": 400.0,
+        "quantity": 200.0,
         "unit": "g"
       },
       "dishes": [
@@ -135,12 +141,13 @@
         "packages": 1,
         "paidOn": null,
         "source": "USDA FoodData Central 2494994"
-      }
+      },
+      "said": null
     },
     {
       "aisle": "shelves",
       "amount": {
-        "quantity": 380.0,
+        "quantity": 190.0,
         "unit": "g"
       },
       "dishes": [
@@ -150,13 +157,14 @@
       "food": "rice",
       "freeze": false,
       "listed": false,
-      "name": "Long-grain white rice",
-      "purchase": null
+      "name": "Rice",
+      "purchase": null,
+      "said": null
     },
     {
       "aisle": "shelves",
       "amount": {
-        "quantity": 415.0,
+        "quantity": 207.5,
         "unit": "ml"
       },
       "dishes": [
@@ -180,12 +188,13 @@
         "packages": 1,
         "paidOn": null,
         "source": "USDA FoodData Central 2071380"
-      }
+      },
+      "said": null
     },
     {
       "aisle": "shelves",
       "amount": {
-        "quantity": 240.0,
+        "quantity": 120.0,
         "unit": "g"
       },
       "dishes": [
@@ -194,7 +203,7 @@
       "food": "kidneybean",
       "freeze": false,
       "listed": false,
-      "name": "Red kidney beans, drained",
+      "name": "Kidney beans",
       "purchase": {
         "approximate": true,
         "cents": null,
@@ -209,12 +218,13 @@
         "packages": 1,
         "paidOn": null,
         "source": "USDA FoodData Central 174285"
-      }
+      },
+      "said": null
     },
     {
       "aisle": "shelves",
       "amount": {
-        "quantity": 2.0,
+        "quantity": 1.0,
         "unit": "tbsp"
       },
       "dishes": [
@@ -238,12 +248,13 @@
         "packages": 1,
         "paidOn": null,
         "source": "USDA FoodData Central 170459"
-      }
+      },
+      "said": null
     },
     {
       "aisle": "spices",
       "amount": {
-        "quantity": 3.0,
+        "quantity": 1.5,
         "unit": "tbsp"
       },
       "dishes": [
@@ -254,13 +265,14 @@
       "food": "vegetableoil",
       "freeze": false,
       "listed": false,
-      "name": "Neutral oil",
-      "purchase": null
+      "name": "Vegetable oil",
+      "purchase": null,
+      "said": "neutral oil"
     },
     {
       "aisle": "spices",
       "amount": {
-        "quantity": 1.0,
+        "quantity": 0.5,
         "unit": "tsp"
       },
       "dishes": [
@@ -269,13 +281,14 @@
       "food": "cumin",
       "freeze": false,
       "listed": false,
-      "name": "Ground cumin",
-      "purchase": null
+      "name": "Cumin",
+      "purchase": null,
+      "said": null
     },
     {
       "aisle": "spices",
       "amount": {
-        "quantity": 1.0,
+        "quantity": 0.5,
         "unit": "tsp"
       },
       "dishes": [
@@ -285,12 +298,13 @@
       "freeze": false,
       "listed": false,
       "name": "Paprika",
-      "purchase": null
+      "purchase": null,
+      "said": null
     },
     {
       "aisle": "spices",
       "amount": {
-        "quantity": 1.0,
+        "quantity": 0.5,
         "unit": "tsp"
       },
       "dishes": [
@@ -300,12 +314,13 @@
       "freeze": false,
       "listed": false,
       "name": "Dried oregano",
-      "purchase": null
+      "purchase": null,
+      "said": null
     },
     {
       "aisle": "meat",
       "amount": {
-        "quantity": 8.0,
+        "quantity": 4.0,
         "unit": "thigh"
       },
       "dishes": [
@@ -315,13 +330,14 @@
       "food": "boneinskinonchickenthigh",
       "freeze": true,
       "listed": false,
-      "name": "Bone-in, skin-on chicken thighs",
-      "purchase": null
+      "name": "Chicken thigh",
+      "purchase": null,
+      "said": null
     },
     {
       "aisle": "dairy",
       "amount": {
-        "quantity": 4.0,
+        "quantity": 2.0,
         "unit": "each"
       },
       "dishes": [
@@ -345,12 +361,13 @@
         "packages": 1,
         "paidOn": null,
         "source": "USDA egg standards"
-      }
+      },
+      "said": null
     },
     {
       "aisle": "dairy",
       "amount": {
-        "quantity": 60.0,
+        "quantity": 30.0,
         "unit": "g"
       },
       "dishes": [
@@ -359,7 +376,7 @@
       "food": "fetacheese",
       "freeze": false,
       "listed": false,
-      "name": "Feta",
+      "name": "Feta cheese",
       "purchase": {
         "approximate": false,
         "cents": null,
@@ -374,7 +391,8 @@
         "packages": 1,
         "paidOn": null,
         "source": "USDA FoodData Central 2409906"
-      }
+      },
+      "said": "feta"
     }
   ],
   "check": [],
@@ -389,16 +407,24 @@
       "chosen": false,
       "day": "2031-03-10",
       "dish": {
+        "about": false,
         "dishId": "00000000-0000-4000-8000-000000000001",
         "imageUrl": null,
         "kcal": null,
+        "made": {
+          "freeze": 0,
+          "part": "half",
+          "portions": 2,
+          "scale": 0.5
+        },
         "name": "Chickpea shakshuka with eggs",
         "proteinG": null,
         "recipeId": "chickpea-shakshuka",
         "servings": 4,
         "servingsSaid": false,
         "takes": [],
-        "totalMinutes": 35
+        "totalMinutes": 35,
+        "whole": null
       },
       "done": false,
       "kind": "cook",
@@ -409,36 +435,47 @@
       "chosen": false,
       "day": "2031-03-11",
       "dish": {
+        "about": false,
         "dishId": "00000000-0000-4000-8000-000000000002",
         "imageUrl": null,
         "kcal": null,
+        "made": {
+          "freeze": 0,
+          "part": "half",
+          "portions": 2,
+          "scale": 0.5
+        },
         "name": "Chicken and rice skillet",
         "proteinG": null,
         "recipeId": "chicken-rice-skillet",
         "servings": 4,
         "servingsSaid": false,
         "takes": [],
-        "totalMinutes": 45
+        "totalMinutes": 45,
+        "whole": null
       },
       "done": false,
       "kind": "cook",
       "trains": false,
-      "why": "45 min · 6 things to buy"
+      "why": "Shares the onion with another dish"
     },
     {
       "chosen": false,
       "day": "2031-03-12",
       "dish": {
+        "about": false,
         "dishId": "00000000-0000-4000-8000-000000000001",
         "imageUrl": null,
         "kcal": null,
+        "made": null,
         "name": "Chickpea shakshuka with eggs",
         "proteinG": null,
         "recipeId": "chickpea-shakshuka",
         "servings": 4,
         "servingsSaid": false,
         "takes": [],
-        "totalMinutes": 35
+        "totalMinutes": 35,
+        "whole": null
       },
       "done": false,
       "kind": "leftovers",
@@ -449,16 +486,19 @@
       "chosen": false,
       "day": "2031-03-13",
       "dish": {
+        "about": false,
         "dishId": "00000000-0000-4000-8000-000000000002",
         "imageUrl": null,
         "kcal": null,
+        "made": null,
         "name": "Chicken and rice skillet",
         "proteinG": null,
         "recipeId": "chicken-rice-skillet",
         "servings": 4,
         "servingsSaid": false,
         "takes": [],
-        "totalMinutes": 45
+        "totalMinutes": 45,
+        "whole": null
       },
       "done": false,
       "kind": "leftovers",
@@ -469,21 +509,29 @@
       "chosen": false,
       "day": "2031-03-14",
       "dish": {
+        "about": false,
         "dishId": "00000000-0000-4000-8000-000000000003",
         "imageUrl": null,
         "kcal": null,
+        "made": {
+          "freeze": 0,
+          "part": "half",
+          "portions": 2,
+          "scale": 0.5
+        },
         "name": "Pollo guisado with habichuelas and rice",
         "proteinG": null,
         "recipeId": "pollo-guisado",
         "servings": 4,
         "servingsSaid": false,
         "takes": [],
-        "totalMinutes": 45
+        "totalMinutes": 45,
+        "whole": null
       },
       "done": false,
       "kind": "cook",
       "trains": false,
-      "why": "45 min · 9 things to buy"
+      "why": "Shares the onion with another dish"
     },
     {
       "chosen": false,
@@ -498,21 +546,27 @@
       "chosen": false,
       "day": "2031-03-16",
       "dish": {
+        "about": false,
         "dishId": "00000000-0000-4000-8000-000000000003",
         "imageUrl": null,
         "kcal": null,
+        "made": null,
         "name": "Pollo guisado with habichuelas and rice",
         "proteinG": null,
         "recipeId": "pollo-guisado",
         "servings": 4,
         "servingsSaid": false,
         "takes": [],
-        "totalMinutes": 45
+        "totalMinutes": 45,
+        "whole": null
       },
       "done": false,
       "kind": "leftovers",
       "trains": false,
       "why": "Cooked 2 days before"
     }
-  ]
+  ],
+  "eaters": 1,
+  "eatersSaid": false,
+  "foodsKnown": false
 }

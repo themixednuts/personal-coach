@@ -118,7 +118,9 @@ export const Goal = Schema.Struct({
 		birthYear: num,
 		sex: Schema.NullOr(Schema.Literals(['female', 'male'])),
 		/** No calorie or protein numbers anywhere. */
-		foodNumbersOff: Schema.Boolean
+		foodNumbersOff: Schema.Boolean,
+		/** How many people dinner is for. Null until the owner says: then it is for them alone. */
+		eaters: num
 	})
 });
 export type Goal = typeof Goal.Type;
@@ -234,35 +236,60 @@ const Purchase = Schema.Struct({
 });
 export type Purchase = typeof Purchase.Type;
 
+const PlannedDish = Schema.Struct({
+	dishId: Schema.String,
+	recipeId: Schema.String,
+	name: Schema.String,
+	imageUrl: Schema.NullOr(Schema.String),
+	totalMinutes: num,
+	servings: num,
+	/** The owner said how many it feeds; the recipe doesn't. */
+	servingsSaid: Schema.Boolean,
+	/** About what is in all of it as it is made, when nobody says how many it feeds. */
+	whole: Schema.NullOr(Schema.Struct({ kcal: num, proteinG: num })),
+	/** How much of it is made for who eats, for a dish to cook. */
+	made: Schema.NullOr(
+		Schema.Struct({
+			/** Against what the recipe says: 0.5 is half of it. */
+			scale: Schema.Number,
+			/** "half", or null for all of it. */
+			part: Schema.NullOr(Schema.String),
+			/** Null when nobody says how many it feeds. */
+			portions: num,
+			/** Portions for the freezer. */
+			freeze: Schema.Number
+		})
+	),
+	/** What it takes most of by weight, to say how many it feeds from. */
+	takes: Schema.Array(
+		Schema.Struct({
+			name: Schema.String,
+			amount: Schema.Struct({ quantity: Schema.Number, unit: Schema.String })
+		})
+	),
+	/** Protein and calories are worked out where the recipe leaves something open. */
+	about: Schema.Boolean,
+	proteinG: num,
+	kcal: num
+});
+export type PlannedDish = typeof PlannedDish.Type;
+
 /** `GET /v1/dinners`: the next seven days and what they need. Nothing is settled by reading it. */
 export const Dinners = Schema.Struct({
+	/** How many people it is for, and whether the owner said so. */
+	eaters: Schema.Number,
+	eatersSaid: Schema.Boolean,
+	/** The USDA foods protein and calories are worked out from are here. */
+	foodsKnown: Schema.Boolean,
+	/** Pots for many evenings, to choose for a day with time. */
+	big: Schema.Array(Schema.Struct({ dish: PlannedDish, day: Schema.String })),
 	days: Schema.Array(
 		Schema.Struct({
 			day: Schema.String,
 			trains: Schema.Boolean,
 			/** Null when nothing fits. */
 			kind: Schema.NullOr(Schema.Literals(['cook', 'leftovers', 'out'])),
-			dish: Schema.NullOr(
-				Schema.Struct({
-					dishId: Schema.String,
-					recipeId: Schema.String,
-					name: Schema.String,
-					imageUrl: Schema.NullOr(Schema.String),
-					totalMinutes: num,
-					servings: num,
-					/** The owner said how many it feeds; the recipe doesn't. */
-					servingsSaid: Schema.Boolean,
-					/** What it takes most of by weight, to say how many it feeds from. */
-					takes: Schema.Array(
-						Schema.Struct({
-							name: Schema.String,
-							amount: Schema.Struct({ quantity: Schema.Number, unit: Schema.String })
-						})
-					),
-					proteinG: num,
-					kcal: num
-				})
-			),
+			dish: Schema.NullOr(PlannedDish),
 			why: Schema.String,
 			chosen: Schema.Boolean,
 			done: Schema.Boolean
@@ -271,7 +298,10 @@ export const Dinners = Schema.Struct({
 	buy: Schema.Array(
 		Schema.Struct({
 			food: Schema.String,
+			/** What a store calls it. */
 			name: Schema.String,
+			/** The recipe's own word, when that is another one. */
+			said: Schema.NullOr(Schema.String),
 			amount: Schema.NullOr(Amount),
 			dishes: Schema.Array(Schema.String),
 			aisle: Aisle,
@@ -377,6 +407,8 @@ export const Library = Schema.Struct({
 			error: Schema.NullOr(Schema.String),
 			lastSuccessAt: Schema.NullOr(Schema.String),
 			itemCount: Schema.NullOr(Schema.Number),
+			/** How much it downloads, in megabytes, where that is known beforehand. */
+			megabytes: num,
 			version: Schema.Number
 		})
 	)
@@ -530,6 +562,10 @@ export const ShoppingLine = Schema.Struct({
 export const ShoppingList = Schema.Array(
 	Schema.Struct({
 		...ShoppingLine.fields,
+		/** What a store calls it. What the owner typed stays in their words. */
+		shown: Schema.String,
+		/** The recipe's own word, when that is another one. */
+		said: Schema.NullOr(Schema.String),
 		recipeName: Schema.NullOr(Schema.String),
 		/** The planned dishes that need it. */
 		dishes: Schema.Array(Schema.String),

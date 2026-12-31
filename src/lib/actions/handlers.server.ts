@@ -653,7 +653,7 @@ const handlers = {
 			ok: true as const,
 			items: lines.slice(0, 100).map((line) => ({
 				id: line.id,
-				name: clip(line.name, 120),
+				name: clip(line.shown, 120),
 				quantity: line.quantity,
 				unit: line.unit,
 				buy: shopText(line).pick,

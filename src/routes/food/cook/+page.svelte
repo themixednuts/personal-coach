@@ -5,7 +5,7 @@
 	import { Changes } from '#lib/kitchen/changes.svelte.js';
 	import DishCard from '#lib/kitchen/DishCard.svelte';
 	import MoreRecipes from '#lib/kitchen/MoreRecipes.svelte';
-	import { costText, macroFitText, meals, recipeFacts, type Meal, type Suggestion } from '#lib/recipes.js';
+	import { costText, macroFitText, wholeDishText, meals, recipeFacts, type Meal, type Suggestion } from '#lib/recipes.js';
 	import AskCard from '#lib/ui/AskCard.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { chooseInSheet, closeSheet } from '#lib/ui/sheet.svelte.js';
@@ -57,7 +57,7 @@
 		// Cost from prices the owner actually paid (Wave 2A); absent when none is known.
 		const cost = costText(s.breakdown);
 		if (cost) out.push(cost);
-		const fit = macroFitText(s.breakdown.macroFit);
+		const fit = macroFitText(s.breakdown.macroFit) ?? wholeDishText(s.breakdown.wholeDish);
 		if (fit) out.push(fit);
 		const nc = notCounted(s);
 		if (nc) out.push(nc);
