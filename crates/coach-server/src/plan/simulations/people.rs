@@ -258,6 +258,9 @@ fn gaps_name_the_one_thing_that_fills_most() {
     let sore = first("sore shoulder");
     let chest = sore.iter().find(|gap| gap.area == Area::Chest).unwrap();
     assert_eq!(chest.added_by, None);
+    // Calves and rear shoulders alone are no reason to get anything.
+    let small = first("20 lb dumbbells");
+    assert!(small.iter().all(|gap| gap.added_by.is_none()), "{small:?}");
 }
 
 /// `cargo test -p coach-server --lib simulations::people::report -- --ignored --nocapture`.

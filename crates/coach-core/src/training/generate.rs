@@ -442,6 +442,8 @@ fn gaps(
     // The last of the best wins a tie, so the cheapest goes last.
     let most = FOR_A_HOME.into_iter().rev();
     let most = most.map(|item| (gear::gear_name(item), filled_by(item)));
+    // The big movements train the small muscles along, so those alone are no reason for gear.
+    let most = most.filter(|(_, areas)| areas.iter().any(|area| BIG_AREAS.contains(area)));
     let most = most.max_by_key(|(_, areas)| areas.len());
     let gap = |area: &MuscleArea| Gap {
         area: *area,

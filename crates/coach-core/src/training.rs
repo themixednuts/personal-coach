@@ -1186,7 +1186,8 @@ pub struct Gap {
     pub area: MuscleArea,
     /// An exercise that still helps with it.
     pub helped_by: Option<String>,
-    /// The one piece of gear that fills the most gaps, when it fills this one.
+    /// The one piece of gear that fills the most gaps, when it fills this one. Only when a big
+    /// muscle is among them.
     pub added_by: Option<&'static str>,
 }
 
