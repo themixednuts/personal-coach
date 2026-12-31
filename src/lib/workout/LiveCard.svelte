@@ -21,7 +21,7 @@
 	const how = $derived.by(() => {
 		if (!stand || !workout) return '';
 		if (stand.pause) return `Paused at ${momentText(stand.pause.at, live.now)}`;
-		if (stand.rest) return over ? `Rested ${restLabel(stand.rest.seconds)}` : `Rest about ${restLabel(stand.rest.seconds)}`;
+		if (stand.rest) return over ? `Past the suggested ${restLabel(stand.rest.seconds)}` : `Rest about ${restLabel(stand.rest.seconds)}`;
 		return workout.title;
 	});
 	/** One left long ago may be over: the workout itself asks which. */

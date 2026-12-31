@@ -47,7 +47,7 @@
 		<div class="rest">
 			<div>
 				<p class="time"><span class="pc-sr">Rest</span><span class="pc-num" role="timer">{timer(rest.passed)}</span></p>
-				<p class="pc-footnote">{over ? `Rested ${restLabel(rest.seconds)}` : `Rest about ${restLabel(rest.seconds)}`}</p>
+				<p class="pc-footnote">{over ? `Past the suggested ${restLabel(rest.seconds)}` : `Rest about ${restLabel(rest.seconds)}`}</p>
 			</div>
 			<ClockForm {w} change="length">
 				<div class="length">
