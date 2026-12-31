@@ -59,16 +59,16 @@
 
 <style>
 	.move {
-		padding: var(--space-3) var(--space-4) var(--space-2);
+		padding: 0 var(--space-4) var(--space-2);
 	}
 	.name {
+		display: flex;
+		align-items: center;
+		min-height: var(--tap);
 		text-decoration: none;
 	}
 	.name:hover {
 		text-decoration: underline;
-	}
-	ol {
-		margin-top: var(--space-1);
 	}
 	.set {
 		display: flex;
