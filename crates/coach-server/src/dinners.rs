@@ -18,6 +18,7 @@ use axum::{
     http::StatusCode,
     routing::{get, post, put},
 };
+use coach_core::actions::parse::{DinnersAhead, EveningKind, EveningRef, FoodRef};
 use coach_core::dinners::{self, Ahead, Dinner, Evening, Kept};
 use coach_core::groceries::{
     self, Aisle, Amount, Cooking, Cost, Doubt, FoodWeights, Need, Needs, Purchase, Sold,
@@ -543,6 +544,38 @@ fn week_view(tx: &Tx<'_>, s: Schema, minutes: Option<u32>) -> DbResult<WeekView>
     let today = clock::today();
     let listed = shopping::open_foods(tx, s)?;
     Ok(week(tx, s, today, minutes)?.view(&listed, today))
+}
+
+/// The week as "Tell the coach" reads it.
+pub fn ahead(tx: &Tx<'_>, s: Schema) -> DbResult<DinnersAhead> {
+    let week = week_view(tx, s, None)?;
+    Ok(DinnersAhead {
+        evenings: week
+            .days
+            .into_iter()
+            .map(|day| EveningRef {
+                day: day.day,
+                kind: match day.kind {
+                    Some(Kind::Cook) => EveningKind::Cook,
+                    Some(Kind::Leftovers) => EveningKind::Leftovers,
+                    Some(Kind::Out) => EveningKind::Out,
+                    None => EveningKind::Open,
+                },
+                dish: day.dish.map(|dish| (dish.recipe_id, dish.name)),
+                done: day.done,
+            })
+            .collect(),
+        to_buy: week
+            .buy
+            .into_iter()
+            .filter(|need| !need.listed)
+            .map(|need| FoodRef {
+                id: need.food,
+                name: need.name,
+                about: None,
+            })
+            .collect(),
+    })
 }
 
 impl Planner {

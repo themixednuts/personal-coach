@@ -43,7 +43,8 @@ export const actions: Actions = {
 		return runAction(
 			event,
 			// The proposal's own requestId comes with its input, so a repeated Confirm can't log twice.
-			Effect.map(invokeAction(name, input, { context: owner }), (result) => ({
+			// The page said exactly what will change, and this press is the owner's.
+			Effect.map(invokeAction(name, input, { context: owner, confirmed: true }), (result) => ({
 				href: String(result.href ?? '/'),
 				message: String(result.message ?? 'Done.')
 			})),
@@ -52,13 +53,9 @@ export const actions: Actions = {
 				failure: (problem) => ({
 					text,
 					message:
-						problem.status === 422 &&
-						problem.error._tag === 'CoachValidationError' &&
-						problem.error.code === 'confirmation_required'
-							? 'This one needs its own screen to confirm.'
-							: problem.status === 422 || problem.status === 409
-								? problem.message
-								: "Couldn't save. Try again."
+						problem.status === 422 || problem.status === 409
+							? problem.message
+							: "Couldn't save. Try again."
 				})
 			}
 		);

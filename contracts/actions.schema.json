@@ -2451,6 +2451,17 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "buy": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "What to pick up: \"1 can\"."
+                },
                 "id": {
                   "type": "string"
                 },
@@ -2496,6 +2507,7 @@
                 "name",
                 "quantity",
                 "unit",
+                "buy",
                 "recipe",
                 "ticked"
               ],
@@ -2611,7 +2623,7 @@
           "path": "/v1/shopping/{id}/untick"
         }
       ],
-      "description": "Ticks a line as bought, or clears the tick. With a location, what was bought also goes in the kitchen.",
+      "description": "Ticks a line as bought, or clears the tick. Food also goes in the kitchen, where it was kept last unless a location is given.",
       "exposure": "agents",
       "inputSchema": {
         "additionalProperties": false,
@@ -2728,6 +2740,537 @@
       "tier": 2,
       "tierName": "log",
       "title": "Add what a recipe is missing"
+    },
+    {
+      "annotations": {
+        "consequentialHint": false,
+        "readOnlyHint": true,
+        "untrustedContentHint": true
+      },
+      "calls": [
+        {
+          "method": "GET",
+          "path": "/v1/dinners"
+        }
+      ],
+      "description": "Reads the next seven dinners, each with why, what to buy for them and what that costs as far as known. Only a suggestion until the owner chooses; null is unknown.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "maxMinutes": {
+            "description": "Only dishes that take no longer.",
+            "maximum": 600,
+            "minimum": 5,
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "name": "get_dinners",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "buy": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "buy": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "What to pick up: \"1 can\"."
+                },
+                "dishes": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 7,
+                  "type": "array"
+                },
+                "food": {
+                  "description": "For shop_for_dinners.",
+                  "type": "string"
+                },
+                "listed": {
+                  "description": "It is on the shopping list already.",
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "food",
+                "name",
+                "buy",
+                "dishes",
+                "listed"
+              ],
+              "type": "object"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "check": {
+            "description": "In the kitchen, but maybe not enough of it.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "buy": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "What to pick up: \"1 can\"."
+                },
+                "dishes": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 7,
+                  "type": "array"
+                },
+                "food": {
+                  "description": "For shop_for_dinners.",
+                  "type": "string"
+                },
+                "listed": {
+                  "description": "It is on the shopping list already.",
+                  "type": "boolean"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "food",
+                "name",
+                "buy",
+                "dishes",
+                "listed"
+              ],
+              "type": "object"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "cost": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2,
+            "type": "array"
+          },
+          "days": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "chosen": {
+                  "description": "The owner settled on it.",
+                  "type": "boolean"
+                },
+                "day": {
+                  "type": "string"
+                },
+                "dish": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "done": {
+                  "description": "It is cooked already.",
+                  "type": "boolean"
+                },
+                "kind": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "cook",
+                        "leftovers",
+                        "out"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "null: nothing fits that day."
+                },
+                "minutes": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "recipeId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "servings": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "null: nobody said how many it feeds."
+                },
+                "why": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "day",
+                "kind",
+                "recipeId",
+                "dish",
+                "minutes",
+                "servings",
+                "why",
+                "chosen",
+                "done"
+              ],
+              "type": "object"
+            },
+            "maxItems": 7,
+            "type": "array"
+          },
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok",
+          "days",
+          "buy",
+          "check",
+          "cost"
+        ],
+        "type": "object"
+      },
+      "requestId": "none",
+      "route": null,
+      "tier": 1,
+      "tierName": "read",
+      "title": "Dinners for the week"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/dinners/{day}/swap"
+        },
+        {
+          "method": "PUT",
+          "path": "/v1/dinners/{day}"
+        }
+      ],
+      "description": "Puts another dish on one evening: the next suggestion, or the recipe given in to.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "day": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "recipeId": {
+            "description": "The recipe to swap away, from get_dinners.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "to": {
+            "description": "A recipe to have instead, from suggest_recipes.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "day",
+          "recipeId"
+        ],
+        "type": "object"
+      },
+      "name": "swap_dinner",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Something else for dinner"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "PUT",
+          "path": "/v1/dinners/{day}"
+        },
+        {
+          "method": "DELETE",
+          "path": "/v1/dinners/{day}"
+        }
+      ],
+      "description": "Leaves an evening without a dinner to cook, or with skip false suggests one again.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "day": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "skip": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "day",
+          "skip"
+        ],
+        "type": "object"
+      },
+      "name": "skip_dinner",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Not cooking an evening"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/v1/dinners/list"
+        }
+      ],
+      "description": "Puts foods the dinners need on the shopping list and settles on these dinners. What is listed already isn't added twice. The owner confirms first.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "foods": {
+            "description": "Which foods, from buy or check of get_dinners.",
+            "items": {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "maxMinutes": {
+            "description": "The limit get_dinners was read with.",
+            "maximum": 600,
+            "minimum": 5,
+            "type": "integer"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "foods"
+        ],
+        "type": "object"
+      },
+      "name": "shop_for_dinners",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 3,
+      "tierName": "confirm",
+      "title": "Shop for the dinners"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "GET",
+          "path": "/v1/recipes/{recipeId}"
+        },
+        {
+          "method": "PATCH",
+          "path": "/v1/recipes/{recipeId}"
+        }
+      ],
+      "description": "Keeps how many a recipe feeds when it doesn't say, so leftovers and protein can count. Only what the owner said, never an estimate. The owner confirms first.",
+      "exposure": "agents",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "recipeId": {
+            "description": "The recipe.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "servings": {
+            "anyOf": [
+              {
+                "maximum": 1000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null is not known after all."
+          }
+        },
+        "required": [
+          "recipeId",
+          "servings"
+        ],
+        "type": "object"
+      },
+      "name": "set_recipe_servings",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 3,
+      "tierName": "confirm",
+      "title": "How many a recipe feeds"
     },
     {
       "annotations": {
@@ -3377,6 +3920,79 @@
       "tier": 2,
       "tierName": "log",
       "title": "Keep leftovers"
+    },
+    {
+      "annotations": {
+        "consequentialHint": true,
+        "readOnlyHint": false,
+        "untrustedContentHint": false
+      },
+      "calls": [
+        {
+          "method": "PUT",
+          "path": "/v1/dinners/{day}"
+        }
+      ],
+      "description": "Settles what an evening is: a recipe to cook, its leftovers, or no cooking.",
+      "exposure": "owner",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "day": {
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "cook",
+              "leftovers",
+              "out"
+            ],
+            "type": "string"
+          },
+          "recipeId": {
+            "description": "Unless it is out.",
+            "maxLength": 120,
+            "minLength": 1,
+            "type": "string"
+          },
+          "requestId": {
+            "description": "A UUID for this write. Repeating it never duplicates the write. Generated when omitted.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "day",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "name": "choose_dinner",
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "type": "object"
+      },
+      "requestId": "optional",
+      "route": null,
+      "tier": 2,
+      "tierName": "log",
+      "title": "Choose a dinner"
     },
     {
       "annotations": {

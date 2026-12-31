@@ -15,8 +15,8 @@ use axum::{
 };
 use coach_core::{
     actions::parse::{
-        ExerciseRef, FoodMatch, FoodQuery, FoodResolver, ParseContext, ParseOutcome, SessionRef,
-        WeightUnit, parse,
+        DinnersAhead, ExerciseRef, FoodMatch, FoodQuery, FoodRef, FoodResolver, KitchenPlans,
+        ParseContext, ParseOutcome, SessionRef, WeightUnit, parse,
     },
     exercises::{Exercise, Force},
     plan::Units,
@@ -33,7 +33,7 @@ use crate::{
     clock,
     recipes::nutrition::load_foods,
     schedule::{ScheduleSources, expected},
-    storage::{CoachDb, Schema, SelectCanonicalIngredient, StorageError, Tx},
+    storage::{CoachDb, DbResult, Schema, SelectCanonicalIngredient, StorageError, Tx},
 };
 
 pub(crate) type Reply = (StatusCode, String);
@@ -141,6 +141,27 @@ impl FoodResolver for StoredFoods<'_, '_> {
     }
 }
 
+/// The dinners ahead and the shopping list, as their screens show them.
+struct StoredPlans<'a, 't> {
+    tx: &'a Tx<'t>,
+    s: Schema,
+}
+
+impl KitchenPlans for StoredPlans<'_, '_> {
+    fn dinners(&self) -> Option<DinnersAhead> {
+        read_plans("dinners", crate::dinners::ahead(self.tx, self.s))
+    }
+
+    fn list(&self) -> Option<Vec<FoodRef>> {
+        read_plans("shopping list", crate::shopping::open_refs(self.tx, self.s))
+    }
+}
+
+fn read_plans<T>(what: &str, read: DbResult<T>) -> Option<T> {
+    read.inspect_err(|error| eprintln!("Coach parse: the {what} can't be read: {error}"))
+        .ok()
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct ParseRequest {
@@ -207,6 +228,7 @@ pub(crate) async fn parse_request(
                 units,
                 blocks: &blocks,
                 foods: &foods,
+                kitchen: &StoredPlans { tx, s },
                 now: clock::now().to_zoned_datetime(clock::zone()).datetime(),
                 evening: Awake::load(tx, s, today, today)?.evening(),
                 choice: input.choice.as_deref(),
@@ -380,6 +402,18 @@ mod tests {
             rice["proposals"][0]["input"]["calories"], 675.0,
             "185 g at 365 kcal/100 g (USDA)"
         );
+        let (_, dinner) = call(&coach, json!({"text": "what's for dinner tonight"})).await;
+        assert_eq!(dinner["screen"]["href"], "/food/dinners");
+        assert!(
+            dinner["reason"]
+                .as_str()
+                .unwrap()
+                .ends_with("nothing fits yet."),
+            "{dinner:#}"
+        );
+        let (_, line) = call(&coach, json!({"text": "tick off milk"})).await;
+        assert_eq!(line["reason"], "Milk isn't on your shopping list.");
+
         let (_, unknown) = call(&coach, json!({"text": "ate a banana"})).await;
         assert_eq!(
             (

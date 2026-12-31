@@ -27,6 +27,7 @@ use axum::{
 use std::collections::HashSet;
 
 use coach_core::{
+    actions::parse::FoodRef,
     groceries::{self, Aisle, Cooking, FoodWeights, Need, Purchase, Sold},
     ingredient_line::{self, Amount, IngredientUsage},
     kitchen::{COUNT_UNIT, EventKind, Snapshot},
@@ -561,6 +562,24 @@ fn planned_for(row: &SelectShoppingItem, recipe: &str) -> bool {
 pub fn open_foods(tx: &Tx<'_>, s: Schema) -> DbResult<HashSet<String>> {
     let open = open_lines(tx, s)?;
     Ok(open.into_iter().map(|row| row.key).collect())
+}
+
+/// The open lines as "Tell the coach" reads them, oldest first.
+pub fn open_refs(tx: &Tx<'_>, s: Schema) -> DbResult<Vec<FoodRef>> {
+    Ok(open_lines(tx, s)?
+        .into_iter()
+        .map(|row| FoodRef {
+            about: amount_of(&row).map(|(quantity, unit)| {
+                if unit == COUNT_UNIT {
+                    quantity.to_string()
+                } else {
+                    format!("{quantity} {unit}")
+                }
+            }),
+            id: row.id,
+            name: row.name,
+        })
+        .collect())
 }
 
 fn amount_of(row: &SelectShoppingItem) -> Option<(Quantity, String)> {

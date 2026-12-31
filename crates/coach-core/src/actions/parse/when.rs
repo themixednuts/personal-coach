@@ -136,7 +136,11 @@ pub(super) fn before(
     found
 }
 
-fn which_day(transcript: &str, rule: Option<&'static str>, could_be: &[Date]) -> ParseOutcome {
+pub(super) fn which_day(
+    transcript: &str,
+    rule: Option<&'static str>,
+    could_be: &[Date],
+) -> ParseOutcome {
     let choice = |day: &Date| Choice {
         kind: ChoiceKind::Day,
         id: day.to_string(),

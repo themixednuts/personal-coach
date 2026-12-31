@@ -21,6 +21,7 @@ import { Schema } from 'effect';
 /** Literal sets the API accepts. `webmcp.test.ts` checks them against the server contracts. */
 export const pantryLocations = ['fridge', 'freezer', 'pantry'] as const;
 export const takings = ['used', 'threwOut'] as const;
+export const dinnerKinds = ['cook', 'leftovers', 'out'] as const;
 export const setKinds = ['work', 'warmup'] as const;
 export const sides = ['left', 'right'] as const;
 export const loadModes = ['added', 'assisted'] as const;
@@ -87,6 +88,12 @@ const Amount = (description: string) =>
 		Schema.isGreaterThanOrEqualTo(0),
 		Schema.isLessThanOrEqualTo(100_000)
 	).annotate({ description });
+
+/** The longest a dish may take, as the Dinners screen asks it. */
+const MaxMinutes = (description: string) =>
+	Schema.optionalKey(
+		Schema.Int.check(Schema.isBetween({ minimum: 5, maximum: 600 })).annotate({ description })
+	);
 
 /** What the owner reads when their RPE isn't on the scale; the same words as coach-core's. */
 const rpeMessage = 'Enter an RPE from 1 to 10 in half steps, or leave it blank.';
@@ -257,10 +264,47 @@ export const ShoppingOutput = Schema.Struct({
 			name: Schema.String,
 			quantity: Schema.NullOr(Schema.Number),
 			unit: Schema.NullOr(Schema.String),
+			/** What to pick up: "1 can". */
+			buy: Schema.NullOr(Schema.String),
 			recipe: Schema.NullOr(Schema.String),
 			ticked: Schema.Boolean
 		})
 	).check(Schema.isMaxLength(100))
+});
+
+const DinnerFoods = Schema.Array(
+	Schema.Struct({
+		/** For shop_for_dinners. */
+		food: Schema.String,
+		name: Schema.String,
+		buy: Schema.NullOr(Schema.String),
+		dishes: Schema.Array(Schema.String).check(Schema.isMaxLength(7)),
+		/** It is on the shopping list already. */
+		listed: Schema.Boolean
+	})
+).check(Schema.isMaxLength(100));
+
+export const DinnersOutput = Schema.Struct({
+	ok: Schema.Literal(true),
+	days: Schema.Array(
+		Schema.Struct({
+			day: Schema.String,
+			/** Null: nothing fits that day. */
+			kind: Schema.NullOr(Schema.Literals(dinnerKinds)),
+			recipeId: Schema.NullOr(Schema.String),
+			dish: Schema.NullOr(Schema.String),
+			minutes: Schema.NullOr(Schema.Number),
+			/** Null: nobody said how many it feeds. */
+			servings: Schema.NullOr(Schema.Number),
+			why: Schema.String,
+			chosen: Schema.Boolean,
+			done: Schema.Boolean
+		})
+	).check(Schema.isMaxLength(7)),
+	buy: DinnerFoods,
+	/** In the kitchen, but maybe not enough of it. */
+	check: DinnerFoods,
+	cost: Schema.Array(Schema.String).check(Schema.isMaxLength(2))
 });
 
 /**
@@ -730,7 +774,7 @@ export const actions = {
 		name: 'tick_shopping_item',
 		title: 'Tick off a shopping line',
 		description:
-			'Ticks a line as bought, or clears the tick. With a location, what was bought also goes in the kitchen.',
+			'Ticks a line as bought, or clears the tick. Food also goes in the kitchen, where it was kept last unless a location is given.',
 		tier: 'log',
 		input: Schema.Struct({
 			id: Id('A line id from get_shopping_list.'),
@@ -748,6 +792,69 @@ export const actions = {
 		route: /^\/food\/recipes\/[^/]+(\/cook)?$/,
 		input: Schema.Struct({
 			recipeId: Schema.optionalKey(Id('Defaults to the recipe on screen.')),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	get_dinners: action({
+		name: 'get_dinners',
+		title: 'Dinners for the week',
+		description:
+			'Reads the next seven dinners, each with why, what to buy for them and what that costs as far as known. Only a suggestion until the owner chooses; null is unknown.',
+		tier: 'read',
+		untrusted: true,
+		input: Schema.Struct({ maxMinutes: MaxMinutes('Only dishes that take no longer.') }),
+		output: DinnersOutput
+	}),
+	swap_dinner: action({
+		name: 'swap_dinner',
+		title: 'Something else for dinner',
+		description:
+			'Puts another dish on one evening: the next suggestion, or the recipe given in to.',
+		tier: 'log',
+		input: Schema.Struct({
+			day: Day,
+			recipeId: Id('The recipe to swap away, from get_dinners.'),
+			to: Schema.optionalKey(Id('A recipe to have instead, from suggest_recipes.')),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	skip_dinner: action({
+		name: 'skip_dinner',
+		title: 'Not cooking an evening',
+		description:
+			'Leaves an evening without a dinner to cook, or with skip false suggests one again.',
+		tier: 'log',
+		input: Schema.Struct({
+			day: Day,
+			skip: Schema.Boolean,
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	shop_for_dinners: action({
+		name: 'shop_for_dinners',
+		title: 'Shop for the dinners',
+		description:
+			"Puts foods the dinners need on the shopping list and settles on these dinners. What is listed already isn't added twice. The owner confirms first.",
+		tier: 'confirm',
+		input: Schema.Struct({
+			foods: Schema.Array(Id('A food from buy or check of get_dinners.'))
+				.check(Schema.isMaxLength(200))
+				.annotate({ description: 'Which foods, from buy or check of get_dinners.' }),
+			maxMinutes: MaxMinutes('The limit get_dinners was read with.'),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	set_recipe_servings: action({
+		name: 'set_recipe_servings',
+		title: 'How many a recipe feeds',
+		description:
+			"Keeps how many a recipe feeds when it doesn't say, so leftovers and protein can count. Only what the owner said, never an estimate. The owner confirms first.",
+		tier: 'confirm',
+		input: Schema.Struct({
+			recipeId: Id('The recipe.'),
+			servings: Schema.NullOr(
+				Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 }))
+			).annotate({ description: 'null is not known after all.' }),
 			requestId: Schema.optionalKey(RequestId)
 		})
 	}),
@@ -853,6 +960,19 @@ export const actions = {
 		exposure: 'owner',
 		input: Schema.Struct({
 			event: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+			requestId: Schema.optionalKey(RequestId)
+		})
+	}),
+	choose_dinner: action({
+		name: 'choose_dinner',
+		title: 'Choose a dinner',
+		description: 'Settles what an evening is: a recipe to cook, its leftovers, or no cooking.',
+		tier: 'log',
+		exposure: 'owner',
+		input: Schema.Struct({
+			day: Day,
+			kind: Schema.Literals(dinnerKinds),
+			recipeId: Schema.optionalKey(Id('Unless it is out.')),
 			requestId: Schema.optionalKey(RequestId)
 		})
 	}),

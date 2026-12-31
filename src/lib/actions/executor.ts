@@ -92,6 +92,47 @@ async function confirmation(
 			]
 		};
 	}
+	if (name === 'shop_for_dinners') {
+		const { foods, maxMinutes } = input as { foods: readonly string[]; maxMinutes?: number };
+		const week = await deps.call(
+			'get_dinners',
+			{ input: maxMinutes === undefined ? {} : { maxMinutes }, context },
+			signal
+		);
+		if (!week.ok) return week;
+		type Food = { food: string; name: string; buy: string | null; listed: boolean };
+		const all = [...(week.buy as Food[]), ...(week.check as Food[])];
+		const added = all.filter((one) => foods.includes(one.food) && !one.listed);
+		if (!added.length)
+			return {
+				ok: false,
+				code: 'nothing_to_add',
+				message: 'None of these are needed, or they are on the list already.',
+				retryable: false
+			};
+		const days = week.days as { kind: string | null; dish: string | null }[];
+		const cooks = days.flatMap(({ kind, dish }) => (kind === 'cook' && dish ? [dish] : []));
+		return {
+			...base,
+			title: `Put ${added.length} ${added.length === 1 ? 'thing' : 'things'} on your shopping list`,
+			lines: [
+				...added.map((one) => `• ${one.name}${one.buy ? `, ${one.buy}` : ''}`),
+				`The dinners stay as planned: ${cooks.join(', ')}.`
+			]
+		};
+	}
+	if (name === 'set_recipe_servings') {
+		const { recipeId, servings } = input as { recipeId: string; servings: number | null };
+		const recipe = await deps.call('preview_recipe_cook', { input: { recipeId }, context }, signal);
+		if (!recipe.ok) return recipe;
+		return {
+			...base,
+			title: servings
+				? `${String(recipe.name)} feeds ${servings}`
+				: `Forget how many ${String(recipe.name)} feeds`,
+			lines: ['Leftovers and what a serving has are worked out from it.']
+		};
+	}
 	return { ...base, title: actions[name].title, lines: [actions[name].description] };
 }
 

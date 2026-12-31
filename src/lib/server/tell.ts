@@ -41,7 +41,7 @@ export const ParseOutcome = Schema.Struct({
 	),
 	choices: Schema.Array(
 		Schema.Struct({
-			kind: Schema.Literals(['exercise', 'block', 'day']),
+			kind: Schema.Literals(['exercise', 'block', 'day', 'line']),
 			id: Schema.String,
 			label: Schema.String,
 			inSession: Schema.Boolean

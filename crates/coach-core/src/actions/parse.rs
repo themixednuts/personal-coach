@@ -7,10 +7,10 @@
 //! conversion of a number in the text (kg → lb, dollars → cents), the one labelled default
 //! (a food quantity of 1), or stored data (USDA nutrition, a scheduled step). Nothing else.
 //!
-//! Rules, first full match wins: W1 body weight · M1 cash expense · P1 pantry · P2 shopping
-//! list · D1 a
-//! scheduled item done · K1 pause, rest and ready in a workout · S5 a number for the open exercise · S3 sets × reps · S2 set with
-//! load · S4 hold · S1 set · F1 food. Text that no rule reads as a whole is split into parts
+//! Rules, first full match wins: K1 pause, rest and ready in a workout · T1 bought from the
+//! shopping list · N1 to N4 dinners · W1 body weight · M1 cash expense · P1 pantry · P2 shopping
+//! list · D1 a scheduled item done · S5 a number for the open exercise · S3 sets × reps · S2 set
+//! with load · S4 hold · S1 set · F1 food. Text that no rule reads as a whole is split into parts
 //! (",", ";", "and", "then"); it is proposed only if every part matches fully.
 //!
 //! Ambiguity policy: never guess a number (missing reps, load, amount or weight → Incomplete
@@ -18,6 +18,7 @@
 //! picked (inside a workout, the one exercise that is in it is picked, and that is said);
 //! nothing is scored; voice and typing take the same path.
 
+mod kitchen;
 mod setup;
 mod when;
 mod workout;
@@ -27,6 +28,8 @@ use std::collections::BTreeSet;
 use jiff::civil::{Date, DateTime};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
+
+pub use kitchen::{DinnersAhead, EveningKind, EveningRef, FoodRef, KitchenPlans};
 
 use super::registry::{Tier, spec};
 use crate::{
@@ -142,6 +145,7 @@ pub struct ParseContext<'a> {
     pub units: WeightUnit,
     pub blocks: &'a [BlockRef],
     pub foods: &'a dyn FoodResolver,
+    pub kitchen: &'a dyn KitchenPlans,
     /// The owner's clock.
     pub now: DateTime,
     /// The day before, when it is after midnight and the owner hasn't slept since.
@@ -214,6 +218,8 @@ pub enum ChoiceKind {
     Exercise,
     Block,
     Day,
+    /// Of the shopping list.
+    Line,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -250,6 +256,11 @@ fn rule_label(rule: &str) -> &'static str {
         "P2" => "Item + shopping list",
         "D1" => "Did + a scheduled item",
         "K1" => "Pause, rest or ready",
+        "N1" => "What's for dinner",
+        "N2" => "Something else for dinner",
+        "N3" => "Not cooking + day",
+        "N4" => "Dinners + shopping list",
+        "T1" => "Got + something on the list",
         "S1" => "Move + number",
         "S2" => "Move + number + load",
         "S3" => "Move + sets × reps",
@@ -1787,10 +1798,13 @@ fn single(t: &[String], transcript: &str, ctx: &ParseContext<'_>) -> Option<Pars
         }
         said => {
             let rest = said.map(|(rest, _)| rest);
-            let blocks: Vec<&BlockRef> = ctx.blocks.iter().collect();
             let rest = rest.as_deref().unwrap_or(t);
-            // A command is about now, so it is only looked for here.
-            let found = workout::rule(rest, transcript, ctx).or_else(|| rules(rest, &blocks))?;
+            let blocks: Vec<&BlockRef> = ctx.blocks.iter().collect();
+            // A workout's command and the kitchen's plans are about now, so they are only looked
+            // for here.
+            let found = workout::rule(rest, transcript, ctx)
+                .or_else(|| kitchen::rule(rest, transcript, ctx))
+                .or_else(|| rules(rest, &blocks))?;
             Some(when::as_of_now(found, ctx))
         }
     }

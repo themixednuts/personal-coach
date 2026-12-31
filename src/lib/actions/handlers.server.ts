@@ -46,6 +46,7 @@ import {
 import {
 	addMissing,
 	addShopping,
+	placeOfLine,
 	readShopping,
 	removeShopping,
 	restoreShopping,
@@ -75,7 +76,15 @@ import {
 } from '#lib/server/plan.js';
 import { restLabel } from '#lib/fitness/labels.js';
 import { amountText } from '#lib/kitchen/amounts.js';
-import { suggest } from '#lib/server/recipes.js';
+import { costLines, shopText } from '#lib/kitchen/groceries.js';
+import {
+	chooseDinner,
+	listForDinners,
+	readDinners,
+	swapDinner,
+	unchooseDinner
+} from '#lib/server/dinners.js';
+import { readRecipe, setServings, suggest } from '#lib/server/recipes.js';
 import {
 	describeSetup,
 	setAvoidedFoods,
@@ -124,6 +133,15 @@ const id = () => crypto.randomUUID();
 
 const pantryHref = '/food/pantry';
 const shoppingHref = '/food/shopping';
+const dinnersHref = '/food/dinners';
+
+/** Whether a recipe is cooked that evening or eaten as leftovers, to put it back as it was. */
+const kindOf = (day: string, recipeId: string) =>
+	Effect.map(readDinners(null), ({ days }) =>
+		days.some((d) => d.day === day && d.kind === 'leftovers' && d.dish?.recipeId === recipeId)
+			? 'leftovers'
+			: 'cook'
+	);
 
 /** Undo for the change an item's answer came from. */
 const undoLast = (item: PantryItem): { undo?: Undo } =>
@@ -583,6 +601,7 @@ const handlers = {
 				name: clip(line.name, 120),
 				quantity: line.quantity,
 				unit: line.unit,
+				buy: shopText(line).pick,
 				recipe: line.recipeName ? clip(line.recipeName, 120) : null,
 				ticked: line.tickedAt !== null
 			}))
@@ -613,9 +632,14 @@ const handlers = {
 			})
 		),
 
+	/** Without a location it goes where the shopping list would put it, whoever ticks it. */
 	tick_shopping_item: (input: { id: string; ticked: boolean; location?: PantryLocation }) =>
 		Effect.map(
-			input.ticked ? tickShopping(input.id, input.location) : untickShopping(input.id),
+			!input.ticked
+				? untickShopping(input.id)
+				: input.location
+					? tickShopping(input.id, input.location)
+					: Effect.flatMap(placeOfLine(input.id), (place) => tickShopping(input.id, place)),
 			(line) => ({
 				ok: true as const,
 				id: line.id,
@@ -652,6 +676,120 @@ const handlers = {
 			href: shoppingHref
 		}));
 	},
+
+	get_dinners: (input: { maxMinutes?: number }) =>
+		Effect.map(readDinners(input.maxMinutes ?? null), (week) => {
+			const some = (food: { food: string; name: string; dishes: readonly string[] }) => ({
+				food: food.food,
+				name: clip(food.name, 120),
+				dishes: food.dishes.slice(0, 7).map((dish) => clip(dish, 80))
+			});
+			return {
+				ok: true as const,
+				days: week.days.slice(0, 7).map(({ day, kind, dish, why, chosen, done }) => ({
+					day,
+					kind,
+					recipeId: dish?.recipeId ?? null,
+					dish: dish && clip(dish.name, 120),
+					minutes: dish?.totalMinutes ?? null,
+					servings: dish?.servings ?? null,
+					why: clip(why),
+					chosen,
+					done
+				})),
+				buy: week.buy.slice(0, 100).map((line) => ({
+					...some(line),
+					buy: shopText({
+						name: line.name,
+						quantity: line.amount?.quantity ?? null,
+						unit: line.amount?.unit ?? null,
+						purchase: line.purchase
+					}).pick,
+					listed: line.listed
+				})),
+				check: week.check
+					.slice(0, 100)
+					.map((line) => ({ ...some(line), buy: null, listed: line.listed })),
+				cost: costLines(week)
+			};
+		}),
+
+	swap_dinner: (input: { day: string; recipeId: string; to?: string }) =>
+		Effect.gen(function* () {
+			const kind = yield* kindOf(input.day, input.recipeId);
+			yield* input.to
+				? chooseDinner(input.day, { kind: 'cook', recipeId: input.to })
+				: swapDinner(input.day, input.recipeId);
+			return {
+				ok: true as const,
+				message: 'Swapped.',
+				href: dinnersHref,
+				undo: {
+					tool: 'choose_dinner' as const,
+					input: { day: input.day, kind, recipeId: input.recipeId },
+					label: 'Undo'
+				}
+			};
+		}),
+
+	skip_dinner: (input: { day: string; skip: boolean }) =>
+		Effect.as(input.skip ? chooseDinner(input.day, { kind: 'out' }) : unchooseDinner(input.day), {
+			ok: true as const,
+			message: input.skip ? 'Nothing to cook that day.' : 'Here is a suggestion again.',
+			href: dinnersHref,
+			undo: {
+				tool: 'skip_dinner' as const,
+				input: { day: input.day, skip: !input.skip },
+				label: 'Undo'
+			}
+		}),
+
+	choose_dinner: (input: {
+		day: string;
+		kind: 'cook' | 'leftovers' | 'out';
+		recipeId?: string;
+	}) => {
+		const { day, kind, recipeId } = input;
+		if (kind !== 'out' && !recipeId) return noRecipe();
+		return Effect.as(chooseDinner(day, kind === 'out' ? { kind } : { kind, recipeId: recipeId! }), {
+			ok: true as const,
+			message: 'Back as it was.',
+			href: dinnersHref
+		});
+	},
+
+	shop_for_dinners: (input: { foods: readonly string[]; maxMinutes?: number }) =>
+		Effect.map(listForDinners(input.foods, input.maxMinutes ?? null), ({ added }) => ({
+			ok: true as const,
+			added,
+			message: added
+				? `${added} ${added === 1 ? 'thing is' : 'things are'} on your shopping list.`
+				: 'All of it was on your list already.',
+			href: shoppingHref
+		})),
+
+	/** What the owner said, or that nobody knows after all. */
+	set_recipe_servings: (input: { recipeId: string; servings: number | null }) =>
+		Effect.gen(function* () {
+			const recipe = yield* readRecipe(input.recipeId);
+			yield* setServings(recipe.id, recipe.version, input.servings);
+			return {
+				ok: true as const,
+				id: recipe.id,
+				message: input.servings
+					? `${clip(recipe.name, 60)} feeds ${input.servings}.`
+					: `How many ${clip(recipe.name, 60)} feeds isn't known again.`,
+				href: `/food/recipes/${encodeURIComponent(recipe.id)}`,
+				undo: {
+					tool: 'set_recipe_servings' as const,
+					input: {
+						recipeId: recipe.id,
+						servings: recipe.servingsSaid ? recipe.servings : null
+					},
+					label: 'Undo'
+				}
+			};
+		}),
 
 	add_career_log: (
 		input: { leadId?: string; text: string; requestId?: string },

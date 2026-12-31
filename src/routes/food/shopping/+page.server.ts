@@ -7,19 +7,9 @@ import { requestIdOf } from '#lib/server/effect/form.js';
 import type { CoachApi } from '#lib/server/effect/http.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
 import { placeOf } from '#lib/server/kitchen-forms.js';
-import { listPantry, pastItems, type PantryLocation } from '#lib/server/pantry.js';
-import { readShopping, type ShoppingLine } from '#lib/server/shopping.js';
+import { listPantry, pastItems } from '#lib/server/pantry.js';
+import { goesTo, readShopping } from '#lib/server/shopping.js';
 import type { Actions, PageServerLoad, RequestEvent } from './$types.js';
-
-/** Where a food is kept that wasn't here before. */
-const keptIn: Partial<Record<ShoppingLine['aisle'], PantryLocation>> = {
-	produce: 'fridge',
-	meat: 'fridge',
-	dairy: 'fridge',
-	frozen: 'freezer'
-};
-const goesTo = (line: ShoppingLine, last: PantryLocation | undefined) =>
-	last ?? (line.reason === 'manual' ? null : (keptIn[line.aisle] ?? 'pantry'));
 
 /**
  * The shopping list, by aisle. What a recipe needs, what ran out and what was in the kitchen before

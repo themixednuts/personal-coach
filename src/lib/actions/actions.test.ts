@@ -34,8 +34,10 @@ import {
 import { createExecutor, type ActionReply, type ExecutorDeps } from './executor.js';
 import { invokeAction } from './handlers.server.js';
 import exerciseFixture from '../../../crates/coach-server/tests/fixtures/contracts/fitness-exercise.json';
+import dinnersFixture from '../../../crates/coach-server/tests/fixtures/contracts/dinners.json';
 import planFixture from '../../../crates/coach-server/tests/fixtures/contracts/fitness-plan.json';
 import goalFixture from '../../../crates/coach-server/tests/fixtures/contracts/goals.json';
+import recipeFixture from '../../../crates/coach-server/tests/fixtures/contracts/recipe.json';
 import setupFixture from '../../../crates/coach-server/tests/fixtures/contracts/setup.json';
 
 const uuid = '6f2b7d4e-1c2a-4b8e-9f00-aa11bb22cc33';
@@ -189,6 +191,41 @@ const samples: Record<
 		method: 'POST',
 		path: /^\/v1\/shopping\/s1\/tick$/,
 		body: ['location']
+	},
+	get_dinners: {
+		input: { maxMinutes: 30 },
+		method: 'GET',
+		path: /^\/v1\/dinners\?minutes=30$/
+	},
+	swap_dinner: {
+		input: { day: '2026-12-31', recipeId: 'stew' },
+		method: 'POST',
+		path: /^\/v1\/dinners\/2026-12-31\/swap$/,
+		body: ['recipeId']
+	},
+	skip_dinner: {
+		input: { day: '2026-12-31', skip: true },
+		method: 'PUT',
+		path: /^\/v1\/dinners\/2026-12-31$/,
+		body: ['kind']
+	},
+	choose_dinner: {
+		input: { day: '2026-12-31', kind: 'leftovers', recipeId: 'stew' },
+		method: 'PUT',
+		path: /^\/v1\/dinners\/2026-12-31$/,
+		body: ['kind', 'recipeId']
+	},
+	shop_for_dinners: {
+		input: { foods: ['onion'], maxMinutes: 45 },
+		method: 'POST',
+		path: /^\/v1\/dinners\/list$/,
+		body: ['foods', 'minutes']
+	},
+	set_recipe_servings: {
+		input: { recipeId: 'stew', servings: 4 },
+		method: 'PATCH',
+		path: /^\/v1\/recipes\/stew$/,
+		body: ['version', 'servings']
 	},
 	add_recipe_to_shopping: {
 		input: { recipeId: 'pollo-guisado' },
@@ -508,6 +545,22 @@ const answer = (seen: Seen) => {
 	if (path === '/v1/goals' && seen.method === 'GET') return json(goalFixture);
 	if (path === '/v1/setup' || path === '/v1/setup/marks') return json(setupFixture);
 	if (path.startsWith('/v1/fitness/exercises/')) return json(exerciseFixture);
+	if (path === '/v1/dinners') return json(dinnersFixture);
+	if (path === '/v1/dinners/list') return json({ added: 2, already: 0 });
+	if (path === '/v1/pantry/past')
+		return json([
+			{
+				foodKey: 'milk',
+				name: 'Milk',
+				quantity: 1,
+				unit: 'carton',
+				location: 'freezer',
+				productId: null,
+				addedAt: '2026-11-01T12:00:00.000Z',
+				inKitchen: false
+			}
+		]);
+	if (path === '/v1/recipes/stew') return json({ ...recipeFixture, id: 'stew', version: 3 });
 	if (path === '/v1/recipes/suggest')
 		return json({
 			day: '2026-12-10',
@@ -663,6 +716,7 @@ describe('action JSON Schemas', () => {
 			'complete_recipe_cook',
 			'eat_leftovers',
 			'end_rest',
+			'get_dinners',
 			'get_setup',
 			'get_shopping_list',
 			'get_today_agenda',
@@ -679,10 +733,14 @@ describe('action JSON Schemas', () => {
 			'set_exercise_target',
 			'set_gear',
 			'set_pantry_amount',
+			'set_recipe_servings',
 			'set_rest_length',
 			'set_training_profile',
+			'shop_for_dinners',
+			'skip_dinner',
 			'start_rest',
 			'suggest_recipes',
+			'swap_dinner',
 			'tick_shopping_item',
 			'use_pantry_item'
 		]);
@@ -827,6 +885,52 @@ describe('the server applies the tier', () => {
 			})
 	);
 
+	it.effect('food ticked by anyone goes where it was kept last, as on the shopping list', () =>
+		Effect.gen(function* () {
+			const api = fakeCoachApi(answer);
+			const tick = (input: object) =>
+				Effect.provide(invokeAction('tick_shopping_item', { id: 's1', ...input }), api.layer);
+			yield* tick({ ticked: true });
+			assert.deepStrictEqual(api.seen.at(-1)!.body, { location: 'freezer' });
+			yield* tick({ ticked: true, location: 'fridge' });
+			assert.deepStrictEqual(api.seen.at(-1)!.body, { location: 'fridge' });
+		})
+	);
+
+	it.effect('a swapped dinner can come back as what it was, leftovers too', () =>
+		Effect.gen(function* () {
+			const api = fakeCoachApi(answer);
+			const { day, dish } = dinnersFixture.days.find((one) => one.kind === 'leftovers')!;
+			const input = { day, recipeId: dish!.recipeId };
+			const swapped = yield* Effect.provide(invokeAction('swap_dinner', input), api.layer);
+			assert.deepStrictEqual(swapped.undo, {
+				tool: 'choose_dinner',
+				input: { ...input, kind: 'leftovers' },
+				label: 'Undo'
+			});
+			yield* Effect.provide(invokeAction('swap_dinner', { ...input, to: 'stew' }), api.layer);
+			assert.deepStrictEqual(api.seen.at(-1)!.body, { kind: 'cook', recipeId: 'stew' });
+		})
+	);
+
+	it.effect('how many a recipe feeds is never saved without the owner', () =>
+		Effect.gen(function* () {
+			const api = fakeCoachApi(answer);
+			const input = { recipeId: 'stew', servings: 4 };
+			const refused = yield* Effect.flip(
+				Effect.provide(invokeAction('set_recipe_servings', input), api.layer)
+			);
+			assert.include(refused.message, 'the owner confirms this');
+			assert.lengthOf(api.seen, 0);
+			const said = yield* Effect.provide(
+				invokeAction('set_recipe_servings', input, { confirmed: true }),
+				api.layer
+			);
+			assert.deepStrictEqual(api.seen.at(-1)!.body, { version: 3, servings: 4 });
+			assert.deepStrictEqual(said.undo?.input, { recipeId: 'stew', servings: null });
+		})
+	);
+
 	it.effect('an unknown action is refused', () =>
 		Effect.gen(function* () {
 			const error = yield* Effect.flip(invokeAction('drop_tables', {}));
@@ -844,6 +948,16 @@ describe('ActionExecutor safety', () => {
 		const deps: ExecutorDeps = {
 			call: async (name, body) => {
 				calls.push({ name, body: body as (typeof calls)[number]['body'] });
+				if (name === 'get_dinners')
+					return {
+						ok: true,
+						days: [{ kind: 'cook', dish: 'Stew' }],
+						buy: [
+							{ food: 'onion', name: 'onion', buy: '2', listed: false },
+							{ food: 'salt', name: 'salt', buy: null, listed: true }
+						],
+						check: [{ food: 'rice', name: 'rice', buy: null, listed: false }]
+					};
 				return name === 'preview_recipe_cook'
 					? {
 							ok: true,
@@ -905,6 +1019,22 @@ describe('ActionExecutor safety', () => {
 			calls.map((c) => c.name),
 			['preview_recipe_cook']
 		);
+	});
+
+	it('shopping for the dinners shows each thing it adds, and asks nothing when there is none', async () => {
+		const { executor, calls, asked } = fake(true);
+		const run = (foods: string[]) =>
+			executor.run('shop_for_dinners', { foods, maxMinutes: 30 }, { origin: 'webmcp' });
+		await run(['onion', 'salt', 'rice']);
+		assert.deepStrictEqual(calls[0].body.input, { maxMinutes: 30 });
+		assert.deepStrictEqual(asked[0].lines, [
+			'• onion, 2',
+			'• rice',
+			'The dinners stay as planned: Stew.'
+		]);
+		assert.isTrue(calls[1].body.confirmed);
+		assert.strictEqual((await run(['salt'])).code, 'nothing_to_add');
+		assert.lengthOf(asked, 1);
 	});
 
 	it('says how much was made only when it is not the recipe as written', async () => {

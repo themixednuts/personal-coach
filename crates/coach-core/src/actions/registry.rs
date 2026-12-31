@@ -25,6 +25,7 @@ use super::schema::{
 
 pub const PANTRY_LOCATIONS: &[&str] = &["fridge", "freezer", "pantry"];
 pub const TAKING: &[&str] = &["used", "threwOut"];
+pub const DINNER_KINDS: &[&str] = &["cook", "leftovers", "out"];
 pub const SET_KINDS: &[&str] = &["work", "warmup"];
 pub const SIDES: &[&str] = &["left", "right"];
 pub const LOAD_MODES: &[&str] = &["added", "assisted"];
@@ -340,6 +341,7 @@ fn shopping_output() -> Ty {
                     req("name", string()),
                     req("quantity", nullable(any_number())),
                     req("unit", nullable(string())),
+                    req("buy", nullable(string())).describe("What to pick up: \"1 can\"."),
                     req("recipe", nullable(string())),
                     req("ticked", Ty::Boolean),
                 ]),
@@ -347,6 +349,52 @@ fn shopping_output() -> Ty {
             ),
         ),
     ])
+}
+
+fn dinners_output() -> Ty {
+    object(vec![
+        req("ok", Ty::True),
+        req(
+            "days",
+            array(
+                object(vec![
+                    req("day", string()),
+                    req("kind", nullable(Ty::Enum(DINNER_KINDS)))
+                        .describe("null: nothing fits that day."),
+                    req("recipeId", nullable(string())),
+                    req("dish", nullable(string())),
+                    req("minutes", nullable(any_number())),
+                    req("servings", nullable(any_number()))
+                        .describe("null: nobody said how many it feeds."),
+                    req("why", string()),
+                    req("chosen", Ty::Boolean).describe("The owner settled on it."),
+                    req("done", Ty::Boolean).describe("It is cooked already."),
+                ]),
+                Some(7),
+            ),
+        ),
+        req("buy", dinner_foods()),
+        req("check", dinner_foods()).describe("In the kitchen, but maybe not enough of it."),
+        req("cost", array(string(), Some(2))),
+    ])
+}
+
+fn dinner_foods() -> Ty {
+    array(
+        object(vec![
+            req("food", string()).describe("For shop_for_dinners."),
+            req("name", string()),
+            req("buy", nullable(string())).describe("What to pick up: \"1 can\"."),
+            req("dishes", array(string(), Some(7))),
+            req("listed", Ty::Boolean).describe("It is on the shopping list already."),
+        ]),
+        Some(100),
+    )
+}
+
+/// The longest a dish may take, as the Dinners screen asks it.
+fn max_minutes() -> Field {
+    opt("maxMinutes", int(5, 600)).describe("Only dishes that take no longer.")
 }
 
 /// What was done in a set.
@@ -830,7 +878,7 @@ fn build() -> Vec<ActionSpec> {
         spec(
             "tick_shopping_item",
             "Tick off a shopping line",
-            "Ticks a line as bought, or clears the tick. With a location, what was bought also goes in the kitchen.",
+            "Ticks a line as bought, or clears the tick. Food also goes in the kitchen, where it was kept last unless a location is given.",
             Log,
             Agents,
             &[
@@ -859,6 +907,79 @@ fn build() -> Vec<ActionSpec> {
                 ]),
             )
         },
+        // ---- Dinners ----
+        ActionSpec {
+            untrusted: true,
+            output: dinners_output(),
+            ..spec(
+                "get_dinners",
+                "Dinners for the week",
+                "Reads the next seven dinners, each with why, what to buy for them and what that costs as far as known. Only a suggestion until the owner chooses; null is unknown.",
+                Read,
+                Agents,
+                &[call("GET", "/v1/dinners")],
+                object(vec![max_minutes()]),
+            )
+        },
+        spec(
+            "swap_dinner",
+            "Something else for dinner",
+            "Puts another dish on one evening: the next suggestion, or the recipe given in to.",
+            Log,
+            Agents,
+            &[
+                call("POST", "/v1/dinners/{day}/swap"),
+                call("PUT", "/v1/dinners/{day}"),
+            ],
+            object(vec![
+                req("day", day()),
+                id_field("recipeId", "The recipe to swap away, from get_dinners."),
+                opt("to", id()).describe("A recipe to have instead, from suggest_recipes."),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "skip_dinner",
+            "Not cooking an evening",
+            "Leaves an evening without a dinner to cook, or with skip false suggests one again.",
+            Log,
+            Agents,
+            &[
+                call("PUT", "/v1/dinners/{day}"),
+                call("DELETE", "/v1/dinners/{day}"),
+            ],
+            object(vec![req("day", day()), req("skip", Ty::Boolean), request_id()]),
+        ),
+        spec(
+            "shop_for_dinners",
+            "Shop for the dinners",
+            "Puts foods the dinners need on the shopping list and settles on these dinners. What is listed already isn't added twice. The owner confirms first.",
+            Confirm,
+            Agents,
+            &[call("POST", "/v1/dinners/list")],
+            object(vec![
+                req("foods", array(id(), Some(200)))
+                    .describe("Which foods, from buy or check of get_dinners."),
+                max_minutes().describe("The limit get_dinners was read with."),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "set_recipe_servings",
+            "How many a recipe feeds",
+            "Keeps how many a recipe feeds when it doesn't say, so leftovers and protein can count. Only what the owner said, never an estimate. The owner confirms first.",
+            Confirm,
+            Agents,
+            &[
+                call("GET", "/v1/recipes/{recipeId}"),
+                call("PATCH", "/v1/recipes/{recipeId}"),
+            ],
+            object(vec![
+                id_field("recipeId", "The recipe."),
+                req("servings", nullable(int(1, 1000))).describe("null is not known after all."),
+                request_id(),
+            ]),
+        ),
         ActionSpec {
             route: Some("^/career$"),
             ..spec(
@@ -982,6 +1103,20 @@ fn build() -> Vec<ActionSpec> {
                 id_field("cookId", "The cook."),
                 req("servings", number(0.05, 100.0)),
                 req("location", Ty::Enum(PANTRY_LOCATIONS)),
+                request_id(),
+            ]),
+        ),
+        spec(
+            "choose_dinner",
+            "Choose a dinner",
+            "Settles what an evening is: a recipe to cook, its leftovers, or no cooking.",
+            Log,
+            Owner,
+            &[call("PUT", "/v1/dinners/{day}")],
+            object(vec![
+                req("day", day()),
+                req("kind", Ty::Enum(DINNER_KINDS)),
+                opt("recipeId", id()).describe("Unless it is out."),
                 request_id(),
             ]),
         ),

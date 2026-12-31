@@ -35,7 +35,12 @@ export const globalToolNames = [
 	'eat_leftovers',
 	'get_shopping_list',
 	'add_shopping_item',
-	'tick_shopping_item'
+	'tick_shopping_item',
+	'get_dinners',
+	'swap_dinner',
+	'skip_dinner',
+	'shop_for_dinners',
+	'set_recipe_servings'
 ] as const satisfies readonly ActionName[];
 
 export function useWebMcp(

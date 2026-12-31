@@ -106,6 +106,52 @@ struct World {
     session: Option<SessionRef>,
     now: DateTime,
     evening: Option<Date>,
+    kitchen: Plans,
+}
+
+/// Seven evenings from the 10th, a Thursday, and a list with two kinds of onions.
+struct Plans;
+
+impl KitchenPlans for Plans {
+    fn dinners(&self) -> Option<DinnersAhead> {
+        let evening = |day: i8, kind, dish: Option<&str>| EveningRef {
+            day: date(2026, 12, day),
+            kind,
+            dish: dish.map(|name| (name.to_lowercase().replace(' ', "-"), name.to_owned())),
+            done: false,
+        };
+        let food = |id: &str, name: &str| FoodRef {
+            id: id.into(),
+            name: name.into(),
+            about: None,
+        };
+        Some(DinnersAhead {
+            evenings: vec![
+                evening(10, EveningKind::Cook, Some("Chicken Stew")),
+                evening(11, EveningKind::Cook, Some("Beef Rendang")),
+                evening(12, EveningKind::Leftovers, Some("Chicken Stew")),
+                evening(13, EveningKind::Out, None),
+                evening(14, EveningKind::Open, None),
+            ],
+            to_buy: vec![food("beef", "beef"), food("coconutmilk", "coconut milk")],
+        })
+    }
+
+    fn list(&self) -> Option<Vec<FoodRef>> {
+        let line = |id: &str, name: &str, about: Option<&str>| FoodRef {
+            id: id.into(),
+            name: name.into(),
+            about: about.map(str::to_owned),
+        };
+        Some(vec![
+            line("s1", "Milk", None),
+            line("s2", "chicken thighs", None),
+            line("s3", "eggs", None),
+            line("s4", "red onions", None),
+            line("s5", "onions", Some("2")),
+            line("s6", "onions", Some("1 lb")),
+        ])
+    }
 }
 
 impl World {
@@ -116,6 +162,7 @@ impl World {
             session: None,
             now: date(2026, 12, 10).at(13, 5, 0, 0),
             evening: None,
+            kitchen: Plans,
         }
     }
 
@@ -142,6 +189,7 @@ impl World {
             units,
             blocks: &self.blocks,
             foods: &Foods,
+            kitchen: &self.kitchen,
             now: self.now,
             evening: self.evening,
             choice,
@@ -402,6 +450,152 @@ fn the_shopping_list_takes_what_was_said() {
     for text in ["add to my shopping list", "out of", "put it on the shelf"] {
         assert_ne!(w.parse(text).rule, Some("P2"), "{text}");
     }
+}
+
+#[test]
+fn dinners_are_seen_swapped_and_skipped_by_their_day() {
+    let w = World::new();
+    for (text, says) in [
+        (
+            "What's for dinner tonight?",
+            "Dinner today (Thu, Dec 10): Chicken Stew.",
+        ),
+        (
+            "what are we having for dinner tomorrow",
+            "Dinner tomorrow (Fri, Dec 11): Beef Rendang.",
+        ),
+        (
+            "what's for dinner on Saturday",
+            "Dinner Sat, Dec 12: leftovers of Chicken Stew.",
+        ),
+        (
+            "show my dinners this week",
+            "Thu: Chicken Stew. Fri: Beef Rendang. Sat: leftovers of Chicken Stew. Sun: not \
+             cooking. Mon: nothing fits yet.",
+        ),
+        (
+            "something else for dinner on Monday",
+            "Dinner Mon, Dec 14: nothing fits yet. There is no dish to swap.",
+        ),
+    ] {
+        let out = w.parse(text);
+        assert_eq!(
+            (out.status, out.reason.as_str()),
+            (Status::Incomplete, says),
+            "{text}"
+        );
+        assert_eq!(out.screen.unwrap().href, "/food/dinners");
+    }
+
+    let rendang = json!({"day": "2026-12-11", "recipeId": "beef-rendang"});
+    for text in [
+        "something else for dinner tomorrow",
+        "swap tomorrow's dinner",
+        "swap Friday's dinner",
+        "swap the beef rendang",
+    ] {
+        assert_eq!(one(&w.parse(text)), ("swap_dinner", &rendang), "{text}");
+    }
+    let stew = json!({"day": "2026-12-10", "recipeId": "chicken-stew"});
+    assert_eq!(
+        one(&w.parse("swap tonight's dinner")),
+        ("swap_dinner", &stew)
+    );
+
+    for (text, day, skip) in [
+        ("skip dinner tomorrow", "2026-12-11", true),
+        ("we're eating out on Friday", "2026-12-11", true),
+        ("I'm not cooking tonight", "2026-12-10", true),
+        ("cooking after all on Sunday", "2026-12-13", false),
+    ] {
+        let input = json!({"day": day, "skip": skip});
+        assert_eq!(one(&w.parse(text)), ("skip_dinner", &input), "{text}");
+    }
+    for text in [
+        "skip tomorrow",
+        "swap the push ups",
+        "skip dinner next year",
+    ] {
+        assert_eq!(w.parse(text).status, Status::NoMatch, "{text}");
+    }
+    // What was dinner before is no dinner to change now.
+    assert_ne!(w.parse("skip dinner yesterday").status, Status::Match);
+}
+
+#[test]
+fn the_dinners_go_on_the_list_by_what_they_need() {
+    let out = World::new().parse("put the dinners on my shopping list");
+    assert_eq!(
+        one(&out),
+        (
+            "shop_for_dinners",
+            &json!({"foods": ["beef", "coconutmilk"]})
+        )
+    );
+    assert_eq!(out.proposals[0].line, "Put 2 things on your shopping list");
+    assert_eq!(out.proposals[0].assumptions[0], "beef, coconut milk.");
+}
+
+#[test]
+fn after_midnight_tomorrow_can_be_two_evenings_so_it_is_asked() {
+    let w = World::still_up();
+    let out = w.parse("skip dinner tomorrow");
+    assert_eq!(out.status, Status::Ambiguous);
+    let days: Vec<&str> = out.choices.iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(days, ["2026-12-11", "2026-12-12"]);
+    let out = w.parse_with(
+        "skip dinner tomorrow",
+        None,
+        Some("2026-12-12"),
+        WeightUnit::Lb,
+    );
+    assert_eq!(
+        one(&out).1,
+        &json!({"day": "2026-12-12", "skip": true}),
+        "{out:#?}"
+    );
+}
+
+#[test]
+fn only_what_is_on_the_list_is_ticked() {
+    let w = World::new();
+    let line = |id: &str| json!({"id": id, "ticked": true});
+    for (text, id) in [
+        ("tick off milk", "s1"),
+        ("cross the milk off my list", "s1"),
+        ("I got the chicken thighs", "s2"),
+        ("got thighs", "s2"),
+        ("bought a dozen eggs", "s3"),
+        ("tick off the red onions", "s4"),
+    ] {
+        let out = w.parse(text);
+        assert_eq!(one(&out), ("tick_shopping_item", &line(id)), "{text}");
+    }
+    let cold = w.parse("tick off milk in the fridge");
+    assert_eq!(one(&cold).1["location"], "fridge");
+
+    let both = w.parse("got the milk and eggs");
+    let ids: Vec<&Value> = both.proposals.iter().map(|p| &p.input["id"]).collect();
+    assert_eq!(ids, ["s1", "s3"]);
+
+    let which = w.parse("got onions");
+    assert_eq!(which.status, Status::Ambiguous);
+    let labels: Vec<&str> = which.choices.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels, ["onions (2)", "onions (1 lb)"]);
+    let chosen = w.parse_with("got onions", None, Some("s6"), WeightUnit::Lb);
+    assert_eq!(one(&chosen).1, &line("s6"));
+
+    let missing = w.parse("tick off saffron");
+    assert_eq!(
+        (missing.status, missing.reason.as_str()),
+        (Status::Incomplete, "Saffron isn't on your shopping list.")
+    );
+    // "Got" is said of anything, and an amount with a place is the kitchen's own.
+    assert_eq!(w.parse("got saffron").status, Status::NoMatch);
+    assert_eq!(
+        one(&w.parse("bought 2 limes in the fridge")).0,
+        "add_pantry_item"
+    );
 }
 
 #[test]
