@@ -39,8 +39,10 @@ pub mod budget;
 pub mod gear;
 pub mod generate;
 pub mod history;
+pub mod live;
 mod pick;
 pub mod progress;
+pub mod rounds;
 mod setup;
 pub mod signals;
 pub mod slots;
@@ -256,6 +258,24 @@ pub fn is_unloaded(exercise: &Exercise) -> bool {
         .equipment
         .iter()
         .any(|item| LOAD_EQUIPMENT.contains(item))
+}
+
+/// Whether a set of it says nothing without its weight. Bands have none that holds, and a pull-up
+/// is done with the body.
+pub fn takes_weight(exercise: &Exercise) -> bool {
+    use ExerciseEquipment::*;
+    let needs = |item| exercise.equipment.contains(&item);
+    let any = [
+        Barbell,
+        Dumbbells,
+        Kettlebell,
+        CableStation,
+        Machine,
+        EzBar,
+        PlasticBarbell,
+        MedicineBall,
+    ];
+    any.into_iter().any(needs) && !needs(PullUpBar) && !needs(Bands)
 }
 
 /// Sets of an exercise added or swapped in by hand.
@@ -1067,6 +1087,7 @@ impl SessionContext {
             per_side: is_one_sided(exercise),
             version: Version::Full,
             aim: None,
+            start_lb: None,
             basis: String::new(),
         }
     }
@@ -1180,6 +1201,9 @@ pub struct PlannedExercise {
     /// Missing until something was logged.
     #[serde(default)]
     pub aim: Option<Aim>,
+    /// What to begin with when no weight was ever logged: the lightest that is here.
+    #[serde(default)]
+    pub start_lb: Option<f64>,
     /// Why this target, in a sentence with its numbers.
     #[serde(default)]
     pub basis: String,

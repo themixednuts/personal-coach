@@ -451,8 +451,43 @@ fn first_time(exercise: &Exercise, hold: bool, have: &Weights, units: Units) -> 
     .to_owned()
 }
 
+/// Fills in the target again after the place's weights, or what was logged with them, changed.
+pub fn again(
+    planned: &mut PlannedExercise,
+    exercise: &Exercise,
+    context: &SessionContext,
+    history: &History,
+) {
+    planned.aim = None;
+    aim(planned, exercise, context, history, false);
+}
+
 /// Fills in today's target and why. `slow` asks for the slower version.
 pub(super) fn aim(
+    planned: &mut PlannedExercise,
+    exercise: &Exercise,
+    context: &SessionContext,
+    history: &History,
+    slow: bool,
+) -> Option<Change> {
+    let change = aim_from_log(planned, exercise, context, history, slow);
+    planned.start_lb = if planned.aim.is_none() && super::takes_weight(exercise) {
+        lightest(exercise, context, history).map(|load| f64::from(load) / 10.0)
+    } else {
+        None
+    };
+    change
+}
+
+/// The lightest weight here, when the place's weights are known.
+fn lightest(exercise: &Exercise, context: &SessionContext, history: &History) -> Option<i32> {
+    match weights(exercise, context, history) {
+        Weights::Exact(all) => all.first().copied(),
+        _ => None,
+    }
+}
+
+fn aim_from_log(
     planned: &mut PlannedExercise,
     exercise: &Exercise,
     context: &SessionContext,

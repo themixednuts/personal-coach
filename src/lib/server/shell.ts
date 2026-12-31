@@ -168,7 +168,7 @@ function readGlance(input: {
 
 	const workout = blockFor(agenda, ['fitness']);
 	const done = fitness && workoutsNow(fitness, !!agenda?.evening);
-	if (fitness?.activeSessionId)
+	if (fitness?.active)
 		cards.push({
 			id: 'workout',
 			label: 'Workout',
@@ -289,7 +289,8 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 	if (agenda) status.today = { text: `${agenda.remaining} ahead` };
 
 	const done = fitness && workoutsNow(fitness, !!agenda?.evening);
-	if (fitness?.activeSessionId) status.train = { text: 'live', hot: true };
+	if (fitness?.active)
+		status.train = { text: fitness.active.live?.pause ? 'paused' : 'live', hot: true };
 	else if (done?.finished.length)
 		status.train = {
 			text: `done · ${done.sets} ${done.sets === 1 ? 'set' : 'sets'}`
@@ -352,7 +353,7 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 		status,
 		/** What the area buttons act on: the workout in progress, and Career's next step that's due. */
 		primary: {
-			workout: fitness?.activeSessionId ?? null,
+			workout: fitness?.active ?? null,
 			careerStep: nextStep
 		},
 		glance,

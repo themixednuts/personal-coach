@@ -9,7 +9,7 @@ async fn plan(trip: &Trip, days: &[&str]) {
     let version = trip.get(CHICAGO, "/v1/fitness/plan").await["version"].clone();
     let plan = json!({
         "version": version, "daysPerWeek": days.len(), "preferredDays": days,
-        "sessionMinutes": 30,
+        "sessionMinutes": 30, "pauseAfterMin": null,
         "locations": [{ "id": "home", "name": "Home", "isDefault": true, "equipment": ["dumbbells"] }]
     });
     trip.send(CHICAGO, "PUT", "/v1/fitness/plan", plan).await;
@@ -62,7 +62,7 @@ async fn log_set(trip: &Trip, zone: &str, path: &str) {
     let session = trip.get(zone, path).await;
     let exercise = &session["workout"]["exercises"][0]["exerciseId"];
     let set = json!({
-        "requestId": Uuid::new_v4(), "exerciseId": exercise, "reps": 8,
+        "requestId": Uuid::new_v4(), "exerciseId": exercise, "reps": 8, "loadLb": 20,
         "workoutSessionId": path.rsplit('/').next().unwrap()
     });
     trip.send(zone, "POST", "/v1/fitness/plan/sets", set).await;

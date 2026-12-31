@@ -1,13 +1,14 @@
 {
-  "activeSessionId": null,
+  "active": null,
   "date": "2031-03-11",
   "exercises": 1,
   "finishedSessions": [
     {
       "finishedAt": "2031-03-11T12:00:00.000-05:00",
       "id": "00000000-0000-4000-8000-000000000001",
-      "loggedAt": "2031-03-12T12:10:03.000Z",
+      "loggedAt": "2031-03-12T12:10:04.000Z",
       "ofEveningBefore": false,
+      "pausedSec": 0,
       "sets": 0,
       "startedAt": "2031-03-11T12:00:00.000-05:00",
       "title": "Full body · Example Gym"

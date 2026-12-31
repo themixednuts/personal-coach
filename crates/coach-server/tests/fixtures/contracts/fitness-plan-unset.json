@@ -9,6 +9,7 @@
   "includeWarmup": true,
   "limitations": [],
   "locations": [],
+  "pauseAfterMin": 5,
   "preferredDays": [],
   "sessionMinutes": null,
   "splitMode": "automatic",

@@ -296,7 +296,7 @@ fn a_workout_stays_on_the_day_it_was_started() {
         // Its last set, after midnight, on a phone that is on Lisbon time already.
         it_is("2027-03-02T00:20", CHICAGO);
         let set = json!({
-            "requestId": Uuid::new_v4(), "reps": 8, "workoutSessionId": id,
+            "requestId": Uuid::new_v4(), "reps": 8, "loadLb": 20, "workoutSessionId": id,
             "exerciseId": session["workout"]["exercises"][0]["exerciseId"]
         });
         trip.send(LISBON, "POST", "/v1/fitness/plan/sets", set)

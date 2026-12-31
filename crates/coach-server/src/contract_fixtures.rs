@@ -987,8 +987,8 @@ async fn training(world: &World) {
     };
     let squat = |load: Value, rpe: Value| json!({ "exerciseId": "barbell-squat", "reps": 5, "loadLb": load, "rpe": rpe, "workoutSessionId": first });
     log(41, squat(json!(182.5), json!(8))).await;
-    log(42, squat(Value::Null, Value::Null)).await;
     at("2031-03-12T07:10:00");
+    log(42, squat(json!(0), Value::Null)).await;
     world
         .send(
             "POST",
@@ -1077,7 +1077,7 @@ async fn training(world: &World) {
     .await;
     log(
         46,
-        json!({ "exerciseId": lift["exerciseId"], "reps": 6, "workoutSessionId": session }),
+        json!({ "exerciseId": lift["exerciseId"], "reps": 6, "loadLb": 0, "workoutSessionId": session }),
     )
     .await;
     log(

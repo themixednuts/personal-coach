@@ -127,7 +127,9 @@ export const HealthWorkouts = Schema.Struct({
 			id: Schema.String,
 			title: Schema.String,
 			startedAt: Schema.String,
-			endedAt: Schema.String
+			endedAt: Schema.String,
+			/** Of the time in between, what was no training. */
+			pausedSec: Schema.Number
 		})
 	)
 });

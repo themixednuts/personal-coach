@@ -1,6 +1,24 @@
 {
   "finishedAt": null,
   "id": "00000000-0000-4000-8000-000000000001",
+  "live": {
+    "lastSetAt": "2031-03-12T11:50:12.000-05:00",
+    "next": {
+      "names": [
+        "Barbell Squat",
+        "Plank"
+      ],
+      "round": 3,
+      "rounds": 3,
+      "superset": true
+    },
+    "pause": null,
+    "pausesAt": "2031-03-12T11:55:57.000-05:00",
+    "rest": {
+      "seconds": 45,
+      "startedAt": "2031-03-12T11:50:12.000-05:00"
+    }
+  },
   "logged": [
     {
       "exerciseId": "barbell-squat",
@@ -25,7 +43,7 @@
           "id": "00000000-0000-4000-8000-000000000003",
           "kind": "work",
           "loadKg": null,
-          "loadLb": null,
+          "loadLb": 0.0,
           "loadMode": null,
           "performedAt": "2031-03-12T11:50:09.000-05:00",
           "reps": 6,
@@ -85,6 +103,7 @@
       ]
     }
   ],
+  "pausedSec": 0,
   "startedAt": "2031-03-12T11:50:06.000-05:00",
   "version": 3,
   "workout": {
@@ -122,6 +141,7 @@
         ],
         "restSec": 180,
         "sets": 3,
+        "startLb": null,
         "superset": 1,
         "version": "full"
       },
@@ -145,6 +165,7 @@
         ],
         "restSec": 45,
         "sets": 3,
+        "startLb": null,
         "superset": 1,
         "version": "full"
       },
@@ -168,6 +189,7 @@
         ],
         "restSec": 180,
         "sets": 3,
+        "startLb": 5.0,
         "superset": null,
         "version": "full"
       },
@@ -191,6 +213,7 @@
         ],
         "restSec": 180,
         "sets": 3,
+        "startLb": null,
         "superset": null,
         "version": "full"
       },
@@ -214,6 +237,7 @@
         ],
         "restSec": 180,
         "sets": 2,
+        "startLb": null,
         "superset": null,
         "version": "full"
       },
@@ -237,6 +261,7 @@
         ],
         "restSec": 180,
         "sets": 2,
+        "startLb": 5.0,
         "superset": null,
         "version": "full"
       },
@@ -260,6 +285,7 @@
         ],
         "restSec": 45,
         "sets": 2,
+        "startLb": null,
         "superset": null,
         "version": "full"
       }
@@ -428,6 +454,13 @@
       "split": "fullBody"
     },
     "title": "Full body · Example Gym",
-    "variant": 0
+    "variant": 0,
+    "weighted": [
+      "barbell-squat",
+      "dumbbell-bench-press",
+      "bent-over-barbell-row",
+      "romanian-deadlift",
+      "one-arm-dumbbell-row"
+    ]
   }
 }

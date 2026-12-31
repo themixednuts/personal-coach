@@ -31,6 +31,7 @@ use serde_json::json;
 use super::{Imported, invalid, no_store, unavailable};
 use crate::clock;
 use crate::places::Places;
+use crate::plan::running;
 use crate::storage::{
     CoachDb, DbResult, InsertHealthSample, InsertHealthWorkout, Schema, SelectHealthSample,
     SelectHealthWorkout, SelectTrainingSet, SelectWorkoutSession, Tx, UpdateHealthWorkout, now,
@@ -170,21 +171,37 @@ impl Span {
         self.end.duration_since(self.start)
     }
 
-    /// How long both ran, when that is at least half of the shorter one. Back-to-back workouts
-    /// that overlap by a minute stay two.
-    fn shared(self, other: Self) -> Option<SignedDuration> {
+    fn overlap(self, other: Self) -> Option<SignedDuration> {
         let start = self.start.max(other.start);
         let end = self.end.min(other.end);
-        let shared = end.duration_since(start);
-        (start <= end && shared * 2 >= self.length().min(other.length())).then_some(shared)
+        (start <= end).then(|| end.duration_since(start))
     }
 }
 
 struct Session {
     id: String,
     title: String,
+    /// Until its last set.
     span: Span,
+    /// The parts of it that weren't paused.
+    trained: Vec<Span>,
     zone: TimeZone,
+}
+
+impl Session {
+    fn length(&self) -> SignedDuration {
+        let parts = self.trained.iter();
+        parts.fold(SignedDuration::ZERO, |sum, part| sum + part.length())
+    }
+
+    /// How long both ran, when that is at least half of the shorter one. Back-to-back workouts
+    /// that overlap by a minute stay two.
+    fn shared(&self, workout: Span) -> Option<SignedDuration> {
+        let shared = (self.trained.iter())
+            .filter_map(|part| part.overlap(workout))
+            .reduce(|sum, part| sum + part)?;
+        (shared * 2 >= self.length().min(workout.length())).then_some(shared)
+    }
 }
 
 /// Finished sessions that could overlap `from..to`, each until its last set. "Finish" may be
@@ -219,19 +236,22 @@ fn sessions(tx: &Tx<'_>, s: Schema, from: &str, to: &str) -> DbResult<Vec<Sessio
         let last_set = last
             .map(|set| set.performed_at.unwrap_or(set.recorded_at))
             .and_then(|at| format!("{at}Z").parse::<Timestamp>().ok());
-        let finished = row.finished_at.and_then(|at| at.parse::<Timestamp>().ok());
+        let finished = row.finished_at.as_deref().and_then(|at| at.parse().ok());
         let (Ok(start), Some(end)) = (row.started_at.parse::<Timestamp>(), last_set.or(finished))
         else {
             continue;
         };
+        let end = end.max(start);
+        let trained = running::trained(&row, &running::pauses(tx, s, &row.id)?, end)
+            .into_iter()
+            .map(|(start, end)| Span { start, end })
+            .collect();
         found.push(Session {
             id: row.id,
             title: row.title,
             zone: clock::zone_of(row.context.zone.as_deref()),
-            span: Span {
-                start,
-                end: end.max(start),
-            },
+            span: Span { start, end },
+            trained,
         });
     }
     Ok(found)
@@ -270,7 +290,7 @@ fn logged_later(tx: &Tx<'_>, s: Schema) -> DbResult<Vec<(String, Date)>> {
 fn matching(workout: Span, sessions: &[Session]) -> Option<String> {
     sessions
         .iter()
-        .filter_map(|session| Some((workout.shared(session.span)?, &session.id)))
+        .filter_map(|session| Some((session.shared(workout)?, &session.id)))
         .max()
         .map(|(_, id)| id.clone())
 }
@@ -333,6 +353,8 @@ struct SessionView {
     title: String,
     started_at: String,
     ended_at: String,
+    /// Of the time in between, what was no training.
+    paused_sec: i64,
 }
 
 #[derive(Deserialize)]
@@ -401,6 +423,7 @@ async fn list(State(db): State<CoachDb>, Query(range): Query<Range>) -> Response
                 .into_iter()
                 .filter(|session| (from..to).contains(&session.span.start))
                 .map(|session| SessionView {
+                    paused_sec: (session.span.length() - session.length()).as_secs(),
                     id: session.id,
                     title: session.title,
                     started_at: clock::written(session.span.start, session.zone.clone()),
@@ -468,12 +491,13 @@ mod tests {
             title: "Strength".to_owned(),
             zone: TimeZone::UTC,
             span,
+            trained: vec![span],
         }
     }
 
     #[test]
     fn sharing_half_of_the_shorter_one_makes_it_the_same_workout() {
-        let session = span("18:00", "19:00");
+        let session = session("a", span("18:00", "19:00"));
         for (other, same) in [
             (span("18:05", "19:10"), true),
             (span("17:30", "18:30"), true),
@@ -486,8 +510,18 @@ mod tests {
             (span("20:00", "21:00"), false),
         ] {
             assert_eq!(session.shared(other).is_some(), same, "{other:?}");
-            assert_eq!(other.shared(session).is_some(), same, "{other:?}");
         }
+    }
+
+    #[test]
+    fn a_walk_during_a_pause_is_not_the_workout() {
+        let mut session = session("a", span("18:00", "20:00"));
+        session.trained = vec![span("18:00", "18:30"), span("19:30", "20:00")];
+        assert_eq!(session.shared(span("18:35", "19:25")), None);
+        assert_eq!(
+            session.shared(span("18:00", "20:00")),
+            Some(SignedDuration::from_hours(1))
+        );
     }
 
     #[test]

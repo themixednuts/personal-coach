@@ -154,8 +154,14 @@ export function duration(total: number) {
 	return total % 60 ? `${Math.floor(total / 60)} h ${total % 60} min` : `${total / 60} h`;
 }
 
-export const lengthMin = (span: { readonly startedAt: string; readonly endedAt: string }) =>
-	Math.round((Date.parse(span.endedAt) - Date.parse(span.startedAt)) / 60_000);
+export const lengthMin = (span: {
+	readonly startedAt: string;
+	readonly endedAt: string;
+	readonly pausedSec?: number;
+}) =>
+	Math.round(
+		(Date.parse(span.endedAt) - Date.parse(span.startedAt) - (span.pausedSec ?? 0) * 1000) / 60_000
+	);
 
 export function minutes(workout: Pick<HealthWorkout, 'startedAt' | 'endedAt'>) {
 	const total = lengthMin(workout);

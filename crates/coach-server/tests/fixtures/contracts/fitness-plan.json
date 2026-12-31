@@ -157,6 +157,7 @@
       "without": []
     }
   ],
+  "pauseAfterMin": 5,
   "preferredDays": [
     "mon",
     "wed",

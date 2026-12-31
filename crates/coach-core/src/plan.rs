@@ -23,6 +23,9 @@ pub const SESSION_MINUTES: std::ops::RangeInclusive<u16> = 10..=180;
 /// The session-length choices the client offers; any whole minute in `SESSION_MINUTES` is valid.
 pub const SESSION_PRESETS: [u16; 6] = [20, 30, 45, 60, 75, 90];
 pub const REST_SECONDS: std::ops::RangeInclusive<u16> = 10..=600;
+/// The owner's choice: their longest gap between sets was 5:23, rest included.
+pub const PAUSE_AFTER_MIN: u16 = 5;
+pub const PAUSE_MINUTES: std::ops::RangeInclusive<u16> = 1..=60;
 pub const MAX_ABILITY_REPS: u16 = 500;
 pub const MAX_LIMITATION_NOTE: usize = 200;
 pub const MAX_TARGETS: usize = 8;
@@ -216,6 +219,9 @@ pub struct TrainingPlan {
     pub units: Units,
     /// `None` uses the goal's rest range.
     pub default_rest_sec: Option<u16>,
+    /// A workout pauses by itself this long after the rest is over with nothing done. `None` leaves
+    /// that to the owner.
+    pub pause_after_min: Option<u16>,
     pub include_warmup: bool,
 }
 
@@ -236,6 +242,7 @@ impl Default for TrainingPlan {
             exercise_prefs: BTreeMap::new(),
             units: Units::default(),
             default_rest_sec: None,
+            pause_after_min: Some(PAUSE_AFTER_MIN),
             include_warmup: true,
         }
     }
@@ -321,6 +328,15 @@ impl TrainingPlan {
             fail(
                 "defaultRestSec".into(),
                 "Choose a rest from 10 to 600 seconds, or use the goal's default.",
+            );
+        }
+        if self
+            .pause_after_min
+            .is_some_and(|m| !PAUSE_MINUTES.contains(&m))
+        {
+            fail(
+                "pauseAfterMin".into(),
+                "Choose 1 to 60 minutes, or turn it off.",
             );
         }
         // Answers are saved as they come, so the first may be there before a place is.

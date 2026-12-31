@@ -184,6 +184,59 @@ fn vest(sizes: &GearSizes) -> Vec<i32> {
     sorted(all.map(|weight| tenths(weight, vest.unit)).collect())
 }
 
+/// Gear whose logged weight is that of one piece. A bar's is the bar and its plates together.
+const PIECES: [ExerciseEquipment; 2] =
+    [ExerciseEquipment::Dumbbells, ExerciseEquipment::Kettlebell];
+
+/// The gear whose weight a set of the exercise is logged with, when that is one of `PIECES`.
+pub fn lifted_with(exercise: &Exercise) -> Option<ExerciseEquipment> {
+    use ExerciseEquipment::*;
+    let needs = |item: &ExerciseEquipment| exercise.equipment.contains(item);
+    let other = [Barbell, EzBar, CableStation, Machine];
+    if other.iter().any(needs) {
+        return None;
+    }
+    PIECES.into_iter().find(needs)
+}
+
+/// Gear of a place whose weights the owner changed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Resized {
+    pub gear: ExerciseEquipment,
+    /// Weights that aren't there any more, in tenths of a pound.
+    pub gone: Vec<i32>,
+    /// The ones there now, the new ones first.
+    pub now: Vec<Piece>,
+}
+
+pub fn resized(before: &GearSizes, after: &GearSizes) -> Vec<Resized> {
+    let pieces = |sizes: &GearSizes, gear| match gear {
+        ExerciseEquipment::Kettlebell => sizes.kettlebells.clone(),
+        _ => sizes.dumbbells.clone(),
+    };
+    let load = |piece: &Piece| tenths(piece.weight, piece.unit);
+    let changed = PIECES.into_iter().filter_map(|gear| {
+        let (was, mut now) = (pieces(before, gear), pieces(after, gear));
+        let had: Vec<i32> = was.iter().map(load).collect();
+        let has: Vec<i32> = now.iter().map(load).collect();
+        // Adjustable ones, or a rack, may still have it.
+        let still = match dumbbells(after, false) {
+            Weights::Exact(all) if gear == ExerciseEquipment::Dumbbells => all,
+            _ => has.clone(),
+        };
+        let gone = sorted(
+            had.iter()
+                .copied()
+                .filter(|load| !still.contains(load))
+                .collect(),
+        );
+        now.sort_by_key(|piece| (had.contains(&load(piece)), load(piece)));
+        (!now.is_empty() && (!gone.is_empty() || has.iter().any(|load| !had.contains(load))))
+            .then_some(Resized { gear, gone, now })
+    });
+    changed.collect()
+}
+
 /// The weights this place has for an exercise, as far as anyone said or lifted them.
 pub(super) fn weights(exercise: &Exercise, context: &SessionContext, history: &History) -> Weights {
     use ExerciseEquipment as Eq;
@@ -294,6 +347,27 @@ mod tests {
             panic!("a rack has weights");
         };
         assert_eq!((all.len(), all[4]), (5, 276));
+    }
+
+    #[test]
+    fn a_replaced_kettlebell_is_gone_and_the_new_one_comes_first() {
+        let bells = |weights: &[(f64, u8)]| GearSizes {
+            kettlebells: (weights.iter())
+                .map(|(weight, count)| piece(*weight, Some(*count)))
+                .collect(),
+            ..GearSizes::default()
+        };
+        let before = bells(&[(20.0, 1), (35.0, 1)]);
+        let after = bells(&[(35.0, 1), (15.0, 2)]);
+        let changed = resized(&before, &after);
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].gear, ExerciseEquipment::Kettlebell);
+        assert_eq!(changed[0].gone, [200]);
+        let now: Vec<f64> = changed[0].now.iter().map(|piece| piece.weight).collect();
+        assert_eq!(now, [15.0, 35.0]);
+        // Another count is no other weight, and with nothing there it can't be another one.
+        assert_eq!(resized(&after, &bells(&[(15.0, 1), (35.0, 1)])), []);
+        assert_eq!(resized(&before, &bells(&[])), []);
     }
 
     #[test]

@@ -44,7 +44,7 @@ test('a run over midnight is on the evening it began', async () => {
 			date: first,
 			setsLogged: 0,
 			exercises: 0,
-			activeSessionId: null,
+			active: null,
 			finishedSessions: []
 		});
 	};
@@ -67,6 +67,7 @@ test("a workout done further east shows on its own day, also when that day hasn'
 		title: 'Upper',
 		startedAt: `${second}T07:30:00.000+09:00`,
 		finishedAt: `${second}T08:10:00.000+09:00`,
+		pausedSec: 0,
 		ofEveningBefore: false,
 		sets: 12
 	};
@@ -78,7 +79,7 @@ test("a workout done further east shows on its own day, also when that day hasn'
 			date,
 			setsLogged: 0,
 			exercises: 0,
-			activeSessionId: null,
+			active: null,
 			finishedSessions: date === second ? [done] : []
 		});
 	};

@@ -12,6 +12,7 @@
 			title: string;
 			startedAt: string;
 			finishedAt: string;
+			pausedSec: number;
 			loggedAt?: string;
 			sets: number;
 			reps: number;

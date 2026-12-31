@@ -8,6 +8,8 @@
 	let { data, form }: PageProps = $props();
 	const plan = $derived(data.plan);
 	const errors = $derived((form?.errors ?? {}) as Record<string, string>);
+	/** A number set by voice stays on offer. */
+	const pauseChoices = $derived([...new Set([3, 5, 10, 15, ...(plan.pauseAfterMin ? [plan.pauseAfterMin] : [])])].sort((a, b) => a - b));
 </script>
 
 <svelte:head><title>Units & rest · My plan</title></svelte:head>
@@ -36,11 +38,21 @@
 				current={String(plan.defaultRestSec ?? '')}
 				error={errors.defaultRestSec}
 			/>
+			<Choices
+				name="pauseAfterMin"
+				label="Pause by itself"
+				options={[...pauseChoices.map((m) => [String(m), `After ${m} min`] as const), ['', 'Off']]}
+				current={String(plan.pauseAfterMin ?? '')}
+				error={errors.pauseAfterMin}
+			/>
 			<label class="switch-row">
 				<span>Warm-up</span>
 				<input class="pc-switch" type="checkbox" role="switch" name="includeWarmup" defaultChecked={plan.includeWarmup} />
 			</label>
 		</div>
+		<p class="pc-section-note">
+			A workout pauses when nothing happens for the suggested rest and this long after it. Paused time doesn't count as training.
+		</p>
 	</SettingsForm>
 </div>
 

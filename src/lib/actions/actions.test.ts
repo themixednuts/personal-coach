@@ -439,6 +439,7 @@ const session = {
 	version: 3,
 	startedAt: '2026-12-01T12:00:00.000Z',
 	finishedAt: null,
+	pausedSec: 0,
 	logged: [],
 	workout: {
 		title: 'Upper body',
@@ -449,7 +450,8 @@ const session = {
 		includeWarmup: true,
 		exercises: [],
 		changes: [],
-		canLower: []
+		canLower: [],
+		weighted: []
 	}
 };
 

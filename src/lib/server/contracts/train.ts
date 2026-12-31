@@ -112,6 +112,8 @@ export const Plan = Schema.Struct({
 	exercisePrefs: Schema.Record(Schema.String, Schema.Literals(['prefer', 'exclude'])),
 	units: Unit,
 	defaultRestSec: num,
+	/** A workout pauses by itself this long after the rest is over. Null leaves it to the owner. */
+	pauseAfterMin: num,
 	includeWarmup: Schema.Boolean
 });
 
@@ -152,6 +154,8 @@ export const PlannedExercise = Schema.Struct({
 			amounts: Schema.Array(Schema.Number)
 		})
 	),
+	/** What to begin with when no weight was ever logged: the lightest there is. */
+	startLb: num,
 	/** Why this target, in a sentence with its numbers. */
 	basis: Schema.String
 });
@@ -416,6 +420,35 @@ export const SessionSummary = Schema.Struct({
 /** Of a workout logged on a later day. Its other times then only say which day it was on. */
 const loggedAt = Schema.optionalKey(Schema.String);
 
+/** How a workout in progress stands. A rest never ends by itself; its `seconds` are a suggestion. */
+export const Live = Schema.Struct({
+	pause: Schema.NullOr(
+		Schema.Struct({
+			at: Schema.String,
+			/** Nothing was done for a while, else the owner paused it. */
+			byItself: Schema.Boolean,
+			/** So long ago that it is probably over. */
+			left: Schema.Boolean
+		})
+	),
+	/** When it pauses by itself if nothing more is done. */
+	pausesAt: Schema.String,
+	rest: Schema.NullOr(Schema.Struct({ startedAt: Schema.String, seconds: Schema.Number })),
+	lastSetAt: text,
+	/** Null once every planned set is done. */
+	next: Schema.NullOr(
+		Schema.Struct({
+			names: Schema.Array(Schema.String),
+			superset: Schema.Boolean,
+			round: Schema.Number,
+			rounds: Schema.Number
+		})
+	)
+});
+
+/** Seconds of a workout that weren't training: its pauses that are over. */
+const pausedSec = Schema.Number;
+
 /** A pinned session: the workout fixed at start, and the sets logged against it. */
 export const Session = Schema.Struct({
 	id: Schema.String,
@@ -423,6 +456,9 @@ export const Session = Schema.Struct({
 	startedAt: Schema.String,
 	finishedAt: text,
 	loggedAt,
+	pausedSec,
+	/** Only while it goes on. */
+	live: Schema.optionalKey(Live),
 	workout: Schema.Struct({
 		title: Workout.fields.title,
 		dayType: DayType,
@@ -433,7 +469,9 @@ export const Session = Schema.Struct({
 		exercises: Workout.fields.exercises,
 		changes: Workout.fields.changes,
 		/** Exercises that can be done as only their lowering part: pull-ups and push-ups. */
-		canLower: Schema.Array(Schema.String)
+		canLower: Schema.Array(Schema.String),
+		/** Exercises whose sets say nothing without a weight. 0 is "no weight". */
+		weighted: Schema.Array(Schema.String)
 	}),
 	/** Sets logged against this session, grouped by exercise in the workout's order. */
 	logged: Schema.Array(
@@ -456,7 +494,17 @@ export const DaySummary = Schema.Struct({
 	date: Schema.String,
 	setsLogged: Schema.Number,
 	exercises: Schema.Number,
-	activeSessionId: text,
+	/** The workout in progress. */
+	active: Schema.NullOr(
+		Schema.Struct({
+			id: Schema.String,
+			title: Schema.String,
+			startedAt: Schema.String,
+			pausedSec,
+			/** Null for one that is logged on a later day. */
+			live: Schema.NullOr(Live)
+		})
+	),
 	finishedSessions: Schema.Array(
 		Schema.Struct({
 			id: Schema.String,
@@ -464,9 +512,41 @@ export const DaySummary = Schema.Struct({
 			startedAt: Schema.String,
 			finishedAt: Schema.String,
 			loggedAt,
+			pausedSec,
 			/** The one planned for the evening before, done after midnight. */
 			ofEveningBefore: Schema.Boolean,
 			sets: Schema.Number
 		})
 	)
+});
+
+const Weight = Schema.Struct({ weight: Schema.Number, unit: Unit });
+
+/** `POST /v1/fitness/plan/gear/logged`: sets that could have the weight of gear that was changed. */
+export const GearLogged = Schema.Struct({
+	groups: Schema.Array(
+		Schema.Struct({
+			gear: Schema.Literals(['dumbbells', 'kettlebell']),
+			/** Null for sets without any weight. */
+			from: Schema.NullOr(Weight),
+			/** What is there now, the likeliest first. */
+			to: Schema.Array(Weight),
+			sets: Schema.Array(
+				Schema.Struct({
+					id: Schema.String,
+					version: Schema.Number,
+					exerciseId: Schema.String,
+					name: Schema.String,
+					day: Schema.String
+				})
+			)
+		})
+	),
+	/** The workout in progress, when it was planned with the old weights. */
+	workout: Schema.NullOr(Schema.Struct({ id: Schema.String, title: Schema.String }))
+});
+
+/** `POST /v1/fitness/plan/gear/correct`: the sets' versions now, to take it back with. */
+export const GearCorrected = Schema.Struct({
+	sets: Schema.Array(Schema.Struct({ id: Schema.String, version: Schema.Number }))
 });

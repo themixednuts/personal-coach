@@ -1,5 +1,5 @@
 {
-  "finishedAt": "2031-03-12T07:10:01.000-05:00",
+  "finishedAt": "2031-03-12T07:10:02.000-05:00",
   "id": "00000000-0000-4000-8000-000000000001",
   "logged": [
     {
@@ -25,9 +25,9 @@
           "id": "00000000-0000-4000-8000-000000000003",
           "kind": "work",
           "loadKg": null,
-          "loadLb": null,
+          "loadLb": 0.0,
           "loadMode": null,
-          "performedAt": "2031-03-12T06:30:03.000-05:00",
+          "performedAt": "2031-03-12T07:10:01.000-05:00",
           "reps": 5,
           "rpe": null,
           "side": null,
@@ -37,6 +37,7 @@
       ]
     }
   ],
+  "pausedSec": 1919,
   "startedAt": "2031-03-12T06:30:01.000-05:00",
   "summary": {
     "durationSec": 0,
@@ -82,6 +83,7 @@
         ],
         "restSec": 180,
         "sets": 3,
+        "startLb": null,
         "superset": null,
         "version": "full"
       },
@@ -105,6 +107,7 @@
         ],
         "restSec": 180,
         "sets": 2,
+        "startLb": null,
         "superset": null,
         "version": "full"
       },
@@ -128,6 +131,7 @@
         ],
         "restSec": 45,
         "sets": 3,
+        "startLb": null,
         "superset": null,
         "version": "full"
       }
@@ -296,6 +300,10 @@
       "split": "fullBody"
     },
     "title": "Legs · Example Gym",
-    "variant": 0
+    "variant": 0,
+    "weighted": [
+      "barbell-squat",
+      "romanian-deadlift"
+    ]
   }
 }

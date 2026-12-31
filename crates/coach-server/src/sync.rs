@@ -51,9 +51,10 @@ const KEEP_DELETES: SignedDuration = SignedDuration::from_hours(90 * 24);
 /// The table each entity lives in, for the check in `storage`. `ScheduleDone` is missing: SQLite
 /// reports no changes for a table without row ids, so `schedule`'s own test covers it.
 #[cfg(test)]
-pub const MIRRORED_TABLES: [(&str, EntityType); 12] = [
+pub const MIRRORED_TABLES: [(&str, EntityType); 13] = [
     ("training_plan", EntityType::TrainingPlan),
     ("workout_session", EntityType::WorkoutSession),
+    ("workout_pause", EntityType::WorkoutSession),
     ("training_set", EntityType::TrainingSet),
     ("personal_goal", EntityType::PersonalGoal),
     ("food_log", EntityType::FoodLog),

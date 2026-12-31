@@ -43,6 +43,8 @@ use serde_json::json;
 mod answers;
 mod planned;
 mod progress;
+mod resized;
+pub(crate) mod running;
 mod sessions;
 mod sets;
 #[cfg(test)]
@@ -103,6 +105,19 @@ pub fn routes(db: CoachDb, library: Arc<[Exercise]>) -> Router {
                 .delete(sessions::discard),
         )
         .route("/sessions/{id}/choices", get(sessions::choices))
+        .route("/gear/logged", post(resized::logged))
+        .route("/gear/correct", post(resized::correct))
+        .route("/sessions/{id}/sets", post(sets::record_round))
+        .route("/sessions/{id}/undo", post(sets::undo_round))
+        .route("/sessions/{id}/pause", post(running::pause))
+        .route("/sessions/{id}/go-on", post(running::go_on))
+        .route("/sessions/{id}/touch", post(running::touched))
+        .route(
+            "/sessions/{id}/rest",
+            post(running::start_rest)
+                .put(running::change_rest)
+                .delete(running::end_rest),
+        )
         .route("/sessions/{id}/finish", post(sessions::finish))
         .route("/sessions/{id}/reopen", post(sessions::reopen))
         .route("/sessions/{id}/restore", post(sessions::restore))
@@ -265,6 +280,9 @@ fn save_plan(tx: &Tx<'_>, s: Schema, doc: PlanVersion) -> DbResult<Saved> {
     }
     if current.version != doc.version {
         return Ok(Saved::Stale(current));
+    }
+    if current.plan.pause_after_min != doc.plan.pause_after_min {
+        running::keep_pause(tx, s)?;
     }
     let plans = s.training_plan;
     if current.version == 0 {
@@ -1175,7 +1193,7 @@ mod tests {
         assert_eq!(status, 200, "{today}");
         assert_eq!(today["setsLogged"], 3);
         assert_eq!(today["exercises"], 2);
-        assert_eq!(today["activeSessionId"], json!(id));
+        assert_eq!(today["active"]["id"], json!(id));
         assert_eq!(today["finishedSessions"], json!([]));
 
         // Finish: a summary with no calorie estimate; finishing again changes nothing.
@@ -1226,7 +1244,7 @@ mod tests {
         assert_eq!(none, Value::Null);
 
         let (_, today) = send(addr, "GET", "/v1/fitness/summary", None).await;
-        assert_eq!(today["activeSessionId"], Value::Null);
+        assert_eq!(today["active"], Value::Null);
         assert_eq!(today["finishedSessions"][0]["id"], json!(id));
         assert_eq!(today["finishedSessions"][0]["title"], "Upper body · Gym");
         assert_eq!(today["finishedSessions"][0]["sets"], 3);

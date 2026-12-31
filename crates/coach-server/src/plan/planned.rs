@@ -32,7 +32,7 @@ use jiff::{
     tz::TimeZone,
 };
 
-use super::{Arc, PlanState, field, read_plan, sessions, sets, unavailable};
+use super::{Arc, PlanState, field, read_plan, running, sessions, sets, unavailable};
 use crate::awake::Awake;
 use crate::clock;
 use crate::health::workouts::is_strength;
@@ -211,9 +211,11 @@ impl Days {
             let at = (first.logged_at.is_none())
                 .then(|| span(&first.started_at, ended, first.context.zone.as_deref()))
                 .flatten();
+            let paused = running::paused_sec(first, &running::pauses(tx, s, &first.id)?);
+            let at = at.map(|(at, seconds)| (at, seconds - paused));
             return Ok(Some(Became::Done(Done {
                 title: first.title.clone(),
-                at,
+                at: at.map(in_minutes),
                 sets: Some(logged(&finished)?),
             })));
         }
@@ -226,18 +228,22 @@ impl Days {
             let row = &workout.row;
             Became::Done(Done {
                 title: row.activity.clone(),
-                at: span(&row.started_at, &row.ended_at, Some(&workout.zone)),
+                at: span(&row.started_at, &row.ended_at, Some(&workout.zone)).map(in_minutes),
                 sets: None,
             })
         }))
     }
 }
 
+/// When it began, by the clock of the place, and its seconds.
 fn span(from: &str, to: &str, zone: Option<&str>) -> Option<(DateTime, i64)> {
     let (from, to): (Timestamp, Timestamp) = (from.parse().ok()?, to.parse().ok()?);
-    let minutes = (to.duration_since(from).as_secs() + 30) / 60;
     let at = from.to_zoned_datetime(clock::zone_of(zone)).datetime();
-    Some((at, minutes.max(1)))
+    Some((at, to.duration_since(from).as_secs()))
+}
+
+fn in_minutes((at, seconds): (DateTime, i64)) -> (DateTime, i64) {
+    (at, ((seconds + 30) / 60).max(1))
 }
 
 /// The weeks around a day. Every day of one week sees the same ones, so they agree on which

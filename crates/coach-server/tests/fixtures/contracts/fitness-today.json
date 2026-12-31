@@ -32,6 +32,7 @@
       ],
       "restSec": 180,
       "sets": 3,
+      "startLb": null,
       "superset": null,
       "version": "full"
     },
@@ -55,6 +56,7 @@
       ],
       "restSec": 180,
       "sets": 3,
+      "startLb": 5.0,
       "superset": null,
       "version": "full"
     },
@@ -78,6 +80,7 @@
       ],
       "restSec": 180,
       "sets": 3,
+      "startLb": null,
       "superset": null,
       "version": "full"
     },
@@ -101,6 +104,7 @@
       ],
       "restSec": 180,
       "sets": 2,
+      "startLb": null,
       "superset": null,
       "version": "full"
     },
@@ -124,6 +128,7 @@
       ],
       "restSec": 180,
       "sets": 2,
+      "startLb": 5.0,
       "superset": null,
       "version": "full"
     },
@@ -147,6 +152,7 @@
       ],
       "restSec": 45,
       "sets": 3,
+      "startLb": null,
       "superset": null,
       "version": "full"
     }

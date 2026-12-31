@@ -54,7 +54,34 @@ pub struct WorkoutSession {
     /// When it was logged, for one logged on a later day. When it was done is then only known to
     /// the day, and its times are that day's noon, which no screen shows.
     pub logged_at: Option<String>,
+    /// The last sign of the owner that wasn't a set: a tap, or going on after a pause.
+    pub touched_at: Option<String>,
+    /// The rest going on now. It ends when the owner says so or logs the next set.
+    pub rest_started_at: Option<String>,
+    /// How long the last rest was suggested to be. It never ends one.
+    pub rest_sec: Option<u16>,
 }
+
+/// A stretch of a workout that wasn't training. One with nothing done for a while pauses by
+/// itself, which is worked out from the last thing done (`plan::running`) and only kept here once
+/// the workout goes on.
+#[SQLiteTable]
+pub struct WorkoutPause {
+    #[column(primary, autoincrement)]
+    pub id: i64,
+    #[column(references = WorkoutSession::id)]
+    pub workout_session_id: String,
+    pub started_at: String,
+    /// Null while it is paused.
+    pub ended_at: Option<String>,
+    /// `owner`: they paused it. `idle`: it paused by itself. `finished`: it was finished, and
+    /// reopened later.
+    #[column(check = "reason IN ('owner', 'idle', 'finished')")]
+    pub reason: String,
+}
+
+#[SQLiteIndex(name = "workout_pause_session")]
+pub struct WorkoutPauseSession(WorkoutPause::workout_session_id, WorkoutPause::started_at);
 
 #[SQLiteIndex(name = "workout_session_finished")]
 pub struct WorkoutSessionFinished(WorkoutSession::finished_at, WorkoutSession::started_at);
@@ -1724,6 +1751,8 @@ pub struct Schema {
     pub training_set_session: TrainingSetSession,
     pub planned_days: PlannedDays,
     pub workout_skip: WorkoutSkip,
+    pub workout_pause: WorkoutPause,
+    pub workout_pause_session: WorkoutPauseSession,
     pub zone_change: ZoneChange,
     pub usual_sleep: UsualSleep,
     pub personal_goal: PersonalGoal,

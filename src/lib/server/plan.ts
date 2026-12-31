@@ -10,6 +10,9 @@ import {
 	ExerciseChoices,
 	ExercisePage,
 	FinishedSession,
+	GearCorrected,
+	GearLogged,
+	Live,
 	LocationPreset,
 	Plan,
 	Session,
@@ -38,6 +41,8 @@ export type Exercise = typeof Exercise.Type;
 export type ExerciseMedia = Exercise['media'][number];
 export type LoggedSet = (typeof SetHistory.Type)['sets'][number];
 export type Session = typeof Session.Type;
+export type Live = typeof Live.Type;
+export type GearLogged = typeof GearLogged.Type;
 export type SessionSummary = (typeof FinishedSession.Type)['summary'];
 export type DaySummary = typeof DaySummary.Type;
 
@@ -174,9 +179,32 @@ export const sessionChoices = (
 export const editSession = (id: string, edit: SessionEdit & { version: number }) =>
 	exec('PATCH', `/v1/fitness/plan/sessions/${segment(id)}`, edit);
 
+const inSession = (id: string, what: string) => `/v1/fitness/plan/sessions/${segment(id)}/${what}`;
+
 /** Idempotent: finishing again returns the same summary. */
 export const finishSession = (id: string) =>
-	send('POST', `/v1/fitness/plan/sessions/${segment(id)}/finish`, undefined, FinishedSession);
+	send('POST', inSession(id, 'finish'), undefined, FinishedSession);
+
+export const pauseSession = (id: string) =>
+	send('POST', inSession(id, 'pause'), undefined, Session);
+
+/** Ends a pause. Logging a set does too. */
+export const goOn = (id: string) => send('POST', inSession(id, 'go-on'), undefined, Session);
+
+/** The owner is doing something in the workout, so it doesn't pause by itself yet. */
+export const touchSession = (id: string) =>
+	send('POST', inSession(id, 'touch'), undefined, Session);
+
+/** As long as this exercise rests, else the last one that was logged. */
+export const startRest = (id: string, exerciseId?: string) =>
+	send('POST', inSession(id, 'rest'), exerciseId ? { exerciseId } : {}, Session);
+
+/** The owner is ready for the next set: only that ends a rest, or logging it. */
+export const endRest = (id: string) => send('DELETE', inSession(id, 'rest'), undefined, Session);
+
+/** How long to rest is suggested, now and after the sets of this exercise still to come. */
+export const changeRest = (id: string, seconds: number) =>
+	send('PUT', inSession(id, 'rest'), { seconds }, Session);
 
 /** Back in progress; 409 while another workout is. */
 export const reopenSession = (id: string) =>
@@ -215,6 +243,17 @@ export type NewSet = SetFields & {
 	loggedBefore?: number;
 };
 
+export type RoundSet = Omit<NewSet, 'workoutSessionId'>;
+
+/** Logs sets of a workout at once: all of them or none. Sent again, it adds nothing. */
+export const recordRound = (id: string, sets: readonly RoundSet[]) =>
+	send('POST', inSession(id, 'sets'), { sets }, Session);
+
+/** Takes back what was just logged, with the rest after it. */
+export const undoRound = (id: string, sets: readonly string[]) =>
+	send('POST', inSession(id, 'undo'), { sets }, Session);
+
+/** Logs a set outside a workout, or in one by `workoutSessionId`. */
 export const recordSet = (input: NewSet) => exec('POST', '/v1/fitness/plan/sets', input);
 
 const setPath = (id: string, suffix = '') => `/v1/fitness/plan/sets/${segment(id)}${suffix}`;
@@ -226,3 +265,19 @@ export const correctSet = (id: string, input: SetFields & { version: number }) =
 export const removeSet = (id: string) => exec('DELETE', setPath(id));
 
 export const restoreSet = (id: string) => exec('POST', setPath(id, '/restore'));
+
+/** A weight as it was entered. */
+export type Weight = NonNullable<GearLogged['groups'][number]['from']>;
+
+/** The sets logged with a weight that a change of the gear at this place took away, or with none. */
+export const gearLogged = (place: string, before: Location['sizes']) =>
+	send('POST', '/v1/fitness/plan/gear/logged', { place, before }, GearLogged);
+
+/** Gives these sets another weight, or none. 409 when one of them changed: then none is. */
+export const correctGear = (input: {
+	place: string;
+	sets: readonly { id: string; version: number }[];
+	to: Weight | null;
+	/** Also plan the workout in progress again with the gear of the place. */
+	workout: boolean;
+}) => send('POST', '/v1/fitness/plan/gear/correct', input, GearCorrected);

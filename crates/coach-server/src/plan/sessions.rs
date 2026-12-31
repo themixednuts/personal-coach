@@ -16,8 +16,8 @@
 //!   `superset`, `separate`, `lowering`). 409 when `version` is stale or the session is finished. Sets
 //!   logged for an exercise that is swapped or removed stay in the workout.
 //! - `POST /sessions/{id}/finish` — sets `finishedAt` and returns a summary of sets, reps
-//!   and volume per exercise. Finishing again returns the same result. A workout left open for
-//!   hours ends at its last set.
+//!   and volume per exercise. Finishing again returns the same result. A paused workout
+//!   ends at its last set, because nothing was done after it.
 //! - `POST /sessions/{id}/reopen` — back in progress (409 while another one is).
 //! - `DELETE /sessions/{id}` — removes a session with its sets, and
 //!   `POST /sessions/{id}/restore` brings them back. One without any sets is really gone.
@@ -55,7 +55,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::sets::{LoggedSet, PlannedSets, exposures, work_sets, working};
+use super::running::{self, Live, Open};
+use super::sets::{LoggedSet, PlannedSets, Problem, exposures, work_sets, working};
 use super::{
     PlanState, answers, field, message, parse_body, parse_sql_time, read_plan, reply, sql_time,
     unavailable,
@@ -74,9 +75,6 @@ use crate::sync::touch;
 const ADDED_SETS: std::ops::RangeInclusive<u8> = 1..=10;
 const SUPERSET: std::ops::RangeInclusive<usize> = 2..=4;
 
-/// A workout whose last set is longer ago than this was left open, not still going on.
-const LEFT_OPEN: SignedDuration = SignedDuration::from_hours(3);
-
 // ---- Views ----
 
 #[derive(Debug, Serialize)]
@@ -90,7 +88,7 @@ struct LoggedExercise {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SessionView {
+pub(super) struct SessionView {
     id: String,
     version: u32,
     /// By the clock of the place it was started in, like every time of it.
@@ -99,6 +97,11 @@ struct SessionView {
     /// When it was logged, for one logged on a later day: its times then only say which day.
     #[serde(skip_serializing_if = "Option::is_none")]
     logged_at: Option<String>,
+    /// Of the time since it started, or until it finished, what was no training.
+    paused_sec: i64,
+    /// How it stands, while it goes on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    live: Option<Live>,
     workout: serde_json::Value,
     logged: Vec<LoggedExercise>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -127,7 +130,7 @@ struct Summary {
     exercises: Vec<ExerciseSummary>,
 }
 
-fn planned(row: &SelectWorkoutSession) -> Vec<PlannedExercise> {
+pub(super) fn planned(row: &SelectWorkoutSession) -> Vec<PlannedExercise> {
     serde_json::from_value(row.workout["exercises"].clone()).unwrap_or_default()
 }
 
@@ -205,6 +208,16 @@ fn signals(tx: &Tx<'_>, s: Schema) -> DbResult<Signals> {
 
 /// Everything trained so far, as the rules read it.
 pub(super) fn training_history(tx: &Tx<'_>, s: Schema, state: &PlanState) -> DbResult<History> {
+    history_before(tx, s, state, None)
+}
+
+/// What was logged, without one workout: what that one was planned from.
+pub(super) fn history_before(
+    tx: &Tx<'_>,
+    s: Schema,
+    state: &PlanState,
+    without: Option<&str>,
+) -> DbResult<History> {
     let sessions = s.workout_session;
     let rows: Vec<SelectWorkoutSession> = tx
         .select(())
@@ -212,7 +225,10 @@ pub(super) fn training_history(tx: &Tx<'_>, s: Schema, state: &PlanState) -> DbR
         .r#where(is_null(sessions.deleted_at))
         .order_by(asc(sessions.started_at))
         .all()?;
-    let sets = work_sets(tx, s)?;
+    let mut sets = work_sets(tx, s)?;
+    if without.is_some() {
+        sets.retain(|set| set.workout_session_id.as_deref() != without);
+    }
     let mut done: HashMap<&str, HashSet<&str>> = HashMap::new();
     for set in &sets {
         if let Some(session) = set.workout_session_id.as_deref() {
@@ -324,16 +340,29 @@ fn view(
     state: &PlanState,
     row: SelectWorkoutSession,
 ) -> DbResult<SessionView> {
-    let sets = session_sets(tx, s, &row.id)?;
-    let exercises = planned(&row);
-    let logged = group_sets(state, &exercises, sets);
+    let open = Open::load(tx, s, row)?;
+    let live = open.live(tx, s)?;
+    let Open {
+        row,
+        exercises,
+        sets,
+        pauses,
+    } = open;
     let zone = row.context.zone.as_deref();
+    let paused_sec = running::paused_sec(&row, &pauses);
+    let logged = group_sets(state, &exercises, sets);
     // A workout from an older version says what it didn't know then, too.
     let mut workout = row.workout;
     workout["exercises"] = serde_json::to_value(&exercises)?;
     let ids = exercises.iter().map(|one| one.exercise_id.as_str());
     workout["canLower"] = json!(
         ids.filter(|id| training::movement(id).is_some())
+            .collect::<Vec<_>>()
+    );
+    let weighted = exercises.iter().map(|one| one.exercise_id.as_str());
+    workout["weighted"] = json!(
+        weighted
+            .filter(|id| state.exercise(id).is_some_and(training::takes_weight))
             .collect::<Vec<_>>()
     );
     if workout["changes"].is_null() {
@@ -347,6 +376,8 @@ fn view(
         started_at: clock::placed(&row.started_at, zone),
         finished_at: row.finished_at.map(|at| clock::placed(&at, zone)),
         logged_at: row.logged_at,
+        paused_sec,
+        live,
         workout,
     })
 }
@@ -406,7 +437,7 @@ fn find_any(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<SelectWorkoutSe
         .get()
 }
 
-fn find(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<SelectWorkoutSession>> {
+pub(super) fn find(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<SelectWorkoutSession>> {
     Ok(find_any(tx, s, id)?.filter(|row| row.deleted_at.is_none()))
 }
 
@@ -448,11 +479,12 @@ pub(super) struct Done {
 pub(super) fn check_set(
     tx: &Tx<'_>,
     s: Schema,
+    state: &PlanState,
     id: &str,
     set: &LibrarySet,
-) -> DbResult<Result<Done, Response>> {
+) -> DbResult<Result<Done, Problem>> {
     let Some(row) = find(tx, s, id)? else {
-        return Ok(Err(field(
+        return Ok(Err(Problem::new(
             "workoutSessionId",
             "That workout isn't there any more.",
         )));
@@ -469,16 +501,29 @@ pub(super) fn check_set(
         {
             Some(logged) => logged.duration_sec.is_some(),
             None => {
-                return Ok(Err(field(
+                return Ok(Err(Problem::new(
                     "exerciseId",
                     "That exercise isn't in this workout.",
                 )));
             }
         },
     };
+    let weighted = state
+        .exercise(&set.exercise_id)
+        .is_some_and(training::takes_weight);
+    if weighted && set.result.load.is_none() {
+        return Ok(Err(Problem::new(
+            "load",
+            "Enter the weight, or 0 for none.",
+        )));
+    }
     Ok(match (holds, set.result.effort) {
-        (false, SetEffort::DurationSec(_)) => Err(field("reps", "Enter reps for this exercise.")),
-        (true, SetEffort::Reps(_)) => Err(field("durationSec", "Enter seconds for this hold.")),
+        (false, SetEffort::DurationSec(_)) => {
+            Err(Problem::new("reps", "Enter reps for this exercise."))
+        }
+        (true, SetEffort::Reps(_)) => {
+            Err(Problem::new("durationSec", "Enter seconds for this hold."))
+        }
         _ => Ok(Done {
             at: match &row.logged_at {
                 Some(_) => Some(&row.started_at),
@@ -1041,25 +1086,6 @@ pub(super) async fn edit(
 
 // ---- Finish, reopen and remove ----
 
-/// When a workout finished now ended: now, or at its last set when it was left open.
-fn ended_at(tx: &Tx<'_>, s: Schema, row: &SelectWorkoutSession) -> DbResult<String> {
-    let now = clock::now();
-    let last_set = session_sets(tx, s, &row.id)?
-        .last()
-        .and_then(|set| parse_sql_time(set.performed_at.as_deref().unwrap_or(&set.recorded_at)));
-    // A set's time has no fraction of a second, so one logged at once reads as before the start.
-    let last = last_set
-        .into_iter()
-        .chain(row.started_at.parse::<Timestamp>().ok())
-        .max()
-        .unwrap_or(now);
-    Ok(time_text(if now.duration_since(last) > LEFT_OPEN {
-        last
-    } else {
-        now
-    }))
-}
-
 pub(super) async fn finish(
     State(state): State<Arc<PlanState>>,
     Path(id): Path<String>,
@@ -1075,11 +1101,14 @@ pub(super) async fn finish(
                 row
             } else {
                 let sessions = s.workout_session;
+                let version = row.version + 1;
+                let ended = Open::load(tx, s, row)?.finish(tx, s)?;
                 tx.update(sessions)
                     .set(
                         UpdateWorkoutSession::default()
-                            .with_finished_at(ended_at(tx, s, &row)?)
-                            .with_version(row.version + 1),
+                            .with_finished_at(time_text(ended))
+                            .with_rest_started_at(set_nullable(None::<&str>))
+                            .with_version(version),
                     )
                     .r#where(eq(sessions.id, &id))
                     .execute()?;
@@ -1101,13 +1130,16 @@ enum Changed {
     Missing,
     /// Another workout is in progress.
     Busy(String),
+    Refused(Response),
 }
 
 /// Answers with the workout after `change`, which may not leave two in progress.
-async fn change(
+pub(super) async fn change(
     state: Arc<PlanState>,
     id: String,
-    change: impl FnOnce(&Tx<'_>, Schema, &SelectWorkoutSession) -> DbResult<()> + Send + 'static,
+    change: impl FnOnce(&Tx<'_>, Schema, SelectWorkoutSession) -> DbResult<Result<(), Response>>
+    + Send
+    + 'static,
     in_progress: fn(&SelectWorkoutSession) -> bool,
 ) -> Response {
     let worker = state.clone();
@@ -1122,7 +1154,9 @@ async fn change(
             {
                 return Ok(Changed::Busy(other.id));
             }
-            change(tx, s, &row)?;
+            if let Err(refused) = change(tx, s, row)? {
+                return Ok(Changed::Refused(refused));
+            }
             Ok(match find(tx, s, &id)? {
                 Some(row) => Changed::Done(Box::new(view(tx, s, &worker, row)?)),
                 None => Changed::Missing,
@@ -1132,6 +1166,7 @@ async fn change(
     match changed {
         Ok(Changed::Done(session)) => Json(session).into_response(),
         Ok(Changed::Missing) => not_found(),
+        Ok(Changed::Refused(response)) => response,
         Ok(Changed::Busy(id)) => reply(
             StatusCode::CONFLICT,
             json!({
@@ -1148,20 +1183,23 @@ pub(super) async fn reopen(
     State(state): State<Arc<PlanState>>,
     Path(id): Path<String>,
 ) -> Response {
-    let reopen = |tx: &Tx<'_>, s: Schema, row: &SelectWorkoutSession| {
+    let reopen = |tx: &Tx<'_>, s: Schema, row: SelectWorkoutSession| {
         if row.finished_at.is_none() || row.deleted_at.is_some() {
-            return Ok(());
+            return Ok(Ok(()));
         }
+        let open = Open::load(tx, s, row)?;
+        open.reopen(tx, s)?;
         let sessions = s.workout_session;
         tx.update(sessions)
             .set(
                 UpdateWorkoutSession::default()
                     .with_finished_at(set_nullable(None::<&str>))
-                    .with_version(row.version + 1),
+                    .with_version(open.row.version + 1),
             )
-            .r#where(eq(sessions.id, &row.id))
+            .r#where(eq(sessions.id, &open.row.id))
             .execute()?;
-        touch(tx, s, EntityType::WorkoutSession, &row.id)
+        touch(tx, s, EntityType::WorkoutSession, &open.row.id)?;
+        Ok(Ok(()))
     };
     change(state, id, reopen, |_| true).await
 }
@@ -1222,6 +1260,9 @@ pub(super) async fn discard(
                 .limit(1)
                 .get()?;
             if any.is_none() {
+                tx.delete(s.workout_pause)
+                    .r#where(eq(s.workout_pause.workout_session_id, &id))
+                    .execute()?;
                 tx.delete(sessions)
                     .r#where(eq(sessions.id, &id))
                     .execute()?;
@@ -1252,9 +1293,9 @@ pub(super) async fn restore(
     State(state): State<Arc<PlanState>>,
     Path(id): Path<String>,
 ) -> Response {
-    let restore = |tx: &Tx<'_>, s: Schema, row: &SelectWorkoutSession| {
+    let restore = |tx: &Tx<'_>, s: Schema, row: SelectWorkoutSession| {
         let Some(at) = row.deleted_at.as_deref() else {
-            return Ok(());
+            return Ok(Ok(()));
         };
         mark_sets(tx, s, &row.id, Some(at), None)?;
         let sessions = s.workout_session;
@@ -1266,7 +1307,8 @@ pub(super) async fn restore(
             )
             .r#where(eq(sessions.id, &row.id))
             .execute()?;
-        touch(tx, s, EntityType::WorkoutSession, &row.id)
+        touch(tx, s, EntityType::WorkoutSession, &row.id)?;
+        Ok(Ok(()))
     };
     change(state, id, restore, |row| row.finished_at.is_none()).await
 }
@@ -1293,10 +1335,40 @@ struct FinishedSession {
     /// When it was logged, for one logged on a later day: its times then only say which day.
     #[serde(skip_serializing_if = "Option::is_none")]
     logged_at: Option<String>,
+    /// Of the time in between, what was no training.
+    paused_sec: i64,
     /// The workout planned for the evening before, done after midnight. This day's is still open.
     of_evening_before: bool,
     /// Working sets.
     sets: usize,
+}
+
+/// The workout in progress, for every screen that isn't its own.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Active {
+    id: String,
+    title: String,
+    started_at: String,
+    paused_sec: i64,
+    /// Missing for one logged on a later day.
+    live: Option<Live>,
+}
+
+fn running_now(tx: &Tx<'_>, s: Schema) -> DbResult<Option<Active>> {
+    let Some(row) = active(tx, s)? else {
+        return Ok(None);
+    };
+    let open = Open::load(tx, s, row)?;
+    let zone = open.row.context.zone.as_deref();
+    let live = open.live(tx, s)?;
+    Ok(Some(Active {
+        started_at: clock::placed(&open.row.started_at, zone),
+        paused_sec: running::paused_sec(&open.row, &open.pauses),
+        live,
+        id: open.row.id,
+        title: open.row.title,
+    }))
 }
 
 #[derive(Debug, Serialize)]
@@ -1307,7 +1379,7 @@ struct DaySummary {
     sets_logged: usize,
     /// Distinct exercises with a set that day.
     exercises: usize,
-    active_session_id: Option<String>,
+    active: Option<Active>,
     finished_sessions: Vec<FinishedSession>,
 }
 
@@ -1388,12 +1460,14 @@ async fn day_summary(State(db): State<CoachDb>, Query(query): Query<SummaryQuery
                 if row.finished_at.is_none() {
                     continue;
                 }
+                let paused_sec = running::paused_sec(&row, &running::pauses(tx, s, &row.id)?);
                 let zone = row.context.zone.as_deref();
                 finished_sessions.push(FinishedSession {
                     sets,
                     started_at: clock::placed(&row.started_at, zone),
                     finished_at: clock::placed(&row.finished_at.unwrap_or_default(), zone),
                     logged_at: row.logged_at,
+                    paused_sec,
                     of_evening_before: before.contains(&row.id),
                     id: row.id,
                     title: row.title,
@@ -1405,7 +1479,7 @@ async fn day_summary(State(db): State<CoachDb>, Query(query): Query<SummaryQuery
                 date,
                 sets_logged: working(&logged),
                 exercises: exercises.len(),
-                active_session_id: active(tx, s)?.map(|row| row.id),
+                active: running_now(tx, s)?,
                 finished_sessions,
             })
         })

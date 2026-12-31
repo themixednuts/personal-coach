@@ -7,6 +7,7 @@ export const actions: Actions = {
 			...current,
 			units: pick(form.get('units'), ['lb', 'kg'], current.units),
 			defaultRestSec: number(form.get('defaultRestSec')),
+			pauseAfterMin: number(form.get('pauseAfterMin')),
 			includeWarmup: form.get('includeWarmup') === 'on'
 		}))
 };

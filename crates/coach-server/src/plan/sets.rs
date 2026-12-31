@@ -5,6 +5,8 @@
 //!   `loadMode`, `kind`, `side` and `rpe`. Repeating it never logs twice. With `loggedBefore`,
 //!   409 `loggedElsewhere` when the workout holds another number of sets of the exercise than
 //!   the page showed: two tabs would otherwise log the same one twice.
+//! - `POST /sessions/{id}/sets {sets}` logs a round of a workout, all of its sets or none, and
+//!   `POST /sessions/{id}/undo {sets}` takes it back. Both answer with the session.
 //! - `GET /?exerciseId=` → its recent sets, newest first.
 //! - `PUT /{id} {version, …}` corrects one: all of what was done, as it should be. 409 when
 //!   `version` is stale.
@@ -39,6 +41,8 @@ use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::json;
 use uuid::Uuid;
 
+use super::running::Open;
+use super::sessions::Done;
 use super::{
     PlanState, field, iso_time, message, parse_body, parse_sql_time, reply, sessions, sql_time,
     unavailable,
@@ -84,33 +88,58 @@ struct ResultBody {
     load_mode: Option<LoadMode>,
 }
 
+/// What is wrong with a set, and in which field.
+pub(super) struct Problem {
+    field: &'static str,
+    text: String,
+}
+
+impl Problem {
+    pub(super) fn new(field: &'static str, text: impl Into<String>) -> Self {
+        Self {
+            field,
+            text: text.into(),
+        }
+    }
+}
+
+impl From<Problem> for Response {
+    fn from(problem: Problem) -> Self {
+        field(problem.field, &problem.text)
+    }
+}
+
 impl ResultBody {
-    fn parse(&self) -> Result<SetResult, Response> {
+    fn parse(&self) -> Result<SetResult, Problem> {
         let load = parse_set_load(&self.load_lb, &self.load_kg)
-            .map_err(|(name, text)| field(name, text))?;
+            .map_err(|(name, text)| Problem::new(name, text))?;
         Ok(SetResult {
             kind: self.kind,
             side: self.side,
             effort: SetEffort::parse(&self.reps, &self.duration_sec)
-                .map_err(|(name, text)| field(name, text))?,
+                .map_err(|(name, text)| Problem::new(name, text))?,
             load,
             // No load is neither added nor taken off.
             load_mode: self
                 .load_mode
                 .filter(|_| load.is_some_and(|load| load.tenths_lb > 0)),
-            rpe_tenths: parse_set_rpe(&self.rpe).map_err(|text| field("rpe", text))?,
+            rpe_tenths: parse_set_rpe(&self.rpe).map_err(|text| Problem::new("rpe", text))?,
         })
     }
 }
 
+type Object = serde_json::Map<String, serde_json::Value>;
+
 /// Splits a body into its own fields and what was done, so each refuses what it doesn't know.
-fn split_body<T: DeserializeOwned>(body: &[u8], own: &[&str]) -> Result<(T, ResultBody), Response> {
-    let mut rest: serde_json::Map<String, serde_json::Value> = parse_body(body)?;
+fn split_body<T: DeserializeOwned>(
+    mut rest: Object,
+    own: &[&str],
+) -> Result<(T, ResultBody), Problem> {
     let head: serde_json::Map<_, _> = own
         .iter()
         .filter_map(|&key| rest.remove_entry(key))
         .collect();
-    let problem = |error: serde_json::Error| field("", &error.to_string());
+    let problem = |error: serde_json::Error| Problem::new("", error.to_string());
     Ok((
         serde_json::from_value(head.into()).map_err(problem)?,
         serde_json::from_value(rest.into()).map_err(problem)?,
@@ -142,63 +171,269 @@ const NEW_SET: &[&str] = &[
     "loggedBefore",
 ];
 
-pub(super) async fn record(State(state): State<Arc<PlanState>>, body: Bytes) -> Response {
-    let (new, result) = match split_body::<NewSet>(&body, NEW_SET) {
-        Ok(parts) => parts,
-        Err(response) => return response,
-    };
-    let Some(exercise) = state.exercise(&new.exercise_id) else {
-        return field("exerciseId", "Unknown exercise.");
-    };
-    let result = match result.parse() {
-        Ok(result) => result,
-        Err(response) => return response,
-    };
-    if new
-        .performed_at
-        .is_some_and(|at| at > clock::now() + SignedDuration::from_mins(5))
-    {
-        return field("performedAt", "That time hasn't happened yet.");
+/// The workout is in the address.
+const IN_WORKOUT: &[&str] = &["requestId", "exerciseId", "performedAt", "loggedBefore"];
+
+/// A set to log, and how many sets of its exercise the page showed.
+struct ToLog {
+    set: LibrarySet,
+    logged_before: Option<usize>,
+}
+
+impl ToLog {
+    fn parse(state: &PlanState, body: Object, own: &[&str]) -> Result<Self, Problem> {
+        let (new, result) = split_body::<NewSet>(body, own)?;
+        let Some(exercise) = state.exercise(&new.exercise_id) else {
+            return Err(Problem::new("exerciseId", "Unknown exercise."));
+        };
+        let result = result.parse()?;
+        if new
+            .performed_at
+            .is_some_and(|at| at > clock::now() + SignedDuration::from_mins(5))
+        {
+            return Err(Problem::new(
+                "performedAt",
+                "That time hasn't happened yet.",
+            ));
+        }
+        Ok(Self {
+            set: LibrarySet {
+                request_id: new.request_id,
+                exercise_id: exercise.id.clone(),
+                result,
+                performed_at: new.performed_at,
+                workout_session_id: new.workout_session_id,
+            },
+            logged_before: new.logged_before,
+        })
     }
-    let set = LibrarySet {
-        request_id: new.request_id,
-        exercise_id: exercise.id.clone(),
-        result,
-        performed_at: new.performed_at,
-        workout_session_id: new.workout_session_id,
+}
+
+pub(super) async fn record(State(state): State<Arc<PlanState>>, body: Bytes) -> Response {
+    let parsed = match parse_body(&body) {
+        Ok(body) => ToLog::parse(&state, body, NEW_SET),
+        Err(response) => return response,
     };
+    let set = match parsed {
+        Ok(set) => set,
+        Err(problem) => return problem.into(),
+    };
+    let worker = state.clone();
     let recorded = state
         .db
-        .write(move |tx, s| record_set(tx, s, &set, new.logged_before))
+        .write(move |tx, s| {
+            let session = set.set.workout_session_id.map(|id| id.to_string());
+            log(tx, s, &worker, session.as_deref(), &[set])
+        })
         .await;
     match recorded {
-        Ok(Recorded::Saved) => StatusCode::NO_CONTENT.into_response(),
-        Ok(Recorded::Conflict) => message(
-            StatusCode::CONFLICT,
-            "This request id was already used for a different set.",
-        ),
-        Ok(Recorded::Elsewhere(sets)) => reply(
-            StatusCode::CONFLICT,
-            json!({
-                "message": "This exercise's sets changed since this page showed them. Check them, then log again if this is another one.",
-                "code": "loggedElsewhere",
-                "sets": sets,
-            }),
-        ),
-        Ok(Recorded::Refused(response)) => response,
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(refused)) => refused,
         Err(error) => unavailable(error),
     }
 }
 
-enum Recorded {
-    Saved,
-    /// The id was already used for a different set.
-    Conflict,
-    /// The workout's sets of the exercise aren't the ones the page showed.
-    Elsewhere(Vec<LoggedSet>),
-    Refused(Response),
+/// The sides of every exercise a superset can have, and as many warm-ups.
+const MOST_AT_ONCE: usize = 16;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Round {
+    sets: Vec<Object>,
 }
 
+/// Logs a round's sets in a workout: all of them, or none.
+pub(super) async fn record_round(
+    State(state): State<Arc<PlanState>>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
+    let Round { sets } = match parse_body(&body) {
+        Ok(round) => round,
+        Err(response) => return response,
+    };
+    if !(1..=MOST_AT_ONCE).contains(&sets.len()) {
+        return field("sets", "Log 1 to 16 sets at once.");
+    }
+    let many = sets.len() > 1;
+    let mut round = Vec::new();
+    for (at, body) in sets.into_iter().enumerate() {
+        let name = body["exerciseId"]
+            .as_str()
+            .and_then(|id| state.exercise(id))
+            .map(|exercise| exercise.name.clone());
+        match ToLog::parse(&state, body, IN_WORKOUT) {
+            Ok(set) => round.push(set),
+            Err(problem) => return of_round(at, name.as_deref().filter(|_| many), &problem),
+        }
+    }
+    let worker = state.clone();
+    sessions::change(
+        state,
+        id.clone(),
+        move |tx, s, row| {
+            if row.deleted_at.is_some() {
+                return Ok(Ok(()));
+            }
+            log(tx, s, &worker, Some(&id), &round)
+        },
+        |_| false,
+    )
+    .await
+}
+
+/// A problem with one set of several names the set.
+fn of_round(at: usize, name: Option<&str>, problem: &Problem) -> Response {
+    let text = match name {
+        Some(name) => format!("{name}: {}", problem.text),
+        None => problem.text.clone(),
+    };
+    field(&format!("sets[{at}].{}", problem.field), &text)
+}
+
+/// Logs sets once per request id; the stored row is the receipt. One corrected or removed since
+/// still answers a late repeat of the first request, which then changes nothing. Everything is
+/// checked before anything is written.
+fn log(
+    tx: &Tx<'_>,
+    s: Schema,
+    state: &PlanState,
+    session: Option<&str>,
+    round: &[ToLog],
+) -> DbResult<Result<(), Response>> {
+    let mut new = Vec::new();
+    for one in round {
+        match find(tx, s, &one.set.request_id.to_string())? {
+            Some(receipt) if repeats(&receipt, &one.set, session) => {}
+            Some(_) => {
+                return Ok(Err(message(
+                    StatusCode::CONFLICT,
+                    "This request id was already used for a different set.",
+                )));
+            }
+            None => new.push(one),
+        }
+    }
+    let mut kept = Vec::new();
+    let mut open = None;
+    if let Some(id) = session {
+        for (at, one) in round.iter().enumerate() {
+            if !new.iter().any(|new| std::ptr::eq(*new, one)) {
+                continue;
+            }
+            match sessions::check_set(tx, s, state, id, &one.set)? {
+                Ok(done) => kept.push(done),
+                Err(problem) if round.len() == 1 => return Ok(Err(problem.into())),
+                Err(problem) => {
+                    let name = state.exercise(&one.set.exercise_id);
+                    let name = name.map(|exercise| exercise.name.as_str());
+                    return Ok(Err(of_round(at, name, &problem)));
+                }
+            }
+        }
+        if let Some(sets) = elsewhere(tx, s, id, round, &new)? {
+            return Ok(Err(reply(
+                StatusCode::CONFLICT,
+                json!({
+                    "message": "This exercise's sets changed since this page showed them. Check them, then log again if this is another one.",
+                    "code": "loggedElsewhere",
+                    "sets": sets,
+                }),
+            )));
+        }
+        open = sessions::find(tx, s, id)?.filter(Open::goes_on);
+    }
+    if new.is_empty() {
+        return Ok(Ok(()));
+    }
+    if let Some(row) = open.clone() {
+        Open::load(tx, s, row)?.go_on(tx, s)?;
+    }
+    for (at, one) in new.iter().enumerate() {
+        insert(tx, s, &one.set, session, kept.get(at))?;
+    }
+    if let Some(row) = open {
+        Open::load(tx, s, row)?.after_sets(tx, s)?;
+    }
+    Ok(Ok(()))
+}
+
+/// Whether a request is one that was answered before.
+fn repeats(receipt: &SelectTrainingSet, set: &LibrarySet, session: Option<&str>) -> bool {
+    let changed = receipt.version > 1;
+    let performed_at = set.performed_at.map(sql_time);
+    receipt.exercise_id == set.exercise_id
+        && receipt.workout_session_id.as_deref() == session
+        && (changed
+            || (holds(receipt, &set.result)
+                && (performed_at.is_none() || receipt.performed_at == performed_at)))
+}
+
+/// The workout's sets of an exercise, when they aren't the ones the page showed.
+fn elsewhere(
+    tx: &Tx<'_>,
+    s: Schema,
+    session: &str,
+    round: &[ToLog],
+    new: &[&ToLog],
+) -> DbResult<Option<Vec<LoggedSet>>> {
+    let ids: Vec<String> = round
+        .iter()
+        .map(|one| one.set.request_id.to_string())
+        .collect();
+    let before: Vec<SelectTrainingSet> = sessions::session_sets(tx, s, session)?
+        .into_iter()
+        .filter(|row| !ids.contains(&row.request_id))
+        .collect();
+    let other = new.iter().find(|one| {
+        let of = |row: &&SelectTrainingSet| row.exercise_id == one.set.exercise_id;
+        let logged = before.iter().filter(of).count();
+        one.logged_before.is_some_and(|expected| expected != logged)
+    });
+    Ok(other.map(|one| {
+        let of = |row: &SelectTrainingSet| row.exercise_id == one.set.exercise_id;
+        let sets = before.iter().filter(|row| of(row));
+        sets.cloned().map(LoggedSet::from).collect()
+    }))
+}
+
+/// Takes back sets that were just logged, all at once, with the rest after them.
+pub(super) async fn undo_round(
+    State(state): State<Arc<PlanState>>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Undo {
+        sets: Vec<Uuid>,
+    }
+    let Undo { sets } = match parse_body(&body) {
+        Ok(undo) => undo,
+        Err(response) => return response,
+    };
+    sessions::change(
+        state,
+        id,
+        move |tx, s, row| {
+            for set in &sets {
+                let set = find(tx, s, &set.to_string())?;
+                let ours = set.filter(|set| {
+                    set.deleted_at.is_none() && set.workout_session_id.as_ref() == Some(&row.id)
+                });
+                if let Some(set) = ours {
+                    mark(tx, s, &set, true)?;
+                }
+            }
+            if row.deleted_at.is_none() && Open::goes_on(&row) {
+                Open::load(tx, s, row)?.end_rest(tx, s)?;
+            }
+            Ok(Ok(()))
+        },
+        |_| false,
+    )
+    .await
+}
 /// Whether a stored set holds this result.
 fn holds(row: &SelectTrainingSet, result: &SetResult) -> bool {
     let (reps, duration_sec) = result.effort.columns();
@@ -211,52 +446,17 @@ fn holds(row: &SelectTrainingSet, result: &SetResult) -> bool {
         && row.rpe_tenths == result.rpe_tenths
 }
 
-/// Logs a set once per request id; the stored row is the receipt. One corrected or removed
-/// since still answers a late repeat of the first request, which then changes nothing.
-fn record_set(
+fn insert(
     tx: &Tx<'_>,
     s: Schema,
     set: &LibrarySet,
-    logged_before: Option<usize>,
-) -> DbResult<Recorded> {
+    session: Option<&str>,
+    workout: Option<&Done>,
+) -> DbResult<()> {
     let sets = s.training_set;
     let request_id = set.request_id.to_string();
-    let session = set.workout_session_id.map(|id| id.to_string());
-    if let Some(receipt) = find(tx, s, &request_id)? {
-        let changed = receipt.version > 1;
-        let performed_at = set.performed_at.map(sql_time);
-        let same = receipt.exercise_id == set.exercise_id
-            && receipt.workout_session_id == session
-            && (changed
-                || (holds(&receipt, &set.result)
-                    && (performed_at.is_none() || receipt.performed_at == performed_at)));
-        return Ok(if same {
-            Recorded::Saved
-        } else {
-            Recorded::Conflict
-        });
-    }
-    let mut performed_at = set.performed_at;
-    let mut zone = None;
-    if let Some(id) = &session {
-        let done = match sessions::check_set(tx, s, id, set)? {
-            Ok(done) => done,
-            Err(response) => return Ok(Recorded::Refused(response)),
-        };
-        performed_at = performed_at.or(done.at);
-        zone = done.zone;
-        if let Some(expected) = logged_before {
-            let logged: Vec<SelectTrainingSet> = sessions::session_sets(tx, s, id)?
-                .into_iter()
-                .filter(|row| row.exercise_id == set.exercise_id)
-                .collect();
-            if logged.len() != expected {
-                return Ok(Recorded::Elsewhere(
-                    logged.into_iter().map(LoggedSet::from).collect(),
-                ));
-            }
-        }
-    }
+    let performed_at = set.performed_at.or(workout.and_then(|done| done.at));
+    let zone = workout.and_then(|done| done.zone.clone());
     let result = &set.result;
     let (reps, duration_sec) = result.effort.columns();
     tx.insert(sets)
@@ -272,14 +472,13 @@ fn record_set(
             .with_performed_at(nullable(performed_at.map(sql_time)))
             .with_recorded_at(sql_time(clock::now()))
             .with_zone(zone.unwrap_or_else(clock::zone_name))
-            .with_workout_session_id(nullable(session.as_deref()))])
+            .with_workout_session_id(nullable(session))])
         .execute()?;
-    changed(tx, s, &request_id, session.as_deref())?;
-    Ok(Recorded::Saved)
+    changed(tx, s, &request_id, session)
 }
 
 /// A workout's record holds its sets, so both changed.
-fn changed(tx: &Tx<'_>, s: Schema, id: &str, session: Option<&str>) -> DbResult<()> {
+pub(super) fn changed(tx: &Tx<'_>, s: Schema, id: &str, session: Option<&str>) -> DbResult<()> {
     touch(tx, s, EntityType::TrainingSet, id)?;
     match session {
         Some(session) => touch(tx, s, EntityType::WorkoutSession, session),
@@ -288,7 +487,7 @@ fn changed(tx: &Tx<'_>, s: Schema, id: &str, session: Option<&str>) -> DbResult<
 }
 
 /// A set by its request id, removed or not.
-fn find(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<SelectTrainingSet>> {
+pub(super) fn find(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<Option<SelectTrainingSet>> {
     tx.select(())
         .from(s.training_set)
         .r#where(eq(s.training_set.request_id, id))
@@ -319,13 +518,15 @@ pub(super) async fn correct(
     Path(id): Path<String>,
     body: Bytes,
 ) -> Response {
-    let (Version { version }, result) = match split_body::<Version>(&body, &["version"]) {
-        Ok(parts) => parts,
+    let body = match parse_body(&body) {
+        Ok(body) => body,
         Err(response) => return response,
     };
-    let result = match result.parse() {
-        Ok(result) => result,
-        Err(response) => return response,
+    let parsed = split_body::<Version>(body, &["version"])
+        .and_then(|(Version { version }, result)| Ok((version, result.parse()?)));
+    let (version, result) = match parsed {
+        Ok(parsed) => parsed,
+        Err(problem) => return problem.into(),
     };
     let corrected = state
         .db
@@ -395,6 +596,20 @@ enum Moved {
     NoWorkout,
 }
 
+fn mark(tx: &Tx<'_>, s: Schema, row: &SelectTrainingSet, removed: bool) -> DbResult<()> {
+    let sets = s.training_set;
+    tx.update(sets)
+        .set(
+            UpdateTrainingSet::default()
+                .with_deleted_at(set_nullable(removed.then(now)))
+                .with_version(row.version + 1)
+                .with_updated_at(now()),
+        )
+        .r#where(eq(sets.id, row.id))
+        .execute()?;
+    changed(tx, s, &row.request_id, row.workout_session_id.as_deref())
+}
+
 async fn set_removed(state: Arc<PlanState>, id: String, removed: bool) -> Response {
     let moved = state
         .db
@@ -411,17 +626,7 @@ async fn set_removed(state: Arc<PlanState>, id: String, removed: bool) -> Respon
             {
                 return Ok(Moved::NoWorkout);
             }
-            let sets = s.training_set;
-            tx.update(sets)
-                .set(
-                    UpdateTrainingSet::default()
-                        .with_deleted_at(set_nullable(removed.then(now)))
-                        .with_version(row.version + 1)
-                        .with_updated_at(now()),
-                )
-                .r#where(eq(sets.request_id, &id))
-                .execute()?;
-            changed(tx, s, &id, row.workout_session_id.as_deref())?;
+            mark(tx, s, &row, removed)?;
             Ok(Moved::Done)
         })
         .await;
@@ -498,7 +703,12 @@ impl From<SelectTrainingSet> for LoggedSet {
     }
 }
 
-fn kind(row: &SelectTrainingSet) -> SetKind {
+/// When it was done.
+pub(super) fn performed(row: &SelectTrainingSet) -> Option<Timestamp> {
+    parse_sql_time(row.performed_at.as_deref().unwrap_or(&row.recorded_at))
+}
+
+pub(super) fn kind(row: &SelectTrainingSet) -> SetKind {
     if row.kind == SetKind::Warmup.as_str() {
         SetKind::Warmup
     } else {
@@ -506,7 +716,7 @@ fn kind(row: &SelectTrainingSet) -> SetKind {
     }
 }
 
-fn side(row: &SelectTrainingSet) -> Option<Side> {
+pub(super) fn side(row: &SelectTrainingSet) -> Option<Side> {
     match row.side.as_deref() {
         Some("left") => Some(Side::Left),
         Some("right") => Some(Side::Right),
@@ -603,10 +813,7 @@ pub(super) fn exposures(
     }
     let mut log: BTreeMap<String, Vec<Exposure>> = BTreeMap::new();
     for ((exercise, group), rows) in groups {
-        let time = |row: &SelectTrainingSet| {
-            parse_sql_time(row.performed_at.as_deref().unwrap_or(&row.recorded_at))
-        };
-        let Some(at) = rows.iter().filter_map(time).min() else {
+        let Some(at) = rows.iter().filter_map(performed).min() else {
             continue;
         };
         let how = if rows[0].workout_session_id.is_some() {
