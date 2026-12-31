@@ -156,6 +156,10 @@
 						<Drawing of="sizes" />
 						<p>Hold the <b>Scriptable</b> icon on the Home Screen. At the bottom of the menu, tap the size you want.</p>
 						<p class="aside">The widget takes the icon's place. The app stays in your App Library.</p>
+						<details>
+							<summary>No Scriptable icon there?</summary>
+							<p>Hold an empty spot on the Home Screen and tap <b>Edit</b>, then <b>Add Widget</b>. Search for <b>Scriptable</b> and pick a size.</p>
+						</details>
 					</li>
 					<li>
 						<h3>Choose {scriptName}</h3>
