@@ -5,6 +5,7 @@ import { whenAvailable } from '#lib/server/effect/errors.js';
 import { decodeRequest, textField } from '#lib/server/effect/form.js';
 import { runAction, runLoad, type ActionProblem } from '#lib/server/effect/sveltekit.js';
 import { readWeights } from '#lib/server/body.js';
+import { readGoal } from '#lib/server/goals.js';
 import { readHealthWorkouts } from '#lib/server/health.js';
 import { readDiary } from '#lib/server/nutrition.js';
 import { daySummary, skipWorkout, startSession, unskipWorkout } from '#lib/server/plan.js';
@@ -65,8 +66,9 @@ export const load: PageServerLoad = async (event) => {
 				requestIds: Object.fromEntries(past.map((date) => [date, crypto.randomUUID()]))
 			};
 			if (!past.length) return { week, ...asked, logged: {}, trained: yield* summaries };
-			const [trained, days, [weights, health]] = yield* Effect.all(
+			const [profile, trained, days, [weights, health]] = yield* Effect.all(
 				[
+					whenAvailable(readGoal),
 					summaries,
 					Effect.all(past.map(readDay), { concurrency: 'unbounded' }),
 					readMeasured(past[0], past[past.length - 1])
@@ -80,6 +82,7 @@ export const load: PageServerLoad = async (event) => {
 					day && weights && health
 						? {
 								...day,
+								...(profile?.goal.foodNumbersOff ? { kcal: null } : {}),
 								health: health.filter((w) => w.date === date),
 								weightLb:
 									weights.entries.find((e) => isoDay(e.measuredAt) === date)?.weightLb ?? null

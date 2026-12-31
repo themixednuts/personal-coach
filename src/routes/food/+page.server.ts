@@ -3,14 +3,17 @@ import { Effect, Schema } from 'effect';
 import { invokeAction, owner } from '#lib/actions/handlers.server.js';
 import { decodeRequest, textField } from '#lib/server/effect/form.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
-import { clockTime } from '#lib/dates.js';
+import { clockTime, plusDays } from '#lib/dates.js';
+import { whenAvailable } from '#lib/server/effect/errors.js';
 import { lookupBarcode } from '#lib/server/foods.js';
 import { readCook } from '#lib/server/cooking.js';
 import { mealSource } from '#lib/server/pantry.js';
 import { askSleep, isLate } from '#lib/server/sleep.js';
 import { RemovedFood } from '#lib/server/contracts/food.js';
 import {
+	answerDay,
 	readDiary,
+	readIntake,
 	removeFood,
 	restoreFood,
 	today,
@@ -33,10 +36,14 @@ export const load: PageServerLoad = async (event) => {
 	const [name = '', portion = ''] = ['name', 'portion'].map((key) =>
 		(url.searchParams.get(key) ?? '').trim().slice(0, 120)
 	);
-	const [diary, lookup] = await runLoad(
+	const [diary, intake, lookup] = await runLoad(
 		event,
 		Effect.all(
-			[readDiary(day), code && code.length <= 200 ? lookupBarcode(code) : Effect.succeed(null)],
+			[
+				readDiary(day),
+				whenAvailable(readIntake),
+				code && code.length <= 200 ? lookupBarcode(code) : Effect.succeed(null)
+			],
 			{
 				concurrency: 'unbounded'
 			}
@@ -49,8 +56,26 @@ export const load: PageServerLoad = async (event) => {
 		event,
 		askSleep('/food', loggedLate || (day === today() && isLate(clockTime(Date.now()))))
 	);
-	return { day, today: today(), diary, lookup, byHand, ask, requestId: crypto.randomUUID() };
+	// "Was that everything?": about the day on screen, or yesterday while today is.
+	const asked = day === today() ? plusDays(day, -1) : day;
+	// Not while the owner is still up from it: they may eat again.
+	const goesOn = asked !== day && diary.whileUp?.day === asked;
+	const whole = (!goesOn && intake?.days.find((d) => d.day === asked && d.entries > 0)) || null;
+	return {
+		day,
+		today: today(),
+		diary,
+		targets: intake?.targets ?? null,
+		// Answered already, it is only shown on its own day.
+		whole: whole && (whole.whole === null || asked === day) ? whole : null,
+		lookup,
+		byHand,
+		ask,
+		requestId: crypto.randomUUID()
+	};
 };
+
+const WholeForm = Schema.Struct({ about: textField, whole: textField });
 
 /** Log food posts text as typed; the server parses the numbers and answers 422 with a message. */
 const LogFoodForm = Schema.Struct({
@@ -107,6 +132,20 @@ const amount = (raw: string) => {
 };
 
 export const actions: Actions = {
+	/** The answer to "was that everything?", or no answer after all. */
+	whole: (event) =>
+		runAction(
+			event,
+			Effect.gen(function* () {
+				const { about, whole } = yield* decodeRequest(WholeForm)(event.request);
+				yield* answerDay(about, whole === '' ? null : whole === 'yes');
+				return { answered: true as const };
+			}),
+			{
+				redirectTo: () => `/food?day=${dayParam(event.url)}`,
+				failure: () => ({ problem: "Couldn't save that. Try again." })
+			}
+		),
 	/** Removes an entry; also the Undo of logging one. The page offers to put it back. */
 	remove: (event) =>
 		runAction(

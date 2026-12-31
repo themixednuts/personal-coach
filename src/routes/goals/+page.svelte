@@ -6,6 +6,7 @@
 	import { paceSource, weightPace, withFatLoss } from '#lib/fitness/pace.js';
 	import { targetText } from '#lib/fitness/targets.js';
 	import { foodName } from '#lib/foods-avoided.js';
+	import { rangeText } from '#lib/intake.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import type { PageProps } from './$types.js';
 
@@ -38,15 +39,17 @@
 		{
 			href: '/goals/targets',
 			title: 'Daily food targets',
-			detail: join(
-				[
-					goal.calories !== null && `${fmt(goal.calories)} kcal`,
-					goal.proteinG !== null && `${fmt(goal.proteinG)} g protein`,
-					goal.fatG !== null && `${fmt(goal.fatG)} g fat`,
-					data.profile.carbsG !== null && `${fmt(data.profile.carbsG)} g carbs`
-				],
-				'Not set'
-			)
+			detail: goal.foodNumbersOff
+				? 'Off'
+				: join(
+						[
+							data.eating?.kcal ? rangeText(data.eating.kcal, 'kcal') : null,
+							data.eating?.proteinG != null && `${fmt(data.eating.proteinG)} g protein`,
+							goal.fatG !== null && `${fmt(goal.fatG)} g fat`,
+							data.profile.carbsG !== null && `${fmt(data.profile.carbsG)} g carbs`
+						],
+						'Not known yet'
+					)
 		},
 		{
 			href: '/goals/foods',

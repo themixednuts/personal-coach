@@ -77,12 +77,29 @@
 	const food = $derived([
 		row('avoidFoods', 'Leave out', '/goals/foods', goal.avoidFoods.map(foodName).join(', '), 'Nothing'),
 		row('cuisines', 'Favorite cuisines', '/goals/foods', cuisines.filter((c) => goal.cuisinePreferences.includes(c.id)).map((c) => c.label).join(', ')),
-		row(
-			'foodTargets',
-			'Daily targets',
-			'/goals/targets',
-			[goal.calories !== null && `${goal.calories.toLocaleString('en-US')} kcal`, goal.proteinG !== null && `${goal.proteinG} g protein`].filter(Boolean).join(' · ')
-		)
+		// Without numbers for eating, there is nothing to ask about them.
+		...(goal.foodNumbersOff
+			? [{ title: 'Daily targets', href: '/goals/targets', value: 'Off', state: 'answered' as const }]
+			: [
+					row(
+						'foodTargets',
+						'Daily targets',
+						'/goals/targets',
+						[goal.calories !== null && `${goal.calories.toLocaleString('en-US')} kcal`, goal.proteinG !== null && `${goal.proteinG} g protein`].filter(Boolean).join(' · ')
+					),
+					row(
+						'aboutYou',
+						'Height, age and sex',
+						'/goals/about',
+						[
+							goal.heightIn !== null && `${Math.floor(goal.heightIn / 12)} ft ${Math.round((goal.heightIn % 12) * 10) / 10} in`,
+							goal.birthYear !== null && `born ${goal.birthYear}`,
+							goal.sex
+						]
+							.filter(Boolean)
+							.join(' · ')
+					)
+				])
 	]);
 	const sleep = $derived([
 		{ ...row('sleep', 'Usual sleep', '/more/setup/sleep', data.sleep && sleepText(data.sleep)), ...(data.sleep ? {} : { value: "Didn't load" }) }

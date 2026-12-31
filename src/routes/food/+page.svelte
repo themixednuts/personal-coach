@@ -6,6 +6,7 @@
 	import { Apple, ChevronLeft, ChevronRight, CookingPot, ScanBarcode, Search, X } from '@lucide/svelte';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import { clockTime, dayLabel as dayName, weekdayName } from '#lib/dates.js';
+	import { rangeText } from '#lib/intake.js';
 	import { once, postAction } from '#lib/ui/action.js';
 	import AskCard from '#lib/ui/AskCard.svelte';
 	import BarcodeScanner from '#lib/ui/BarcodeScanner.svelte';
@@ -91,26 +92,35 @@
 	const nutrients = $derived(up?.nutrients ?? data.diary.nutrients);
 	const find = (label: string) => nutrients.find((n) => n.label === label);
 	const energy = $derived(find('Calories'));
+	const on = $derived(!data.numbersOff);
+	const targets = $derived(data.targets);
+	/** What is worked out from the owner's data, where they set no target of their own. */
+	const aimed = $derived(targets && !targets.ownKcal ? targets.kcal : null);
 	const macros = $derived(
 		[
-			{ n: find('Protein'), name: 'Protein', tone: 'is-protein' },
-			{ n: find('Fat'), name: 'Fat', tone: 'is-fat' },
-			{ n: find('Carbohydrates'), name: 'Carbs', tone: 'is-carbs' }
-		].filter((m) => !!m.n)
+			{ n: find('Protein'), name: 'Protein', tone: 'is-protein', target: targets?.proteinG ?? null },
+			{ n: find('Fat'), name: 'Fat', tone: 'is-fat', target: null },
+			{ n: find('Carbohydrates'), name: 'Carbs', tone: 'is-carbs', target: null }
+		]
+			.filter((m) => !!m.n)
+			.map((m) => ({ ...m, target: m.n!.target ?? m.target }))
 	);
 	const entries = $derived(data.diary.entries.length);
+	/** Nothing in the span the numbers are of. Just after midnight that began the day before. */
+	const nothing = $derived(!entries && !nutrients.some((n) => n.known || n.missing));
 	const foods = (n: number) => `${n} ${n === 1 ? 'food' : 'foods'}`;
 	const share = (known: number | null, target: number | null) => (known === null || !target ? 0 : Math.min(1, known / target));
 	// The ring: remaining when the target and every entry's energy are known.
 	const ring = $derived.by(() => {
 		const e = energy;
+		if (nothing && e?.target === null) return { value: '–', note: 'nothing logged', fill: 0 };
 		if (!e || e.known === null || (e.known === 0 && e.missing)) return { value: 'Unknown', note: entries ? 'energy not on these foods' : 'nothing logged', fill: 0 };
 		if (e.target !== null && e.remaining !== null && !e.missing)
 			return { value: fmt(e.remaining), note: `kcal left of ${fmt(e.target)}`, fill: share(e.known, e.target) };
 		return {
 			value: `${e.missing ? '≥ ' : ''}${fmt(e.known)}`,
-			note: e.target === null ? 'kcal eaten · no target' : `kcal eaten of ${fmt(e.target)}`,
-			fill: share(e.known, e.target)
+			note: e.target !== null ? `kcal eaten of ${fmt(e.target)}` : aimed ? `kcal of ${rangeText(aimed)}` : 'kcal eaten',
+			fill: share(e.known, e.target ?? aimed?.high ?? null)
 		};
 	});
 	const lacking = $derived(Math.max(0, ...nutrients.map((n) => n.missing)));
@@ -223,8 +233,8 @@
 	</nav>
 
 	{#if data.ask}<AskCard {...data.ask} />{/if}
-	<div class="day">
-	<section class="pc-card summary" aria-label="{isToday ? 'Today' : dayLabel}: energy and macros">
+	<div class="day" class:is-plain={!on}>
+	{#if on}<section class="pc-card summary" aria-label="{isToday ? 'Today' : dayLabel}: energy and macros">
 		<div class="top">
 			<div class="pc-ring" style:width="132px" style:height="132px">
 				<svg viewBox="0 0 120 120" aria-hidden="true">
@@ -241,13 +251,14 @@
 			<div class="macros">
 				{#each macros as m (m.name)}
 					{@const n = m.n!}
-					{@const unknown = n.known === null || (n.known === 0 && n.missing > 0)}
+					{@const none = nothing}
+					{@const unknown = none || n.known === null || (n.known === 0 && n.missing > 0)}
 					<div class="pc-macro">
 						<span class="pc-macro__name">{m.name}</span>
 						<span class="pc-macro__val">
-							{#if unknown}<span>unknown</span>{:else}{n.missing ? '≥ ' : ''}{fmt(n.known ?? 0, 1)} g{#if n.target !== null}{' '}<span>/ {fmt(n.target)} g</span>{/if}{/if}
+							{#if unknown}<span>{none ? '–' : 'unknown'}</span>{:else}{n.missing ? '≥ ' : ''}{fmt(n.known ?? 0, 1)} g{/if}{#if m.target !== null}{' '}<span>/ {fmt(m.target)} g</span>{/if}
 						</span>
-						<span class="pc-bar" class:is-unknown={unknown}>{#if !unknown && n.target}<i class={m.tone} style:width="{share(n.known, n.target) * 100}%"></i>{/if}</span>
+						<span class="pc-bar" class:is-unknown={unknown && !none}>{#if !unknown && m.target}<i class={m.tone} style:width="{share(n.known, m.target) * 100}%"></i>{/if}</span>
 					</div>
 				{/each}
 			</div>
@@ -263,15 +274,15 @@
 					<dd class="pc-num">{kcal(dayEnergy)}{#if beforeSleep !== null}<small>{fmt(beforeSleep)} kcal before you slept</small>{/if}</dd>
 				</div>
 			</dl>
-			{#if nutrients.some((n) => n.target !== null)}<p class="pc-section-note spans-note">Your targets go by the time you're up.</p>{/if}
+			{#if targets?.kcal || targets?.proteinG}<p class="pc-section-note spans-note">Your targets go by the time you're up.</p>{/if}
 		{/if}
-		{#if lacking || !nutrients.some((n) => n.target !== null)}
+		{#if lacking || !targets?.ownKcal}
 			<div class="pc-tags notes">
 				{#if lacking}<span class="pc-pill is-note">{foods(lacking)} {lacking === 1 ? 'lacks' : 'lack'} data · totals count known values</span>{/if}
-				{#if !nutrients.some((n) => n.target !== null)}<a class="pc-pill pc-pill--energy" href="/goals/targets">No targets · set them</a>{/if}
+				{#if !targets?.ownKcal}<a class="pc-pill pc-pill--energy" href="/goals/targets">{targets?.kcal ? 'From your own data · how' : targets?.proteinG ? 'Calories not known yet · why' : 'No targets yet · why'}</a>{/if}
 			</div>
 		{/if}
-	</section>
+	</section>{/if}
 
 	<div class="pc-searchrow log-row">
 		<a class="pc-search" href="#log-food" onclick={() => compose('hand')}><Search size={18} aria-hidden="true" /><span>Log a food</span></a>
@@ -282,7 +293,7 @@
 	<section id="diary" aria-labelledby="diary-title">
 		<div class="pc-sh">
 			<h2 class="pc-sh__title" id="diary-title" tabindex="-1">{isToday ? 'Today' : dayLabel}</h2>
-			<span class="pc-sh__meta">{foods(entries)}{kcalTotal !== null && entries ? ` · ${dayEnergy?.missing ? '≥ ' : ''}${fmt(kcalTotal)} kcal` : ''}</span>
+			<span class="pc-sh__meta">{foods(entries)}{on && kcalTotal !== null && entries ? ` · ${dayEnergy?.missing ? '≥ ' : ''}${fmt(kcalTotal)} kcal` : ''}</span>
 		</div>
 		{#if removed}
 			<form class="pc-card undo-row" method="POST" action={`?/restore&day=${data.day}`} role="status">
@@ -293,6 +304,22 @@
 			</form>
 		{/if}
 		{#if problem}<p class="pc-error" role="alert">{problem}</p>{/if}
+		{#if data.whole}
+			{@const { day, whole } = data.whole}
+			<form class="pc-card whole" method="POST" action={`?/whole&day=${data.day}`} use:enhance={once()}>
+				<input type="hidden" name="about" value={day} />
+				{#if whole === null}
+					<p>{day === data.day ? 'Is that everything you ate that day?' : 'Yesterday: is what you logged everything you ate?'}</p>
+					<div class="answers">
+						<button class="pc-btn pc-btn--sm" name="whole" value="yes">Yes</button>
+						<button class="pc-btn pc-btn--sm" name="whole" value="no">Not all of it</button>
+					</div>
+				{:else}
+					<p>{whole ? 'Everything you ate that day.' : 'Not all you ate that day.'}</p>
+					<button class="pc-btn pc-btn--sm pc-btn--plain" name="whole" value="">Change</button>
+				{/if}
+			</form>
+		{/if}
 		{#if entries}
 			<ul class="pc-card is-flush pc-list" bind:this={list}>
 				{#each data.diary.entries as entry, index (entry.requestId)}
@@ -302,8 +329,9 @@
 						<span class="pc-row__body">
 							<span class="pc-row__title">{entry.name}</span>
 							<span class="pc-row__sub">{[entry.at && clockTime(entry.at), entry.portion, sourceLabels[entry.source]].filter(Boolean).join(' · ')}</span>
-							<span class="pc-tags">
+							{#if on || entry.afterMidnight}<span class="pc-tags">
 								{#if entry.afterMidnight}<span class="pc-pill">After midnight</span>{/if}
+								{#if on}
 								{#if none}
 									<span class="pc-pill">Nutrition unknown</span>
 								{:else}
@@ -311,9 +339,10 @@
 									<span class="pc-pill pc-pill--fat">F {entry.fatG ?? '?'}</span>
 									<span class="pc-pill pc-pill--carbs">C {entry.carbsG ?? '?'}</span>
 								{/if}
-							</span>
+								{/if}
+							</span>{/if}
 						</span>
-						<span class="pc-row__trail">{entry.calories === null ? '? kcal' : `${fmt(entry.calories)} kcal`}</span>
+						{#if on}<span class="pc-row__trail">{entry.calories === null ? '? kcal' : `${fmt(entry.calories)} kcal`}</span>{/if}
 						<form method="POST" action={`?/remove&day=${data.day}`} use:enhance={once(remove(entry.requestId, entry.name, index))}>
 							<input type="hidden" name="requestId" value={entry.requestId} />
 							<button class="pc-iconbtn remove" aria-label="Remove {entry.name}, {entry.portion}"><X size={16} aria-hidden="true" /></button>
@@ -446,7 +475,7 @@
 			</div>
 		</fieldset>
 
-		<fieldset class="pc-labelled">
+		<fieldset class="pc-labelled" hidden={!on}>
 			<legend>Per portion</legend>
 			<div class="pc-fields">
 				{#each fields as field (field.id)}
@@ -534,6 +563,9 @@
 		}
 		.day .log-row {
 			margin-top: 0;
+		}
+		.day.is-plain {
+			display: block;
 		}
 	}
 
@@ -650,6 +682,33 @@
 	}
 	.choices button {
 		width: 100%;
+	}
+	/* A pill reads small and still takes a thumb. */
+	.notes a {
+		position: relative;
+	}
+	.notes a::after {
+		content: '';
+		position: absolute;
+		inset: -11px 0;
+	}
+	.whole {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2) var(--space-3);
+		margin-bottom: var(--space-3);
+		padding-block: var(--space-2);
+		font-size: 14px;
+		line-height: 20px;
+	}
+	.whole .pc-btn {
+		min-height: var(--tap);
+	}
+	.answers {
+		display: flex;
+		gap: var(--space-2);
 	}
 	.undo-row {
 		display: flex;

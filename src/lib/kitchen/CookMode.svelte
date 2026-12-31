@@ -490,7 +490,7 @@
 			<input type="hidden" name="step" value={step} />
 			<input type="hidden" name="scale" value={scale} />
 			<!-- What the diary will get per serving, and on what basis (or why nothing). -->
-			<p class="pc-callout nutrition">
+			{#if !page.data.numbersOff}<p class="pc-callout nutrition">
 				{#if recipe.nutrition.perServing?.kcal != null}
 					Per serving: <span class="pc-num">{qty(recipe.nutrition.perServing.kcal)}</span> kcal{recipe.nutrition.perServing.proteinG != null
 						? `, ${qty(recipe.nutrition.perServing.proteinG)} g protein`
@@ -498,7 +498,7 @@
 				{:else}
 					The food diary won't get this: {nutritionGap(recipe.nutrition)}
 				{/if}
-			</p>
+			</p>{/if}
 			<div class="pc-fields">
 				<label class="pc-field">
 					<span>Servings eaten</span>
