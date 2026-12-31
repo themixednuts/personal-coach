@@ -1,13 +1,15 @@
 <script lang="ts">
-	import { Pause, X } from '@lucide/svelte';
+	import { Pause, PictureInPicture2, X } from '@lucide/svelte';
 	import CueToggle from '#lib/cues/CueToggle.svelte';
 	import { dayLabel } from '#lib/dates.js';
 	import ClockForm from './ClockForm.svelte';
+	import { liveWorkout } from './going.svelte.js';
 	import { timer } from './live.js';
 	import type { Workout } from './workout.svelte.js';
 
 	/** The time of the workout and where in it you are. Always at the top. */
 	let { w }: { w: Workout } = $props();
+	const live = liveWorkout();
 	const time = $derived(timer(w.stand.elapsed));
 </script>
 
@@ -24,6 +26,11 @@
 		<h1 class="pc-row__meta">{w.session.workout.title}{w.blocks.length ? ` · ${w.focus + 1} of ${w.blocks.length}` : ''}</h1>
 	</div>
 	<CueToggle />
+	{#if w.running && live.canPin}
+		<button class="pc-iconbtn is-filled" type="button" aria-pressed={live.pinned} aria-label="Keep on top" title="Keep on top of other windows" onclick={() => live.pin()}
+			><PictureInPicture2 size={20} aria-hidden="true" /></button
+		>
+	{/if}
 	{#if w.running && !w.stand.pause}
 		<ClockForm {w} change="pause">
 			<button class="pc-iconbtn is-filled" aria-label="Pause workout"><Pause size={20} aria-hidden="true" /></button>

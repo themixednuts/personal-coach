@@ -14,6 +14,8 @@
 	import Toaster from '#lib/ui/Toaster.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import { followDevice } from '#lib/ui/zone.svelte.js';
+	import { LiveWorkout, setLiveWorkout } from '#lib/workout/going.svelte.js';
+	import LiveCard from '#lib/workout/LiveCard.svelte';
 	import { globalToolNames, useWebMcp } from '#lib/webmcp/use.svelte.js';
 	import { lensFor, subTabs, tabById } from '#lib/workspaces.js';
 	import type { LayoutProps } from './$types.js';
@@ -28,6 +30,13 @@
 	const immersive = $derived(/^\/food\/recipes\/[^/]+\/cook$/.test(path));
 	// A workout hides the tab bar and + on a phone and keeps the side bar on desktop (StSession).
 	const workout = $derived(path === '/train/workout');
+	// Every other screen shows the workout in progress in a bar above the tabs.
+	const live = setLiveWorkout(
+		new LiveWorkout(
+			() => ({ workout: data.primary.workout, now: data.clock.now }),
+			() => workout
+		)
+	);
 	const lens = $derived(lensFor(path));
 	const area = $derived(lens ? tabById(lens) : undefined);
 	const subs = $derived((lens && subTabs[lens]) || []);
@@ -203,7 +212,7 @@
 {#if immersive}
 	<main id="main" tabindex="-1">{@render children()}</main>
 {:else}
-	<div class="app" class:root class:workout>
+	<div class="app" class:root class:workout class:going={live.workout && !workout}>
 		<!-- Desktop: the five areas down the side, Capture at the bottom. -->
 		<nav class="side" aria-label="Areas">
 			<a class="brand" href="/"><span class="mark" aria-hidden="true">PC</span>Personal Coach</a>
@@ -253,6 +262,8 @@
 			</div>
 			<main id="main" tabindex="-1">{@render children()}</main>
 		</div>
+
+		{#if !workout}<div class="going-on"><LiveCard {live} /></div>{/if}
 
 		<!-- Phones: five tabs and the screen's own action beside them. -->
 		<div class="pc-tabbar">
@@ -387,6 +398,26 @@
 		background: var(--surface);
 		box-shadow: var(--shadow-bar);
 	}
+	/* Above the tabs, and the screen's end scrolls clear of it. */
+	.going-on {
+		position: fixed;
+		right: var(--space-2);
+		bottom: calc(var(--tabbar) - 26px + max(env(safe-area-inset-bottom, 0px), var(--space-3)) + var(--space-2));
+		left: var(--space-2);
+		z-index: 19;
+		container-type: inline-size;
+		border-radius: var(--radius-md);
+		box-shadow: var(--shadow-float);
+	}
+	.going-on:empty {
+		display: none;
+	}
+	.going main {
+		padding-bottom: calc(var(--tabbar) + 68px);
+	}
+	:global(:root:has(.app.going)) {
+		scroll-padding-bottom: calc(var(--tabbar) + 68px + var(--space-6));
+	}
 	.tabs {
 		display: grid;
 		grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -455,6 +486,12 @@
 		.pc-tabbar {
 			height: calc(48px + env(safe-area-inset-bottom, 0px));
 			padding: 0 max(env(safe-area-inset-right, 0px), var(--space-4)) env(safe-area-inset-bottom, 0px) max(env(safe-area-inset-left, 0px), var(--space-4));
+		}
+		.going-on {
+			right: max(env(safe-area-inset-right, 0px), var(--space-4));
+			bottom: calc(48px + env(safe-area-inset-bottom, 0px) + var(--space-2));
+			left: auto;
+			width: min(26rem, 60%);
 		}
 		.pc-tab {
 			flex-direction: row;
@@ -549,6 +586,17 @@
 		}
 		.capture {
 			margin-top: auto;
+		}
+		/* In the side bar, over its button. */
+		.going-on {
+			right: auto;
+			bottom: calc(var(--space-5) + 52px + var(--space-3));
+			left: var(--space-3);
+			width: calc(var(--side-w) - 2 * var(--space-3));
+			box-shadow: none;
+		}
+		.going main {
+			padding-bottom: var(--space-10);
 		}
 		.pc-top {
 			padding: var(--space-4) var(--space-8) var(--space-2);

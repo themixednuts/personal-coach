@@ -15,6 +15,7 @@ import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 import { closeSheet, openSheet } from '#lib/ui/sheet.svelte.js';
 import { showToast } from '#lib/ui/toast.svelte.js';
 import type { PageData } from '../../routes/train/workout/$types.js';
+import type { LiveWorkout } from './going.svelte.js';
 import { standAt, type Clock } from './live.js';
 import {
 	blankRow,
@@ -77,7 +78,7 @@ export class Workout {
 	#drafts: Drafts = {};
 	#store = $derived(`coach:workout:${this.session.id}`);
 
-	constructor(source: () => PageData) {
+	constructor(source: () => PageData, live: LiveWorkout) {
 		this.#source = source;
 		this.exercises = untrack(() => this.#build());
 		// It stays on screen when its last set is logged; Ready, Next or the strip moves on.
@@ -98,6 +99,12 @@ export class Workout {
 		});
 		$effect(() => this.#keep());
 		$effect(() => this.#onTime());
+		// The bar on the other screens and the small window follow what happens here.
+		$effect(() => {
+			const { id, startedAt, workout } = this.session;
+			if (this.running) live.workout = { id, title: workout.title, startedAt, ...this.#clock };
+			else if (untrack(() => live.workout?.id) === id) live.workout = null;
+		});
 	}
 
 	#build = () =>
@@ -186,6 +193,8 @@ export class Workout {
 	ready = () => {
 		if (this.block && !this.round && this.nextBlock >= 0) this.show(this.nextBlock);
 		else if (this.block && this.block.length > 1) window.scrollTo({ top: 0 });
+		// Answered with the keyboard: carry on typing in what is next.
+		if (!this.pointer) void this.focusNext();
 		return this.clock('ready');
 	};
 

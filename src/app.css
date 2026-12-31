@@ -2526,7 +2526,17 @@ button.pc-tick::after {
 		--shadow-card: none;
 		--tabbar: 0px;
 	}
-	:is(.skip-link, .side, .pc-top, .pc-toptabs, .pc-tabbar, .pc-navbar, .toaster, .no-print) {
+	:is(
+		.skip-link,
+		.side,
+		.pc-top,
+		.pc-toptabs,
+		.pc-tabbar,
+		.going-on,
+		.pc-navbar,
+		.toaster,
+		.no-print
+	) {
 		display: none !important;
 	}
 	.app {

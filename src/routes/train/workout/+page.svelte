@@ -13,6 +13,7 @@
 	import { rowName } from '#lib/workout/rows.js';
 	import SessionBar from '#lib/workout/SessionBar.svelte';
 	import SetSheet from '#lib/workout/SetSheet.svelte';
+	import { liveWorkout } from '#lib/workout/going.svelte.js';
 	import { Workout } from '#lib/workout/workout.svelte.js';
 	import { timer } from '#lib/workout/live.js';
 	import type { PageProps } from './$types.js';
@@ -24,7 +25,7 @@
 	 * button posts its form.
 	 */
 	let { data, form }: PageProps = $props();
-	const w = new Workout(() => data);
+	const w = new Workout(() => data, liveWorkout());
 
 	// The row being filled in stays above the keypad.
 	$effect(() => {

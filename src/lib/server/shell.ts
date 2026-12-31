@@ -362,7 +362,9 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 		sample: !!agenda?.blocks.some((b) => b.sample),
 		clock: {
 			date: dayName(day),
-			time: agenda?.clock ?? null
+			time: agenda?.clock ?? null,
+			/** For the workout's timer until the page's own clock runs. */
+			now: Date.now()
 		}
 	};
 }

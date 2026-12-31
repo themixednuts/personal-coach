@@ -23,6 +23,6 @@ export const load: LayoutServerLoad = async (event) => {
 		glance: shell?.glance ?? [],
 		overdueSteps: shell?.overdueSteps ?? 0,
 		sample: shell?.sample ?? false,
-		clock: shell?.clock ?? { date: '', time: null }
+		clock: shell?.clock ?? { date: '', time: null, now: Date.now() }
 	};
 };
