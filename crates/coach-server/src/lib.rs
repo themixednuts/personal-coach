@@ -18,6 +18,7 @@ mod devices;
 mod dinners;
 mod exercises;
 mod foods;
+mod glance;
 mod goals;
 mod health;
 mod ingredients;
@@ -188,6 +189,10 @@ async fn router(
         .nest(
             "/v1/fitness/plan",
             plan::routes(db.clone(), plan_library.clone()),
+        )
+        .nest(
+            auth::GLANCE_PATH,
+            glance::routes(db.clone(), plan_library.clone(), schedule.clone()),
         )
         .nest("/v1/sync", sync::routes(db.clone(), plan_library))
         .nest("/v1/fitness/summary", plan::summary_routes(db.clone()))

@@ -199,7 +199,7 @@ async fn receive(
     };
     let sender = match caller {
         Caller::Owner => None,
-        Caller::Device(id) | Caller::HealthKey(id) => Some(id),
+        Caller::Device(id) | Caller::Key(id) => Some(id),
     };
     let sent = match health_import::read(&body, crate::clock::now()) {
         Ok(sent) => sent,
@@ -500,4 +500,4 @@ async fn received(State(db): State<CoachDb>) -> Response {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

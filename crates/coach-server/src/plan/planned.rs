@@ -151,6 +151,18 @@ pub(super) fn became(
         .collect())
 }
 
+/// The next day with a workout still to do, today included. `None` when the plan has no days.
+pub(super) fn next(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Option<Date>> {
+    let days = Days::load(tx, s, today, today)?;
+    // A week from today is the same weekday again, for when today's is done.
+    for day in today.series(1.day()).take(8) {
+        if matches!(days.of_plan(tx, s, day)?, Some(Became::Ahead)) {
+            return Ok(Some(day));
+        }
+    }
+    Ok(None)
+}
+
 /// Workouts of a day that were the planned ones of the evening before, by id.
 pub(super) fn of_the_evening_before(
     tx: &Tx<'_>,

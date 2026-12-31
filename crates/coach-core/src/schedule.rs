@@ -156,6 +156,14 @@ pub struct AgendaBlock {
     pub action: Option<AppAction>,
 }
 
+impl AgendaBlock {
+    /// `17:30`, or `None` for one without a time.
+    pub fn time(&self) -> Option<&str> {
+        let timed = self.start.starts_with(|first: char| first.is_ascii_digit());
+        timed.then_some(&self.start)
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Agenda {
@@ -418,6 +426,25 @@ pub fn expected(agenda: &Agenda) -> Vec<&AgendaBlock> {
     out.into_iter().map(|(_, block)| block).collect()
 }
 
+/// What is still to do, in the order `project` picks the next one: happening now, then with a time to
+/// come, then with a time gone by, then without one.
+pub fn open_first(agenda: Agenda) -> Vec<AgendaBlock> {
+    let rank = |block: &AgendaBlock| match (block.state, block.time()) {
+        (BlockState::Past | BlockState::Unlogged, _) => None,
+        (BlockState::Now, _) => Some(0),
+        (BlockState::Next | BlockState::Later, Some(_)) => Some(1),
+        (BlockState::Due, Some(_)) => Some(2),
+        (_, None) => Some(3),
+    };
+    let mut open: Vec<(u8, AgendaBlock)> = (agenda.blocks.into_iter())
+        .filter(|block| !block.done)
+        .filter_map(|block| Some((rank(&block)?, block)))
+        .collect();
+    // Within a rank the day's own order stays.
+    open.sort_by_key(|(rank, _)| *rank);
+    open.into_iter().map(|(_, block)| block).collect()
+}
+
 /// What is still open from the day before, for an owner who hasn't slept since. Times get their
 /// weekday, as they aren't today's.
 pub fn still_open(day: &ScheduleDay, agenda: Agenda) -> Vec<AgendaBlock> {
@@ -429,13 +456,9 @@ pub fn still_open(day: &ScheduleDay, agenda: Agenda) -> Vec<AgendaBlock> {
         .into_iter()
         .filter(open)
         .map(|block| {
-            let timed = block
-                .start
-                .starts_with(|first: char| first.is_ascii_digit());
-            let start = if timed {
-                format!("{} {}", day.date.strftime("%a"), block.start)
-            } else {
-                day.date.strftime("%A").to_string()
+            let start = match block.time() {
+                Some(time) => format!("{} {time}", day.date.strftime("%a")),
+                None => day.date.strftime("%A").to_string(),
             };
             AgendaBlock { start, ..block }
         })

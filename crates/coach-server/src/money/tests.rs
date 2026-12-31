@@ -1076,3 +1076,27 @@ async fn bills_are_on_the_schedule_the_day_they_are_due_body() {
     );
     world.finish();
 }
+
+#[test]
+fn a_small_screen_names_a_bill_and_never_its_amount() {
+    on_big_stack(a_small_screen_names_a_bill_and_never_its_amount_body);
+}
+
+async fn a_small_screen_names_a_bill_and_never_its_amount_body() {
+    let world = World::new("money-glance", Duration::ZERO).await;
+    let sources = crate::schedule::sources(world.db.clone(), world.money.clone());
+    let ahead = async || json!(crate::glance::still_ahead(&sources).await);
+    assert_eq!(ahead().await, json!([]), "no budget");
+
+    let world = world.connected_now().await;
+    // After connecting: a login lasts by the real clock.
+    let _held = crate::clock::held::at("2027-01-01T14:00", "America/Chicago");
+    assert_eq!(
+        ahead().await,
+        json!([{ "title": "Landlord", "kind": "bill", "at": null, "minutes": null, "path": "/money/bills" }])
+    );
+    // The rest of the day doesn't wait for the budget.
+    world.fake.set_down(true);
+    assert_eq!(ahead().await, json!([]));
+    world.finish();
+}

@@ -524,6 +524,7 @@ async fn collect() -> Fixtures {
     intake(&world).await;
     notifications(&world).await;
     live_timer(&world).await;
+    glance(&world).await;
     std::mem::take(&mut *world.fixtures.lock().unwrap())
 }
 
@@ -589,6 +590,36 @@ async fn live_timer(world: &World) {
     let insert = move |tx: &Tx<'_>, s: Schema| tx.insert(s.live_timer).values([row]).execute();
     world.db.write(insert).await.unwrap();
     world.keep("live-timer.json", 200, path).await;
+}
+
+/// What a widget shows on a Thursday: the workout left open the day before, the next one, the open
+/// one and the paused one.
+async fn glance(world: &World) {
+    at("2031-03-13T14:05:00");
+    let path = "/v1/glance";
+    let sessions = "/v1/fitness/plan/sessions";
+    let lunch = json!({
+        "requestId": request_id(910), "name": "Sample stew", "portion": "1 bowl",
+        "source": "estimate", "calories": "640", "proteinG": "42", "carbsG": "", "fatG": ""
+    });
+    let diary = "/v1/nutrition/diary/2031-03-13";
+    world.send("POST", diary, lunch).await;
+    let out = json!({ "kind": "out" });
+    world.send("PUT", "/v1/dinners/2031-03-13", out).await;
+    let open = format!("{sessions}?active=true");
+    let session = async || {
+        let open = world.send("GET", &open, Value::Null).await;
+        format!("{sessions}/{}", open["id"].as_str().unwrap())
+    };
+    world.keep("glance-left.json", 200, path).await;
+    world.send("DELETE", &session().await, Value::Null).await;
+    world.keep("glance.json", 200, path).await;
+    let start = json!({ "requestId": request_id(911) });
+    world.send("POST", sessions, start).await;
+    world.keep("glance-going.json", 200, path).await;
+    let pause = format!("{}/pause", session().await);
+    world.send("POST", &pause, Value::Null).await;
+    world.keep("glance-paused.json", 200, path).await;
 }
 
 /// Answers before the owner has entered anything.

@@ -29,7 +29,7 @@ use crate::sync::touch;
 
 mod arrival;
 pub(crate) mod facts;
-mod import;
+pub(crate) mod import;
 mod notes;
 mod readings;
 pub(crate) mod workouts;

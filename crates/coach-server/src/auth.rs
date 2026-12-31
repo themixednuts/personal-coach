@@ -9,9 +9,10 @@
 //!   (`tailscale serve` keeps the tailnet name in `Host` and adds `X-Forwarded-*`) and not sent
 //!   by a browser, where any open page can post to a loopback address.
 //!
-//! Devices reach the whole personal API, except that an Apple Health key reaches only
-//! `HEALTH_KEY_ROUTES`: it adds Apple Health data and can't read any. Pairing codes and the
-//! device list are the owner's (`owner_only`). `POST /v1/devices/pair` is the one route that needs no credential: the
+//! Devices reach the whole personal API. A key reaches only its own routes: an Apple Health key adds
+//! that data and can't read any (`HEALTH_KEY_ROUTES`), and a widget's key reads what the widget
+//! shows and can't change anything (`WIDGET_KEY_ROUTES`). Pairing codes and the device list are the
+//! owner's (`owner_only`). `POST /v1/devices/pair` is the one route that needs no credential: the
 //! pairing code is the credential.
 
 use axum::{
@@ -30,6 +31,7 @@ use crate::{devices, storage::CoachDb};
 pub const INTERNAL_TOKEN_HEADER: &str = "x-coach-internal-token";
 pub const PAIR_PATH: &str = "/v1/devices/pair";
 pub const HEALTH_IMPORT_PATH: &str = "/v1/health/import";
+pub const GLANCE_PATH: &str = "/v1/glance";
 
 /// Everything an Apple Health key may call. A route that isn't here is refused, whatever it is.
 const HEALTH_KEY_ROUTES: [(Method, &str); 3] = [
@@ -37,6 +39,30 @@ const HEALTH_KEY_ROUTES: [(Method, &str); 3] = [
     (Method::GET, HEALTH_IMPORT_PATH),
     (Method::GET, "/v1/devices/self"),
 ];
+
+/// Everything a widget's key may call.
+const WIDGET_KEY_ROUTES: [(Method, &str); 1] = [(Method::GET, GLANCE_PATH)];
+
+/// What a key may call, and what it hears about the rest. `None` for a paired device.
+fn key_limits(platform: Platform) -> Option<(&'static [(Method, &'static str)], Refusal)> {
+    match platform {
+        Platform::Iphone | Platform::Watch | Platform::Windows => None,
+        Platform::AppleHealth => Some((
+            &HEALTH_KEY_ROUTES,
+            ("healthOnly", "This key can only add Apple Health data."),
+        )),
+        Platform::Widget => Some((
+            &WIDGET_KEY_ROUTES,
+            (
+                "glanceOnly",
+                "This key can only read what the widget shows.",
+            ),
+        )),
+    }
+}
+
+/// A code and what it says.
+type Refusal = (&'static str, &'static str);
 
 /// Set by whatever passed the request on, so it didn't come straight from this machine.
 const PROXY_HEADERS: [&str; 6] = [
@@ -57,8 +83,8 @@ pub enum Caller {
     Owner,
     /// The device's id.
     Device(String),
-    /// The id of an Apple Health key.
-    HealthKey(String),
+    /// The id of a key, which reaches only its own routes.
+    Key(String),
 }
 
 #[derive(Clone)]
@@ -187,20 +213,18 @@ pub async fn authenticate(
             return unauthorized(path);
         };
         match devices::authenticate(&access.db, token).await {
-            Ok(Some((id, Platform::AppleHealth))) => {
-                if !HEALTH_KEY_ROUTES
-                    .iter()
-                    .any(|(method, route)| request.method() == method && path == *route)
-                {
-                    return refused(
-                        StatusCode::FORBIDDEN,
-                        "healthOnly",
-                        "This key can only add Apple Health data.",
-                    );
+            Ok(Some((id, platform))) => match key_limits(platform) {
+                None => Caller::Device(id),
+                Some((routes, (code, message))) => {
+                    if !routes
+                        .iter()
+                        .any(|(method, route)| request.method() == method && path == *route)
+                    {
+                        return refused(StatusCode::FORBIDDEN, code, message);
+                    }
+                    Caller::Key(id)
                 }
-                Caller::HealthKey(id)
-            }
-            Ok(Some((id, _))) => Caller::Device(id),
+            },
             Ok(None) => return unauthorized(path),
             Err(_) => {
                 eprintln!("Device sign-in unavailable: the database didn't answer.");

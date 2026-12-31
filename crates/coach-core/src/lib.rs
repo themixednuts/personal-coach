@@ -14,6 +14,7 @@ pub mod exercises;
 pub mod fdc;
 pub mod fitness;
 pub mod food;
+pub mod glance;
 pub mod goals;
 pub mod groceries;
 pub mod health_facts;

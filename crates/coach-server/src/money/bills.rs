@@ -8,6 +8,9 @@ use jiff::ToSpan;
 
 use super::{Down, Fail, Money, Value};
 
+/// The source's id, and the start of its blocks' ids.
+pub const SOURCE: &str = "bills";
+
 /// As far ahead as the Bills screen asks, so both read the same answer.
 const AHEAD_DAYS: i64 = 35;
 
@@ -64,7 +67,7 @@ impl ScheduleSource for Bills {
     type Error = &'static str;
 
     fn id(&self) -> &'static str {
-        "bills"
+        SOURCE
     }
 
     async fn read(&self, day: &ScheduleDay) -> Result<Vec<ScheduleItem>, Self::Error> {

@@ -16,7 +16,8 @@ use crate::storage::time_text;
 
 const SECRET: &str = "web-and-server-secret";
 
-struct World {
+/// The whole server with the secret it shares with the web app.
+pub(crate) struct World {
     app: Router,
     dir: std::path::PathBuf,
 }
@@ -28,7 +29,7 @@ impl Drop for World {
 }
 
 /// Unoptimized, building the whole app needs more stack than a test thread has.
-fn on_a_big_stack<F: Future<Output = ()>>(test: impl FnOnce() -> F + Send + 'static) {
+pub(crate) fn on_a_big_stack<F: Future<Output = ()>>(test: impl FnOnce() -> F + Send + 'static) {
     std::thread::Builder::new()
         .stack_size(16 * 1024 * 1024)
         .spawn(|| {
@@ -43,7 +44,7 @@ fn on_a_big_stack<F: Future<Output = ()>>(test: impl FnOnce() -> F + Send + 'sta
         .unwrap();
 }
 
-async fn world(name: &str) -> World {
+pub(crate) async fn world(name: &str) -> World {
     let dir = std::env::temp_dir().join(format!(
         "coach-health-{name}-{}-{}",
         std::process::id(),
@@ -80,7 +81,12 @@ impl World {
         (status, String::from_utf8(bytes.to_vec()).unwrap())
     }
 
-    async fn owner(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+    pub(crate) async fn owner(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> (u16, Value) {
         let headers = [
             (INTERNAL_TOKEN_HEADER, SECRET),
             ("content-type", "application/json"),
@@ -92,7 +98,7 @@ impl World {
         (status, serde_json::from_str(&text).unwrap_or(Value::Null))
     }
 
-    async fn key(&self) -> String {
+    pub(crate) async fn key(&self) -> String {
         let (status, body) = self.owner("POST", "/v1/devices/apple-health", None).await;
         assert_eq!(status, 201, "{body}");
         assert_eq!(body["device"]["platform"], "appleHealth");
@@ -100,7 +106,13 @@ impl World {
     }
 
     /// As it arrives from the phone through `tailscale serve`.
-    async fn shortcut(&self, key: &str, method: &str, path: &str, body: &str) -> (u16, String) {
+    pub(crate) async fn shortcut(
+        &self,
+        key: &str,
+        method: &str,
+        path: &str,
+        body: &str,
+    ) -> (u16, String) {
         let bearer = format!("Bearer {key}");
         let headers = [
             ("host", "coach.tail1234.ts.net"),

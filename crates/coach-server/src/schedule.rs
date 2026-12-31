@@ -9,7 +9,7 @@ use axum::{
 use coach_core::ideas::Idea;
 use coach_core::schedule::{
     Agenda, AgendaBlock, AppAction, ScheduleDay, ScheduleItem, ScheduleSource, ScheduleTime,
-    project, still_open,
+    open_first, project, still_open,
 };
 use coach_core::sync::EntityType;
 use drizzle::core::expr::eq;
@@ -171,6 +171,16 @@ async fn project_day(
 ) -> Agenda {
     let (items, failed) = read_day(sources, day, done_ids).await;
     project(day, now, items, failed)
+}
+
+/// What is still to do today, the next one first. `None` when something kept here couldn't be read.
+/// The budget is elsewhere, and while it doesn't answer everything but its bills is still true.
+pub(crate) async fn ahead_today(sources: &ScheduleSources) -> Option<Vec<AgendaBlock>> {
+    let day = ScheduleDay::new(clock::today(), clock::zone()).ok()?;
+    let done_ids = load_done_blocks(sources.db.as_ref()).await;
+    let agenda = project_day(sources, &day, clock::now(), &done_ids).await;
+    let whole = (agenda.failed_sources.iter()).all(|id| *id == crate::money::bills::SOURCE);
+    whole.then(|| open_first(agenda))
 }
 
 /// Today, with what the owner's sleep adds to it.

@@ -18,6 +18,7 @@ use axum::{
     extract::{Path, State},
     response::Response,
 };
+use coach_core::glance::Stands;
 use coach_core::plan::REST_SECONDS;
 use coach_core::sync::EntityType;
 use coach_core::training::{
@@ -341,6 +342,33 @@ pub(crate) fn standing(tx: &Tx<'_>, s: Schema) -> DbResult<Option<Standing>> {
         rest: state.rest,
         next: state.next,
         changes_at: paused.map_or(state.pauses_at, live::left_after),
+    }))
+}
+
+/// Whether it goes on, for a screen that is seldom drawn. `None` for one that is over, or that is
+/// logged on a later day.
+pub(super) fn stands(
+    tx: &Tx<'_>,
+    s: Schema,
+    row: &SelectWorkoutSession,
+) -> DbResult<Option<Stands>> {
+    if !Open::goes_on(row) {
+        return Ok(None);
+    }
+    let zone = clock::zone_of(row.context.zone.as_deref());
+    let started = moment(&row.started_at);
+    let state = Open::load(tx, s, row.clone())?.state(tx, s)?;
+    let written = |at: Timestamp| clock::written(at, zone.clone());
+    Ok(Some(match state.paused {
+        Some(pause) if live::is_left(pause.at, state.now) => Stands::Left {
+            since: written(pause.at),
+        },
+        Some(pause) => Stands::Paused {
+            since: written(pause.at),
+        },
+        None => Stands::Going {
+            since: written(started.unwrap_or(state.now)),
+        },
     }))
 }
 

@@ -1,7 +1,8 @@
 //! Paired devices: the wire contract between coach-server and the iPhone, Watch and Windows
 //! apps. The owner creates a short-lived code in Settings, and the device exchanges it once
 //! for its own bearer token. The apps that send Apple Health data can't do that exchange, so the
-//! owner creates a key directly and pastes it in; it can only add Apple Health data.
+//! owner creates a key directly and pastes it in; it can only add Apple Health data. A widget's key
+//! is made the same way and can only read what the widget shows (`glance`).
 //!
 //! `Debug` never prints a code or a token.
 
@@ -28,6 +29,9 @@ pub enum Platform {
     /// Not a paired device but a key for whatever sends Apple Health data: it adds that and
     /// nothing else.
     AppleHealth,
+    /// Not a paired device either but a widget's key: it reads what the widget shows and nothing
+    /// else.
+    Widget,
 }
 
 impl Platform {
@@ -37,13 +41,25 @@ impl Platform {
             Self::Watch => "watch",
             Self::Windows => "windows",
             Self::AppleHealth => "appleHealth",
+            Self::Widget => "widget",
         }
     }
 
+    /// Whether the owner makes it a key, instead of pairing it with a code.
+    pub fn has_key(self) -> bool {
+        matches!(self, Self::AppleHealth | Self::Widget)
+    }
+
     pub fn parse(value: &str) -> Option<Self> {
-        [Self::Iphone, Self::Watch, Self::Windows, Self::AppleHealth]
-            .into_iter()
-            .find(|platform| platform.as_str() == value)
+        [
+            Self::Iphone,
+            Self::Watch,
+            Self::Windows,
+            Self::AppleHealth,
+            Self::Widget,
+        ]
+        .into_iter()
+        .find(|platform| platform.as_str() == value)
     }
 }
 

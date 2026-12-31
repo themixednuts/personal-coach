@@ -8,6 +8,8 @@
 //! - `DELETE /{id}`: revokes a device. Its next request is refused.
 //! - `POST /apple-health`: a key to paste into whatever sends Apple Health data. It can only
 //!   add that data (`auth`). Also 409 while `COACH_INTERNAL_TOKEN` is unset.
+//! - `POST /widget`: a key for a widget, which can only read what the widget shows. The ones made
+//!   earlier that nothing ever used go away.
 //!
 //! Anyone holding a code: `POST /pair {code, name, platform}` answers with the device's token.
 //! A device about itself: `GET /self`, and `DELETE /self` to unpair.
@@ -28,7 +30,10 @@ use coach_core::devices::{
     Device, PAIRING_CODE_ALPHABET, PAIRING_CODE_INVALID, PAIRING_CODE_LEN, PairRequest, Paired,
     PairingCode as NewPairingCode, Platform, normalize_pairing_code,
 };
-use drizzle::core::{asc, expr::eq};
+use drizzle::core::{
+    asc,
+    expr::{eq, is_null},
+};
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use serde_json::json;
@@ -47,8 +52,9 @@ use crate::vault::random_token;
 const CODE_LIFETIME: SignedDuration = SignedDuration::from_mins(10);
 const MAX_ATTEMPTS: u32 = 5;
 const TOKEN_BYTES: usize = 32;
-/// What Settings calls an Apple Health key.
+/// What Settings calls the keys.
 const HEALTH_KEY_NAME: &str = "Apple Health key";
+const WIDGET_KEY_NAME: &str = "Widget";
 /// `last_used_at` is kept to the minute, so most requests don't write.
 const LAST_USED_STEP: SignedDuration = SignedDuration::from_mins(1);
 
@@ -63,6 +69,7 @@ pub fn routes(db: CoachDb, access: &Access) -> Router {
         .route("/", get(list))
         .route("/pairing-code", post(create_code).delete(cancel_code))
         .route("/apple-health", post(create_health_key))
+        .route("/widget", post(create_widget_key))
         .route("/{id}", delete(revoke))
         .route_layer(from_fn(owner_only));
     Router::new()
@@ -189,18 +196,39 @@ fn pairing_off() -> Response {
 
 /// The owner is signed in here and copies the token over themselves, so there is no code.
 async fn create_health_key(State(state): State<Devices>) -> Response {
+    create_key(state, HEALTH_KEY_NAME, Platform::AppleHealth).await
+}
+
+async fn create_widget_key(State(state): State<Devices>) -> Response {
+    create_key(state, WIDGET_KEY_NAME, Platform::Widget).await
+}
+
+async fn create_key(state: Devices, name: &str, platform: Platform) -> Response {
     if !state.can_pair {
         return pairing_off();
     }
     let token = random_token(TOKEN_BYTES);
     let device = InsertDevice {
-        name: HEALTH_KEY_NAME.to_owned(),
-        platform: Platform::AppleHealth,
+        name: name.to_owned(),
+        platform,
         token_hash: sha256_hex(&token),
     };
     let added = state
         .db
-        .write(move |tx, s| add_device(tx, s, clock::now(), device))
+        .write(move |tx, s| {
+            // A widget's key is made on each try to hand the script over, and only the last one
+            // can have arrived.
+            if platform == Platform::Widget {
+                let keys = s.device_token;
+                tx.delete(keys)
+                    .r#where((
+                        eq(keys.platform, platform.as_str()),
+                        is_null(keys.last_used_at),
+                    ))
+                    .execute()?;
+            }
+            add_device(tx, s, clock::now(), device)
+        })
         .await;
     match added {
         Ok(device) => reply(StatusCode::CREATED, Paired { token, device }),
@@ -328,9 +356,7 @@ async fn pair(
     input: Result<Json<PairRequest>, JsonRejection>,
 ) -> Response {
     // The rejection isn't repeated back: it can quote the body.
-    let device = input
-        .ok()
-        .filter(|Json(input)| input.platform != Platform::AppleHealth);
+    let device = input.ok().filter(|Json(input)| !input.platform.has_key());
     let Some(Json(input)) = device else {
         return problem(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -437,7 +463,7 @@ async fn revoke(State(state): State<Devices>, Path(id): Path<String>) -> Respons
 // ---- The calling device ----
 
 async fn own(State(state): State<Devices>, Extension(caller): Extension<Caller>) -> Response {
-    let (Caller::Device(id) | Caller::HealthKey(id)) = caller else {
+    let (Caller::Device(id) | Caller::Key(id)) = caller else {
         return unknown_device();
     };
     let found = state
@@ -461,7 +487,7 @@ async fn own(State(state): State<Devices>, Extension(caller): Extension<Caller>)
 async fn unpair(State(state): State<Devices>, Extension(caller): Extension<Caller>) -> Response {
     match caller {
         Caller::Device(id) => forget(state, id).await,
-        Caller::Owner | Caller::HealthKey(_) => unknown_device(),
+        Caller::Owner | Caller::Key(_) => unknown_device(),
     }
 }
 

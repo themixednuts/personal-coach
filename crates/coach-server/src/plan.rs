@@ -41,6 +41,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
 
 mod answers;
+mod glance;
 mod planned;
 mod progress;
 mod resized;
@@ -50,6 +51,7 @@ mod sets;
 #[cfg(test)]
 mod simulations;
 
+pub(crate) use glance::at_a_glance;
 use planned::Became;
 pub use planned::remember_days;
 pub(crate) use planned::{last_workout, weekday};
