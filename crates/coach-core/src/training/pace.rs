@@ -124,7 +124,8 @@ impl Pace {
         all.sort_unstable();
         let percent = *all.get(all.len().checked_sub(1)? / 2)?;
         (all.len() >= TO_TELL).then_some(Self {
-            percent,
+            // Steps of a twentieth, so nothing changes with every second.
+            percent: (percent + 2) / 5 * 5,
             workouts: all.len(),
         })
     }
@@ -132,8 +133,7 @@ impl Pace {
     /// The same when it is slow enough to plan for.
     pub fn slower(self) -> Option<Self> {
         (self.percent >= SLOWER_PERCENT).then_some(Self {
-            // Steps of a twentieth, so the plan doesn't change with every second.
-            percent: (self.percent.min(MOST_PERCENT) + 2) / 5 * 5,
+            percent: self.percent.min(MOST_PERCENT),
             ..self
         })
     }
@@ -267,7 +267,7 @@ mod tests {
         let unknown = history(&[Some((1500, 1000)), Some((60, 1000)), None]);
         assert_eq!(Pace::of(&unknown), None);
         let two = Pace::of(&history(&[Some((1500, 1000)), Some((1270, 1000))])).unwrap();
-        assert_eq!((two.percent, two.workouts), (127, 2));
+        assert_eq!((two.percent, two.workouts), (125, 2));
         assert_eq!(two.slower().unwrap().percent, 125);
         assert_eq!(two.text(), "1.3 times");
         let usual = Pace::of(&history(&[Some((1100, 1000)); 5])).unwrap();
