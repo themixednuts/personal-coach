@@ -21,7 +21,7 @@ import { whenAvailable, type CoachError } from './effect/errors.js';
 import { runLoad } from './effect/sveltekit.js';
 import { budgetRead, moneyStatus } from './money/api.js';
 import { MonthPlan, Scheduled } from './money/contracts.js';
-import { readDiary, today } from './nutrition.js';
+import { readAgain, readDiary, today } from './nutrition.js';
 import { daySummary, readPlan, type DaySummary } from './plan.js';
 
 /** A tab's live status (desktop sidebar meta) and its phone badge, both from real reads. */
@@ -263,7 +263,7 @@ const soon = <A, R>(read: Effect.Effect<A, CoachError, R>) =>
 export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) {
 	const day = today();
 	// Each source is optional (its pill goes quiet); a contract mismatch fails the shell.
-	const [agenda, diary, weights, plan, fitness, career, expected, money] = await runLoad(
+	const [agenda, diary, weights, plan, fitness, career, expected, again, money] = await runLoad(
 		event,
 		Effect.all(
 			[
@@ -274,6 +274,7 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 				soon(daySummary(day)),
 				soon(readSummary(day)),
 				soon(readExpected),
+				soon(readAgain),
 				readMoney
 			],
 			{ concurrency: 'unbounded' }
@@ -346,6 +347,8 @@ export async function readShell(event: Pick<RequestEvent, 'fetch' | 'request'>) 
 		agenda,
 		/** "What happened?" (null when the schedule is unavailable). */
 		expected,
+		/** Foods the owner often has around this hour and hasn't had yet. */
+		usual: (again ?? []).filter((food) => food.usualNow).slice(0, 3),
 		status,
 		/** What the area buttons act on: the workout in progress, and Career's next step that's due. */
 		primary: {

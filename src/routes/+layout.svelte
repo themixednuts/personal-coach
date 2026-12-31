@@ -300,7 +300,7 @@
 		</section>
 		</div>
 	</div>
-	<WhatHappened expected={data.expected} />
+	<WhatHappened expected={data.expected} usual={data.usual} />
 	<Customize tabs={data.tabs} />
 {/if}
 

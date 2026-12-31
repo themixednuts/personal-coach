@@ -3,7 +3,7 @@
 	 * The mic for "Tell the coach" (tech-design-voice §1.1). It only fills the text field; the
 	 * owner still reads the proposal and confirms. When voice can't work the button is disabled
 	 * (still focusable) and the reason is shown as text, before anyone speaks. Without JavaScript
-	 * there is no mic. Tap to start, tap to stop, Escape cancels; 30 s at most.
+	 * there is no mic, nor where the server has voice turned off (Settings > Voice says so). Tap to start, tap to stop, Escape cancels; 30 s at most.
 	 */
 	import { Mic, Square } from '@lucide/svelte';
 	import type { Recording } from './recorder.js';
@@ -106,7 +106,7 @@
 	);
 </script>
 
-{#if mounted}
+{#if mounted && mic.state !== 'disabled'}
 	<button
 		type="button"
 		class="pc-iconbtn is-filled mic"
@@ -120,7 +120,7 @@
 	</button>
 {/if}
 <p class="pc-row__meta voice-hint" id={describedBy} aria-live="polite">
-	{#if mounted}{hint ?? ''}{:else}<noscript>Voice needs JavaScript.</noscript>{/if}
+	{#if mounted}{mic.state === 'disabled' ? '' : (hint ?? '')}{:else}<noscript>Voice needs JavaScript.</noscript>{/if}
 </p>
 
 <style>
@@ -136,5 +136,8 @@
 		grid-column: 1 / -1;
 		margin: 0;
 		min-height: 1.2em;
+	}
+	.voice-hint:empty {
+		display: none;
 	}
 </style>

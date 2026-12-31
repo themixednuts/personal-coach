@@ -6,20 +6,23 @@
 	 * - An item whose details are all stored has a ready action (today: a career next step): one tap.
 	 * - Otherwise the coach doesn't know the details (which sets, what was eaten), says why, and
 	 *   links the item's own screen; "Check off" only marks it done.
+	 * Then the foods the owner often has around this hour, from their own diary: one tap logs one.
 	 * Each tap runs through the action layer as a plain form, so it works without JavaScript.
 	 * Below, "Tell the coach".
 	 */
 	import { enhance, type ActionResult } from '$app/forms';
 	import { page } from '$app/state';
 	import { Check } from '@lucide/svelte';
+	import AgainRow from '#lib/food/AgainRow.svelte';
 	import type { Expected } from '#lib/server/agenda.js';
+	import type { EatenBefore } from '#lib/server/nutrition.js';
 	import { postAction, problemText } from '#lib/ui/action.js';
 	import { refreshQuietly } from '#lib/ui/connection.svelte.js';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { showToast } from '#lib/ui/toast.svelte.js';
 	import TellField from './TellField.svelte';
 
-	let { expected }: { expected: Expected | null } = $props();
+	let { expected, usual }: { expected: Expected | null; usual: readonly EatenBefore[] } = $props();
 
 	const here = $derived(page.url.pathname + page.url.search);
 	const when = (state: string, start: string) =>
@@ -59,7 +62,7 @@
 		{#if !expected}
 			<p class="pc-section-note">Today's schedule is unavailable, so there's nothing to confirm here.</p>
 		{:else if !expected.items.length}
-			<p class="pc-section-note">Nothing expected right now.</p>
+			{#if !usual.length}<p class="pc-section-note">Nothing expected right now.</p>{/if}
 		{:else}
 			<ul class="pc-card is-flush pc-list">
 				{#each expected.items as item (item.blockId)}
@@ -86,6 +89,12 @@
 				{/each}
 			</ul>
 			{#if expected.failedSources.length}<p class="pc-section-note">Couldn't load: {expected.failedSources.join(', ')}.</p>{/if}
+		{/if}
+		{#if usual.length}
+			<h4 class="pc-caption label" id="often-h">Often around now</h4>
+			<ul class="pc-card is-flush pc-list" aria-labelledby="often-h">
+				{#each usual as food (food.name)}<AgainRow {food} />{/each}
+			</ul>
 		{/if}
 	</section>
 

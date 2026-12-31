@@ -18,6 +18,7 @@ export const load: LayoutServerLoad = async (event) => {
 		appearance: parseAppearance(cookies.get(appearanceCookie)),
 		agenda: shell?.agenda ?? null,
 		expected: shell?.expected ?? null,
+		usual: shell?.usual ?? [],
 		primary: shell?.primary ?? { workout: null, careerStep: null },
 		status: shell?.status ?? {},
 		glance: shell?.glance ?? [],
