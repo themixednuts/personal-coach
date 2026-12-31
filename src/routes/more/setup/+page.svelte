@@ -6,6 +6,7 @@
 	import { dayName, experienceLabel, gearSummary, goalLabel, placeEquipmentLabel, regionLabel, severityLabel, weekDays } from '#lib/fitness/labels.js';
 	import { isOpen, nextOpen, screens, stepHref } from '#lib/fitness/setup.js';
 	import { foodName } from '#lib/foods-avoided.js';
+	import { sleepText } from '#lib/sleep.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import type { PageProps } from './$types.js';
 
@@ -83,6 +84,9 @@
 			[goal.calories !== null && `${goal.calories.toLocaleString('en-US')} kcal`, goal.proteinG !== null && `${goal.proteinG} g protein`].filter(Boolean).join(' · ')
 		)
 	]);
+	const sleep = $derived([
+		{ ...row('sleep', 'Usual sleep', '/more/setup/sleep', data.sleep && sleepText(data.sleep)), ...(data.sleep ? {} : { value: "Didn't load" }) }
+	]);
 	const link = (on: boolean | null) => (on === null ? 'Unknown' : on ? 'Connected' : 'Not connected');
 
 	const left = $derived(screens(data.questions));
@@ -129,6 +133,10 @@
 	<section aria-labelledby="food-h">
 		<h2 class="pc-sh" id="food-h">Food</h2>
 		{@render list(food)}
+	</section>
+	<section aria-labelledby="sleep-h">
+		<h2 class="pc-sh" id="sleep-h">Sleep</h2>
+		{@render list(sleep)}
 	</section>
 	<section aria-labelledby="links-h">
 		<h2 class="pc-sh" id="links-h">Connections</h2>

@@ -6,6 +6,7 @@ import { readGoal } from '#lib/server/goals.js';
 import { moneyStatus } from '#lib/server/money/api.js';
 import { readPlan } from '#lib/server/plan.js';
 import { readSetup } from '#lib/server/setup.js';
+import { readSleep } from '#lib/server/sleep.js';
 import type { PageServerLoad } from './$types.js';
 
 export const load: PageServerLoad = async (event) => {
@@ -15,16 +16,20 @@ export const load: PageServerLoad = async (event) => {
 		{ unavailable: 'Your setup is unavailable. Reload to try again.' }
 	);
 	// Null is "didn't answer", which isn't the same as not connected.
-	const [money, health] = await runLoad(
+	const [money, health, sleep] = await runLoad(
 		event,
-		Effect.all([whenAvailable(moneyStatus(false)), whenAvailable(readReceived)], {
-			concurrency: 'unbounded'
-		})
+		Effect.all(
+			[whenAvailable(moneyStatus(false)), whenAvailable(readReceived), whenAvailable(readSleep)],
+			{
+				concurrency: 'unbounded'
+			}
+		)
 	);
 	return {
 		plan,
 		goal: profile.goal,
 		questions: setup.questions,
+		sleep,
 		budget: money && money.status === 'connected',
 		// Whichever app sends it: connected is that something arrived.
 		health: health && (health.received.length > 0 || health.test !== null)
