@@ -23,6 +23,7 @@ pub mod intake;
 pub mod kitchen;
 pub mod lesson;
 pub mod nutrition;
+pub mod packages;
 pub mod plan;
 pub mod pricing;
 pub mod recipe;

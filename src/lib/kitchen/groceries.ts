@@ -37,37 +37,123 @@ const measures = new Set([
 	'slice',
 	'leaf'
 ]);
-const kilos: Record<string, string> = { g: 'kg', ml: 'l' };
-const weighed = new Set(['mg', 'g', 'kg', 'oz', 'lb', 'ml', 'cl', 'dl', 'l', 'fl oz']);
+const grams: Record<string, number> = {
+	mg: 0.001,
+	g: 1,
+	kg: 1000,
+	oz: 28.349523125,
+	lb: 453.59237
+};
+const millilitres: Record<string, number> = {
+	ml: 1,
+	cl: 10,
+	dl: 100,
+	l: 1000,
+	'fl oz': 29.5735295625
+};
+const weighed = (unit: string | null) => unit !== null && (unit in grams || unit in millilitres);
 
-/**
- * How much to buy, to go beside the name: "4.5 kg", and 1 pepper where half of one is needed.
- * Null for what a cook measures out.
- */
-export function buyText({ quantity, unit }: { quantity: number | null; unit: string | null }) {
-	if (quantity === null || measures.has(unit ?? '')) return null;
-	if (!weighed.has(unit ?? '')) return amountText({ quantity: Math.ceil(quantity), unit });
-	const kilo = kilos[unit ?? ''];
-	return kilo && quantity >= 1000
-		? amountText({ quantity: quantity / 1000, unit: kilo })
-		: amountText({ quantity, unit });
+type Some = { quantity: number | null; unit: string | null };
+type Measured = { quantity: number; unit: string | null };
+
+/** Exact, or null between units that don't meet. */
+function inUnit({ quantity, unit }: Measured, to: string | null) {
+	if (unit === to) return quantity;
+	for (const kind of [grams, millilitres])
+		if (unit! in kind && to! in kind) return (quantity * kind[unit!]) / kind[to!];
+	return null;
 }
 
-/** "needs 1 tbsp", where that says nothing about what to buy. */
-export const needsText = ({ quantity, unit }: { quantity: number | null; unit: string | null }) =>
-	quantity !== null && measures.has(unit ?? '') ? `needs ${amountText({ quantity, unit })}` : null;
+/** A weight or volume as a US label or scale says it: 380 g is 13.4 oz, 900 g is 2 lb. */
+export function usAmount({ quantity, unit }: Measured): Measured {
+	if (unit !== null && unit in grams) {
+		const ounces = inUnit({ quantity, unit }, 'oz')!;
+		return ounces < 16 ? { quantity: ounces, unit: 'oz' } : { quantity: ounces / 16, unit: 'lb' };
+	}
+	return unit !== null && unit in millilitres
+		? { quantity: inUnit({ quantity, unit }, 'fl oz')!, unit: 'fl oz' }
+		: { quantity, unit };
+}
+
+/** To a tenth. */
+const tenth = (n: number) => Math.round(n * 10) / 10;
+/** Up to the next one, but not for a hair over: 2.0004 is 2. */
+const up = (n: number, step: number) => Math.ceil(n / step - 0.02) * step;
+
+/** "Chicken thighs 8", not "8 thighs". */
+const saidByName = (name: string | undefined, unit: string | null) =>
+	!!name && !!unit && new RegExp(`\\b${unit}s?\\b`, 'i').test(name);
+
+/**
+ * How much to buy where no package is known, to go beside the name: "14 oz", and 1 pepper where
+ * half of one is needed. Null for what a cook measures out. What the owner typed (`asTyped`) stays
+ * in their own words.
+ */
+export function buyText({ quantity, unit, name }: Some & { name?: string }, asTyped = false) {
+	if (quantity === null || measures.has(unit ?? '')) return null;
+	if (weighed(unit)) {
+		if (asTyped) return amountText({ quantity, unit });
+		const amount = usAmount({ quantity, unit });
+		return amountText({
+			...amount,
+			quantity: tenth(up(amount.quantity, amount.unit === 'lb' ? 0.1 : 1))
+		});
+	}
+	return amountText({ quantity: Math.ceil(quantity), unit: saidByName(name, unit) ? null : unit });
+}
+
+/** What one picks up: "1 can", "2 cartons", "3 lb", "2 × 3 lb". */
+export function packText({ packages, package: { quantity, unit } }: Purchase) {
+	if (!weighed(unit)) return amountText({ quantity: quantity * packages, unit });
+	const size = amountText({ quantity, unit });
+	return packages === 1 ? size : `${packages} × ${size}`;
+}
+
+/**
+ * The amount the recipes need, small beside what one picks up: "needs 8.5 of about 8.9 oz", "needs
+ * 7 of about 10 cloves", "needs 28.3 oz, 15 oz each". Without a package only what a cook measures
+ * out: "needs 1 tbsp".
+ */
+export function needsText({ quantity, unit }: Some, purchase: Purchase | null = null) {
+	if (quantity === null) return null;
+	if (!purchase) return measures.has(unit ?? '') ? `needs ${amountText({ quantity, unit })}` : null;
+	const { packages, holds, approximate } = purchase;
+	const inside = holds ?? purchase.package;
+	const needed = inUnit({ quantity, unit }, inside.unit);
+	const about = approximate ? 'about ' : '';
+	if (needed === null) {
+		const same = unit === purchase.package.unit;
+		return same ? null : `needs ${amountText({ ...usAmount({ quantity, unit }) })}`;
+	}
+	const one = weighed(inside.unit) ? tenth(needed) : needed;
+	return packages === 1
+		? `needs ${amountText({ quantity: one, unit: null })} of ${about}${amountText({ ...inside })}`
+		: `needs ${amountText({ quantity: one, unit: inside.unit })}${holds ? `, ${about}${amountText({ ...inside })} each` : ''}`;
+}
+
+/** What a line says in the store: what to pick up, and what it is for. */
+export function shopText(
+	line: Some & { name: string; purchase: Purchase | null; reason?: string }
+) {
+	const pick = line.purchase ? packText(line.purchase) : buyText(line, line.reason === 'manual');
+	const needs = needsText(line, line.purchase);
+	return { pick, needs, paid: line.purchase && paidText(line.purchase) };
+}
+
+/** Who says what a package holds, for those the owner never bought. */
+export const sizesNote = (lines: readonly { purchase: Purchase | null }[]) => {
+	const sources = lines.flatMap(({ purchase }) => purchase?.source ?? []);
+	if (!sources.length) return null;
+	const names = new Set(sources.map((source) => (source.startsWith('USDA') ? 'USDA' : source)));
+	return `Package sizes are what US stores usually sell (${[...names].sort().reverse().join(', ')}). What you bought before counts first.`;
+};
 
 export const dollars = (cents: number) =>
 	(cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
-/** "2 × 3 lb · $17.94, paid Dec 1". No price is no word about it. */
-export function purchaseText(purchase: Purchase) {
-	const size = amountText({ ...purchase.package });
-	const packs = purchase.packages === 1 ? size : `${purchase.packages} × ${size}`;
-	return purchase.cents === null || !purchase.paidOn
-		? `Buy ${packs}`
-		: `Buy ${packs} · ${dollars(purchase.cents)}, paid ${monthDay(purchase.paidOn)}`;
-}
+/** "$17.94, paid Dec 1". No price is no word about it. */
+export const paidText = ({ cents, paidOn }: Purchase) =>
+	cents === null || !paidOn ? null : `${dollars(cents)}, paid ${monthDay(paidOn)}`;
 
 /** What the list costs, as far as anyone knows, and whether the groceries money covers that. */
 export function costLines({ cost, budgetLeftCents }: Pick<Dinners, 'cost' | 'budgetLeftCents'>) {

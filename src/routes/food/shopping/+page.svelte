@@ -4,7 +4,7 @@
 	import { Check, CloudOff, ShoppingCart, Snowflake, X } from '@lucide/svelte';
 
 	import { Changes, refreshKitchen, type Changed } from '#lib/kitchen/changes.svelte.js';
-	import { buyText, byAisle, costLines, needsText, purchaseText } from '#lib/kitchen/groceries.js';
+	import { byAisle, costLines, shopText, sizesNote } from '#lib/kitchen/groceries.js';
 	import { Taps } from '#lib/kitchen/taps.svelte.js';
 	import { capital } from '#lib/text.js';
 	import { postAction, problemText } from '#lib/ui/action.js';
@@ -38,8 +38,11 @@
 		if (dishes.length > 1) return `for ${dishes.length} dishes`;
 		return dishes.length ? `for ${dishes[0]}` : line.reason === 'ranOut' ? 'ran out' : null;
 	};
-	const about = (line: Line) =>
-		capital([what(line), needsText(line)].filter(Boolean).join(' · '));
+	const about = (line: Line) => {
+		const { needs, paid } = shopText(line);
+		return capital([needs, paid, what(line)].filter(Boolean).join(' · '));
+	};
+	const sizes = $derived(sizesNote(open));
 
 	const say =
 		(action: 'untick' | 'restore', id: string) =>
@@ -63,7 +66,8 @@
 <svelte:head><title>Shopping list · Food</title></svelte:head>
 
 {#snippet name(line: Line)}
-	<span class="pc-row__title">{capital(line.name)}{#if buyText(line)}<span class="amount pc-num">{buyText(line)}</span>{/if}</span>
+	{@const { pick } = shopText(line)}
+	<span class="pc-row__title">{capital(line.name)}{#if pick}<span class="amount pc-num">{pick}</span>{/if}</span>
 {/snippet}
 
 <div class="page shopping">
@@ -93,7 +97,6 @@
 								<span class="pc-radio"></span>
 								<span class="pc-row__body">
 									{@render name(line)}
-									{#if line.purchase}<span class="pc-row__sub">{purchaseText(line.purchase)}</span>{/if}
 									{#if about(line)}<span class="pc-row__meta">{about(line)}</span>{/if}
 									{#if line.freeze}<span class="pc-row__meta cold"><Snowflake size={12} aria-hidden="true" /> Freeze what isn't cooked in 2 days</span>{/if}
 								</span>
@@ -117,6 +120,7 @@
 		</div>
 	{/each}
 	{#each cost as text (text)}<p class="pc-section-note">{text}</p>{/each}
+	{#if sizes}<p class="pc-section-note">{sizes}</p>{/if}
 	{#if open.some((line) => line.goesTo)}<p class="pc-section-note">Food you tick goes into your kitchen.</p>{/if}
 
 	{#if ticked.length}
@@ -178,8 +182,7 @@
 	.amount {
 		white-space: nowrap;
 		margin-left: var(--space-2);
-		color: var(--ink-3);
-		font-size: 14px;
+		color: var(--ink-2);
 	}
 	.cold {
 		color: var(--done);

@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use coach_core::groceries::FoodWeights;
 use coach_core::kitchen::{Size, SizeSource, Stock, Weights};
-use coach_core::suggest::{Pantry, compact_key};
+use coach_core::packages;
+use coach_core::suggest::{Pantry, compact_key, match_key};
 use coach_core::units::{Quantity, canonical_unit};
 use drizzle::core::expr::{and, in_array, is_null};
 
@@ -18,7 +19,7 @@ use crate::storage::{
 
 /// Units that a package label's size is the size of. "each" isn't one: eggs are counted each,
 /// and their label is the whole carton's.
-const PACKAGES: &[&str] = &[
+pub const PACKAGES: &[&str] = &[
     "can", "jar", "tin", "package", "packet", "bag", "box", "carton", "bottle",
 ];
 
@@ -52,16 +53,22 @@ impl Products {
 }
 
 /// What one of an item's units holds: what the owner entered, else the package label.
-fn size(item: &SelectPantryItem, product: Option<&SelectFoodProduct>) -> Option<Size> {
+pub fn size(item: &SelectPantryItem, product: Option<&SelectFoodProduct>) -> Option<Size> {
     let owner = item
         .each_milli
         .and_then(Quantity::from_milli)
         .zip(item.each_unit.clone());
     if let Some((amount, unit)) = owner {
+        // The shopping list fills in what such a package usually holds.
+        let usual = match_key(&item.name, None)
+            .and_then(|key| packages::known(&compact_key(&key), &item.unit, amount, &unit));
         return Some(Size {
             amount,
             unit,
-            source: SizeSource::Owner,
+            source: usual.map_or(SizeSource::Owner, |one| SizeSource::Usual {
+                source: one.source,
+                about: one.about,
+            }),
         });
     }
     if !PACKAGES.contains(&item.unit.as_str()) {

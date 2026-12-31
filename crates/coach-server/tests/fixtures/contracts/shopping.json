@@ -11,12 +11,14 @@
     "purchase": {
       "approximate": false,
       "cents": 320,
+      "holds": null,
       "package": {
         "quantity": 4.0,
         "unit": "each"
       },
       "packages": 1,
-      "paidOn": "2031-03-10"
+      "paidOn": "2031-03-10",
+      "source": null
     },
     "quantity": null,
     "reason": "ranOut",

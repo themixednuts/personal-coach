@@ -33,7 +33,21 @@
       "freeze": false,
       "listed": false,
       "name": "Garlic",
-      "purchase": null
+      "purchase": {
+        "approximate": true,
+        "cents": null,
+        "holds": {
+          "quantity": 10.0,
+          "unit": "clove"
+        },
+        "package": {
+          "quantity": 1.0,
+          "unit": "head"
+        },
+        "packages": 1,
+        "paidOn": null,
+        "source": "Food Network Kitchen"
+      }
     },
     {
       "aisle": "produce",
@@ -78,7 +92,21 @@
       "freeze": false,
       "listed": false,
       "name": "Chickpeas, drained",
-      "purchase": null
+      "purchase": {
+        "approximate": true,
+        "cents": null,
+        "holds": {
+          "quantity": 8.9,
+          "unit": "oz"
+        },
+        "package": {
+          "quantity": 1.0,
+          "unit": "can"
+        },
+        "packages": 1,
+        "paidOn": null,
+        "source": "USDA FoodData Central 173800"
+      }
     },
     {
       "aisle": "shelves",
@@ -93,7 +121,21 @@
       "freeze": false,
       "listed": false,
       "name": "Crushed tomatoes",
-      "purchase": null
+      "purchase": {
+        "approximate": false,
+        "cents": null,
+        "holds": {
+          "quantity": 15.0,
+          "unit": "oz"
+        },
+        "package": {
+          "quantity": 1.0,
+          "unit": "can"
+        },
+        "packages": 1,
+        "paidOn": null,
+        "source": "USDA FoodData Central 2494994"
+      }
     },
     {
       "aisle": "shelves",
@@ -124,7 +166,21 @@
       "freeze": false,
       "listed": false,
       "name": "Chicken stock",
-      "purchase": null
+      "purchase": {
+        "approximate": false,
+        "cents": null,
+        "holds": {
+          "quantity": 32.0,
+          "unit": "fl oz"
+        },
+        "package": {
+          "quantity": 1.0,
+          "unit": "carton"
+        },
+        "packages": 1,
+        "paidOn": null,
+        "source": "USDA FoodData Central 2071380"
+      }
     },
     {
       "aisle": "shelves",
@@ -139,7 +195,21 @@
       "freeze": false,
       "listed": false,
       "name": "Red kidney beans, drained",
-      "purchase": null
+      "purchase": {
+        "approximate": true,
+        "cents": null,
+        "holds": {
+          "quantity": 9.4,
+          "unit": "oz"
+        },
+        "package": {
+          "quantity": 1.0,
+          "unit": "can"
+        },
+        "packages": 1,
+        "paidOn": null,
+        "source": "USDA FoodData Central 174285"
+      }
     },
     {
       "aisle": "shelves",
@@ -154,7 +224,21 @@
       "freeze": false,
       "listed": false,
       "name": "Tomato paste",
-      "purchase": null
+      "purchase": {
+        "approximate": true,
+        "cents": null,
+        "holds": {
+          "quantity": 10.6,
+          "unit": "tbsp"
+        },
+        "package": {
+          "quantity": 1.0,
+          "unit": "can"
+        },
+        "packages": 1,
+        "paidOn": null,
+        "source": "USDA FoodData Central 170459"
+      }
     },
     {
       "aisle": "spices",
@@ -247,7 +331,21 @@
       "freeze": false,
       "listed": false,
       "name": "Eggs",
-      "purchase": null
+      "purchase": {
+        "approximate": false,
+        "cents": null,
+        "holds": {
+          "quantity": 12.0,
+          "unit": "each"
+        },
+        "package": {
+          "quantity": 1.0,
+          "unit": "carton"
+        },
+        "packages": 1,
+        "paidOn": null,
+        "source": "USDA egg standards"
+      }
     },
     {
       "aisle": "dairy",
@@ -262,7 +360,21 @@
       "freeze": false,
       "listed": false,
       "name": "Feta",
-      "purchase": null
+      "purchase": {
+        "approximate": false,
+        "cents": null,
+        "holds": {
+          "quantity": 4.0,
+          "unit": "oz"
+        },
+        "package": {
+          "quantity": 1.0,
+          "unit": "package"
+        },
+        "packages": 1,
+        "paidOn": null,
+        "source": "USDA FoodData Central 2409906"
+      }
     }
   ],
   "check": [],
@@ -307,7 +419,7 @@
       "done": false,
       "kind": "cook",
       "trains": false,
-      "why": "45 min · 7 things to buy"
+      "why": "45 min · 6 things to buy"
     },
     {
       "chosen": false,
@@ -361,7 +473,7 @@
       "done": false,
       "kind": "cook",
       "trains": false,
-      "why": "45 min · 10 things to buy"
+      "why": "45 min · 9 things to buy"
     },
     {
       "chosen": false,

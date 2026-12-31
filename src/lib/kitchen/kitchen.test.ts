@@ -83,6 +83,13 @@ describe('the shelf', () => {
 		);
 		expect(totalText([batch({}), batch({ quantity: null })])).toBe('1 carton + some');
 	});
+	it('says what is left of a package by what it holds', () => {
+		const head = { unit: 'head', each: { amount: 10, unit: 'clove' } };
+		expect(totalText([batch(head)])).toBe('1 head');
+		const used = batch({ ...head, quantity: 0.3, approximate: true });
+		expect(totalText([used])).toBe('about 3 cloves');
+		expect(totalText([batch(head), used])).toBe('1 head + about 3 cloves');
+	});
 	it("goes by the owner's dates, and the USDA's rule only for undated leftovers in the fridge", () => {
 		const on = (expiresOn: string) => due(batch({ expiresOn }), '2026-12-24');
 		expect(on('2026-12-23')).toMatchObject({ soon: true, text: 'past its date, Dec 23' });

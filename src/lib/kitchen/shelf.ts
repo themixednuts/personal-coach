@@ -104,11 +104,15 @@ export const sameFood = (items: readonly PantryItem[], item: PantryItem) =>
 export function totalText(batches: readonly PantryItem[]) {
 	const sums = new Map<string, { quantity: number; unit: string; approximate: boolean }>();
 	let some = false;
-	for (const { quantity, unit, approximate } of batches) {
-		if (quantity === null) {
+	for (const batch of batches) {
+		if (batch.quantity === null) {
 			some = true;
 			continue;
 		}
+		const { approximate, each } = batch;
+		const opened = each && !Number.isInteger(batch.quantity);
+		const unit = opened ? each.unit : batch.unit;
+		const quantity = opened ? batch.quantity * each.amount : batch.quantity;
 		const sum = sums.get(unit) ?? { quantity: 0, unit, approximate: false };
 		sums.set(unit, {
 			quantity: Math.round((sum.quantity + quantity) * 1000) / 1000,

@@ -36,6 +36,13 @@ const ONE: Quantity = Quantity::ONE;
 pub enum SizeSource {
     Owner,
     Label,
+    /// What such a package usually holds (`crate::packages`).
+    Usual {
+        /// Who says so.
+        source: &'static str,
+        /// It is an average.
+        about: bool,
+    },
 }
 
 /// What one of a batch's units holds: 1 can is 400 g.
@@ -141,9 +148,10 @@ impl Stock {
                 if holds <= 0.0 {
                     return None;
                 }
-                let source = match size.source {
-                    SizeSource::Owner => "you entered it",
-                    SizeSource::Label => "package label",
+                let (source, about) = match size.source {
+                    SizeSource::Owner => ("you entered it", false),
+                    SizeSource::Label => ("package label", false),
+                    SizeSource::Usual { source, about } => (source, about),
                 };
                 let mut basis = format!("1 {} is {} {} ({source})", self.unit, holds, size.unit);
                 if let Some(more) = held.basis {
@@ -151,7 +159,7 @@ impl Stock {
                 }
                 Some(Rate {
                     factor: held.factor / holds,
-                    approximate: held.approximate,
+                    approximate: held.approximate || about,
                     basis: Some(basis),
                 })
             })

@@ -358,3 +358,77 @@ async fn undoing_a_removal_changes_nothing_when_nothing_happened_since() {
         .await;
     assert_eq!(asked_for(&kitchen, "milk").await, before);
 }
+
+/// The three things the owner's own list said in grams, millilitres and cloves.
+#[tokio::test]
+async fn what_a_recipe_measures_is_bought_as_stores_sell_it_and_the_rest_stays_in_the_kitchen() {
+    let kitchen = with_dinners("dinners-shop-sizes").await;
+    let lines = &[
+        "240 g Chickpeas, drained",
+        "7 cloves garlic",
+        "4 eggs",
+        "190 g long-grain rice",
+    ];
+    kitchen.recipe("shakshuka", lines).await;
+    let foods = json!({"foods": ["chickpea", "garlic", "egg", "longgrainrice"]});
+    let buy = week(&kitchen).await["buy"].clone();
+    let chickpeas = buy.as_array().unwrap().iter();
+    let mut chickpeas = chickpeas.filter(|need| need["food"] == "chickpea");
+    let purchase = &chickpeas.next().unwrap()["purchase"];
+    assert_eq!(
+        (&purchase["package"], &purchase["holds"]),
+        (
+            &json!({"quantity": 1.0, "unit": "can"}),
+            &json!({"quantity": 8.9, "unit": "oz"})
+        )
+    );
+    assert_eq!(purchase["source"], "USDA FoodData Central 173800");
+    assert_eq!(purchase["cents"], Value::Null, "a size isn't a price");
+
+    kitchen.send("POST", "/v1/dinners/list", foods).await;
+    let (_, list) = kitchen.send("GET", "/v1/shopping", Value::Null).await;
+    for line in list.as_array().unwrap() {
+        let tick = format!("/v1/shopping/{}/tick", line["id"].as_str().unwrap());
+        kitchen
+            .send("POST", &tick, json!({"location": "pantry"}))
+            .await;
+    }
+    let pantry = kitchen.pantry().await;
+    let there = |food: &str| {
+        let item = pantry.iter().find(|item| item["foodKey"] == food).unwrap();
+        json!([
+            item["quantity"],
+            item["unit"],
+            item["each"],
+            item["approximate"]
+        ])
+    };
+    let can = json!([1.0, "can", {"amount": 8.9, "unit": "oz"}, false]);
+    assert_eq!(there("chickpea"), can);
+    let head = json!([1.0, "head", {"amount": 10.0, "unit": "clove"}, false]);
+    assert_eq!(there("garlic"), head);
+    assert_eq!(there("egg"), json!([12.0, "each", null, false]));
+    // No source says what a bag of rice holds: what the recipe needs, and that is a guess.
+    assert_eq!(there("longgrainrice"), json!([190.0, "g", null, true]));
+
+    // Cooking leaves the rest, and says who says so.
+    let garlic = pantry.iter().find(|item| item["foodKey"] == "garlic");
+    let id = garlic.unwrap()["id"].as_str().unwrap();
+    let some = json!({"requestId": "use-cloves-1", "amount": 7, "unit": "clove"});
+    let (status, left) = kitchen
+        .send("POST", &format!("/v1/pantry/{id}/consume"), some)
+        .await;
+    assert_eq!(status, 200, "{left}");
+    assert_eq!(
+        (&left["quantity"], &left["approximate"]),
+        (&json!(0.3), &json!(true))
+    );
+
+    // Bought once, it is still what stores sell, not a package the owner chose.
+    let again = json!({"requestId": "typed-more-1", "name": "Garlic", "reason": "manual"});
+    kitchen.send("POST", "/v1/shopping", again).await;
+    let (_, list) = kitchen.send("GET", "/v1/shopping", Value::Null).await;
+    let mut typed = list.as_array().unwrap().iter();
+    let typed = typed.find(|line| line["reason"] == "manual").unwrap();
+    assert_eq!(typed["purchase"], Value::Null, "they know what they meant");
+}

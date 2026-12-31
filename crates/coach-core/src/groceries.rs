@@ -4,9 +4,10 @@
 //! count on the same one. What is there but can't be measured against the recipe ("some rice")
 //! is something to check, never something to buy.
 //!
-//! A package size is one the owner bought before ([`Sold`]); without one the list says how much
-//! is needed and nothing about packages. A price is the last one paid, with its day, and none
-//! after `pricing::MAX_AGE_DAYS`. Nothing here is guessed.
+//! A package size is one the owner bought before ([`Sold`]), else one a named source states
+//! (`crate::packages`); without either the list says how much is needed and nothing about
+//! packages. A price is the last one paid, with its day, and none after `pricing::MAX_AGE_DAYS`.
+//! Nothing here is guessed.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -15,7 +16,8 @@ use jiff::civil::Date;
 use serde::Serialize;
 
 use crate::{
-    kitchen::{self, COUNT_UNIT, Stock, Weights, norm_unit},
+    kitchen::{self, COUNT_UNIT, Size, SizeSource, Stock, Weights, norm_unit},
+    packages,
     pricing::{MAX_AGE_DAYS, Observation},
     suggest::{
         Candidate, Line, LineState, MainFood, Shelf, Staples, any_cut, compact_key, line_state,
@@ -116,9 +118,9 @@ pub fn needs(recipes: &[Cooking<'_>], shelf: &mut Shelf<'_>, staples: &Staples) 
                 LineState::Short | LineState::None if past => Some(Doubt::Past),
                 _ => None,
             };
-            let name = line.name();
-            let name: String = name.chars().take(120).collect();
+            let name: String = line.name().chars().take(120).collect();
             let food = key.map_or_else(|| name.to_lowercase(), |key| compact_key(&key));
+            let name = packages::named(&food, &name, &line.line);
             match (state, doubt) {
                 (LineState::Enough, _) => {}
                 (_, Some(doubt)) => match out.check.iter_mut().find(|c| c.food == food) {
@@ -176,6 +178,8 @@ pub struct Sold {
     /// Space-folded key.
     pub food: String,
     pub amount: Amount,
+    /// What one of its units holds, where that is known: 1 can is 400 g.
+    pub holds: Option<Size>,
     /// What it cost, unless that is too long ago.
     pub price: Option<Price>,
 }
@@ -203,6 +207,7 @@ pub fn sold(mut receipts: Vec<Observation>, today: Date) -> Vec<Sold> {
                 quantity: one.amount,
                 unit: norm_unit(&one.unit),
             },
+            holds: None,
         })
         .collect()
 }
@@ -212,8 +217,16 @@ pub fn sold(mut receipts: Vec<Observation>, today: Date) -> Vec<Sold> {
 #[serde(rename_all = "camelCase")]
 pub struct Purchase {
     pub packages: u32,
+    /// What one picks up: 3 lb, or 1 can.
     pub package: Amount,
-    /// The units only met through an average weight ("1 onion is about 110 g").
+    /// What one of the package's units holds, where that is known.
+    pub holds: Option<Amount>,
+    /// Who says it holds that, when the owner never bought one.
+    pub source: Option<&'static str>,
+    /// What it holds is from the label of the one bought last.
+    #[serde(skip)]
+    pub labelled: bool,
+    /// The units only met through an average ("1 onion is about 110 g").
     pub approximate: bool,
     /// For all the packages.
     pub cents: Option<u64>,
@@ -221,7 +234,7 @@ pub struct Purchase {
 }
 
 impl Purchase {
-    /// Everything that comes home.
+    /// Everything that comes home, as it is counted: 2 cans.
     pub fn amount(&self) -> Option<Amount> {
         let milli = self
             .package
@@ -233,6 +246,18 @@ impl Purchase {
             unit: self.package.unit.clone(),
         })
     }
+
+    /// Everything that comes home, as it is measured: 17.8 oz of beans.
+    pub fn contents(&self) -> Option<Amount> {
+        let all = self.amount()?;
+        let Some(holds) = &self.holds else {
+            return Some(all);
+        };
+        Some(Amount {
+            quantity: Quantity::from_f64(all.quantity.as_f64() * holds.quantity.as_f64())?,
+            unit: holds.unit.clone(),
+        })
+    }
 }
 
 /// Average weights of foods, by space-folded key.
@@ -241,8 +266,71 @@ pub type FoodWeights = HashMap<String, Arc<Weights>>;
 /// More packages than this isn't a shopping list: the units were misread.
 const MOST_PACKAGES: i64 = 50;
 
+/// How a need is covered by packages of one kind. Without an amount it is one package.
+fn covered(
+    food: &str,
+    name: &str,
+    amount: Option<&Amount>,
+    package: &Amount,
+    holds: Option<&Size>,
+    weights: &FoodWeights,
+) -> Option<Purchase> {
+    let (packages, approximate) = match amount {
+        None => (1, false),
+        Some(amount) => {
+            let one_milli = package.quantity.milli();
+            let shelf = Quantity::from_milli(one_milli.checked_mul(MOST_PACKAGES)?)?;
+            let mut stock = Stock::new(name, None, Some(shelf), &package.unit)?;
+            stock.weights = weights.get(food).cloned();
+            stock.size = holds.cloned();
+            let taken = kitchen::take(
+                amount.quantity,
+                &amount.unit,
+                name,
+                std::slice::from_mut(&mut stock),
+            );
+            let take = taken.takes.first().filter(|_| taken.short.is_none())?;
+            let count = (take.taken.milli() + one_milli - 1) / one_milli;
+            (u32::try_from(count.max(1)).ok()?, take.approximate)
+        }
+    };
+    Some(Purchase {
+        packages,
+        package: package.clone(),
+        holds: holds.map(|size| Amount {
+            quantity: size.amount,
+            unit: size.unit.clone(),
+        }),
+        source: holds.and_then(|size| match size.source {
+            SizeSource::Usual { source, .. } => Some(source),
+            SizeSource::Owner | SizeSource::Label => None,
+        }),
+        labelled: holds.is_some_and(|size| size.source == SizeSource::Label),
+        approximate,
+        cents: None,
+        paid_on: None,
+    })
+}
+
+fn usual_sizes(food: &str, name: &str) -> impl Iterator<Item = (Amount, Size)> {
+    packages::of(food, name).filter_map(|one| {
+        let package = Amount {
+            quantity: Quantity::ONE,
+            unit: one.unit.to_owned(),
+        };
+        let size = Size {
+            amount: one.amount()?,
+            unit: one.holds_unit.to_owned(),
+            source: SizeSource::Usual {
+                source: one.source,
+                about: one.about,
+            },
+        };
+        Some((package, size))
+    })
+}
+
 /// How many packages cover an amount, by the last package bought whose unit can be compared.
-/// Without an amount it is one package.
 pub fn purchase(
     food: &str,
     name: &str,
@@ -251,32 +339,63 @@ pub fn purchase(
     weights: &FoodWeights,
 ) -> Option<Purchase> {
     sold.iter().filter(|one| one.food == food).find_map(|one| {
-        let (packages, approximate) = match amount {
-            None => (1, false),
-            Some(amount) => {
-                let one_milli = one.amount.quantity.milli();
-                let shelf = Quantity::from_milli(one_milli.checked_mul(MOST_PACKAGES)?)?;
-                let mut stock = Stock::new(name, None, Some(shelf), &one.amount.unit)?;
-                stock.weights = weights.get(food).cloned();
-                let taken = kitchen::take(
-                    amount.quantity,
-                    &amount.unit,
-                    name,
-                    std::slice::from_mut(&mut stock),
-                );
-                let take = taken.takes.first().filter(|_| taken.short.is_none())?;
-                let count = (take.taken.milli() + one_milli - 1) / one_milli;
-                (u32::try_from(count.max(1)).ok()?, take.approximate)
-            }
+        // "1 can", and nobody said what is in it.
+        let usual =
+            || usual_sizes(food, name).filter(|(package, _)| package.unit == one.amount.unit);
+        let holds: Vec<Option<Size>> = match &one.holds {
+            Some(size) => vec![Some(size.clone())],
+            None => usual().map(|(_, size)| Some(size)).chain([None]).collect(),
         };
+        let bought = holds
+            .iter()
+            .find_map(|size| covered(food, name, amount, &one.amount, size.as_ref(), weights))?;
         Some(Purchase {
-            packages,
-            package: one.amount.clone(),
-            approximate,
-            cents: one.price.map(|price| price.cents * u64::from(packages)),
+            cents: one
+                .price
+                .map(|price| price.cents * u64::from(bought.packages)),
             paid_on: one.price.map(|price| price.on),
+            ..bought
         })
     })
+}
+
+/// How a recipe's need is bought: by the owner's own packages, else by what stores usually sell,
+/// in as few packages as it takes and no bigger than needed.
+pub fn purchase_of(need: &Need, sold: &[Sold], weights: &FoodWeights) -> Option<Purchase> {
+    let (food, name, amount) = (&need.food, &need.name, need.amount.as_ref());
+    purchase(food, name, amount, sold, weights).or_else(|| {
+        // What the sizes are measured in differs, so the first that can be compared decides.
+        let mut found: Vec<Purchase> = usual_sizes(food, name)
+            .filter_map(|(package, size)| {
+                covered(food, name, amount, &package, Some(&size), weights)
+            })
+            .collect();
+        let unit = found.first()?.holds.clone()?.unit;
+        found.retain(|one| one.holds.as_ref().is_some_and(|holds| holds.unit == unit));
+        found.into_iter().min_by_key(|one| {
+            let holds = one.holds.as_ref().map(|holds| holds.quantity);
+            (one.packages, holds)
+        })
+    })
+}
+
+/// What is over of a purchase when the need is cooked, as a batch.
+pub fn rest(need: &Need, bought: &Purchase, weights: &FoodWeights) -> Option<Stock> {
+    let (all, amount) = (bought.amount()?, need.amount.as_ref()?);
+    let mut stock = Stock::new(&need.name, None, Some(all.quantity), &all.unit)?;
+    stock.weights = weights.get(&need.food).cloned();
+    stock.size = bought.holds.as_ref().map(|holds| Size {
+        amount: holds.quantity,
+        unit: holds.unit.clone(),
+        source: SizeSource::Owner,
+    });
+    let taken = kitchen::take(
+        amount.quantity,
+        &amount.unit,
+        &need.name,
+        std::slice::from_mut(&mut stock),
+    );
+    (!taken.takes.is_empty() && !stock.is_empty()).then_some(stock)
 }
 
 /// How many days raw meat or fish keeps in the fridge, at the short end of FoodSafety.gov's
@@ -309,7 +428,7 @@ pub fn freeze(need: &Need, bought: Option<&Purchase>, last_cooked_in: i32) -> bo
         return false;
     };
     let rest = || {
-        let (all, need) = (bought?.amount()?, need.amount.as_ref()?);
+        let (all, need) = (bought?.contents()?, need.amount.as_ref()?);
         let used = need.quantity.convert(&need.unit, &all.unit)?;
         Some(all.quantity > used)
     };
@@ -635,6 +754,89 @@ mod tests {
     }
 
     #[test]
+    fn without_a_package_bought_before_the_list_says_what_stores_sell() {
+        let none = FoodWeights::new();
+        let need = |name: &str, amount: Option<Amount>| Need {
+            food: compact_key(&match_key(name, None).unwrap()),
+            name: name.into(),
+            amount,
+            recipes: vec![],
+        };
+        let buy = |name: &str, value: f64, unit: &str| {
+            let need = need(name, Some(amount(value, unit)));
+            let bought = purchase_of(&need, &[], &none)?;
+            assert!(bought.source.is_some() && bought.cents.is_none());
+            let holds = bought.holds.clone().unwrap();
+            let rest = rest(&need, &bought, &none);
+            Some((
+                bought.packages,
+                bought.package.unit,
+                holds.quantity.as_f64(),
+                rest.map(|stock| stock.quantity.unwrap().as_f64()),
+            ))
+        };
+        let some = |n: u32, unit: &str, holds: f64, rest: f64| {
+            Some((n, unit.to_owned(), holds, Some(rest)))
+        };
+        assert_eq!(
+            buy("Chickpeas, drained", 240.0, "g"),
+            some(1, "can", 8.9, 0.049)
+        );
+        assert_eq!(
+            buy("Chicken stock", 415.0, "ml"),
+            some(1, "carton", 32.0, 0.561)
+        );
+        assert_eq!(buy("Garlic", 7.0, "clove"), some(1, "head", 10.0, 0.3));
+        assert_eq!(buy("Garlic", 12.0, "clove"), some(2, "head", 10.0, 0.8));
+        assert_eq!(
+            buy("Tomato paste", 2.0, "tbsp"),
+            some(1, "can", 10.6, 0.811)
+        );
+        assert_eq!(buy("Eggs", 14.0, "each"), some(2, "carton", 12.0, 0.833));
+        // The size that covers it with the least over.
+        assert_eq!(buy("Crushed tomatoes", 400.0, "g").unwrap().2, 15.0);
+        assert_eq!(buy("Crushed tomatoes", 700.0, "g").unwrap().2, 28.0);
+        // No source, or one that can't be compared: the measured amount stays.
+        assert_eq!(buy("Chickpeas", 240.0, "g"), None);
+        assert_eq!(buy("Chicken stock", 400.0, "g"), None);
+        assert_eq!(buy("Long-grain white rice", 380.0, "g"), None);
+        let garlic = purchase_of(&need("Garlic", None), &[], &none).unwrap();
+        assert_eq!((garlic.packages, garlic.package.unit.as_str()), (1, "head"));
+    }
+
+    #[test]
+    fn the_owners_own_package_comes_before_what_stores_usually_sell() {
+        let none = FoodWeights::new();
+        let need = Need {
+            food: "chickpea".into(),
+            name: "Chickpeas, drained".into(),
+            amount: Some(amount(240.0, "g")),
+            recipes: vec![],
+        };
+        let paid = sold(
+            vec![receipt("chickpea", date(2031, 3, 1), 129, 1.0, "can")],
+            TODAY,
+        );
+        // They paid for a can and never said what is in it.
+        let can = purchase_of(&need, &paid, &none).unwrap();
+        assert_eq!((can.packages, can.cents), (1, Some(129)));
+        assert!(can.source.is_some());
+        // They said so.
+        let own = Sold {
+            holds: Some(Size {
+                amount: q(130.0),
+                unit: "g".into(),
+                source: SizeSource::Owner,
+            }),
+            ..paid[0].clone()
+        };
+        let small = purchase_of(&need, &[own], &none).unwrap();
+        assert_eq!((small.packages, small.cents), (2, Some(258)));
+        assert_eq!((small.source, small.approximate), (None, false));
+        assert_eq!(small.contents(), Some(amount(260.0, "g")));
+    }
+
+    #[test]
     fn raw_meat_for_later_or_too_much_of_it_goes_in_the_freezer() {
         let need = |name: &str, unit: &str| Need {
             food: name.replace(' ', ""),
@@ -651,6 +853,9 @@ mod tests {
         let three = Purchase {
             packages: 1,
             package: amount(3.0, "lb"),
+            holds: None,
+            source: None,
+            labelled: false,
             approximate: false,
             cents: None,
             paid_on: None,

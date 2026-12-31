@@ -179,10 +179,16 @@ export const aisles = [
 	'other'
 ] as const;
 const Aisle = Schema.Literals(aisles);
-/** Whole packages at the last price paid; `cents` is for all of them. */
+/** Whole packages: what the owner bought before, at the last price paid, else what stores usually
+ * sell. `cents` is for all of them. */
 const Purchase = Schema.Struct({
 	packages: Schema.Number,
+	/** What one picks up: 3 lb, or 1 can. */
 	package: Amount,
+	/** What one of the package's units holds, where that is known. */
+	holds: Schema.NullOr(Amount),
+	/** Who says so, when the owner never bought one. */
+	source: Schema.NullOr(Schema.String),
 	approximate: Schema.Boolean,
 	cents: num,
 	paidOn: Schema.NullOr(Schema.String)

@@ -2,15 +2,24 @@
 import type { Measured } from '#lib/server/contracts/recipes.js';
 import { unitFor } from '#lib/text.js';
 
-type Amount = { quantity: number | null; unit: string | null; approximate?: boolean };
+type Amount = {
+	quantity: number | null;
+	unit: string | null;
+	approximate?: boolean;
+	/** What one of the unit holds. */
+	each?: { amount: number; unit: string } | null;
+};
 
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 
 /** Units that only count the thing itself: "3", not "3 each". */
 export const bare = (unit: string | null) => !unit || unit === 'each' || unit === 'whole';
 
-export function amountText({ quantity, unit, approximate }: Amount) {
+/** Part of a package reads as what is in it: 0.3 heads of garlic are 3 cloves. */
+export function amountText({ quantity, unit, approximate, each }: Amount): string {
 	if (quantity === null) return 'some';
+	if (each && !Number.isInteger(quantity))
+		return amountText({ quantity: quantity * each.amount, unit: each.unit, approximate });
 	const text = bare(unit)
 		? number.format(quantity)
 		: `${number.format(quantity)} ${written(quantity, unit!)}`;

@@ -22,10 +22,11 @@ use coach_core::dinners::{self, Ahead, Dinner, Evening, Kept};
 use coach_core::groceries::{
     self, Aisle, Amount, Cooking, Cost, Doubt, FoodWeights, Need, Needs, Purchase, Sold,
 };
+use coach_core::kitchen::{COUNT_UNIT, SizeSource};
 use coach_core::suggest::{Candidate, Meal, Pantry, Remaining, Request, Staples};
 use coach_core::units::{Quantity, canonical_unit};
 use drizzle::core::{
-    asc,
+    asc, desc,
     expr::{and, eq, gte, is_not_null, is_null},
 };
 use jiff::{ToSpan, civil::Date};
@@ -79,7 +80,8 @@ fn unavailable(error: StorageError) -> Reply {
 
 // ---- What the shop sells, as far as the owner bought it ----
 
-/// Packages from receipts, else from the labels of what was in the kitchen, without a price.
+/// Packages from receipts, else what was in the kitchen, without a price: "1 can" with what the
+/// owner said it holds, or what its label says.
 pub fn sold(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Vec<Sold>> {
     let mut sold = groceries::sold(crate::prices::observations(tx, s)?, today);
     let products = Products::load(tx, s)?;
@@ -87,8 +89,31 @@ pub fn sold(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Vec<Sold>> {
         .select(())
         .from(s.pantry_item)
         .r#where(is_null(s.pantry_item.cook_id))
+        .order_by(desc(s.pantry_item.added_at))
         .all()?;
     for item in &items {
+        let food = shopping::food_key(&item.name);
+        let holds = stock::size(item, products.of(item))
+            // What such a package usually holds is known without this one.
+            .filter(|size| !matches!(size.source, SizeSource::Usual { .. }));
+        if let Some(holds) = holds.filter(|_| item.unit != COUNT_UNIT) {
+            let same = |one: &&mut Sold| one.food == food && one.amount.unit == item.unit;
+            match sold.iter_mut().find(same) {
+                Some(one) => {
+                    one.holds.get_or_insert(holds);
+                }
+                None => sold.push(Sold {
+                    food,
+                    amount: Amount {
+                        quantity: Quantity::ONE,
+                        unit: item.unit.clone(),
+                    },
+                    holds: Some(holds),
+                    price: None,
+                }),
+            }
+            continue;
+        }
         let package = products.of(item).and_then(|product| {
             let label = product.payload.package_size.as_ref()?;
             Some(Amount {
@@ -100,11 +125,11 @@ pub fn sold(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Vec<Sold>> {
             sold.iter()
                 .any(|one: &Sold| one.food == food && one.amount.unit == amount.unit)
         };
-        let food = shopping::food_key(&item.name);
         if let Some(amount) = package.filter(|amount| !known(&food, amount)) {
             sold.push(Sold {
                 food,
                 amount,
+                holds: None,
                 price: None,
             });
         }
@@ -393,15 +418,7 @@ fn week(tx: &Tx<'_>, s: Schema, today: Date, minutes: Option<u32>) -> DbResult<W
     let bought = needs
         .buy
         .iter()
-        .map(|need| {
-            groceries::purchase(
-                &need.food,
-                &need.name,
-                need.amount.as_ref(),
-                &sold,
-                &weights,
-            )
-        })
+        .map(|need| groceries::purchase_of(need, &sold, &weights))
         .collect();
     Ok(Week {
         cooked_on: cooking

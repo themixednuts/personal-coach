@@ -16,7 +16,6 @@ use crate::{
     groceries::{self, Cooking, FoodWeights, Sold},
     kitchen::Stock,
     suggest::{Candidate, MainFood, PackagePrice, Pantry, Request, Staples, suggest},
-    units::Quantity,
 };
 
 /// How long cooked food keeps in the fridge (USDA: 3 to 4 days).
@@ -191,21 +190,10 @@ impl State<'_> {
         let needs = groceries::needs(&[Cooking::of(&candidate, date)], &mut shelf, &staples);
         self.stocks = shelf.left();
         for need in needs.buy {
-            let bought = groceries::purchase(
-                &need.food,
-                &need.name,
-                need.amount.as_ref(),
-                self.ahead.sold,
-                self.ahead.weights,
-            );
-            let rest = bought.and_then(|bought| {
-                let all = bought.amount()?;
-                let used = need.amount?;
-                let used = used.quantity.convert(&used.unit, &all.unit)?;
-                let left = Quantity::from_milli(all.quantity.milli() - used.milli())?;
-                Stock::new(&need.name, None, Some(left), &all.unit)
-            });
-            self.stocks.extend(rest);
+            let (sold, weights) = (self.ahead.sold, self.ahead.weights);
+            let bought = groceries::purchase_of(&need, sold, weights);
+            self.stocks
+                .extend(bought.and_then(|bought| groceries::rest(&need, &bought, weights)));
         }
         self.main = candidate.main_food().or(self.main);
         self.lately.push((candidate.dish_id.clone(), 0));

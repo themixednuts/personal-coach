@@ -27,7 +27,7 @@ use axum::{
 use std::collections::HashSet;
 
 use coach_core::{
-    groceries::{self, Aisle, Cooking, Need, Purchase},
+    groceries::{self, Aisle, Cooking, FoodWeights, Need, Purchase, Sold},
     ingredient_line::{self, Amount, IngredientUsage},
     kitchen::{COUNT_UNIT, EventKind, Snapshot},
     suggest::{Line as RecipeLine, Staples, compact_key, match_key},
@@ -251,13 +251,7 @@ async fn list(State(db): State<CoachDb>) -> Result<Json<Vec<Listed>>, Reply> {
                     .and_then(|(dinner, _)| dinner.day.parse::<Date>().ok())
                     .map_or(0, |day| (day - today).get_days());
                 let need = need_of(&row);
-                let purchase = groceries::purchase(
-                    &need.food,
-                    &need.name,
-                    need.amount.as_ref(),
-                    &sold,
-                    &weights,
-                );
+                let purchase = bought_as(&row, &need, &sold, &weights);
                 Listed {
                     aisle: groceries::aisle(&row.name, row.unit.as_deref()),
                     freeze: groceries::freeze(&need, purchase.as_ref(), last_cooked_in),
@@ -287,6 +281,20 @@ fn need_of(row: &SelectShoppingItem) -> Need {
             .map(|(quantity, unit)| groceries::Amount { quantity, unit }),
         recipes: Vec::new(),
     }
+}
+
+/// How a line is bought. What stores usually sell is only for what a recipe measures: the owner
+/// knows what they meant with "milk".
+fn bought_as(
+    row: &SelectShoppingItem,
+    need: &Need,
+    sold: &[Sold],
+    weights: &FoodWeights,
+) -> Option<Purchase> {
+    if row.reason == RECIPE {
+        return groceries::purchase_of(need, sold, weights);
+    }
+    groceries::purchase(&need.food, &need.name, need.amount.as_ref(), sold, weights)
 }
 
 // ---- Adding ----
@@ -697,6 +705,21 @@ fn together(
     if more { mine } else { theirs.or(mine) }
 }
 
+/// What a batch holds, as a recipe measures it.
+fn contents(batch: &Snapshot) -> Option<groceries::Amount> {
+    let quantity = batch.quantity?;
+    Some(match &batch.each {
+        Some((each, unit)) => groceries::Amount {
+            quantity: Quantity::from_f64(quantity.as_f64() * each.as_f64())?,
+            unit: unit.clone(),
+        },
+        None => groceries::Amount {
+            quantity,
+            unit: batch.unit.clone(),
+        },
+    })
+}
+
 /// Puts a line that was ticked or removed at `since` back on the list, in place of those that
 /// stand in for it. The line itself comes back, so doing it twice is doing it once. `out` is what
 /// left the kitchen with the tick.
@@ -839,31 +862,50 @@ struct Tick {
     location: Option<Location>,
 }
 
-/// What comes home with a line, and whether that is a guess. The owner's own amount is what they
-/// buy. What a recipe needs comes in packages, and without a known one is rarely all of it.
-fn brought(
-    tx: &Tx<'_>,
-    s: Schema,
-    row: &SelectShoppingItem,
-) -> DbResult<(Option<groceries::Amount>, bool)> {
+/// What comes home with a line.
+struct Brought {
+    amount: Option<groceries::Amount>,
+    approximate: bool,
+    /// What one of its units holds.
+    each: Option<(Quantity, String)>,
+}
+
+/// The owner's own amount is what they buy. What a recipe needs comes in packages, all of it, and
+/// without a known one the amount is a guess.
+fn brought(tx: &Tx<'_>, s: Schema, row: &SelectShoppingItem) -> DbResult<Brought> {
     let need = need_of(row);
     if row.reason == Reason::Manual.as_str() && need.amount.is_some() {
-        return Ok((need.amount, false));
+        return Ok(Brought {
+            amount: need.amount,
+            approximate: false,
+            each: None,
+        });
     }
     let sold = crate::dinners::sold(tx, s, clock::today())?;
     let weights = stock::food_weights(tx, s, [row.key.clone()].into())?;
-    let known = groceries::purchase(
-        &need.food,
-        &need.name,
-        need.amount.as_ref(),
-        &sold,
-        &weights,
-    );
-    if let Some(amount) = known.and_then(|purchase| purchase.amount()) {
-        return Ok((Some(amount), false));
+    let Some(purchase) = bought_as(row, &need, &sold, &weights) else {
+        let guess = need.amount.as_ref().is_some_and(|a| a.unit != COUNT_UNIT);
+        return Ok(Brought {
+            amount: need.amount,
+            approximate: guess,
+            each: None,
+        });
+    };
+    // A carton of eggs is 12 eggs. What a label said is an amount as well: this can may be
+    // another brand's, and the owner never said what one holds.
+    let counted = |holds: &groceries::Amount| holds.unit == COUNT_UNIT;
+    if purchase.labelled || purchase.holds.as_ref().is_some_and(counted) {
+        return Ok(Brought {
+            amount: purchase.contents(),
+            approximate: false,
+            each: None,
+        });
     }
-    let guess = need.amount.as_ref().is_some_and(|a| a.unit != COUNT_UNIT);
-    Ok((need.amount, guess))
+    Ok(Brought {
+        amount: purchase.amount(),
+        approximate: false,
+        each: purchase.holds.map(|holds| (holds.quantity, holds.unit)),
+    })
 }
 
 async fn tick(
@@ -881,7 +923,11 @@ async fn tick(
                 Some(location) => {
                     // Each time it is ticked is one purchase.
                     let request_id = format!("shopping:{id}:{}", row.version);
-                    let (amount, approximate) = brought(tx, s, &row)?;
+                    let Brought {
+                        amount,
+                        approximate,
+                        each,
+                    } = brought(tx, s, &row)?;
                     let (quantity, unit) = amount.map(|a| (a.quantity, a.unit)).unzip();
                     Some(pantry::insert(
                         tx,
@@ -900,7 +946,7 @@ async fn tick(
                                 location: location.as_str().to_owned(),
                                 expires_on: None,
                                 opened_on: None,
-                                each: None,
+                                each,
                                 removed: false,
                             },
                         },
@@ -947,10 +993,7 @@ async fn untick(
                 let request_id = format!("untick:{id}:{}", row.version);
                 let removed = ledger::Line::new(&request_id, EventKind::Removed);
                 ledger::write(tx, s, &item, &next, &removed)?;
-                out = next.quantity.map(|quantity| groceries::Amount {
-                    quantity,
-                    unit: next.unit,
-                });
+                out = contents(&next);
             }
             put_back(tx, s, row, &since, out.as_ref())?;
         }

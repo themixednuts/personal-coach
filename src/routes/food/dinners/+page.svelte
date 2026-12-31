@@ -5,7 +5,7 @@
 	import { dayName, plusDays } from '#lib/dates.js';
 
 	import { Changes, refreshKitchen, type Changed } from '#lib/kitchen/changes.svelte.js';
-	import { buyText, byAisle, costLines, needsText, purchaseText } from '#lib/kitchen/groceries.js';
+	import { byAisle, costLines, shopText, sizesNote } from '#lib/kitchen/groceries.js';
 	import MoreRecipes from '#lib/kitchen/MoreRecipes.svelte';
 	import type { DinnerDay } from '#lib/server/contracts/food.js';
 	import { capital } from '#lib/text.js';
@@ -45,6 +45,7 @@
 	const groups = $derived(byAisle(week.buy.filter((line) => !line.listed)));
 	const toCheck = $derived(week.check.filter((line) => !line.listed));
 	const cost = $derived(costLines(week));
+	const sizes = $derived(sizesNote(groups.flatMap((group) => group.lines)));
 	const listed = $derived([...week.buy, ...week.check].filter((line) => line.listed).length);
 	const cooks = $derived(week.days.filter((day) => day.kind === 'cook').length);
 	const unknownProtein = $derived(week.days.some((day) => day.dish) && week.days.every((day) => day.dish === null || day.dish.proteinG === null));
@@ -127,12 +128,13 @@
 						<h3 class="pc-caption aisle">{group.label}</h3>
 						<ul class="pc-card is-flush pc-list">
 							{#each group.lines as line (line.food)}
+								{@const { pick, needs, paid } = shopText({ name: line.name, quantity: line.amount?.quantity ?? null, unit: line.amount?.unit ?? null, purchase: line.purchase })}
 								<li>
 									<label class="pc-row need">
 										<input type="checkbox" name="food" value={line.food} defaultChecked />
 										<span class="pc-row__body">
-											<span class="pc-row__title">{capital(line.name)}{#if line.amount && buyText(line.amount)}<span class="amount pc-num">{buyText(line.amount)}</span>{/if}</span>
-											<span class="pc-row__meta">{[capital(forDishes(line.dishes)), line.amount && needsText(line.amount), line.purchase && purchaseText(line.purchase)].filter(Boolean).join(' · ')}</span>
+											<span class="pc-row__title">{capital(line.name)}{#if pick}<span class="amount pc-num">{pick}</span>{/if}</span>
+											<span class="pc-row__meta">{capital([needs, paid, forDishes(line.dishes)].filter(Boolean).join(' · '))}</span>
 											{#if line.freeze}<span class="pc-row__meta cold"><Snowflake size={12} aria-hidden="true" /> Freeze what isn't cooked in 2 days</span>{/if}
 										</span>
 									</label>
@@ -166,6 +168,7 @@
 				</div>
 			{/if}
 			{#each cost as line (line)}<p class="pc-section-note">{line}</p>{/each}
+			{#if sizes}<p class="pc-section-note">{sizes}</p>{/if}
 		</section>
 	</div>
 </div>
@@ -239,8 +242,7 @@
 	.amount {
 		white-space: nowrap;
 		margin-left: var(--space-2);
-		color: var(--ink-3);
-		font-size: 14px;
+		color: var(--ink-2);
 	}
 	.cold {
 		color: var(--done);

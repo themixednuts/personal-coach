@@ -11,12 +11,14 @@
     "purchase": {
       "approximate": false,
       "cents": 320,
+      "holds": null,
       "package": {
         "quantity": 4.0,
         "unit": "each"
       },
       "packages": 1,
-      "paidOn": "2031-03-10"
+      "paidOn": "2031-03-10",
+      "source": null
     },
     "quantity": null,
     "reason": "ranOut",
@@ -63,7 +65,21 @@
     "id": "00000000-0000-4000-8000-000000000003",
     "itemId": null,
     "name": "Chicken stock",
-    "purchase": null,
+    "purchase": {
+      "approximate": false,
+      "cents": null,
+      "holds": {
+        "quantity": 32.0,
+        "unit": "fl oz"
+      },
+      "package": {
+        "quantity": 1.0,
+        "unit": "carton"
+      },
+      "packages": 1,
+      "paidOn": null,
+      "source": "USDA FoodData Central 2071380"
+    },
     "quantity": 415.0,
     "reason": "recipe",
     "recipeId": null,
@@ -86,7 +102,21 @@
     "id": "00000000-0000-4000-8000-000000000004",
     "itemId": null,
     "name": "Chickpeas, drained",
-    "purchase": null,
+    "purchase": {
+      "approximate": true,
+      "cents": null,
+      "holds": {
+        "quantity": 8.9,
+        "unit": "oz"
+      },
+      "package": {
+        "quantity": 1.0,
+        "unit": "can"
+      },
+      "packages": 1,
+      "paidOn": null,
+      "source": "USDA FoodData Central 173800"
+    },
     "quantity": 240.0,
     "reason": "recipe",
     "recipeId": null,
@@ -109,7 +139,21 @@
     "id": "00000000-0000-4000-8000-000000000005",
     "itemId": null,
     "name": "Crushed tomatoes",
-    "purchase": null,
+    "purchase": {
+      "approximate": false,
+      "cents": null,
+      "holds": {
+        "quantity": 15.0,
+        "unit": "oz"
+      },
+      "package": {
+        "quantity": 1.0,
+        "unit": "can"
+      },
+      "packages": 1,
+      "paidOn": null,
+      "source": "USDA FoodData Central 2494994"
+    },
     "quantity": 400.0,
     "reason": "recipe",
     "recipeId": null,
@@ -178,7 +222,21 @@
     "id": "00000000-0000-4000-8000-000000000008",
     "itemId": null,
     "name": "Eggs",
-    "purchase": null,
+    "purchase": {
+      "approximate": false,
+      "cents": null,
+      "holds": {
+        "quantity": 12.0,
+        "unit": "each"
+      },
+      "package": {
+        "quantity": 1.0,
+        "unit": "carton"
+      },
+      "packages": 1,
+      "paidOn": null,
+      "source": "USDA egg standards"
+    },
     "quantity": 4.0,
     "reason": "recipe",
     "recipeId": null,
@@ -201,7 +259,21 @@
     "id": "00000000-0000-4000-8000-000000000009",
     "itemId": null,
     "name": "Feta",
-    "purchase": null,
+    "purchase": {
+      "approximate": false,
+      "cents": null,
+      "holds": {
+        "quantity": 4.0,
+        "unit": "oz"
+      },
+      "package": {
+        "quantity": 1.0,
+        "unit": "package"
+      },
+      "packages": 1,
+      "paidOn": null,
+      "source": "USDA FoodData Central 2409906"
+    },
     "quantity": 60.0,
     "reason": "recipe",
     "recipeId": null,
@@ -226,7 +298,21 @@
     "id": "00000000-0000-4000-8000-000000000010",
     "itemId": null,
     "name": "Garlic",
-    "purchase": null,
+    "purchase": {
+      "approximate": true,
+      "cents": null,
+      "holds": {
+        "quantity": 10.0,
+        "unit": "clove"
+      },
+      "package": {
+        "quantity": 1.0,
+        "unit": "head"
+      },
+      "packages": 1,
+      "paidOn": null,
+      "source": "Food Network Kitchen"
+    },
     "quantity": 7.0,
     "reason": "recipe",
     "recipeId": null,
@@ -372,7 +458,21 @@
     "id": "00000000-0000-4000-8000-000000000016",
     "itemId": null,
     "name": "Red kidney beans, drained",
-    "purchase": null,
+    "purchase": {
+      "approximate": true,
+      "cents": null,
+      "holds": {
+        "quantity": 9.4,
+        "unit": "oz"
+      },
+      "package": {
+        "quantity": 1.0,
+        "unit": "can"
+      },
+      "packages": 1,
+      "paidOn": null,
+      "source": "USDA FoodData Central 174285"
+    },
     "quantity": 240.0,
     "reason": "recipe",
     "recipeId": null,
@@ -395,7 +495,21 @@
     "id": "00000000-0000-4000-8000-000000000017",
     "itemId": null,
     "name": "Tomato paste",
-    "purchase": null,
+    "purchase": {
+      "approximate": true,
+      "cents": null,
+      "holds": {
+        "quantity": 10.6,
+        "unit": "tbsp"
+      },
+      "package": {
+        "quantity": 1.0,
+        "unit": "can"
+      },
+      "packages": 1,
+      "paidOn": null,
+      "source": "USDA FoodData Central 170459"
+    },
     "quantity": 2.0,
     "reason": "recipe",
     "recipeId": null,

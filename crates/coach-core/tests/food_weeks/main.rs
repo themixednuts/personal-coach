@@ -143,6 +143,9 @@ fn buy(
                 quantity: package.amount,
                 unit: package.unit.clone(),
             },
+            holds: None,
+            source: None,
+            labelled: false,
             approximate: false,
             cents: None,
             paid_on: None,
@@ -161,6 +164,7 @@ fn buy(
                     quantity: package.amount,
                     unit: package.unit.clone(),
                 },
+                holds: None,
                 price: Some(Price {
                     cents: package.cents,
                     on: today,
@@ -332,15 +336,7 @@ fn live(person: &Person) -> Month {
             let bought: Vec<_> = needs
                 .buy
                 .iter()
-                .map(|need| {
-                    groceries::purchase(
-                        &need.food,
-                        &need.name,
-                        need.amount.as_ref(),
-                        known,
-                        &weights,
-                    )
-                })
+                .map(|need| groceries::purchase_of(need, known, &weights))
                 .collect();
             month
                 .lists
