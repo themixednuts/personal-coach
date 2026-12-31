@@ -31,6 +31,9 @@ const ALL_OUT_RPE: u8 = 100;
 /// Reps left in a set that is hard enough. Growth is about the same there as at failure
 /// (<https://pubmed.ncbi.nlm.nih.gov/36334240/>).
 const LEFT_WHEN_HARD: u16 = 2;
+/// What can't be done this often is heavy, such as a pull-up: even sets of it are paced, not easy.
+/// Coaching practice.
+const LIGHT_FROM: u16 = 8;
 
 /// One working set. A left and a right set are one, with the weaker side's reps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,7 +241,11 @@ fn more_reps(sets: &[DoneSet], range: RepRange, light: bool) -> (u16, Option<Roo
             left.saturating_sub(LEFT_WHEN_HARD).min(fewest / 2),
             Room::Said(left),
         ),
-        None if light && sets.len() > 1 && sets.iter().all(|set| set.reps == fewest) => {
+        None if light
+            && fewest >= LIGHT_FROM
+            && sets.len() > 1
+            && sets.iter().all(|set| set.reps == fewest) =>
+        {
             (fewest.div_ceil(4), Room::Even)
         }
         None => return (range.step, None),
@@ -610,6 +617,8 @@ mod tests {
         assert_eq!(reps(&[15; 3], &only), (vec![19; 3], Some(Room::Even)));
         // They got hard: fewer from one set to the next.
         assert_eq!(reps(&[24, 23, 21], &only), (vec![25, 24, 22], None));
+        // What is done five times isn't light, such as a pull-up.
+        assert_eq!(reps(&[5; 3], &Weights::None), (vec![6; 3], None));
         // The next weight is near, so there is no hurry.
         assert_eq!(reps(&[8; 3], &Weights::Step(50)), (vec![9; 3], None));
         // One set says too little for a heavier weight, and enough for more reps.
