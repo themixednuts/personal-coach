@@ -518,6 +518,8 @@ async fn collect() -> Fixtures {
         .await;
     after_midnight(&world).await;
     apple_health(&world).await;
+    // The last one: it changes the goals.
+    intake(&world).await;
     std::mem::take(&mut *world.fixtures.lock().unwrap())
 }
 
@@ -563,6 +565,8 @@ async fn unset(world: &World) {
         ("body-weight-none.json", "/v1/body/weight"),
         ("health-status-unlinked.json", "/v1/health/status"),
         ("preferences-unset.json", "/v1/preferences"),
+        ("nutrition-intake-unset.json", "/v1/nutrition/intake"),
+        ("dinners-unset.json", "/v1/dinners"),
         ("fitness-plan-unset.json", "/v1/fitness/plan"),
         (
             "fitness-active-session-none.json",
@@ -614,6 +618,13 @@ async fn food(world: &World) {
             .await;
     }
     world.keep("nutrition-diary.json", 200, &diary).await;
+    world
+        .send(
+            "PUT",
+            "/v1/nutrition/days/2031-03-11",
+            json!({ "whole": false }),
+        )
+        .await;
 
     let answers = [
         (
@@ -807,6 +818,7 @@ async fn recipes(world: &World) {
     ] {
         world.keep(name, 200, &path).await;
     }
+    dinners(world, &stew).await;
     let cook = request_id(23);
     world
         .send(
@@ -842,6 +854,52 @@ async fn recipes(world: &World) {
         .await;
     world
         .keep("pantry-meal.json", 200, &format!("/v1/pantry/meals/{meal}"))
+        .await;
+}
+
+/// The days ahead, the list made for them, and a dish never to suggest.
+async fn dinners(world: &World, stew: &str) {
+    let recipe = world
+        .send("GET", &format!("/v1/recipes/{stew}"), Value::Null)
+        .await;
+    let dish = recipe["dishId"].as_str().unwrap();
+    world
+        .send("PUT", &format!("/v1/dinners/refused/{dish}"), Value::Null)
+        .await;
+    world
+        .keep("dinners-refused.json", 200, "/v1/dinners/refused")
+        .await;
+    world
+        .send("PUT", "/v1/dinners/2031-03-14", json!({ "kind": "out" }))
+        .await;
+    world.keep("dinners.json", 200, "/v1/dinners").await;
+    let week = world.send("GET", "/v1/dinners", Value::Null).await;
+    let foods: Vec<&Value> = (week["buy"].as_array().unwrap().iter())
+        .map(|need| &need["food"])
+        .collect();
+    world
+        .send("POST", "/v1/dinners/list", json!({ "foods": foods }))
+        .await;
+    world
+        .keep("shopping-dinners.json", 200, "/v1/shopping")
+        .await;
+}
+
+/// How much to eat, once there is a weight and a day that was written down.
+async fn intake(world: &World) {
+    world
+        .send(
+            "PUT",
+            "/v1/goals",
+            json!({
+                "version": 1, "loseFat": true, "weightLb": "171.5", "weightBy": "2031-09-01", "heightIn": "70", "exercise": "Pretend lifting",
+                "calories": "", "proteinG": "", "fatG": "", "cuisinePreferences": ["thai"], "avoidFoods": ["peanuts", "Okra"],
+                "birthYear": "1990", "sex": "male"
+            }),
+        )
+        .await;
+    world
+        .keep("nutrition-intake.json", 200, "/v1/nutrition/intake")
         .await;
 }
 

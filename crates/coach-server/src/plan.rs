@@ -50,6 +50,8 @@ mod simulations;
 
 use planned::Became;
 pub use planned::remember_days;
+pub(crate) use planned::weekday;
+pub(crate) use progress::weigh_ins;
 pub use sessions::summary_routes;
 pub(crate) use sessions::{active as active_session, session_missing, session_record};
 pub(crate) use sets::set_record;

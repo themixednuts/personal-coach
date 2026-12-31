@@ -574,7 +574,7 @@ async fn removed_items_can_be_restored() {
 /// The kitchen's own routes over a new database.
 pub struct Kitchen {
     pub db: CoachDb,
-    app: Router,
+    pub app: Router,
     path: std::path::PathBuf,
 }
 

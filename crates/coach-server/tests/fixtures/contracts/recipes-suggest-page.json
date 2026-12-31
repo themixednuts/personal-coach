@@ -8,72 +8,97 @@
   "day": "2031-03-12",
   "items": [
     {
-      "area": "Mexican",
+      "area": null,
       "breakdown": {
-        "amountUnknown": [
-          {
-            "key": "pretendoil",
-            "line": "1 to 2 tbsp pretendoil",
-            "position": 1,
-            "state": "amountUnknown"
-          }
-        ],
-        "costCents": 320,
-        "haveCount": 2,
-        "macroFit": {
-          "basis": "page",
-          "fit": null,
-          "kcal": 413,
-          "proteinG": 18
-        },
+        "amountUnknown": [],
+        "costCents": null,
+        "haveCount": 0,
+        "lastEatenDays": null,
+        "macroFit": null,
+        "mainFood": "beans",
         "minutes": 35,
         "missing": [
           {
-            "costCents": 320,
-            "key": "inventedpepper",
-            "line": "3 inventedpeppers",
+            "key": "egg",
+            "line": "4 Eggs",
+            "position": 0,
+            "state": "none"
+          },
+          {
+            "key": "chickpea",
+            "line": "240 g Chickpeas, drained",
+            "position": 1,
+            "state": "none"
+          },
+          {
+            "key": "tomato",
+            "line": "400 g Crushed tomatoes",
             "position": 2,
+            "state": "none"
+          },
+          {
+            "key": "yellow onion",
+            "line": "1 Yellow onion",
+            "position": 3,
+            "state": "none"
+          },
+          {
+            "key": "garlic",
+            "line": "2 cloves Garlic",
+            "position": 4,
+            "state": "none"
+          },
+          {
+            "key": "feta",
+            "line": "60 g Feta",
+            "position": 5,
+            "state": "none"
+          },
+          {
+            "key": "neutral oil",
+            "line": "1 tbsp Neutral oil",
+            "position": 6,
+            "state": "none"
+          },
+          {
+            "key": "ground cumin",
+            "line": "1 tsp Ground cumin",
+            "position": 7,
             "state": "none"
           }
         ],
-        "needCount": 3,
+        "needCount": 8,
         "notCounted": [
           {
-            "line": "salt to taste",
-            "position": 3,
-            "reason": "toTaste",
-            "usage": "toTaste"
-          },
-          {
-            "line": "1/4 cup cilantro, for garnish (optional)",
-            "position": 4,
-            "reason": "optional",
-            "usage": "optional"
+            "line": "1 tsp Kosher salt",
+            "position": 8,
+            "reason": "staple",
+            "usage": "needed"
           }
         ],
         "preferredCuisineRank": null,
-        "pricedCents": 320,
-        "unpricedCount": 0
+        "pricedCents": null,
+        "unpricedCount": 8,
+        "usesSoon": []
       },
       "course": "main",
-      "cuisine": "mexican",
+      "cuisine": null,
       "dishId": "00000000-0000-4000-8000-000000000001",
-      "dishName": "Example Bean Bowl",
-      "id": "00000000-0000-4000-8000-000000000002",
-      "imageUrl": "/v1/recipes/00000000-0000-4000-8000-000000000002/image",
-      "name": "Example Bean Bowl",
+      "dishName": "Chickpea shakshuka with eggs",
+      "id": "chickpea-shakshuka",
+      "imageUrl": null,
+      "name": "Chickpea shakshuka with eggs",
       "reasons": [
-        "Have 2 of 3",
-        "$3.20 to buy",
-        "+18 g protein",
+        "Have 0 of 8",
         "35 min"
       ],
       "servings": 4,
-      "sourceName": "recipes.example.com",
+      "sourceName": null,
       "totalMinutes": 35,
       "uses": [],
-      "variationCount": 2,
-      "variationLabel": "recipes.example.com"
+      "variationCount": 1,
+      "variationLabel": "Personal Coach",
+      "why": "35 min · 8 things to buy"
     }
   ],
   "leftOut": 0,

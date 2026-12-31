@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 import { isoDay } from '#lib/dates.js';
-import { Diary, RemovedFood } from './contracts/food.js';
+import { Diary, Intake, RemovedFood } from './contracts/food.js';
 import { exec, get, segment, send } from './effect/http.js';
 
 export { foodSources, type Diary } from './contracts/food.js';
@@ -11,6 +11,15 @@ const diaryPath = (day: string) => `/v1/nutrition/diary/${day}`;
 
 /** One day's food diary. An unknown day is a 404 `CoachHttpError`. */
 export const readDiary = (day: string) => get(diaryPath(day), Diary);
+
+/** How much to eat, from the owner's own weight and log, and what is missing to say. */
+export const readIntake = get('/v1/nutrition/intake', Intake);
+
+/** The answer to "was that everything?". Null takes it back. */
+export const answerDay = (day: string, whole: boolean | null) =>
+	whole === null
+		? exec('DELETE', `/v1/nutrition/days/${segment(day)}`)
+		: exec('PUT', `/v1/nutrition/days/${segment(day)}`, { whole });
 
 export type DiaryEntryInput = {
 	requestId: string;

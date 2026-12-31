@@ -8,7 +8,8 @@
 //! - `POST /recipes/{id}` → adds what the recipe is missing. Doing it twice adds nothing, and
 //!   lines it added before follow what is missing now.
 //! - `PATCH /{id} {version, name?, quantity?, unit?}` → 409 when `version` is stale.
-//! - `POST /{id}/tick {location?}` → bought. With a `location` it also goes in the kitchen.
+//! - `POST /{id}/tick {location?}` → bought. With a `location` it also goes in the kitchen: the
+//!   packages it is sold in where those are known, else what the line asks for.
 //! - `POST /{id}/untick` → not bought after all. What ticking put in the kitchen comes out
 //!   again, unless some of it was used since.
 //! - `DELETE /{id}`, `POST /{id}/restore`.
@@ -20,10 +21,13 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, patch, post},
 };
+use std::collections::HashSet;
+
 use coach_core::{
+    groceries::{self, Aisle, Cooking, Need, Purchase},
     ingredient_line::{self, Amount, IngredientUsage},
     kitchen::{COUNT_UNIT, EventKind, Snapshot},
-    suggest::{Line as RecipeLine, LineState, Staples, compact_key, line_state, match_key},
+    suggest::{Line as RecipeLine, Staples, compact_key, match_key},
     sync::EntityType,
     units::Quantity,
 };
@@ -31,7 +35,7 @@ use drizzle::core::{
     asc,
     expr::{and, eq, gte, is_null, or},
 };
-use jiff::SignedDuration;
+use jiff::{SignedDuration, civil::Date};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::clock;
@@ -39,9 +43,9 @@ use crate::foods::valid_request_id;
 use crate::pantry::{self, Location, ledger, stock};
 use crate::preferences::current_pantry_staples;
 use crate::storage::{
-    CoachDb, DbResult, InsertShoppingItem, Schema, SelectRecipe, SelectRecipeIngredient,
-    SelectShoppingItem, StorageError, Tx, UpdateShoppingItem, now, nullable, set_nullable,
-    time_text, vanished,
+    CoachDb, DbResult, InsertShoppingItem, Schema, SelectDinner, SelectRecipe,
+    SelectRecipeIngredient, SelectShoppingItem, StorageError, Tx, UpdateShoppingItem, now,
+    nullable, set_nullable, time_text, vanished,
 };
 use crate::sync::touch;
 
@@ -116,6 +120,8 @@ pub struct ShoppingLine {
     /// `recipe`, `ranOut` or `manual`.
     reason: String,
     recipe_id: Option<String>,
+    /// The recipes planned for the days ahead that need it.
+    recipes: Vec<String>,
     created_at: String,
     ticked_at: Option<String>,
     /// The pantry item ticking it made.
@@ -129,6 +135,13 @@ struct Listed {
     #[serde(flatten)]
     line: ShoppingLine,
     recipe_name: Option<String>,
+    /// The planned dishes that need it.
+    dishes: Vec<String>,
+    aisle: Aisle,
+    /// Null when no package of it is known.
+    purchase: Option<Purchase>,
+    /// Meat or fish that won't keep until it is cooked, or more than the dishes take.
+    freeze: bool,
 }
 
 impl From<SelectShoppingItem> for ShoppingLine {
@@ -141,6 +154,7 @@ impl From<SelectShoppingItem> for ShoppingLine {
             unit: row.unit,
             reason: row.reason,
             recipe_id: row.recipe_id,
+            recipes: row.recipes.unwrap_or_default(),
             created_at: row.created_at,
             ticked_at: row.ticked_at,
             item_id: row.item_id,
@@ -170,7 +184,7 @@ fn line(tx: &Tx<'_>, s: Schema, id: &str) -> DbResult<ShoppingLine> {
         .ok_or_else(|| vanished("the shopping line"))
 }
 
-fn food_key(name: &str) -> String {
+pub fn food_key(name: &str) -> String {
     match_key(name, None).map_or_else(|| name.to_lowercase(), |key| compact_key(&key))
 }
 
@@ -199,18 +213,77 @@ async fn list(State(db): State<CoachDb>) -> Result<Json<Vec<Listed>>, Reply> {
             ))
             .order_by((asc(items.created_at), asc(items.id)))
             .all()?;
-        rows.sort_by_key(|(row, _)| row.ticked_at.is_some());
+        // What was added at once stands in a fixed order.
+        rows.sort_by(|(a, _), (b, _)| {
+            (a.ticked_at.is_some(), &a.created_at, &a.name).cmp(&(
+                b.ticked_at.is_some(),
+                &b.created_at,
+                &b.name,
+            ))
+        });
+        let today = clock::today();
+        let sold = crate::dinners::sold(tx, s, today)?;
+        let weights =
+            stock::food_weights(tx, s, rows.iter().map(|(row, _)| row.key.clone()).collect())?;
+        // The dishes planned from today on, and the day.
+        let planned: Vec<(SelectDinner, SelectRecipe)> = tx
+            .select(())
+            .from(s.dinner)
+            .inner_join((s.recipe, eq(s.dinner.recipe_id, s.recipe.id)))
+            .r#where((
+                gte(s.dinner.day, today.to_string()),
+                eq(s.dinner.kind, "cook"),
+            ))
+            .order_by(asc(s.dinner.day))
+            .all()?;
         Ok(rows
             .into_iter()
-            .map(|(row, recipe)| Listed {
-                line: row.into(),
-                recipe_name: recipe.map(|recipe| recipe.name),
+            .map(|(row, recipe)| {
+                let needed_by: Vec<_> = planned
+                    .iter()
+                    .filter(|(_, dish)| planned_for(&row, &dish.id))
+                    .collect();
+                let last_cooked_in = needed_by
+                    .last()
+                    .and_then(|(dinner, _)| dinner.day.parse::<Date>().ok())
+                    .map_or(0, |day| (day - today).get_days());
+                let need = need_of(&row);
+                let purchase = groceries::purchase(
+                    &need.food,
+                    &need.name,
+                    need.amount.as_ref(),
+                    &sold,
+                    &weights,
+                );
+                Listed {
+                    aisle: groceries::aisle(&row.name, row.unit.as_deref()),
+                    freeze: groceries::freeze(&need, purchase.as_ref(), last_cooked_in),
+                    dishes: needed_by
+                        .iter()
+                        .map(|(_, dish)| dish.name.clone())
+                        .collect(),
+                    purchase,
+                    line: row.into(),
+                    recipe_name: recipe.map(|recipe| recipe.name),
+                }
             })
             .collect())
     })
     .await
     .map(Json)
     .map_err(unavailable)
+}
+
+fn need_of(row: &SelectShoppingItem) -> Need {
+    let quantity = row.quantity_milli.and_then(Quantity::from_milli);
+    Need {
+        food: row.key.clone(),
+        name: row.name.clone(),
+        amount: quantity
+            .zip(row.unit.clone())
+            .map(|(quantity, unit)| groceries::Amount { quantity, unit }),
+        recipes: Vec::new(),
+    }
 }
 
 // ---- Adding ----
@@ -243,14 +316,27 @@ fn clean_amount(
     Ok(Some((quantity, unit)))
 }
 
+/// Who asked for a line.
+enum NeededBy<'a> {
+    Owner,
+    Recipe(&'a str),
+    /// The recipes planned for the days ahead.
+    Dinners(Vec<String>),
+}
+
 fn insert(
     tx: &Tx<'_>,
     s: Schema,
     request_id: &str,
     Wanted { name, key, amount }: Wanted,
     reason: &str,
-    recipe_id: Option<&str>,
+    needed_by: NeededBy<'_>,
 ) -> DbResult<String> {
+    let (recipe_id, recipes) = match needed_by {
+        NeededBy::Owner => (None, Vec::new()),
+        NeededBy::Recipe(id) => (Some(id), Vec::new()),
+        NeededBy::Dinners(recipes) => (None, recipes),
+    };
     let id = uuid::Uuid::new_v4().to_string();
     let (quantity, unit) = amount.unzip();
     let at = now();
@@ -260,6 +346,7 @@ fn insert(
                 .with_quantity_milli(nullable(quantity.map(Quantity::milli)))
                 .with_unit(nullable(unit.as_deref()))
                 .with_recipe_id(nullable(recipe_id))
+                .with_recipes(recipes)
                 .with_created_at(&at)
                 .with_updated_at(&at),
         ])
@@ -308,7 +395,7 @@ async fn add(State(db): State<CoachDb>, Json(input): Json<NewLine>) -> Result<Re
                 &input.request_id,
                 Wanted { name, key, amount },
                 input.reason.as_str(),
-                None,
+                NeededBy::Owner,
             )?;
             Ok((StatusCode::CREATED, line(tx, s, &id)?))
         })
@@ -334,8 +421,17 @@ struct Wanted {
     amount: Option<(Quantity, String)>,
 }
 
-/// What a recipe needs that isn't in the kitchen, one entry per food. Amounts of a food that is
-/// asked for in units that don't meet leave the amount open.
+impl From<Need> for Wanted {
+    fn from(need: Need) -> Self {
+        Self {
+            name: need.name,
+            key: need.food,
+            amount: need.amount.map(|amount| (amount.quantity, amount.unit)),
+        }
+    }
+}
+
+/// What a recipe needs that isn't in the kitchen, one entry per food.
 fn lacking(tx: &Tx<'_>, s: Schema, recipe_id: &str) -> DbResult<Vec<Wanted>> {
     let rows: Vec<SelectRecipeIngredient> = tx
         .select(())
@@ -345,43 +441,26 @@ fn lacking(tx: &Tx<'_>, s: Schema, recipe_id: &str) -> DbResult<Vec<Wanted>> {
         .all()?;
     let staples = Staples::new(&current_pantry_staples(tx, s)?);
     let pantry = stock::pantry(tx, s)?;
-    let mut shelf = pantry.open();
-    let mut out: Vec<Wanted> = Vec::new();
-    for row in rows {
-        let line = RecipeLine {
-            position: row.position,
-            usage: IngredientUsage::parse(&row.usage).unwrap_or(IngredientUsage::Needed),
-            line: row.line,
-            item: row.item,
-            quantity: row.quantity_milli.and_then(Quantity::from_milli),
-            unit: row.unit,
-        };
-        let key = line.key();
-        if staples.not_counted(&line, key.as_deref()).is_some() {
-            continue;
-        }
-        let (state, short) = line_state(&line, key.as_deref(), &mut shelf);
-        if !matches!(state, LineState::Short | LineState::None) {
-            continue;
-        }
-        let name = line.item.as_deref().unwrap_or(&line.line);
-        let name: String = name.chars().take(120).collect();
-        let key = key.map_or_else(|| food_key(&name), |key| compact_key(&key));
-        let unit = line.unit.as_deref().unwrap_or(COUNT_UNIT);
-        let amount = short
-            .filter(|short| !short.is_zero())
-            .map(|short| (short, unit.to_owned()));
-        match out.iter_mut().find(|other| other.key == key) {
-            Some(other) => {
-                other.amount = other.amount.take().zip(amount).and_then(|(a, b)| {
-                    let more = b.0.convert(&b.1, &a.1)?;
-                    Some((Quantity::from_milli(a.0.milli() + more.milli())?, a.1))
-                });
-            }
-            None => out.push(Wanted { name, key, amount }),
-        }
-    }
-    Ok(out)
+    let lines: Vec<RecipeLine> = rows
+        .into_iter()
+        .map(|row| {
+            RecipeLine::read(
+                row.position,
+                row.line,
+                row.item,
+                row.quantity_milli.and_then(Quantity::from_milli),
+                row.unit,
+                IngredientUsage::parse(&row.usage).unwrap_or(IngredientUsage::Needed),
+            )
+        })
+        .collect();
+    let cooking = Cooking {
+        recipe_id,
+        lines: &lines,
+        on: clock::today(),
+    };
+    let needs = groceries::needs(&[cooking], &mut pantry.open(), &staples);
+    Ok(needs.buy.into_iter().map(Wanted::from).collect())
 }
 
 async fn add_missing(
@@ -404,8 +483,18 @@ async fn add_missing(
             .into_iter()
             .filter(|row| row.recipe_id.as_ref() == Some(&recipe_id))
             .collect();
+        // What the dinners ahead need of it is on the list with them.
+        let planned: Vec<SelectShoppingItem> = open_lines(tx, s)?
+            .into_iter()
+            .filter(|row| planned_for(row, &recipe_id))
+            .collect();
         let (mut lines, mut added, mut already) = (Vec::new(), 0, 0);
         for Wanted { name, key, amount } in lacking(tx, s, &recipe_id)? {
+            if let Some(row) = planned.iter().find(|row| row.key == key) {
+                already += 1;
+                lines.push(line(tx, s, &row.id)?);
+                continue;
+            }
             let id = match open.iter().find(|row| row.key == key) {
                 Some(row) => {
                     already += 1;
@@ -432,7 +521,7 @@ async fn add_missing(
                         &request_id,
                         Wanted { name, key, amount },
                         RECIPE,
-                        Some(&recipe_id),
+                        NeededBy::Recipe(&recipe_id),
                     )?
                 }
             };
@@ -448,6 +537,92 @@ async fn add_missing(
     .map_err(unavailable)?
     .map(Json)
     .ok_or((StatusCode::NOT_FOUND, "Unknown recipe.".into()))
+}
+
+fn planned_for(row: &SelectShoppingItem, recipe: &str) -> bool {
+    let mut all = row.recipes.iter().flatten();
+    all.any(|one| one == recipe)
+}
+
+/// The foods on the list, by key.
+pub fn open_foods(tx: &Tx<'_>, s: Schema) -> DbResult<HashSet<String>> {
+    let open = open_lines(tx, s)?;
+    Ok(open.into_iter().map(|row| row.key).collect())
+}
+
+/// Puts what the dinners ahead need on the list, and says whether it is new there. A line one of
+/// their recipes added before becomes this one. A line the owner typed stays as it is, and counts
+/// as this when it says no amount or enough.
+pub fn add_for_dinners(tx: &Tx<'_>, s: Schema, need: Need) -> DbResult<bool> {
+    let recipes = need.recipes.clone();
+    let mut wanted = Wanted::from(need);
+    let open: Vec<SelectShoppingItem> = open_lines(tx, s)?
+        .into_iter()
+        .filter(|row| row.key == wanted.key)
+        .collect();
+    for row in open.iter().filter(|row| row.reason != RECIPE) {
+        let Some((has, unit)) = row
+            .quantity_milli
+            .and_then(Quantity::from_milli)
+            .zip(row.unit.as_deref())
+        else {
+            return Ok(false);
+        };
+        let Some((need, need_unit)) = &wanted.amount else {
+            return Ok(false);
+        };
+        // Units that don't meet: one line is better than the same food twice.
+        let Some(has) = has.convert(unit, need_unit) else {
+            return Ok(false);
+        };
+        let Some(rest) = Quantity::from_milli(need.milli() - has.milli())
+            .filter(|rest| !rest.is_zero() && need.milli() > has.milli())
+        else {
+            return Ok(false);
+        };
+        wanted.amount = Some((rest, need_unit.clone()));
+    }
+    let (quantity, unit) = wanted.amount.clone().unzip();
+    let quantity = quantity.map(Quantity::milli);
+    let mut mine = open.iter().filter(|row| {
+        row.reason == RECIPE
+            && (row.recipes.as_ref().is_some_and(|all| !all.is_empty())
+                || row
+                    .recipe_id
+                    .as_ref()
+                    .is_some_and(|id| recipes.contains(id)))
+    });
+    if let Some(row) = mine.next() {
+        if (row.quantity_milli, &row.unit, &row.recipes)
+            != (quantity, &unit, &Some(recipes.clone()))
+        {
+            change(
+                tx,
+                s,
+                row,
+                UpdateShoppingItem::default()
+                    .with_quantity_milli(set_nullable(quantity))
+                    .with_unit(set_nullable(unit.as_deref()))
+                    .with_recipe_id(set_nullable(None::<&str>))
+                    .with_recipes(recipes.clone()),
+            )?;
+        }
+        for twin in mine {
+            let gone = UpdateShoppingItem::default().with_deleted_at(set_nullable(Some(now())));
+            change(tx, s, twin, gone)?;
+        }
+        return Ok(false);
+    }
+    let request_id = uuid::Uuid::new_v4().to_string();
+    insert(
+        tx,
+        s,
+        &request_id,
+        wanted,
+        RECIPE,
+        NeededBy::Dinners(recipes),
+    )?;
+    Ok(true)
 }
 
 // ---- Changing ----
@@ -548,6 +723,33 @@ struct Tick {
     location: Option<Location>,
 }
 
+/// What comes home with a line, and whether that is a guess. The owner's own amount is what they
+/// buy. What a recipe needs comes in packages, and without a known one is rarely all of it.
+fn brought(
+    tx: &Tx<'_>,
+    s: Schema,
+    row: &SelectShoppingItem,
+) -> DbResult<(Option<groceries::Amount>, bool)> {
+    let need = need_of(row);
+    if row.reason == Reason::Manual.as_str() && need.amount.is_some() {
+        return Ok((need.amount, false));
+    }
+    let sold = crate::dinners::sold(tx, s, clock::today())?;
+    let weights = stock::food_weights(tx, s, [row.key.clone()].into())?;
+    let known = groceries::purchase(
+        &need.food,
+        &need.name,
+        need.amount.as_ref(),
+        &sold,
+        &weights,
+    );
+    if let Some(amount) = known.and_then(|purchase| purchase.amount()) {
+        return Ok((Some(amount), false));
+    }
+    let guess = need.amount.as_ref().is_some_and(|a| a.unit != COUNT_UNIT);
+    Ok((need.amount, guess))
+}
+
 async fn tick(
     State(db): State<CoachDb>,
     Path(id): Path<String>,
@@ -563,6 +765,8 @@ async fn tick(
                 Some(location) => {
                     // Each time it is ticked is one purchase.
                     let request_id = format!("shopping:{id}:{}", row.version);
+                    let (amount, approximate) = brought(tx, s, &row)?;
+                    let (quantity, unit) = amount.map(|a| (a.quantity, a.unit)).unzip();
                     Some(pantry::insert(
                         tx,
                         s,
@@ -574,9 +778,9 @@ async fn tick(
                             cook_id: None,
                             batch: Snapshot {
                                 name: row.name.clone(),
-                                quantity: row.quantity_milli.and_then(Quantity::from_milli),
-                                approximate: false,
-                                unit: row.unit.clone().unwrap_or_else(|| COUNT_UNIT.to_owned()),
+                                quantity,
+                                approximate,
+                                unit: unit.unwrap_or_else(|| COUNT_UNIT.to_owned()),
                                 location: location.as_str().to_owned(),
                                 expires_on: None,
                                 opened_on: None,

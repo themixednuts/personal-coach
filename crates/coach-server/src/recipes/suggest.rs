@@ -16,28 +16,33 @@ use axum::{
 };
 use coach_core::{
     diet::Avoided,
-    goals::CUISINES,
+    dinners::LATELY_DAYS,
+    goals::{CUISINES, Goal},
     ingredient_line::IngredientUsage,
+    intake::{DayTargets, meal_protein_g},
+    kitchen::Stock,
     nutrition::totals,
+    plan::TrainingPlan,
     recipe_identity::fold_text,
     suggest::{
-        Breakdown, Candidate, Line, Meal, PackagePrice, Pantry, PerServing, Remaining, Request,
-        compact_key, left_out, suggest,
+        Breakdown, Candidate, Line, MainFood, Meal, PackagePrice, Pantry, PerServing, Remaining,
+        Request, Soon, compact_key, left_out, suggest,
     },
     units::Quantity,
 };
 use drizzle::core::{
-    asc,
-    expr::{eq, is_null},
+    asc, desc,
+    expr::{gte, is_not_null, is_null},
 };
-use jiff::civil::Date;
+use jiff::{ToSpan, civil::Date};
 use serde::{Deserialize, Serialize};
 
 use super::{Recipes, Reply, invalid, nutrition, store::image_url, unavailable};
 use crate::awake::Awake;
+use crate::intake::Numbers;
 use crate::storage::{
-    DbResult, Schema, SelectDish, SelectPersonalGoal, SelectRecipe, SelectRecipeIngredient,
-    SelectRecipeSource, Tx,
+    DbResult, Schema, SelectCook, SelectDish, SelectRecipe, SelectRecipeIngredient,
+    SelectRecipeSource, SelectRefusedDish, Tx,
 };
 
 const DEFAULT_LIMIT: usize = 6;
@@ -82,6 +87,8 @@ pub(super) struct SuggestionView {
     area: Option<String>,
     servings: Option<u32>,
     total_minutes: Option<u32>,
+    /// One line: what put it here.
+    why: String,
     reasons: Vec<String>,
     breakdown: Breakdown,
     /// Which of the foods asked for it uses.
@@ -123,20 +130,99 @@ fn whole(value: Option<&String>, range: std::ops::RangeInclusive<usize>) -> Opti
     }
 }
 
-/// The variation facts the rules rank on, keyed for the response.
-struct Loaded {
-    candidates: Vec<Candidate>,
-    rows: HashMap<String, (SelectRecipe, Option<String>)>,
-    dish_names: HashMap<String, String>,
-    pantry: Pantry,
+/// The variation facts the rules rank on, keyed for the response, and what is known about the
+/// owner and the kitchen that day.
+pub(crate) struct Loaded {
+    pub candidates: Vec<Candidate>,
+    pub rows: HashMap<String, (SelectRecipe, Option<String>)>,
+    pub dish_names: HashMap<String, String>,
+    pub stocks: Vec<Stock>,
+    pub plan: TrainingPlan,
+    pub targets: DayTargets,
     prices: Vec<PackagePrice>,
     remaining: Remaining,
     preferences: Vec<String>,
-    pantry_staples: Vec<String>,
+    pub pantry_staples: Vec<String>,
     avoid: Avoided,
+    lately: Vec<(String, u8)>,
+    refused: Vec<String>,
+    soon: Vec<Soon>,
+    last_main: Option<MainFood>,
+    meal_protein_g: Option<u32>,
+    turn: u64,
 }
 
-fn load(tx: &Tx<'_>, s: Schema, day: Date) -> DbResult<Loaded> {
+impl Loaded {
+    /// Everything known, for a dinner or any other meal.
+    pub fn request(&self) -> Request<'_> {
+        Request {
+            remaining: self.remaining,
+            preferences: &self.preferences,
+            pantry_staples: &self.pantry_staples,
+            avoid: Some(&self.avoid),
+            lately: &self.lately,
+            refused: &self.refused,
+            soon: &self.soon,
+            last_main: self.last_main,
+            meal_protein_g: self.meal_protein_g,
+            turn: self.turn,
+            ..Request::default()
+        }
+    }
+
+    pub fn trains_on(&self, day: Date) -> bool {
+        self.plan
+            .preferred_days
+            .contains(&crate::plan::weekday(day))
+    }
+}
+
+/// How near its date food is "used up first".
+const SOON_DAYS: i32 = 3;
+
+/// What goes off in the next days, the soonest first.
+fn soon(stocks: &[Stock], today: Date) -> Vec<Soon> {
+    let mut soon: Vec<Soon> = stocks
+        .iter()
+        .filter_map(|stock| {
+            let expires: Date = stock.expires_on.as_deref()?.parse().ok()?;
+            let days = (expires - today).get_days();
+            (0..=SOON_DAYS).contains(&days).then(|| Soon {
+                food: compact_key(&stock.key),
+                name: stock.name.clone(),
+                days: days.unsigned_abs().try_into().unwrap_or(u8::MAX),
+            })
+        })
+        .collect();
+    soon.sort_by_key(|soon| soon.days);
+    soon.dedup_by(|a, b| a.food == b.food);
+    soon
+}
+
+/// Finished cooks of the last days, the latest first.
+fn cooked(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Vec<(String, u8)>> {
+    let since = today.saturating_sub(i32::from(LATELY_DAYS).days());
+    let cooks: Vec<SelectCook> = tx
+        .select(())
+        .from(s.cook)
+        .r#where((
+            is_not_null(s.cook.finished_at),
+            is_null(s.cook.undone_at),
+            gte(s.cook.day, since.to_string()),
+        ))
+        .order_by(desc(s.cook.finished_at))
+        .all()?;
+    Ok(cooks
+        .into_iter()
+        .filter_map(|cook| {
+            let day: Date = cook.day?.parse().ok()?;
+            let days = u8::try_from((today - day).get_days().max(0)).ok()?;
+            Some((cook.recipe_id, days))
+        })
+        .collect())
+}
+
+pub(crate) fn load(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Loaded> {
     let recipes: Vec<SelectRecipe> = tx
         .select(())
         .from(s.recipe)
@@ -160,14 +246,17 @@ fn load(tx: &Tx<'_>, s: Schema, day: Date) -> DbResult<Loaded> {
     let mut lines: HashMap<String, Vec<Line>> = HashMap::new();
     let mut rows_by_recipe: HashMap<String, Vec<SelectRecipeIngredient>> = HashMap::new();
     for row in ingredient_rows {
-        lines.entry(row.recipe_id.clone()).or_default().push(Line {
-            position: row.position,
-            line: row.line.clone(),
-            item: row.item.clone(),
-            quantity: row.quantity_milli.and_then(Quantity::from_milli),
-            unit: row.unit.clone(),
-            usage: IngredientUsage::parse(&row.usage).unwrap_or(IngredientUsage::Needed),
-        });
+        lines
+            .entry(row.recipe_id.clone())
+            .or_default()
+            .push(Line::read(
+                row.position,
+                row.line.clone(),
+                row.item.clone(),
+                row.quantity_milli.and_then(Quantity::from_milli),
+                row.unit.clone(),
+                IngredientUsage::parse(&row.usage).unwrap_or(IngredientUsage::Needed),
+            ));
         rows_by_recipe
             .entry(row.recipe_id.clone())
             .or_default()
@@ -186,6 +275,12 @@ fn load(tx: &Tx<'_>, s: Schema, day: Date) -> DbResult<Loaded> {
             .or_insert(source.source_name);
     }
 
+    let Numbers {
+        goal,
+        plan,
+        targets,
+        ..
+    } = crate::intake::numbers(tx, s, today)?;
     let mut candidates = Vec::with_capacity(recipes.len());
     let mut rows = HashMap::with_capacity(recipes.len());
     for row in recipes {
@@ -193,13 +288,15 @@ fn load(tx: &Tx<'_>, s: Schema, day: Date) -> DbResult<Loaded> {
             rows_by_recipe.get(&row.id).map_or(&[][..], Vec::as_slice),
             &foods,
         );
-        let per_serving = nutrition::effective(&computed, &row).and_then(|effective| {
-            effective.per_serving.map(|values| PerServing {
-                kcal: values.kcal,
-                protein_g: values.protein_g,
-                basis: effective.basis,
-            })
-        });
+        let per_serving = nutrition::effective(&computed, &row)
+            .filter(|_| !goal.food_numbers_off)
+            .and_then(|effective| {
+                effective.per_serving.map(|values| PerServing {
+                    kcal: values.kcal,
+                    protein_g: values.protein_g,
+                    basis: effective.basis,
+                })
+            });
         candidates.push(Candidate {
             recipe_id: row.id.clone(),
             dish_id: row.dish_id.clone(),
@@ -216,33 +313,54 @@ fn load(tx: &Tx<'_>, s: Schema, day: Date) -> DbResult<Loaded> {
         rows.insert(row.id.clone(), (row, source_name));
     }
 
-    let pantry = crate::pantry::stock::pantry(tx, s)?;
-
-    let goal: Option<SelectPersonalGoal> = tx
-        .select(())
-        .from(s.personal_goal)
-        .r#where(eq(s.personal_goal.id, 1))
-        .get()?;
-    let goal = goal.map(|row| row.payload).unwrap_or_default();
-    let (_, entries) = crate::nutrition::toward_targets(tx, s, day)?;
-    let [kcal, protein, ..] = totals(&entries, &goal);
+    let stocks = crate::pantry::stock::kitchen(tx, s)?;
+    let (_, entries) = crate::nutrition::toward_targets(tx, s, today)?;
+    // The top of a range is what a day can still hold.
+    let planned = Goal {
+        calories: targets.kcal.and_then(|kcal| kcal.high.try_into().ok()),
+        protein_g: targets.protein_g.and_then(|grams| grams.try_into().ok()),
+        ..Goal::default()
+    };
+    let [kcal, protein, ..] = totals(&entries, &planned);
 
     let pantry_staples = crate::preferences::current_pantry_staples(tx, s)?;
-    let prices = crate::prices::usable(tx, s, crate::foods::today())?;
+    let prices = crate::prices::usable(tx, s, today)?;
+    let cooked = cooked(tx, s, today)?;
+    let of = |recipe: &str| {
+        let mut all = candidates.iter();
+        all.find(|c: &&Candidate| c.recipe_id == recipe)
+    };
+    let last_main = cooked
+        .first()
+        .and_then(|(recipe, _)| of(recipe)?.main_food());
+    let lately = cooked
+        .iter()
+        .filter_map(|(recipe, days)| Some((of(recipe)?.dish_id.clone(), *days)))
+        .collect();
+    let refused: Vec<SelectRefusedDish> = tx.select(()).from(s.refused_dish).all()?;
 
     Ok(Loaded {
-        candidates,
         rows,
         dish_names,
-        pantry,
         prices,
         remaining: Remaining {
             kcal: kcal.remaining,
             protein_g: protein.remaining,
         },
+        meal_protein_g: meal_protein_g(&goal, &targets, plan.goal),
+
+        plan,
+        targets,
         avoid: Avoided::new(&goal.avoid_foods),
         preferences: goal.cuisine_preferences,
         pantry_staples,
+        soon: soon(&stocks, today),
+        stocks,
+        last_main,
+        lately,
+        refused: refused.into_iter().map(|row| row.dish_id).collect(),
+        turn: today.day_of_year().unsigned_abs().into(),
+        candidates,
     })
 }
 
@@ -304,6 +422,7 @@ pub(super) async fn suggest_dishes(
         .read(move |tx, s| load(tx, s, day))
         .await
         .map_err(unavailable)?;
+    let known = loaded.request();
     let request = Request {
         meal,
         cuisine: cuisine.as_deref(),
@@ -311,13 +430,14 @@ pub(super) async fn suggest_dishes(
         cook_now,
         uses: &uses,
         q: q.as_deref(),
-        remaining: loaded.remaining,
-        preferences: &loaded.preferences,
-        pantry_staples: &loaded.pantry_staples,
-        avoid: Some(&loaded.avoid),
+        trains: loaded.trains_on(day),
+        // A snack isn't where a day's protein comes from.
+        meal_protein_g: known.meal_protein_g.filter(|_| meal != Some(Meal::Snack)),
+        ..known
     };
     let left_out = left_out(&loaded.candidates, &request);
-    let ranked = suggest(&loaded.candidates, &loaded.pantry, &loaded.prices, &request);
+    let pantry = Pantry::new(loaded.stocks.iter().cloned());
+    let ranked = suggest(&loaded.candidates, &pantry, &loaded.prices, &request);
     let total = ranked.len();
     let items = ranked
         .into_iter()
@@ -344,6 +464,7 @@ pub(super) async fn suggest_dishes(
                 area: row.area.clone(),
                 servings: candidate.servings,
                 total_minutes: candidate.total_minutes,
+                why: suggestion.why,
                 reasons: suggestion.reasons,
                 breakdown: suggestion.breakdown,
                 uses: suggestion.uses.into_iter().map(str::to_owned).collect(),
@@ -628,14 +749,13 @@ mod tests {
             !dinner.contains(&"garlic-rice"),
             "a side is not a dinner suggestion even with everything on hand"
         );
-        let have = |item: &Value| item["breakdown"]["haveCount"].as_u64().unwrap();
         let items = page["items"].as_array().unwrap();
         let tacos_at = dinner.iter().position(|id| *id == "tacos").unwrap();
+        let to_buy = |item: &Value| item["breakdown"]["missing"].as_array().unwrap().len();
         assert!(
-            items[..tacos_at].iter().all(|item| have(item) > 0),
-            "nothing on hand sorts after any coverage"
+            items[tacos_at..].iter().all(|item| to_buy(item) >= 2),
+            "less to buy comes first"
         );
-        assert!(items[tacos_at..].iter().all(|item| have(item) == 0));
         let (_, lunch) = get(
             &recipes,
             json!({"meal": "lunch", "day": DAY, "limit": "20"}),
@@ -671,7 +791,7 @@ mod tests {
         let tacos = &items[tacos_at];
         assert_eq!(
             tacos["reasons"],
-            json!(["Have 0 of 2", "+35 g protein", "100 kcal over", "20 min"])
+            json!(["Have 0 of 2", "+35 g protein", "600 kcal", "20 min"])
         );
         assert_eq!(
             tacos["breakdown"]["costCents"],

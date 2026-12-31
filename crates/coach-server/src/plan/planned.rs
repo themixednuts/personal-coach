@@ -58,7 +58,7 @@ const WEEKDAYS: [Weekday; 7] = [
     Weekday::Sun,
 ];
 
-fn weekday(day: Date) -> Weekday {
+pub(crate) fn weekday(day: Date) -> Weekday {
     WEEKDAYS[usize::from(day.weekday().to_monday_zero_offset().unsigned_abs())]
 }
 

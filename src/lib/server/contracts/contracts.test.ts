@@ -10,12 +10,15 @@ import { CareerSummary, Lead } from './career.js';
 import {
 	BarcodeLookup,
 	Diary,
+	Dinners,
 	Goal,
+	Intake,
 	Pantry,
 	PantryHistory,
 	MealSource,
 	PantryPast,
 	Preferences,
+	RefusedDishes,
 	ShoppingList
 } from './food.js';
 import { HealthFacts, HealthNotes, HealthReceived, HealthWorkouts } from './health.js';
@@ -52,6 +55,9 @@ const contracts: [Schema.Codec<unknown, unknown>, ...string[]][] = [
 	[Week, 'schedule-week.json'],
 	[Diary, 'nutrition-diary.json', 'nutrition-diary-night.json'],
 	[Goal, 'goals.json', 'goals-unset.json'],
+	[Intake, 'nutrition-intake.json', 'nutrition-intake-unset.json'],
+	[Dinners, 'dinners.json', 'dinners-unset.json'],
+	[RefusedDishes, 'dinners-refused.json'],
 	[Setup, 'setup.json', 'setup-unset.json'],
 	[UsualSleep, 'usual-sleep.json', 'usual-sleep-unset.json'],
 	[Weights, 'body-weight.json', 'body-weight-none.json'],
@@ -72,7 +78,7 @@ const contracts: [Schema.Codec<unknown, unknown>, ...string[]][] = [
 	[PantryHistory, 'pantry-history.json'],
 	[PantryPast, 'pantry-past.json'],
 	[MealSource, 'pantry-meal.json'],
-	[ShoppingList, 'shopping.json'],
+	[ShoppingList, 'shopping.json', 'shopping-dinners.json'],
 	[Preferences, 'preferences.json', 'preferences-unset.json'],
 	[BarcodeLookup, 'foods-barcode.json', 'foods-barcode-sparse.json', 'foods-barcode-unknown.json'],
 	[Plan, 'fitness-plan.json', 'fitness-plan-unset.json'],

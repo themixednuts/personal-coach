@@ -20,6 +20,9 @@ export interface GoalInput {
 	fatG: string;
 	cuisinePreferences: string[];
 	avoidFoods: string[];
+	birthYear: string;
+	sex: 'female' | 'male' | null;
+	foodNumbersOff: boolean;
 }
 
 export const readGoal = get('/v1/goals', Goal);
@@ -43,7 +46,10 @@ export function goalInput(profile: Goal): GoalInput {
 		proteinG: text(g.proteinG),
 		fatG: text(g.fatG),
 		cuisinePreferences: [...g.cuisinePreferences],
-		avoidFoods: [...g.avoidFoods]
+		avoidFoods: [...g.avoidFoods],
+		birthYear: text(g.birthYear),
+		sex: g.sex,
+		foodNumbersOff: g.foodNumbersOff
 	};
 }
 

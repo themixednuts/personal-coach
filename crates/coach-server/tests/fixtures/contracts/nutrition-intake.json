@@ -1,0 +1,57 @@
+{
+  "aim": {
+    "atFloor": false,
+    "high": 2650,
+    "low": 1750,
+    "reason": "loseFat"
+  },
+  "days": [
+    {
+      "day": "2031-03-11",
+      "entries": 0,
+      "kcal": 0,
+      "state": "notLogged",
+      "whole": false
+    }
+  ],
+  "held": null,
+  "maintain": {
+    "from": "body",
+    "high": 3150,
+    "low": 2250
+  },
+  "missing": [
+    {
+      "have": 4,
+      "need": "weighIns",
+      "want": 5
+    },
+    {
+      "have": 0,
+      "need": "wholeDays",
+      "want": 10
+    }
+  ],
+  "off": false,
+  "protein": {
+    "byTarget": true,
+    "high": 185,
+    "low": 140,
+    "perKg": [
+      1.8,
+      2.4
+    ],
+    "reason": "losingFat"
+  },
+  "targets": {
+    "kcal": {
+      "high": 2650,
+      "low": 1750
+    },
+    "ownKcal": false,
+    "ownProtein": false,
+    "proteinG": 140
+  },
+  "tooFast": false,
+  "weeklyLb": null
+}

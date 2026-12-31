@@ -18,12 +18,14 @@
         ],
         "costCents": 320,
         "haveCount": 2,
+        "lastEatenDays": null,
         "macroFit": {
           "basis": "page",
           "fit": "fits",
           "kcal": 413,
           "proteinG": 18
         },
+        "mainFood": null,
         "minutes": 35,
         "missing": [
           {
@@ -51,7 +53,8 @@
         ],
         "preferredCuisineRank": null,
         "pricedCents": 320,
-        "unpricedCount": 0
+        "unpricedCount": 0,
+        "usesSoon": []
       },
       "course": "main",
       "cuisine": "mexican",
@@ -72,7 +75,8 @@
       "totalMinutes": 35,
       "uses": [],
       "variationCount": 2,
-      "variationLabel": "recipes.example.com"
+      "variationLabel": "recipes.example.com",
+      "why": "One thing to buy"
     },
     {
       "area": null,
@@ -87,7 +91,9 @@
         ],
         "costCents": null,
         "haveCount": 1,
+        "lastEatenDays": null,
         "macroFit": null,
+        "mainFood": null,
         "minutes": null,
         "missing": [
           {
@@ -101,7 +107,8 @@
         "notCounted": [],
         "preferredCuisineRank": null,
         "pricedCents": null,
-        "unpricedCount": 1
+        "unpricedCount": 1,
+        "usesSoon": []
       },
       "course": null,
       "cuisine": null,
@@ -118,7 +125,8 @@
       "totalMinutes": null,
       "uses": [],
       "variationCount": 1,
-      "variationLabel": "recipes.example.com"
+      "variationLabel": "recipes.example.com",
+      "why": "One thing to buy"
     }
   ],
   "leftOut": 0,

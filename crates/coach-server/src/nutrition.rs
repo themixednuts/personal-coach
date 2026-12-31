@@ -24,6 +24,11 @@ pub fn routes(db: CoachDb) -> Router {
             "/diary/{day}/{request_id}",
             axum::routing::delete(remove_food).put(restore_food),
         )
+        .route("/intake", get(crate::intake::read))
+        .route(
+            "/days/{day}",
+            axum::routing::put(crate::intake::answer).delete(crate::intake::forget),
+        )
         .with_state(db)
 }
 

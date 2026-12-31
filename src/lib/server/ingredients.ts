@@ -20,6 +20,10 @@ export const loadUsdaSource = (source: UsdaSource, version: number, requestId: s
 		exec('POST', '/v1/library/refresh', { requestId, sources: [source] })
 	);
 
+/** Gets a source that is on already. */
+export const loadSource = (source: string, requestId: string) =>
+	exec('POST', '/v1/library/refresh', { requestId, sources: [source] });
+
 export type IngredientStatus = 'all' | 'linked' | 'unlinked' | 'owner';
 
 export const listIngredients = (status: IngredientStatus, q: string, offset = 0, limit = 30) => {

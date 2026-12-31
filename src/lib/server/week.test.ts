@@ -1,6 +1,7 @@
 /** Week's days gone by: everything is on the day it started, in the coach's time zone. */
 import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test';
 import week from '../../../crates/coach-server/tests/fixtures/contracts/schedule-week.json';
+import goals from '../../../crates/coach-server/tests/fixtures/contracts/goals.json';
 import diary from '../../../crates/coach-server/tests/fixtures/contracts/nutrition-diary.json';
 import weights from '../../../crates/coach-server/tests/fixtures/contracts/body-weight-none.json';
 import { plusDays } from '#lib/dates.js';
@@ -36,6 +37,7 @@ test('a run over midnight is on the evening it began', async () => {
 		const date = path.split('/').at(-1);
 		if (path.includes('week')) return Response.json({ ...week, today: plusDays(second, 1) });
 		if (path.includes('diary')) return Response.json({ ...diary, date });
+		if (path.includes('goals')) return Response.json(goals);
 		if (path.includes('weight')) return Response.json(weights);
 		if (path.includes('health')) return Response.json({ workouts: [run], sessions: [] });
 		return Response.json({

@@ -110,9 +110,11 @@ impl ScheduleSource for DbPreviewSchedule {
                     }
                     let [kcal, ..] = totals(&entries, &goal);
                     Ok(Some(match kcal.remaining {
-                        Some(remaining) => format!("{} kcal remaining", grouped(remaining)),
-                        None if entries.len() == 1 => "1 item logged".to_owned(),
-                        None => format!("{} items logged", entries.len()),
+                        Some(remaining) if !goal.food_numbers_off => {
+                            format!("{} kcal remaining", grouped(remaining))
+                        }
+                        _ if entries.len() == 1 => "1 item logged".to_owned(),
+                        _ => format!("{} items logged", entries.len()),
                     }))
                 }
                 PreviewKind::Cooking => {

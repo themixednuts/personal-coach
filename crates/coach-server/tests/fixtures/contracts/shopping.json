@@ -1,29 +1,48 @@
 [
   {
-    "createdAt": "2031-03-10T13:00:30.000Z",
+    "aisle": "other",
+    "createdAt": "2031-03-10T13:00:33.000Z",
+    "dishes": [],
     "foodKey": "inventedpepper",
+    "freeze": false,
     "id": "00000000-0000-4000-8000-000000000001",
     "itemId": null,
     "name": "Inventedpeppers",
+    "purchase": {
+      "approximate": false,
+      "cents": 320,
+      "package": {
+        "quantity": 4.0,
+        "unit": "each"
+      },
+      "packages": 1,
+      "paidOn": "2031-03-10"
+    },
     "quantity": null,
     "reason": "ranOut",
     "recipeId": null,
     "recipeName": null,
+    "recipes": [],
     "tickedAt": null,
     "unit": null,
     "version": 1
   },
   {
-    "createdAt": "2031-03-10T13:00:31.000Z",
+    "aisle": "other",
+    "createdAt": "2031-03-10T13:00:34.000Z",
+    "dishes": [],
     "foodKey": "pretendoil",
+    "freeze": false,
     "id": "00000000-0000-4000-8000-000000000002",
     "itemId": "00000000-0000-4000-8000-000000000003",
     "name": "Pretendoil",
+    "purchase": null,
     "quantity": 1.0,
     "reason": "manual",
     "recipeId": null,
     "recipeName": null,
-    "tickedAt": "2031-03-10T13:00:32.000Z",
+    "recipes": [],
+    "tickedAt": "2031-03-10T13:00:35.000Z",
     "unit": "bottle",
     "version": 2
   }

@@ -1,0 +1,456 @@
+[
+  {
+    "aisle": "other",
+    "createdAt": "2031-03-10T13:00:33.000Z",
+    "dishes": [],
+    "foodKey": "inventedpepper",
+    "freeze": false,
+    "id": "00000000-0000-4000-8000-000000000001",
+    "itemId": null,
+    "name": "Inventedpeppers",
+    "purchase": {
+      "approximate": false,
+      "cents": 320,
+      "package": {
+        "quantity": 4.0,
+        "unit": "each"
+      },
+      "packages": 1,
+      "paidOn": "2031-03-10"
+    },
+    "quantity": null,
+    "reason": "ranOut",
+    "recipeId": null,
+    "recipeName": null,
+    "recipes": [],
+    "tickedAt": null,
+    "unit": null,
+    "version": 1
+  },
+  {
+    "aisle": "meat",
+    "createdAt": "2031-03-10T13:00:55.000Z",
+    "dishes": [
+      "Chicken and rice skillet",
+      "Pollo guisado with habichuelas and rice"
+    ],
+    "foodKey": "boneinskinonchickenthigh",
+    "freeze": true,
+    "id": "00000000-0000-4000-8000-000000000002",
+    "itemId": null,
+    "name": "Bone-in, skin-on chicken thighs",
+    "purchase": null,
+    "quantity": 8.0,
+    "reason": "recipe",
+    "recipeId": null,
+    "recipeName": null,
+    "recipes": [
+      "chicken-rice-skillet",
+      "pollo-guisado"
+    ],
+    "tickedAt": null,
+    "unit": "thigh",
+    "version": 1
+  },
+  {
+    "aisle": "shelves",
+    "createdAt": "2031-03-10T13:00:55.000Z",
+    "dishes": [
+      "Chicken and rice skillet"
+    ],
+    "foodKey": "chickenstock",
+    "freeze": false,
+    "id": "00000000-0000-4000-8000-000000000003",
+    "itemId": null,
+    "name": "Chicken stock",
+    "purchase": null,
+    "quantity": 415.0,
+    "reason": "recipe",
+    "recipeId": null,
+    "recipeName": null,
+    "recipes": [
+      "chicken-rice-skillet"
+    ],
+    "tickedAt": null,
+    "unit": "ml",
+    "version": 1
+  },
+  {
+    "aisle": "shelves",
+    "createdAt": "2031-03-10T13:00:55.000Z",
+    "dishes": [
+      "Chickpea shakshuka with eggs"
+    ],
+    "foodKey": "chickpea",
+    "freeze": false,
+    "id": "00000000-0000-4000-8000-000000000004",
+    "itemId": null,
+    "name": "Chickpeas, drained",
+    "purchase": null,
+    "quantity": 240.0,
+    "reason": "recipe",
+    "recipeId": null,
+    "recipeName": null,
+    "recipes": [
+      "chickpea-shakshuka"
+    ],
+    "tickedAt": null,
+    "unit": "g",
+    "version": 1
+  },
+  {
+    "aisle": "shelves",
+    "createdAt": "2031-03-10T13:00:55.000Z",
+    "dishes": [
+      "Chickpea shakshuka with eggs"
+    ],
+    "foodKey": "tomato",
+    "freeze": false,
+    "id": "00000000-0000-4000-8000-000000000005",
+    "itemId": null,
+    "name": "Crushed tomatoes",
+    "purchase": null,
+    "quantity": 400.0,
+    "reason": "recipe",
+    "recipeId": null,
+    "recipeName": null,
+    "recipes": [
+      "chickpea-shakshuka"
+    ],
+    "tickedAt": null,
+    "unit": "g",
+    "version": 1
+  },
+  {
+    "aisle": "produce",
+    "createdAt": "2031-03-10T13:00:55.000Z",
+    "dishes": [
+      "Pollo guisado with habichuelas and rice"
+    ],
+    "foodKey": "cubanellepepper",
+    "freeze": false,
+    "id": "00000000-0000-4000-8000-000000000006",
+    "itemId": null,
+    "name": "Cubanelle pepper",
+    "purchase": null,
+    "quantity": 1.0,
+    "reason": "recipe",
+    "recipeId": null,
+    "recipeName": null,
+    "recipes": [
+      "pollo-guisado"
+    ],
+    "tickedAt": null,
+    "unit": "each",
+    "version": 1
+  },
+  {
+    "aisle": "spices",
+    "createdAt": "2031-03-10T13:00:55.000Z",
+    "dishes": [
+      "Pollo guisado with habichuelas and rice"
+    ],
+    "foodKey": "driedoregano",
+    "freeze": false,
+    "id": "00000000-0000-4000-8000-000000000007",
+    "itemId": null,
+    "name": "Dried oregano",
+    "purchase": null,
+    "quantity": 1.0,
+    "reason": "recipe",
+    "recipeId": null,
+    "recipeName": null,
+    "recipes": [
+      "pollo-guisado"
+    ],
+    "tickedAt": null,
+    "unit": "tsp",
+    "version": 1
+  },
+  {
+    "aisle": "dairy",
+    "createdAt": "2031-03-10T13:00:55.000Z",
+    "dishes": [
+      "Chickpea shakshuka with eggs"
+    ],
+    "foodKey": "egg",
+    "freeze": false,
+    "id": "00000000-0000-4000-8000-000000000008",
+    "itemId": null,
+    "name": "Eggs",
+    "purchase": null,
+    "quantity": 4.0,
+    "reason": "recipe",
+    "recipeId": null,
+    "recipeName": null,
+    "recipes": [
+      "chickpea-shakshuka"
+    ],
+    "tickedAt": null,
+    "unit": "each",
+    "version": 1
+  },
+  {
+    "aisle": "dairy",
+    "createdAt": "2031-03-10T13:00:55.000Z",
+    "dishes": [
+      "Chickpea shakshuka with eggs"
+    ],
+    "foodKey": "feta",
+    "freeze": false,
+    "id": "00000000-0000-4000-8000-000000000009",
+    "itemId": null,
+    "name": "Feta",
+    "purchase": null,
+    "quantity": 60.0,
+    "reason": "recipe",
+    "recipeId": null,
+    "recipeName": null,
+    "recipes": [
+      "chickpea-shakshuka"
+    ],
+    "tickedAt": null,
+    "unit": "g",
+    "version": 1
+  },
+  {
+    "aisle": "produce",
+    "createdAt": "2031-03-10T13:00:55.000Z",
+    "dishes": [
+      "Chickpea shakshuka with eggs",
+      "Chicken and rice skillet",
+      "Pollo guisado with habichuelas and rice"
+    ],
+    "foodKey": "garlic",
+    "freeze": false,
+    "id": "00000000-0000-4000-8000-000000000010",
+    "itemId": null,
+    "name": "Garlic",
+    "purchase": null,
+    "quantity": 7.0,
+    "reason": "recipe",
+    "recipeId": null,
+    "recipeName": null,
+    "recipes": [
+      "chickpea-shakshuka",
+      "chicken-rice-skillet",
+      "pollo-guisado"
+    ],
+    "tickedAt": null,
+    "unit": "clove",
+    "version": 1
+  },
+  {
+    "aisle": "spices",
+    "createdAt": "2031-03-10T13:00:55.000Z",
+    "dishes": [
+      "Chickpea shakshuka with eggs"
+    ],
+    "foodKey": "groundcumin",
+    "freeze": false,
+    "id": "00000000-0000-4000-8000-000000000011",
+    "itemId": null,
+    "name": "Ground cumin",
+    "purchase": null,
+    "quantity": 1.0,
+    "reason": "recipe",
+    "recipeId": null,
+    "recipeName": null,
+    "recipes": [
+      "chickpea-shakshuka"
+    ],
+    "tickedAt": null,
+    "unit": "tsp",
+    "version": 1
+  },
+  {
+    "aisle": "produce",
+    "createdAt": "2031-03-10T13:00:55.000Z",
+    "dishes": [
+      "Pollo guisado with habichuelas and rice"
+    ],
+    "foodKey": "lime",
+    "freeze": false,
+    "id": "00000000-0000-4000-8000-000000000012",
+    "itemId": null,
+    "name": "Lime",
+    "purchase": null,
+    "quantity": 1.0,
+    "reason": "recipe",
+    "recipeId": null,
+    "recipeName": null,
+    "recipes": [
+      "pollo-guisado"
+    ],
+    "tickedAt": null,
+    "unit": "each",
+    "version": 1
+  },
+  {
+    "aisle": "shelves",
+    "createdAt": "2031-03-10T13:00:55.000Z",
+    "dishes": [
+      "Chicken and rice skillet",
+      "Pollo guisado with habichuelas and rice"
+    ],
+    "foodKey": "longgrainwhiterice",
+    "freeze": false,
+    "id": "00000000-0000-4000-8000-000000000013",
+    "itemId": null,
+    "name": "Long-grain white rice",
+    "purchase": null,
+    "quantity": 380.0,
+    "reason": "recipe",
+    "recipeId": null,
+    "recipeName": null,
+    "recipes": [
+      "chicken-rice-skillet",
+      "pollo-guisado"
+    ],
+    "tickedAt": null,
+    "unit": "g",
+    "version": 1
+  },
+  {
+    "aisle": "spices",
+    "createdAt": "2031-03-10T13:00:55.000Z",
+    "dishes": [
+      "Chickpea shakshuka with eggs",
+      "Chicken and rice skillet",
+      "Pollo guisado with habichuelas and rice"
+    ],
+    "foodKey": "neutraloil",
+    "freeze": false,
+    "id": "00000000-0000-4000-8000-000000000014",
+    "itemId": null,
+    "name": "Neutral oil",
+    "purchase": null,
+    "quantity": 3.0,
+    "reason": "recipe",
+    "recipeId": null,
+    "recipeName": null,
+    "recipes": [
+      "chickpea-shakshuka",
+      "chicken-rice-skillet",
+      "pollo-guisado"
+    ],
+    "tickedAt": null,
+    "unit": "tbsp",
+    "version": 1
+  },
+  {
+    "aisle": "spices",
+    "createdAt": "2031-03-10T13:00:55.000Z",
+    "dishes": [
+      "Chicken and rice skillet"
+    ],
+    "foodKey": "paprika",
+    "freeze": false,
+    "id": "00000000-0000-4000-8000-000000000015",
+    "itemId": null,
+    "name": "Paprika",
+    "purchase": null,
+    "quantity": 1.0,
+    "reason": "recipe",
+    "recipeId": null,
+    "recipeName": null,
+    "recipes": [
+      "chicken-rice-skillet"
+    ],
+    "tickedAt": null,
+    "unit": "tsp",
+    "version": 1
+  },
+  {
+    "aisle": "shelves",
+    "createdAt": "2031-03-10T13:00:55.000Z",
+    "dishes": [
+      "Pollo guisado with habichuelas and rice"
+    ],
+    "foodKey": "redkidneybean",
+    "freeze": false,
+    "id": "00000000-0000-4000-8000-000000000016",
+    "itemId": null,
+    "name": "Red kidney beans, drained",
+    "purchase": null,
+    "quantity": 240.0,
+    "reason": "recipe",
+    "recipeId": null,
+    "recipeName": null,
+    "recipes": [
+      "pollo-guisado"
+    ],
+    "tickedAt": null,
+    "unit": "g",
+    "version": 1
+  },
+  {
+    "aisle": "shelves",
+    "createdAt": "2031-03-10T13:00:55.000Z",
+    "dishes": [
+      "Pollo guisado with habichuelas and rice"
+    ],
+    "foodKey": "tomatopaste",
+    "freeze": false,
+    "id": "00000000-0000-4000-8000-000000000017",
+    "itemId": null,
+    "name": "Tomato paste",
+    "purchase": null,
+    "quantity": 2.0,
+    "reason": "recipe",
+    "recipeId": null,
+    "recipeName": null,
+    "recipes": [
+      "pollo-guisado"
+    ],
+    "tickedAt": null,
+    "unit": "tbsp",
+    "version": 1
+  },
+  {
+    "aisle": "produce",
+    "createdAt": "2031-03-10T13:00:55.000Z",
+    "dishes": [
+      "Chickpea shakshuka with eggs",
+      "Chicken and rice skillet",
+      "Pollo guisado with habichuelas and rice"
+    ],
+    "foodKey": "yellowonion",
+    "freeze": false,
+    "id": "00000000-0000-4000-8000-000000000018",
+    "itemId": null,
+    "name": "Yellow onion",
+    "purchase": null,
+    "quantity": 3.0,
+    "reason": "recipe",
+    "recipeId": null,
+    "recipeName": null,
+    "recipes": [
+      "chickpea-shakshuka",
+      "chicken-rice-skillet",
+      "pollo-guisado"
+    ],
+    "tickedAt": null,
+    "unit": "each",
+    "version": 1
+  },
+  {
+    "aisle": "other",
+    "createdAt": "2031-03-10T13:00:34.000Z",
+    "dishes": [],
+    "foodKey": "pretendoil",
+    "freeze": false,
+    "id": "00000000-0000-4000-8000-000000000019",
+    "itemId": "00000000-0000-4000-8000-000000000020",
+    "name": "Pretendoil",
+    "purchase": null,
+    "quantity": 1.0,
+    "reason": "manual",
+    "recipeId": null,
+    "recipeName": null,
+    "recipes": [],
+    "tickedAt": "2031-03-10T13:00:35.000Z",
+    "unit": "bottle",
+    "version": 2
+  }
+]

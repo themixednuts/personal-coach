@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use coach_core::groceries::FoodWeights;
 use coach_core::kitchen::{Size, SizeSource, Stock, Weights};
 use coach_core::suggest::{Pantry, compact_key};
 use coach_core::units::{Quantity, canonical_unit};
@@ -103,8 +104,13 @@ pub fn of(tx: &Tx<'_>, s: Schema, items: Vec<SelectPantryItem>) -> DbResult<Vec<
 }
 
 /// The USDA portions of the foods these batches are, by compact key.
-fn weights(tx: &Tx<'_>, s: Schema, stocks: &[Stock]) -> DbResult<HashMap<String, Arc<Weights>>> {
-    let mut keys: Vec<String> = stocks.iter().map(|s| compact_key(&s.key)).collect();
+fn weights(tx: &Tx<'_>, s: Schema, stocks: &[Stock]) -> DbResult<FoodWeights> {
+    let keys = stocks.iter().map(|s| compact_key(&s.key)).collect();
+    food_weights(tx, s, keys)
+}
+
+/// The USDA portions of these foods, by compact key.
+pub fn food_weights(tx: &Tx<'_>, s: Schema, mut keys: Vec<String>) -> DbResult<FoodWeights> {
     keys.sort_unstable();
     keys.dedup();
     let mut rows: Vec<SelectCanonicalIngredient> = Vec::new();
@@ -136,6 +142,10 @@ fn weights(tx: &Tx<'_>, s: Schema, stocks: &[Stock]) -> DbResult<HashMap<String,
 
 /// Everything a recipe may use: what is in the kitchen, except cooked meals.
 pub fn pantry(tx: &Tx<'_>, s: Schema) -> DbResult<Pantry> {
+    Ok(Pantry::new(kitchen(tx, s)?))
+}
+
+pub fn kitchen(tx: &Tx<'_>, s: Schema) -> DbResult<Vec<Stock>> {
     let items: Vec<SelectPantryItem> = tx
         .select(())
         .from(s.pantry_item)
@@ -144,5 +154,5 @@ pub fn pantry(tx: &Tx<'_>, s: Schema) -> DbResult<Pantry> {
             is_null(s.pantry_item.cook_id),
         ))
         .all()?;
-    Ok(Pantry::new(of(tx, s, items)?))
+    of(tx, s, items)
 }

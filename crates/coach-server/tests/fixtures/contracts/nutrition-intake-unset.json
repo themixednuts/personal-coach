@@ -1,0 +1,24 @@
+{
+  "aim": null,
+  "days": [],
+  "held": null,
+  "maintain": null,
+  "missing": [
+    {
+      "need": "weight"
+    },
+    {
+      "need": "aboutYou"
+    }
+  ],
+  "off": false,
+  "protein": null,
+  "targets": {
+    "kcal": null,
+    "ownKcal": false,
+    "ownProtein": false,
+    "proteinG": null
+  },
+  "tooFast": false,
+  "weeklyLb": null
+}

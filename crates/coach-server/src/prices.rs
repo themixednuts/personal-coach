@@ -21,7 +21,7 @@ use coach_core::{
 };
 use drizzle::core::{
     desc,
-    expr::{and, eq, gte, in_array, is_not_null, is_null},
+    expr::{eq, in_array, is_not_null, is_null},
 };
 use jiff::{ToSpan, civil::Date};
 use serde::{Deserialize, Serialize};
@@ -209,16 +209,15 @@ fn ingredient_names(tx: &Tx<'_>, s: Schema, ids: &[String]) -> DbResult<HashMap<
 
 /// The prices that may cost a recipe on `today`, latest first.
 pub fn usable(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Vec<PackagePrice>> {
-    let Some(oldest) = oldest(today) else {
-        return Ok(Vec::new());
-    };
+    Ok(pricing::usable(observations(tx, s)?, today))
+}
+
+/// Every price that was paid, however long ago: a package size is remembered longer.
+pub fn observations(tx: &Tx<'_>, s: Schema) -> DbResult<Vec<Observation>> {
     let rows: Vec<SelectPriceObservation> = tx
         .select(())
         .from(s.price_observation)
-        .r#where(and(
-            is_null(s.price_observation.deleted_at),
-            gte(s.price_observation.observed_on, oldest.to_string()),
-        ))
+        .r#where(is_null(s.price_observation.deleted_at))
         .all()?;
     let mut ids: Vec<String> = rows
         .iter()
@@ -227,7 +226,7 @@ pub fn usable(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Vec<PackagePrice>
     ids.sort();
     ids.dedup();
     let names = ingredient_names(tx, s, &ids)?;
-    let observations = rows
+    Ok(rows
         .into_iter()
         .filter_map(|row| {
             Some(Observation {
@@ -239,8 +238,7 @@ pub fn usable(tx: &Tx<'_>, s: Schema, today: Date) -> DbResult<Vec<PackagePrice>
                 unit: row.package_unit,
             })
         })
-        .collect();
-    Ok(pricing::usable(observations, today))
+        .collect())
 }
 
 // ---- Views ----

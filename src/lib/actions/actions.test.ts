@@ -489,7 +489,9 @@ const answer = (seen: Seen) => {
 	)
 		return json(item, 201);
 	if (path === '/v1/shopping' && seen.method === 'GET')
-		return json([{ ...line, recipeName: null }]);
+		return json([
+			{ ...line, recipeName: null, dishes: [], aisle: 'dairy', purchase: null, freeze: false }
+		]);
 	if (path.startsWith('/v1/shopping/recipes/'))
 		return json({ lines: [line], added: 1, already: 0 });
 	if (path === '/v1/shopping' || path.endsWith('/tick')) return json(line, 201);

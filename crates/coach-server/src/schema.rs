@@ -217,6 +217,48 @@ pub struct FoodLog {
 #[SQLiteIndex(name = "food_log_diary")]
 pub struct FoodLogDiary(FoodLog::day, FoodLog::id);
 
+/// The owner's answer to "was that everything you ate?". Days without a row were never asked.
+#[SQLiteTable]
+pub struct FoodDay {
+    #[column(
+        primary,
+        check = "day GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'"
+    )]
+    pub day: String,
+    pub whole: bool,
+    pub answered_at: String,
+}
+
+/// What the owner settled on for dinner. A day without a row, or without a kind, is only
+/// suggested.
+#[SQLiteTable(check(
+    name = "dinner_recipe",
+    expr = "(kind IS NOT NULL AND kind <> 'out') = (recipe_id IS NOT NULL)"
+))]
+pub struct Dinner {
+    #[column(
+        primary,
+        check = "day GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]'"
+    )]
+    pub day: String,
+    #[column(check = "kind IN ('cook', 'leftovers', 'out')")]
+    pub kind: Option<String>,
+    #[column(references = Recipe::id)]
+    pub recipe_id: Option<String>,
+    /// Recipes swapped away for that day.
+    #[column(json, check = "json_valid(passed)")]
+    pub passed: Vec<String>,
+    pub updated_at: String,
+}
+
+/// Dishes that are never suggested again, until the owner takes one back.
+#[SQLiteTable]
+pub struct RefusedDish {
+    #[column(primary, references = Dish::id)]
+    pub dish_id: String,
+    pub refused_at: String,
+}
+
 // ---- Budget (ynab-rs) ----
 //
 // The budget itself lives in ynab-rs; nothing here mirrors its ledger (owner, 20:50). These
@@ -574,6 +616,10 @@ pub struct ShoppingItem {
     pub reason: String,
     #[column(references = Recipe::id)]
     pub recipe_id: Option<String>,
+    /// The recipes planned for the days ahead that need it. `recipe_id` is null then. Null in rows
+    /// from before dinners were planned.
+    #[column(json)]
+    pub recipes: Option<Vec<String>>,
     #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
     pub created_at: String,
     #[column(default = strftime("%Y-%m-%dT%H:%M:%fZ", "now"))]
@@ -1683,6 +1729,9 @@ pub struct Schema {
     pub personal_goal: PersonalGoal,
     pub food_log: FoodLog,
     pub food_log_diary: FoodLogDiary,
+    pub food_day: FoodDay,
+    pub dinner: Dinner,
+    pub refused_dish: RefusedDish,
     pub budget_connection: BudgetConnection,
     pub budget_oauth_client: BudgetOauthClient,
     pub budget_auth_request: BudgetAuthRequest,

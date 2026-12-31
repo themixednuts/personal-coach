@@ -1,15 +1,26 @@
 import { Effect } from 'effect';
 import type { Meal } from '#lib/recipes.js';
+import { Library } from './contracts/food.js';
 import { Dishes, ImportedRecipe, RecipeDetail, SuggestPage } from './contracts/recipes.js';
 import { exec, get, segment, send } from './effect/http.js';
 
 /** Recipe photos are cached by the API and served to the browser through our proxy. */
-const proxied = <T extends { imageUrl: string | null }>(r: T): T => ({
+export const proxied = <T extends { imageUrl: string | null }>(r: T): T => ({
 	...r,
 	imageUrl: r.imageUrl?.startsWith('/v1/recipes/')
 		? r.imageUrl.replace('/v1/recipes/', '/food/recipes/')
 		: r.imageUrl
 });
+
+/** Where most recipes come from. Null once they are here, or when it is switched off. */
+export const readRecipeSource = get('/v1/library', Library).pipe(
+	Effect.map(({ sources }) => {
+		const source = sources.find((s) => s.id === 'themealdb');
+		if (!source?.enabled || source.status === 'succeeded' || source.itemCount) return null;
+		return { status: source.status, done: source.done, total: source.total };
+	})
+);
+export type RecipeSource = Effect.Success<typeof readRecipeSource>;
 
 export type SuggestOptions = {
 	meal?: Meal | 'any' | null;

@@ -691,14 +691,14 @@ fn take_ingredients(
             let max = row.quantity_max_milli.and_then(Quantity::from_milli);
             scale.measure(quantity, max, row.unit.as_deref())
         });
-        let line = RecipeLine {
-            position: row.position,
-            line: row.line,
-            item: row.item,
-            quantity: quantity.map(|quantity| scale.of(quantity)),
-            unit: row.unit,
+        let line = RecipeLine::read(
+            row.position,
+            row.line,
+            row.item,
+            quantity.map(|quantity| scale.of(quantity)),
+            row.unit,
             usage,
-        };
+        );
         let mut skip = |reason, batches| {
             receipt.pantry_skipped.push(PantrySkip {
                 position: line.position,

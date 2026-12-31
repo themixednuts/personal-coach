@@ -16,6 +16,7 @@ export const topics = [
 	'avoidFoods',
 	'cuisines',
 	'foodTargets',
+	'aboutYou',
 	'sleep'
 ] as const;
 

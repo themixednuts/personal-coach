@@ -84,10 +84,179 @@ export const Goal = Schema.Struct({
 		fatG: num,
 		cuisinePreferences: Schema.Array(Schema.String),
 		/** Never suggested: ids from `#lib/foods-avoided.js` and foods in the owner's words. */
-		avoidFoods: Schema.Array(Schema.String)
+		avoidFoods: Schema.Array(Schema.String),
+		/** With the height, only for a first range of calories. */
+		birthYear: num,
+		sex: Schema.NullOr(Schema.Literals(['female', 'male'])),
+		/** No calorie or protein numbers anywhere. */
+		foodNumbersOff: Schema.Boolean
 	})
 });
 export type Goal = typeof Goal.Type;
+
+const range = { low: Schema.Number, high: Schema.Number };
+const haveWant = { have: Schema.Number, want: Schema.Number };
+
+/**
+ * `GET /v1/nutrition/intake`: how much to eat, from the owner's own weight and log. Always ranges,
+ * and null while there is nothing to go by.
+ */
+export const Intake = Schema.Struct({
+	off: Schema.Boolean,
+	protein: Schema.NullOr(
+		Schema.Struct({
+			...range,
+			perKg: Schema.Tuple([Schema.Number, Schema.Number]),
+			reason: Schema.Literals(['muscle', 'losingFat', 'health']),
+			/** For the weight aimed for: there is no weigh-in yet, or it is the lower one. */
+			byTarget: Schema.Boolean
+		})
+	),
+	/** What keeps the weight as it is. */
+	maintain: Schema.NullOr(
+		Schema.Union([
+			Schema.Struct({
+				from: Schema.Literal('log'),
+				...range,
+				wholeDays: Schema.Number,
+				weighIns: Schema.Number
+			}),
+			Schema.Struct({ from: Schema.Literal('body'), ...range })
+		])
+	),
+	aim: Schema.NullOr(
+		Schema.Struct({
+			...range,
+			reason: Schema.Literals(['loseFat', 'loseFatBuildMuscle', 'buildMuscle', 'keep']),
+			/** It would have been lower: this is the least without a professional. */
+			atFloor: Schema.Boolean
+		})
+	),
+	/** What would make it better, the smallest thing first. */
+	missing: Schema.Array(
+		Schema.Union([
+			Schema.Struct({ need: Schema.Literals(['weight', 'steadier', 'aboutYou']) }),
+			Schema.Struct({ need: Schema.Literals(['weighIns', 'days', 'wholeDays']), ...haveWant })
+		])
+	),
+	held: Schema.NullOr(Schema.Literals(['under18', 'lowWeight'])),
+	/** By the weigh-ins, once there are enough. */
+	weeklyLb: num,
+	tooFast: Schema.Boolean,
+	/** What a day is planned for: the owner's own targets, else these. */
+	targets: Schema.Struct({
+		kcal: Schema.NullOr(Schema.Struct(range)),
+		proteinG: num,
+		ownKcal: Schema.Boolean,
+		ownProtein: Schema.Boolean
+	}),
+	/** The last days with something in the diary, the latest first, without today. */
+	days: Schema.Array(
+		Schema.Struct({
+			day: Schema.String,
+			entries: Schema.Number,
+			kcal: Schema.Number,
+			state: Schema.Literals(['notLogged', 'partly', 'whole']),
+			/** The answer to "was that everything?". */
+			whole: Schema.NullOr(Schema.Boolean)
+		})
+	)
+});
+export type Intake = typeof Intake.Type;
+
+const Amount = Schema.Struct({ quantity: Schema.Number, unit: Schema.String });
+/** In the order most stores are walked. */
+export const aisles = [
+	'produce',
+	'bakery',
+	'shelves',
+	'spices',
+	'drinks',
+	'household',
+	'meat',
+	'dairy',
+	'frozen',
+	'other'
+] as const;
+const Aisle = Schema.Literals(aisles);
+/** Whole packages at the last price paid; `cents` is for all of them. */
+const Purchase = Schema.Struct({
+	packages: Schema.Number,
+	package: Amount,
+	approximate: Schema.Boolean,
+	cents: num,
+	paidOn: Schema.NullOr(Schema.String)
+});
+export type Purchase = typeof Purchase.Type;
+
+/** `GET /v1/dinners`: the next seven days and what they need. Nothing is settled by reading it. */
+export const Dinners = Schema.Struct({
+	days: Schema.Array(
+		Schema.Struct({
+			day: Schema.String,
+			trains: Schema.Boolean,
+			/** Null when nothing fits. */
+			kind: Schema.NullOr(Schema.Literals(['cook', 'leftovers', 'out'])),
+			dish: Schema.NullOr(
+				Schema.Struct({
+					dishId: Schema.String,
+					recipeId: Schema.String,
+					name: Schema.String,
+					imageUrl: Schema.NullOr(Schema.String),
+					totalMinutes: num,
+					servings: num,
+					proteinG: num,
+					kcal: num
+				})
+			),
+			why: Schema.String,
+			chosen: Schema.Boolean,
+			done: Schema.Boolean
+		})
+	),
+	buy: Schema.Array(
+		Schema.Struct({
+			food: Schema.String,
+			name: Schema.String,
+			amount: Schema.NullOr(Amount),
+			dishes: Schema.Array(Schema.String),
+			aisle: Aisle,
+			purchase: Schema.NullOr(Purchase),
+			/** Won't keep raw until it is cooked, or more than the dishes take. */
+			freeze: Schema.Boolean,
+			listed: Schema.Boolean
+		})
+	),
+	/** There, but maybe not enough or past its date by then. */
+	check: Schema.Array(
+		Schema.Struct({
+			food: Schema.String,
+			name: Schema.String,
+			line: Schema.String,
+			doubt: Schema.Literals(['howMuch', 'past']),
+			dishes: Schema.Array(Schema.String),
+			listed: Schema.Boolean
+		})
+	),
+	cost: Schema.Struct({
+		knownCents: num,
+		priced: Schema.Number,
+		unpriced: Schema.Number,
+		oldest: Schema.NullOr(Schema.String)
+	}),
+	/** Left for groceries this month. Null when the budget doesn't say. */
+	budgetLeftCents: num
+});
+export type Dinners = typeof Dinners.Type;
+export type DinnerDay = Dinners['days'][number];
+
+/** `POST /v1/dinners/list`. */
+export const ListMade = Schema.Struct({ added: Schema.Number, already: Schema.Number });
+
+/** `GET /v1/dinners/refused`: dishes never to suggest. */
+export const RefusedDishes = Schema.Array(
+	Schema.Struct({ dishId: Schema.String, name: Schema.String })
+);
 
 export const pantryLocations = ['fridge', 'freezer', 'pantry'] as const;
 
@@ -305,7 +474,15 @@ export const ShoppingLine = Schema.Struct({
 
 /** `GET /v1/shopping`: open lines, then those ticked in the last day. */
 export const ShoppingList = Schema.Array(
-	Schema.Struct({ ...ShoppingLine.fields, recipeName: Schema.NullOr(Schema.String) })
+	Schema.Struct({
+		...ShoppingLine.fields,
+		recipeName: Schema.NullOr(Schema.String),
+		/** The planned dishes that need it. */
+		dishes: Schema.Array(Schema.String),
+		aisle: Aisle,
+		purchase: Schema.NullOr(Purchase),
+		freeze: Schema.Boolean
+	})
 );
 export type ShoppingLine = (typeof ShoppingList.Type)[number];
 

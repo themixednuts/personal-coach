@@ -48,7 +48,7 @@ struct Progress {
 }
 
 /// Weigh-ins in pounds, oldest first.
-fn weigh_ins(tx: &Tx<'_>, s: Schema) -> DbResult<Vec<(Timestamp, f64)>> {
+pub(crate) fn weigh_ins(tx: &Tx<'_>, s: Schema) -> DbResult<Vec<(Timestamp, f64)>> {
     let weights = s.body_weight;
     let rows: Vec<SelectBodyWeight> = tx
         .select(())

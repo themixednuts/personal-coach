@@ -142,6 +142,13 @@
     },
     {
       "gear": null,
+      "id": "aboutYou",
+      "place": null,
+      "state": "open",
+      "topic": "aboutYou"
+    },
+    {
+      "gear": null,
       "id": "sleep",
       "place": null,
       "state": "open",

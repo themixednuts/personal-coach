@@ -15,11 +15,13 @@ mod coach;
 mod contract_fixtures;
 mod cooking;
 mod devices;
+mod dinners;
 mod exercises;
 mod foods;
 mod goals;
 mod health;
 mod ingredients;
+mod intake;
 mod library;
 mod media;
 mod money;
@@ -167,6 +169,7 @@ async fn router(
         .nest("/v1/media", media_routes)
         .nest("/v1/foods", foods::routes(foods.clone()))
         .nest("/v1/pantry", pantry::routes(foods))
+        .nest("/v1/dinners", dinners::routes(db.clone(), money.clone()))
         .nest("/v1/shopping", shopping::routes(db.clone()))
         .nest("/v1/prices", prices::routes(db.clone()))
         .nest("/v1/money", money::routes(money.clone()))

@@ -10,7 +10,7 @@ pub mod fetch;
 pub(crate) mod nutrition;
 pub(crate) mod schema_org;
 pub(crate) mod store;
-mod suggest;
+pub(crate) mod suggest;
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 

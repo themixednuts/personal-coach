@@ -2,13 +2,16 @@
   "carbsG": null,
   "goal": {
     "avoidFoods": [],
+    "birthYear": null,
     "calories": null,
     "cuisinePreferences": [],
     "exercise": "",
     "fatG": null,
+    "foodNumbersOff": false,
     "heightIn": null,
     "loseFat": null,
     "proteinG": null,
+    "sex": null,
     "weightBy": null,
     "weightLb": null
   },

@@ -5,15 +5,18 @@
       "peanuts",
       "Okra"
     ],
+    "birthYear": null,
     "calories": 2300,
     "cuisinePreferences": [
       "thai"
     ],
     "exercise": "Pretend lifting",
     "fatG": null,
+    "foodNumbersOff": false,
     "heightIn": null,
     "loseFat": true,
     "proteinG": 150,
+    "sex": null,
     "weightBy": "2031-09-01",
     "weightLb": 171.5
   },
