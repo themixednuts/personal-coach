@@ -116,7 +116,7 @@ pub fn needs(recipes: &[Cooking<'_>], shelf: &mut Shelf<'_>, staples: &Staples) 
                 LineState::Short | LineState::None if past => Some(Doubt::Past),
                 _ => None,
             };
-            let name = line.item.as_deref().unwrap_or(&line.line);
+            let name = line.name();
             let name: String = name.chars().take(120).collect();
             let food = key.map_or_else(|| name.to_lowercase(), |key| compact_key(&key));
             match (state, doubt) {

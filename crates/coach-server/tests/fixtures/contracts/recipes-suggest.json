@@ -12,6 +12,7 @@
           {
             "key": "pretendoil",
             "line": "1 to 2 tbsp pretendoil",
+            "name": "pretendoil",
             "position": 1,
             "state": "amountUnknown"
           }
@@ -32,6 +33,7 @@
             "costCents": 320,
             "key": "inventedpepper",
             "line": "3 inventedpeppers",
+            "name": "inventedpeppers",
             "position": 2,
             "state": "none"
           }
@@ -85,6 +87,7 @@
           {
             "key": "examplebean",
             "line": "examplebeans",
+            "name": "examplebeans",
             "position": 0,
             "state": "amountUnknown"
           }
@@ -99,6 +102,7 @@
           {
             "key": "little everything",
             "line": "a little of everything",
+            "name": "a little of everything",
             "position": 1,
             "state": "none"
           }

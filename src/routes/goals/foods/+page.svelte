@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { cuisines, maxCuisines } from '#lib/cuisines.js';
 	import { foodGroups, isGroup } from '#lib/foods-avoided.js';
+	import { enhance } from '$app/forms';
+	import { once } from '#lib/ui/action.js';
 	import PageHeader from '#lib/ui/PageHeader.svelte';
 	import SettingsForm from '#lib/ui/SettingsForm.svelte';
 	import type { PageProps } from './$types.js';
@@ -74,6 +76,21 @@
 			<p class="pc-section-note">These rank a little higher. Every cuisine stays in.</p>
 		</section>
 	</SettingsForm>
+	{#if data.refused?.length}
+		<section aria-labelledby="refused-h">
+			<h2 class="pc-sh" id="refused-h">Dishes never to suggest</h2>
+			<ul class="pc-card is-flush pc-list">
+				{#each data.refused as dish (dish.dishId)}
+					<li class="pc-row">
+						<span class="pc-row__body"><span class="pc-row__title">{dish.name}</span></span>
+						<form method="POST" action="?/allow" use:enhance={once()}>
+							<button class="pc-btn pc-btn--sm" name="dishId" value={dish.dishId} aria-label="Suggest {dish.name} again">Suggest again</button>
+						</form>
+					</li>
+				{/each}
+			</ul>
+		</section>
+	{/if}
 </div>
 
 <style>

@@ -21,48 +21,56 @@
           {
             "key": "egg",
             "line": "4 Eggs",
+            "name": "Eggs",
             "position": 0,
             "state": "none"
           },
           {
             "key": "chickpea",
             "line": "240 g Chickpeas, drained",
+            "name": "Chickpeas, drained",
             "position": 1,
             "state": "none"
           },
           {
             "key": "tomato",
             "line": "400 g Crushed tomatoes",
+            "name": "Crushed tomatoes",
             "position": 2,
             "state": "none"
           },
           {
             "key": "yellow onion",
             "line": "1 Yellow onion",
+            "name": "Yellow onion",
             "position": 3,
             "state": "none"
           },
           {
             "key": "garlic",
             "line": "2 cloves Garlic",
+            "name": "Garlic",
             "position": 4,
             "state": "none"
           },
           {
             "key": "feta",
             "line": "60 g Feta",
+            "name": "Feta",
             "position": 5,
             "state": "none"
           },
           {
             "key": "neutral oil",
             "line": "1 tbsp Neutral oil",
+            "name": "Neutral oil",
             "position": 6,
             "state": "none"
           },
           {
             "key": "ground cumin",
             "line": "1 tsp Ground cumin",
+            "name": "Ground cumin",
             "position": 7,
             "state": "none"
           }

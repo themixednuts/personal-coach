@@ -284,6 +284,11 @@ impl Line {
         }
     }
 
+    /// The food as the recipe calls it, else the whole line.
+    pub fn name(&self) -> &str {
+        self.item.as_deref().unwrap_or(&self.line)
+    }
+
     /// The parsed item's key, else the whole line's.
     pub fn key(&self) -> Option<String> {
         self.item
@@ -483,6 +488,8 @@ pub enum LineState {
 pub struct LineFact {
     pub position: u16,
     pub line: String,
+    /// The food as the recipe calls it.
+    pub name: String,
     /// The match key, or null when the line has none (it can never be matched).
     pub key: Option<String>,
     pub state: LineState,
@@ -849,6 +856,7 @@ fn assess(
         let mut fact = LineFact {
             position: line.position,
             line: line.line.clone(),
+            name: line.name().to_owned(),
             key,
             state,
             cost_cents: None,

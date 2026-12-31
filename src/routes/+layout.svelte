@@ -55,7 +55,7 @@
 			return data.primary.workout
 				? { kind: 'link' as const, href: '/train/workout', label: 'Continue workout', icon: Play }
 				: { kind: 'form' as const, action: '/train?/start', label: 'Start workout', icon: Play };
-		if (path === '/food' || path === '/food/cook') return { kind: 'link' as const, href: '/food#log-food', label: 'Log food', icon: Plus };
+		if (path === '/food' || path === '/food/cook' || path === '/food/dinners') return { kind: 'link' as const, href: '/food#log-food', label: 'Log food', icon: Plus };
 		if (path === '/food/pantry') return { kind: 'link' as const, href: '#add-item', label: 'Add to pantry', icon: Plus };
 		if (path === '/money') return { kind: 'link' as const, href: '#cash-amount', label: 'Add a cash entry', icon: Plus };
 		// On an open lead it would finish some other lead's step.

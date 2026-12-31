@@ -2,29 +2,28 @@
 	import { enhance, type SubmitFunction } from '$app/forms';
 	import { page } from '$app/state';
 	import { ChevronRight, CookingPot, GraduationCap, Link, Search, SlidersHorizontal, X } from '@lucide/svelte';
+	import { Changes } from '#lib/kitchen/changes.svelte.js';
 	import DishCard from '#lib/kitchen/DishCard.svelte';
+	import MoreRecipes from '#lib/kitchen/MoreRecipes.svelte';
 	import { costText, macroFitText, meals, recipeFacts, type Meal, type Suggestion } from '#lib/recipes.js';
-	import { goto } from '$app/navigation';
 	import AskCard from '#lib/ui/AskCard.svelte';
 	import Sheet from '#lib/ui/Sheet.svelte';
 	import { chooseInSheet, closeSheet } from '#lib/ui/sheet.svelte.js';
 	import type { PageProps } from './$types.js';
 
 	/**
-	 * Food · Cook (StKitchen): a short page of dishes ranked by what is on hand, as dish cards.
+	 * Food · Cook (StKitchen): a short page of dishes, the best fit first, each with why.
 	 * Ranking, coverage, cost and fit are the server's (`/v1/recipes/suggest`); nothing is estimated.
 	 */
 	let { data, form }: PageProps = $props();
+	const changes = new Changes();
 
 	const deleted = $derived(page.url.searchParams.get('deleted'));
 	const suggestions = $derived(data.suggestions);
 	const filters = $derived(data.filters);
 	// The meal the server ranked for (its clock picks one when none is chosen).
 	const shownMeal = $derived(filters.meal ?? (meals.includes(suggestions?.meal as Meal) ? (suggestions?.meal as Meal) : null));
-	// A ranking only means something once at least one dish has something on hand.
-	const ranked = $derived(!!suggestions?.items.some((s) => s.breakdown.haveCount > 0));
-	/** A meal or a limit is chosen, so other dishes may still use what there is. */
-	const narrowed = $derived(!!data.pantryCount && !!(shownMeal || filters.cookNow || filters.quick));
+
 	const mealLabel: Record<string, string> = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snack' };
 
 	/** The Cook view's URL with one filter changed; filters reset the page. */
@@ -48,10 +47,10 @@
 
 	/** The card's fact lines: what is missing (with known prices), protein fit, uncounted lines. */
 	function lines(s: Suggestion) {
-		const out: string[] = [];
+		const out: string[] = [s.why];
 		const missing = s.breakdown.missing;
 		if (missing.length) {
-			const names = missing.slice(0, 2).map((m) => m.key ?? m.line);
+			const names = missing.slice(0, 2).map((m) => m.name.toLowerCase());
 			const more = missing.length > 2 ? ` +${missing.length - 2}` : '';
 			out.push(`Missing ${names.join(', ')}${more}`);
 		}
@@ -94,14 +93,15 @@
 			.map((text, i) => (i === 0 && boosted ? { text: `${text} · boosted`, tone: 'protein' as const } : { text }));
 	}
 	const servingsUnknown = $derived(!!suggestions?.items.length && suggestions.items.every((s) => s.servings === null));
-	const card = (s: Suggestion, i: number, showCoverage: boolean) => ({
+	const card = (s: Suggestion, i: number) => ({
 		href: `/food/recipes/${encodeURIComponent(s.id)}`,
 		name: s.name,
 		imageUrl: s.imageUrl,
 		tint: i,
 		minutes: s.totalMinutes,
-		have: showCoverage ? s.breakdown.haveCount : null,
-		need: showCoverage ? s.breakdown.needCount : null,
+		// "0 of 11 on hand" says nothing with an empty kitchen.
+		have: data.pantryCount ? s.breakdown.haveCount : null,
+		need: data.pantryCount ? s.breakdown.needCount : null,
 		lines: lines(s),
 		tags: tags(s),
 		wide: true
@@ -158,8 +158,9 @@
 		{@render chip(cookHref({ quick: !filters.quick, from: 0 }), '30 min or less', !!filters.quick)}
 	</nav>
 	<p class="pc-section-note rule">
-		Most on hand first, then cost, fit, cuisine and time.
-		{#if suggestions?.leftOut}<a href="/goals/foods">{suggestions.leftOut} left out</a> for foods you avoid.{:else}Nothing is hidden.{/if}
+		First what goes off soon, what needs little shopping and what you haven't had lately.
+		{#if suggestions?.leftOut}<a href="/goals/foods">{suggestions.leftOut} left out</a> for foods you avoid.{/if}
+		{#if data.pantryCount === 0}<a href="/food/pantry#add-item">Add what you have</a> and it counts too.{/if}
 	</p>
 	{#if data.askFoods}
 		<AskCard
@@ -191,54 +192,29 @@
 			<p class="pc-empty__title">No dish here needs {data.usesName.toLowerCase()}</p>
 			<div class="pc-actions"><a class="pc-btn" href={cookHref({ uses: null, meal: null, now: false, quick: false, from: 0 })}>Show every dish</a></div>
 		</div>
-	{:else if !ranked}
-		<!-- Nothing matches the pantry yet, so an order would mean nothing. -->
+	{:else if !suggestions.items.length}
 		<div class="pc-empty is-row">
 			<span class="pc-empty__icon"><CookingPot size={24} aria-hidden="true" /></span>
-			{#if narrowed}
-				<p class="pc-empty__title">No {shownMeal ? mealLabel[shownMeal].toLowerCase() : 'dish'} here uses what you have</p>
-				<div class="pc-actions">
-					<a class="pc-btn pc-btn--primary" href={cookHref({ meal: null, now: false, quick: false, from: 0 })}>Look at every meal</a>
-					<a class="pc-btn" href="/food/search">Search recipes</a>
-				</div>
-			{:else}
-				<p class="pc-empty__title">{data.pantryCount ? 'Nothing on hand matches yet' : 'Nothing in your pantry yet'}</p>
-				<p class="pc-empty__body">
-					Suggestions rank by what you have. {data.pantryCount
-						? 'None of your items match a recipe line yet.'
-						: 'Scan or add a few items and the list sorts itself.'}
-				</p>
-				<div class="pc-actions">
-					<a class="pc-btn pc-btn--primary" href="/food/pantry#add-item">Add to pantry</a>
-					<a class="pc-btn" href="/food/search">Search recipes</a>
-				</div>
-			{/if}
+			<p class="pc-empty__title">No {shownMeal ? mealLabel[shownMeal].toLowerCase() : 'dish'} here fits that</p>
+			<div class="pc-actions">
+				<a class="pc-btn pc-btn--primary" href={cookHref({ meal: null, now: false, quick: false, from: 0 })}>Look at every meal</a>
+				<a class="pc-btn" href="/food/search">Search recipes</a>
+			</div>
 		</div>
-		{#if suggestions.items.length}
-			<section aria-labelledby="unranked-h">
-				<div class="pc-sh">
-					<h2 class="pc-sh__title" id="unranked-h">{mealLabel[shownMeal ?? 'dinner'] ?? 'Recipe'} ideas</h2>
-					<span class="pc-sh__meta">not ranked yet</span>
-				</div>
-				<ul class="pc-shelf is-grid">
-					{#each suggestions.items.slice(0, 4) as s, i (s.dishId)}<li><DishCard {...card(s, i, false)} /></li>{/each}
-				</ul>
-			</section>
-		{/if}
 	{:else}
 		<section aria-labelledby="ranked-h">
 			<div class="pc-sh">
-				<h2 class="pc-sh__title" id="ranked-h">{shownMeal ? mealLabel[shownMeal] : 'Any meal'} · by what you have</h2>
+				<h2 class="pc-sh__title" id="ranked-h">{shownMeal ? mealLabel[shownMeal] : 'Any meal'}</h2>
 				<span class="pc-sh__meta">{suggestions.offset + 1}–{suggestions.offset + suggestions.items.length} of {suggestions.total}</span>
 			</div>
 			<ul class="pc-shelf is-grid">
 				{#each suggestions.items as s, i (s.dishId)}
 					<li>
-						<DishCard {...card(s, i, true)} />
+						<DishCard {...card(s, i)} />
 					</li>
 				{/each}
 			</ul>
-			{#if servingsUnknown}<p class="pc-section-note">Servings aren’t set for these recipes yet, so calorie fit is left out.</p>{/if}
+			{#if servingsUnknown && !data.numbersOff}<p class="pc-section-note">Servings aren’t set for these recipes yet, so calorie fit is left out.</p>{/if}
 			<nav class="pc-actions pager" aria-label="Suggestion pages">
 				{#if suggestions.offset > 0}
 					<a class="pc-btn" href={cookHref({ from: Math.max(0, suggestions.offset - suggestions.limit) })} rel="prev">Previous</a>
@@ -249,6 +225,8 @@
 			</nav>
 		</section>
 	{/if}
+
+	{#if data.source}<MoreRecipes source={data.source} requestId={data.requestId} {changes} />{/if}
 
 	<div class="pc-card is-flush learn"><a class="pc-row" href="/food/lessons">
 		<span class="pc-row__lead"><GraduationCap size={20} aria-hidden="true" /></span>
@@ -288,6 +266,7 @@
 	}
 	.rule {
 		padding-top: var(--space-2);
+		padding-bottom: var(--space-3);
 	}
 	.undo-row {
 		display: flex;

@@ -108,7 +108,7 @@
 				</nav>
 			{/if}
 
-			<dl class="pc-card pc-triad summary">
+			<dl class="pc-card pc-triad summary" class:is-pair={data.numbersOff}>
 				<div>
 					<dd class="pc-stat__value">{b ? `${b.haveCount}/${b.needCount}` : '—'}</dd>
 					<dt class="pc-stat__label">On hand</dt>
@@ -117,14 +117,23 @@
 					<dd class="pc-stat__value" class:is-unknown={!toBuy || toBuy.value === 'Unknown'}>{toBuy?.value ?? 'Unknown'}</dd>
 					<dt class="pc-stat__label">{toBuy?.note ?? 'To buy'}</dt>
 				</div>
-				<div>
+				{#if !data.numbersOff}<div>
 					<dd class="pc-stat__value" class:is-unknown={protein === null}>{protein === null ? 'Unknown' : `${round(protein)} g`}</dd>
 					<dt class="pc-stat__label">Protein / serving</dt>
-				</div>
+				</div>{/if}
 			</dl>
 			<p class="pc-section-note">
-				{macroFitText(b?.macroFit ?? null) ? `${macroFitText(b?.macroFit ?? null)}. ` : ''}Prices and nutrition count only known values.{!b ? ' On-hand marks show once this recipe appears in suggestions.' : ''}
+				{macroFitText(b?.macroFit ?? null) ? `${macroFitText(b?.macroFit ?? null)}. ` : ''}{data.numbersOff ? 'Prices' : 'Prices and nutrition'} count only known values.{!b ? ' On-hand marks show once this recipe appears in suggestions.' : ''}
 			</p>
+			{#if form?.message}<p class="pc-error" role="alert">{form.message}</p>{/if}
+			{#if recipe.servings === null}
+				<form class="pc-card serves" method="POST" action="?/serves" use:enhance={once()}>
+					<input type="hidden" name="version" value={recipe.version} />
+					<label for="serves"><b>How many does it feed?</b><span class="pc-row__meta">The recipe doesn't say. Leftovers{data.numbersOff ? '' : ' and nutrition'} count once you do.</span></label>
+					<input id="serves" class="pc-num" name="servings" type="number" inputmode="numeric" min="1" max="1000" required autocomplete="off" />
+					<button class="pc-btn">Save</button>
+				</form>
+			{/if}
 			{#if data.cookable}<a class="pc-btn pc-btn--lg pc-btn--primary start" href={cookHref}>{data.cookingStep ? `Go on cooking, step ${data.cookingStep}` : 'Start cooking'}</a>{/if}
 			{#if data.toBuy}
 				<form
@@ -170,7 +179,7 @@
 		</div>
 
 		<div>
-			<section aria-labelledby="facts-h">
+			{#if !data.numbersOff}<section aria-labelledby="facts-h">
 				<div class="pc-sh">
 					<h2 class="pc-sh__title" id="facts-h">Per serving</h2>
 					<span class="pc-sh__meta">{nutrition.servings ? `serves ${nutrition.servings}` : 'Servings not set'}</span>
@@ -215,7 +224,7 @@
 				{#if usda}
 					<p class="pc-section-note credit">U.S. Department of Agriculture, Agricultural Research Service. FoodData Central, 2026. fdc.nal.usda.gov.</p>
 				{/if}
-			</section>
+			</section>{/if}
 
 			<section aria-labelledby="steps-h">
 				<div class="pc-sh"><h2 class="pc-sh__title" id="steps-h">Steps</h2><span class="pc-sh__meta">{recipe.steps.length}</span></div>
@@ -240,9 +249,14 @@
 				{/if}
 			</p>
 
+			<form method="POST" action="?/refuse" use:enhance={once()}>
+				<input type="hidden" name="dishId" value={recipe.dishId} />
+				{#if data.refused}<input type="hidden" name="again" value="1" />{/if}
+				<button class="pc-btn pc-btn--plain">{data.refused ? 'Suggest this dish again' : 'Never suggest this dish'}</button>
+			</form>
 			{#if !recipe.builtIn}
 				<form class="delete" method="POST" action="?/delete">
-					{#if form?.message}<p class="pc-error" role="alert">{form.message}</p>{/if}
+
 					<button class="pc-btn pc-btn--plain danger">Delete recipe</button>
 				</form>
 			{/if}
@@ -252,6 +266,34 @@
 
 
 <style>
+	.summary.is-pair {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.serves {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		margin-top: var(--space-3);
+	}
+	.serves label {
+		flex: 1;
+		min-width: 0;
+		font-size: 15px;
+		line-height: 20px;
+	}
+	.serves label span {
+		display: block;
+	}
+	.serves input {
+		width: 64px;
+		height: var(--tap);
+		border: 1px solid var(--line-strong, var(--line));
+		border-radius: var(--radius-sm);
+		background: var(--surface);
+		color: inherit;
+		font: inherit;
+		text-align: center;
+	}
 	.uncounted {
 		margin-top: var(--space-3);
 		padding: 4px var(--space-4);

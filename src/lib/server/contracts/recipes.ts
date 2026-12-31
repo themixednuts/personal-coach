@@ -69,6 +69,8 @@ export type Nutrition = typeof Nutrition.Type;
 const Line = Schema.Struct({
 	position: Schema.Number,
 	line: Schema.String,
+	/** The food as the recipe calls it. */
+	name: Schema.String,
 	key: text,
 	state: Schema.String
 });

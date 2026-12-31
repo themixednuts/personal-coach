@@ -1,37 +1,56 @@
 import { fail } from '@sveltejs/kit';
 import { Effect } from 'effect';
 import { invokeAction, owner } from '#lib/actions/handlers.server.js';
+import { readDinners } from '#lib/server/dinners.js';
 import { whenAvailable, type CoachError } from '#lib/server/effect/errors.js';
 import { requestIdOf } from '#lib/server/effect/form.js';
 import type { CoachApi } from '#lib/server/effect/http.js';
 import { runAction, runLoad } from '#lib/server/effect/sveltekit.js';
 import { placeOf } from '#lib/server/kitchen-forms.js';
-import { listPantry, pastItems } from '#lib/server/pantry.js';
-import { readShopping } from '#lib/server/shopping.js';
+import { listPantry, pastItems, type PantryLocation } from '#lib/server/pantry.js';
+import { readShopping, type ShoppingLine } from '#lib/server/shopping.js';
 import type { Actions, PageServerLoad, RequestEvent } from './$types.js';
 
+/** Where a food is kept that wasn't here before. */
+const keptIn: Partial<Record<ShoppingLine['aisle'], PantryLocation>> = {
+	produce: 'fridge',
+	meat: 'fridge',
+	dairy: 'fridge',
+	frozen: 'freezer'
+};
+const goesTo = (line: ShoppingLine, last: PantryLocation | undefined) =>
+	last ?? (line.reason === 'manual' ? null : (keptIn[line.aisle] ?? 'pantry'));
+
 /**
- * The shopping list. What a recipe needs, what ran out and what was in the kitchen before goes back
- * there when it is ticked, where it was kept last; anything else ("Paper towels") is only ticked.
+ * The shopping list, by aisle. What a recipe needs, what ran out and what was in the kitchen before
+ * goes there when it is ticked, where it was kept last; anything else ("Paper towels") is only
+ * ticked.
  */
 export const load: PageServerLoad = async (event) => {
 	event.depends('coach:kitchen');
-	const [lines, past, pantry] = await runLoad(
+	const [lines, past, pantry, week] = await runLoad(
 		event,
-		Effect.all([readShopping, whenAvailable(pastItems), whenAvailable(listPantry)], {
-			concurrency: 'unbounded'
-		})
+		Effect.all(
+			[
+				readShopping,
+				whenAvailable(pastItems),
+				whenAvailable(listPantry),
+				whenAvailable(readDinners(null))
+			],
+			{ concurrency: 'unbounded' }
+		)
 	);
 	const last = new Map(past?.map((item) => [item.foodKey, item.location]));
 	/** One food's lines stand together, where its first one was added. */
 	const first = (line: { foodKey: string }) => lines.findIndex((l) => l.foodKey === line.foodKey);
 	return {
 		requestId: crypto.randomUUID(),
+		budgetLeftCents: week?.budgetLeftCents ?? null,
 		lines: lines
 			.toSorted((a, b) => first(a) - first(b))
 			.map((line) => ({
 				...line,
-				goesTo: last.get(line.foodKey) ?? (line.reason === 'manual' ? null : ('pantry' as const)),
+				goesTo: goesTo(line, last.get(line.foodKey)),
 				isIn: pantry?.find((item) => item.id === line.itemId)?.location ?? null
 			}))
 	};

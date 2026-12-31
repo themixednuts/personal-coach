@@ -29,6 +29,7 @@ export const subTabs: Partial<Record<TabId, { label: string; href: string }[]>> 
 	food: [
 		{ label: 'Diary', href: '/food' },
 		{ label: 'Cook', href: '/food/cook' },
+		{ label: 'Dinners', href: '/food/dinners' },
 		{ label: 'Pantry', href: '/food/pantry' }
 	],
 	money: [
